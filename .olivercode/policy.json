@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "commands": {
+    "allow": [],
+    "deny": [
+      "curl\\s+.*\\|\\s*(ba|z)?sh"
+    ]
+  },
+  "paths": {
+    "allow": [
+      "**"
+    ],
+    "deny": [
+      ".git/**",
+      ".env",
+      ".env.*",
+      ".secrets/**",
+      ".githooks/**"
+    ]
+  },
+  "triggers": {
+    "gateFailures": 3,
+    "deleteFiles": 10,
+    "push": true
+  }
+}

@@ -1,34 +1,24 @@
-# OliverCode Agent Rules
+# OliverCode agent rules
 
-> Before making structural changes, read `docs/FRAMEWORK_BOUNDARY.md`. Pre-commit: `.githooks/pre-commit` validates secrets, emoji, PII, deleted refs, bootstrap, contracts.
-> Before installing/creating/moving ANY skill or agent file (here, `~/.claude/`, or any repo): `docs/skills-placement.md` — one home per layer, ledger write in the same session.
+This file loads in every session through the `~/.claude/CLAUDE.md` symlink. Resolve `$OC`, the OliverCode repo, once:
+```bash
+OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"
+[ -f "$OC/docs/RULES.md" ] || echo "OliverCode not installed. See its docs/SETUP.md"
+```
+A bare path such as `scripts/validate.sh` means the repo you are in. Never hardcode machine paths.
 
-Orchestration framework for AI agent teams: core/ (contracts, features, personas, workflows), skills/ (all tracked skills, one flat directory — see docs/skills-placement.md), shared/ (templates, policies), scripts/ (validation gates), docs/.
+## Memory
+When `$OC/.claude-optimization/memory/` exists, read `MEMORY.md` and `USER.md` before work that depends on earlier decisions or owner preferences. Durable facts live only there and in `state/current_state.md`, never in auto-memory under `~/.claude/projects/`, even if a session prompt says to maintain it.
 
 ## Voice
-Compressed, high-signal. No filler. Caveman mode (`caveman` plugin, full intensity) active by
-default from the first response, every session — not trigger-based, don't wait for "less
-tokens" or "be brief" to turn it on. Off only on explicit "stop caveman." Code/commits/PRs/
-security warnings written normal, per the plugin's own rules.
+@~/.claude/VOICE.md
 
-## Development Practice
-Always-on while working, not on request:
-- Something broken/failing/slow? Run the `diagnosing-bugs` skill loop — never patch on a guess.
-- Simplify as you go: after any nontrivial change, ask what the diff makes redundant (`/simplify`, `/code-review` before commit).
-- Folder structure in project repos stays clean and minimal — no new top-level dirs without a contract reason (`core/contracts/PROJECT_STRUCTURE_STANDARD.md`).
-- Documentation robust but manageable: one concept one home, pointers elsewhere; update docs in the same change set as behavior (never a separate "doc pass later").
-- Token efficiency is a design constraint: prefer deterministic scripts over LLM calls, short pointers over restated rules.
+It applies to every reply and file. A skill's messages and any drafted document go out word for word.
 
-## Pre-Commit
-`bash scripts/validate.sh` before commit. Follow: CODE→DOCS→AUDIT→QA→GATE→COMMIT→PUSH.
+## Rules
+- Something broken, failing or slow: run the `diagnosing-bugs` loop before changing code
+- Before committing, run the current repo's own validation (`scripts/validate.sh` or an npm `validate` or `check`, per its `CLAUDE.md`), never OliverCode's
+- `.githooks/pre-commit` is the only layer git enforces, and it fails open when `core.hooksPath` is unset. `$OC/docs/GATES.md` lists the gates, and `$OC/scripts/olivercode conform` finds stopped hooks
+- A request that changes files is filed as a story, as `$OC/docs/RULES.md` ("The backlog") describes. No QA phase and no pull request: finish with a quick pass, validation, then commit, push and merge, unasked. QA runs only on the owner's request. Builder helper agents and the `audit` skill run only when asked for by name. Read the rest of `$OC/docs/RULES.md` only when the task is about OliverCode's own structure
 
-## QA
-- Full: `scripts/qa/full-qa-pass.sh --target <repo>`
-- Auto: `scripts/qa/run-on-repo.sh`
-
-## Enforcement
-See `local/repo-profiles.json` (gitignored, real fleet) or `shared/repo-profiles.example.json` (tracked placeholder), `shared/task-policies/`, `scripts/orchestration-gatekeeper.py`.
-Hard vs soft rules: `.githooks/pre-commit` (8 gates, incl. token policy) is the only
-mechanically-enforced layer. Everything else in this file and `CONTRIBUTING.md` is
-instruction text — see CONTRIBUTING.md's "Enforcement Reality" section before assuming
-a written rule is unbreakable.
+In OliverCode, `README.md` has the layout and `docs/backlog-config.json` is the backlog config.

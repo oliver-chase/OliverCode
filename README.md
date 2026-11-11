@@ -1,93 +1,97 @@
 # OliverCode
 
-**Think of OliverCode as the shared engine room for all your projects.** Instead of each repo reinventing how it validates code, guards secrets, or structures its skills, OliverCode provides one set of reusable contracts, templates, and governance gates that every project inherits.
+OliverCode gives Claude Code projects one set of instructions, skills, templates and Git checks.
 
-If you're working in one of your product repos, you probably never interact with OliverCode directly — its value is that those projects share a common baseline for quality, security, and structure without duplicating effort. (Your fleet is declared in `local/repo-map.json`, gitignored; `shared/repo-map.json` ships a placeholder example.)
+It installs shared Claude configuration, links the included skills, and installs repository hooks that refuse unsafe or incomplete commits. Each project keeps its own code and local configuration; OliverCode supplies the reusable rules and checks.
 
-**Who this is for:** developers who work across multiple repos with AI agents (Claude Code), and anyone who wants a governance/skills baseline that loads automatically in every session instead of being re-explained per project.
+## Install
 
-**Scope:** security, token optimization, development best practices/organization, and folder structure. Nothing else ships here — product logic stays in product repos, by contract (`docs/FRAMEWORK_BOUNDARY.md`).
-
-## What It Keeps
-
-Everything in this repo falls into one of four categories — if it doesn't fit, it doesn't belong here:
-
-- **run** — launcher and orchestration entrypoints (`scripts/olivercode`)
-- **verify** — gates that prove the framework works (`scripts/validate.sh`)
-- **ship** — contracts and templates that downstream repos inherit
-- **support** — current-state docs that explain the active surface
-
-## Quick Start
+Requirements: `git`, `bash`, `python3`, `perl`, and `gh` and `jq` for the backlog scripts.
 
 ```bash
-python3 scripts/olivercode --help         # see what the framework can do
-scripts/olivercode health                 # dependency, entrypoint, and drift checks
-bash scripts/validate.sh                  # run all 8 governance gates
-scripts/olivercode skills                 # list the reusable skills
+git clone <your-fork-url> OliverCode
+cd OliverCode
+python3 scripts/olivercode install
 ```
 
-To make the skills and rules load automatically in every Claude Code session on your machine (any repo, any directory):
+The install command links `CLAUDE.md`, `VOICE.md` and the skills into `~/.claude`, installs the Claude Code hooks, and preserves backups of files it replaces. It is safe to run again. For guided setup, open the clone in Claude Code and say `Set this up for me.`
+
+Read [`docs/SETUP.md`](docs/SETUP.md) for machine setup, restoration, removal and troubleshooting.
+
+## Use it in a project
+
+From a project directory:
 
 ```bash
-ln -s "$(pwd)/CLAUDE.md" ~/.claude/CLAUDE.md
-for s in skills/*/; do ln -s "$(pwd)/$s" ~/.claude/skills/"$(basename "$s")"; done
+python3 /path/to/OliverCode/scripts/olivercode bootstrap .
+python3 /path/to/OliverCode/scripts/olivercode sync-hooks .
 ```
 
-See `docs/skills-placement.md` for the full placement contract.
+`bootstrap` adds the managed project files. `sync-hooks` installs the current hooks and sets Git's `core.hooksPath`. The project declares its own validation command and keeps project-specific behavior in its own repository.
 
-## What's In The Box
+Check the installation and registered projects with:
 
-| Area | What you'll find |
-|---|---|
-| **Scripts** | `scripts/olivercode` — thin launcher: `health`, `update`, `sync-hooks`, `skills`. (No external runtime dependency.) |
-| **Skills** | 19 engineering-method and framework-tooling skills in `skills/` — debugging, repo audits, docs-reality checks, structural cleanup, security review, TDD, model-tier routing. Catalog: `skills/INDEX.md`. |
-| **Contracts** | Framework baseline, shared orchestration rules, project structure standards (`core/contracts/`) |
-| **Hooks** | `.githooks/pre-commit` — 8 fail-closed gates, distributed to every fleet repo via `olivercode sync-hooks` |
-| **Docs** | Architecture overview, governance policy, feature map, troubleshooting |
+```bash
+python3 scripts/olivercode health
+python3 scripts/olivercode conform
+```
 
-## How Projects Use This
+## Commands
 
-Each product repo in your fleet inherits:
-1. **Pre-commit hooks** (`.githooks/pre-commit`) — 8 gates: secrets, emoji, PII, deleted-repo refs, workflow push-auth, contract integrity, planning-doc governance (when its checker is present), and token policy
-2. **Quality baseline** — shared template
-3. **Governance standards** — what code belongs where, how to validate
+The launcher's command table (`COMMANDS` in `scripts/lib/cli.py`) is the home of this list. `python3 scripts/olivercode guide` prints an overview built from it, and `--help` prints the table itself.
 
-OliverCode is NOT a runtime dependency — product repos run on their own stack (Next.js, Python, etc.). The framework stays in its own repo and defines standards, not implementations.
+## Skills
 
-Enforcement honesty: the 8 hook gates are the only mechanically-enforced layer; every other rule is instruction text an agent follows but nothing blocks. See CONTRIBUTING.md's "Enforcement Reality" section.
+Say what you want to Claude Code and the matching skill loads, for example "audit this". `python3 scripts/olivercode guide` lists every skill with the phrases that load it, and [`skills/INDEX.md`](skills/INDEX.md) is the catalog.
 
-## Recommended External Tooling
+## What runs automatically
 
-Not shipped here (third-party, install separately), but this framework's token-optimization posture assumes them:
+- Git runs `.githooks/pre-commit` on every commit while `core.hooksPath` points to it
+- Claude Code runs the session, commit and early-stop hooks installed by `install`
+- `bash scripts/validate.sh` checks OliverCode's gates, documents, references and tests
 
-| Tool | What it does | Install |
-|---|---|---|
-| [caveman](https://github.com/JuliusBrussee/caveman) | Claude Code plugin: compresses agent chat output ~65% with full technical accuracy. Pair with a `## Voice` section in your `CLAUDE.md` (see this repo's own for the pattern). | Claude Code plugin marketplace |
-| [codeburn](https://github.com/getagentseal/codeburn) | Local token-usage/cost/health dashboard across AI coding tools. No proxy, no API keys — reads session data from disk. | per repo README |
-| [taste-skill](https://github.com/Leonxlnx/taste-skill) | Anti-slop frontend design skills (13, install selectively). `design-taste-frontend` + `full-output-enforcement` are the load-bearing two. | `npx skills add https://github.com/Leonxlnx/taste-skill` |
-| ui-ux-pro-max-cli | Broader design-asset suite (7 skills); `ui-styling` (shadcn/Tailwind implementation) is the load-bearing one. | npm |
-| [claude-code-ui-agents](https://github.com/mustafakendiguzel/claude-code-ui-agents) | Frontend prompt library (plain markdown, fetch per task). | reference only |
-| [Ant Design](https://github.com/ant-design/ant-design) | Component-API and design-token sanity reference — not a dependency. | reference only |
+Hooks enforce the rules that must block work. The standards and skills guide the rest. [`docs/GATES.md`](docs/GATES.md) lists each gate and its scope.
 
-The `frontend-ui-references` skill in this repo documents when to reach for each of the design entries.
+## Verify OliverCode
 
-## Local State (gitignored)
+```bash
+bash scripts/validate.sh
+bash scripts/validate.sh --tree
+bash scripts/qa/rehearse-install.sh
+```
 
-Two directories live inside the repo tree but never push to GitHub:
+The rehearsal uses disposable directories. It verifies a fresh install, managed links, hooks and refusal cases without changing the real machine.
 
-- `local/` — your real fleet registries (`repo-map.json`, `repo-profiles.json`). Tracked `shared/*.example.json` files ship placeholders; everything works without `local/` present.
-- `runtime/control-plane/` — minimal private machine state (see its README). OliverCode works standalone without it.
+## Repository layout
 
-## Key Docs
+| Path | Purpose |
+| --- | --- |
+| `CLAUDE.md` | Rules loaded in every Claude Code session |
+| `core/hooks/` | Source for the generated repository hooks |
+| `core/templates/project/` | Files copied into downstream projects |
+| `skills/` | Reusable engineering and framework skills |
+| `shared/` | Example registries and bootstrap data |
+| `.githooks/` | OliverCode's own Git hooks |
+| `scripts/olivercode` | Command-line entry point |
+| `scripts/lib/` | Command implementations and checks |
+| `scripts/hooks/` | Claude Code hook implementations |
+| `scripts/qa/` | Installation and gate rehearsals |
+| `docs/` | Standards and reference documents |
+| `tests/` | Tests for the shipped checks and commands |
 
-| Doc | What it covers |
-|---|---|
-| [Architecture](ARCHITECTURE.md) | Why the framework exists, the three layers, and how activation works |
-| [Governance](docs/governance.md) | What gates run before commit and what they block |
-| [Feature Map](docs/FEATURE_MAP.md) | Canonical index of every framework capability |
-| [CLI](docs/OLIVERCODE_LAUNCHER.md) | The `olivercode` command surface |
-| [Framework Boundary](docs/FRAMEWORK_BOUNDARY.md) | What OliverCode is vs what it deliberately excludes |
-| [Skills Placement](docs/skills-placement.md) | Where every skill/agent file lives, one home per layer |
-| [Troubleshooting](docs/troubleshooting.md) | Common setup and command issues |
-| [Install](INSTALL.md) | Minimal local requirements and first commands |
-| [Contributing](CONTRIBUTING.md) | How to make changes to the framework |
+## Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [`docs/SETUP.md`](docs/SETUP.md) | Setup, restoration, removal, commands and troubleshooting |
+| [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
+| [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape and allowed differences |
+| [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
+| [`docs/VOICE.md`](docs/VOICE.md) | Writing rules loaded in every session |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Decisions that need more than a code comment |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Review marker for the live GitHub Project backlog |
+| [`skills/INDEX.md`](skills/INDEX.md) | Included skill catalog |
+
+## Contributing
+
+Read [`CLAUDE.md`](CLAUDE.md) and [`docs/RULES.md`](docs/RULES.md) before changing the framework. Run `bash scripts/validate.sh`, review the staged diff, then commit and push with the relevant story reference.

@@ -1,10 +1,7 @@
 name: OliverCode Governance
 
+# Manual only: GitHub Actions is paused for managed repos (docs/GATES.md).
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -15,12 +12,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout target repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Checkout OliverCode gate stack
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: your-org/your-orchestration
           ref: main

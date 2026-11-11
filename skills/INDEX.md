@@ -1,43 +1,36 @@
-# skills/ — OliverCode Skill Index
+# skills/ — OliverCode skill index
 
 > OliverCode ships orchestration/security/optimization skills only — engineering method and
 > the framework's own tooling. Load by name when you encounter the domain. This is the
-> source of truth — add or edit skills directly here, and update this table in the same
-> change. See `docs/skills-placement.md` for how to add a new one.
+> source of truth. Add or edit skills here, and update this table in the same change. See `docs/RULES.md` ("Skill placement") for how to add a new one.
 
 ## Method and orchestration skills
 
-| Skill | Domain | Load When |
-|-------|--------|-----------|
-| `never-guess` | Data-first approach | When tempted to estimate instead of measure |
-| `diagnosing-bugs` | Tight-feedback-loop bug diagnosis (6 phases) | Hard bugs, regressions, "debug this" |
-| `tdd` | Test-driven development — tracer-bullet vertical slices | Building features test-first, red-green-refactor |
-| `docs-reality-audit` | Docs-vs-code truth check + no-duplication consolidation | Simplifying/updating docs, or docs claim things that look stale |
-| `repo-discovery` | Read-only repo exploration | Entering an unfamiliar repo |
-| `repo-audit-with-execution-batches` | Structured repo audit — surface scan, marker hunt, report | Quick scan-and-report audit of a repo |
-| `functionality-audit` | Full product functionality audit — crash-safe incremental, quick wins inline, context-free specs, RLS/tooltips/revert/complete-but-isn't | Full audit of a live product ("audit everything", "what's broken/missing/fake-done") |
-| `security-review` | Vulnerability-class review — injection, auth bypass, IDOR, SSRF, path traversal, XSS, insecure deserialization | Security review, or touching auth/input-parsing/file-paths/external-requests/serialization |
-| `repo-structural-cleanup` | File moves, renames, deletes | Restructuring a repo |
-| `structured-code-removal` | Safe feature/module removal | Removing a feature safely |
-| `behavior-preserving-module-extraction` | Refactoring patterns | Extracting a module from a monolith |
-| `validator-consolidation` | Merge validate scripts | Consolidating overlapping validators |
-| `automation-first-agent-design` | Agent workflow design | Designing agent workflows |
-| `agent-os-parallel-structure` | Agent OS design | Building a parallel agent OS for a secondary agent |
-| `vault-content-parsing` | Vault conventions | Parsing vault content, building vault tooling |
-| `olivercode-cli` | OliverCode CLI launcher | Modifying CLI, command routing, docker guards |
-| `plan` | Markdown planning | Planning a task before executing |
-| `frontend-ui-references` | External component/prompt/taste reference sources (Ant Design, claude-code-ui-agents, taste-skill) | Any frontend/UI/UX task in any repo |
-| `model-routing` | Model tier selection strategy (cheap vs capable) | Choosing which model tier handles a task |
+| Skill | Domain |
+|-------|--------|
+| `diagnosing-bugs` | Bug diagnosis through a tight feedback loop |
+| `audit` | The one audit: a whole repo to done, a skill or family, the docs, a commit range or a plan |
+| `olivercode-adoption` | Onboarding a fork into an existing setup |
+| `plan` | Markdown planning before work starts |
+| `backlog` | A repo's GitHub Project backlog: file, close and sweep the board |
+| `skill-creation` | Intake for a new skill, with the overlap check first |
 
-## Personas (not skills, kept in `core/personas/`)
+## Rules
 
-- `oliver` -> `core/personas/oliver/persona_soul.md`
+- Keep only orchestration/security/optimization skills in `skills/<name>/SKILL.md`. Anything
+  that isn't an engineering-method skill or the framework's own tooling doesn't belong here —
+  no exceptions. A skill that only makes sense inside one product repo belongs in that repo's
+  own `.claude/skills/`. Personal/business skills belong in the personal skills folder
+  (`skillsRoot` in `olivercode.local.json`).
+- Update this table in the same change when a skill is added or removed. This index is the
+  hand-written list of skills. `docs/CATALOG.md` is generated from the code by the audit skill's `catalog.py`, so never edit it.
+- Remove references to retired skills, and keep no dead aliases
+- Adding one: `docs/RULES.md` ("Skill placement") has the full contract (real content, index row, and
+  the `~/.claude/skills/<name>` symlink — all three in the same session).
 
-No team template.
+## Validation
 
-## Non-goals
-
-Anything that isn't an engineering-method skill or the framework's own tooling doesn't
-belong in this index — no exceptions carved out here for any other kind of content.
-
-> Last updated: 2026-07-08 | 19 skills, all tracked in this repo
+Mechanical: `bash scripts/validate.sh` fails if a row here has no matching
+`skills/<name>/SKILL.md`, if a skill directory has no row, or if a `SKILL.md`'s frontmatter
+`name:` disagrees with its directory name (the launcher lists by frontmatter, humans read
+this table). See `scripts/lib/consistency_check.py`.

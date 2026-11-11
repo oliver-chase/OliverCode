@@ -1,0 +1,11 @@
+{
+  "configGlobs": [],
+  "localData": [
+    "LICENSE",
+    "README.md"
+  ],
+  "localDataReasons": {
+    "LICENSE": "The MIT license text must name its copyright holder.",
+    "README.md": "The clone line names the upstream repository's URL, which carries its owner."
+  }
+}
