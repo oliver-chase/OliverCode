@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 
 from lib.gitfiles import tracked_files
@@ -53,6 +52,13 @@ DOWNSTREAM_RELATIVE = frozenset(
     }
 )
 
+# Hooks that scripts/build-hooks.py builds and git ignores (HOOK-OUTPUTS-1), and OliverCode's own
+# .githooks links to them. A fresh clone holds none of them until a command builds them.
+BUILT_HOOKS = frozenset(
+    [f"core/templates/project/{name}" for name in ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")]
+    + [f".githooks/{name}" for name in ("pre-commit", "pre-push", "commit-msg")]
+)
+
 # Everything under here describes the repo a template is stamped INTO.
 TEMPLATE_PREFIX = "core/templates/"
 
@@ -74,6 +80,8 @@ OPTIONAL_PREFIXES = (
     "runtime/manifests",
     ".claude-optimization/memory/",
     ".claude-optimization/state/",
+    "docs/backlog-config.local.json",
+    "shared/repo-profiles.local.json",
 )
 
 
@@ -82,21 +90,13 @@ def _tracked_files(repo_root: Path) -> list[str]:
 
     `--others --exclude-standard` matters: a brand-new file is untracked until the
     commit that adds it, so a tracked-only listing cannot see broken references in
-    the very change being made. Caught for real -- a new doc's dangling ref passed
-    validate.sh while the file was untracked and only failed after it was committed,
-    which is exactly backwards for a pre-commit gate.
+    the very change being made.
     """
     return sorted(set(tracked_files(repo_root, "--cached", "--others", "--exclude-standard")))
 
 
 def _is_exempt(token: str) -> bool:
-    if any(c in token for c in PLACEHOLDER_CHARS):
-        return True
-    if token in DOWNSTREAM_RELATIVE:
-        return True
-    if token.startswith(OPTIONAL_PREFIXES):
-        return True
-    return False
+    return any(c in token for c in PLACEHOLDER_CHARS) or token in DOWNSTREAM_RELATIVE or token in BUILT_HOOKS or token.startswith(OPTIONAL_PREFIXES)
 
 
 def _candidates(text: str) -> list[str]:
@@ -143,7 +143,8 @@ def check_references(repo_root: Path) -> tuple[int, list[str]]:
     return checked, failures
 
 
-MD_LINK = re.compile(r"\]\(([^)]*\.md)\)")
+# The file part of a markdown link, with any #anchor after it, so x.md#part is checked as x.md.
+MD_LINK = re.compile(r"\]\(([^)#\s]*\.md)(?:#[^)]*)?\)")
 LINK_ROOTS = ("docs", "core", "shared", "skills", "README.md", "CLAUDE.md")  # every tracked home of plain [text](path.md) links
 
 

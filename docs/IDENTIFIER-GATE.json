@@ -1,11 +1,12 @@
 {
+  "_comment": "The owner-identifier gate's lists for this repo: config files to read, and local-data files allowed to hold an identifier, each with a reason.",
   "configGlobs": [],
   "localData": [
     "LICENSE",
-    "README.md"
+    "docs/AUDIT-ACCEPTED.md"
   ],
   "localDataReasons": {
     "LICENSE": "The MIT license text must name its copyright holder.",
-    "README.md": "The clone line names the upstream repository's URL, which carries its owner."
+    "docs/AUDIT-ACCEPTED.md": "It lists the audit rows the owner accepted, and done_check skips each one."
   }
 }

@@ -2,7 +2,7 @@
 """Claude Code PreToolUse hook (Bash, Edit, Write): enforces the repo's .olivercode/policy.json.
 
 A command or path outside the policy is denied with the rule that applies, and a trigger (a push,
-a mass delete, a third failed attempt at one gate) asks the owner. Each decision is written to the
+a mass delete, a third failed attempt at one gate) asks first. Each decision is written to the
 failure log. A repo with no policy is not restricted. Fails open on anything it cannot parse, because
 a guard that blocks a legitimate action on its own bug costs more than the case it misses.
 """
@@ -25,7 +25,10 @@ def decide(data: dict) -> tuple[policy.Decision | None, str]:
     tool_input = data.get("tool_input") or {}
     file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     base = Path(file_path).parent if file_path and Path(file_path).is_absolute() else cwd
-    root = repo_gates.repo_root(base if base.is_dir() else cwd)
+    # A write into a folder that does not exist yet belongs to the repo of its nearest existing folder.
+    while not base.is_dir() and base != base.parent:
+        base = base.parent
+    root = repo_gates.repo_root(base)
     if not root:
         return None, ""
     rules = policy.load(root)

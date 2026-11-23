@@ -30,7 +30,7 @@ class TestCleanCloneInstall(unittest.TestCase):
         __import__("shutil").rmtree(cls.tmp, ignore_errors=True)
 
     def launcher(self, *args):
-        env = git_env(HOME=str(self.home), OLIVERCODE_LOCAL_CONFIG=os.devnull)
+        env = git_env(HOME=str(self.home), OLIVERCODE_HOME=str(self.home / ".olivercode"), OLIVERCODE_LOCAL_CONFIG=os.devnull, OLIVERCODE_LAUNCHER=str(self.home / "no-launcher"))
         return subprocess.run(["python3", str(self.clone / "scripts" / "olivercode"), *args], capture_output=True, text=True, env=env)
 
     def test_install_then_health_exit_zero_with_no_local_config(self):
@@ -42,7 +42,8 @@ class TestCleanCloneInstall(unittest.TestCase):
 
     def test_no_tracked_file_holds_this_machines_home_path(self):
         home = (REAL_HOME or "").rstrip("/")
-        self.assertTrue(home, "HOME was not set")
+        if len(home) < 2:
+            self.skipTest("this machine's HOME is unset or the filesystem root, so it names no owner")
         self.assertEqual(owner_leaks(self.clone, [home]), [])
 
     def test_the_leak_scan_names_a_file_that_holds_a_marker(self):
@@ -51,7 +52,3 @@ class TestCleanCloneInstall(unittest.TestCase):
         (repo / "notes.md").write_text("see /Users/example/private")
         git(repo, "add", ".")
         self.assertEqual(owner_leaks(repo, ["/Users/example"]), ["notes.md"])
-
-
-if __name__ == "__main__":
-    unittest.main()

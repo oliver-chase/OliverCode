@@ -8,49 +8,91 @@ This runs in every session, in whatever folder it starts, and names these gaps:
   by commit_guard until it is fixed, so the session learns the fix up front)
 - the repo is a git repo with no commit gates of its own
 - a link that loads OliverCode's rules into ~/.claude is broken
-- the repo's backlog has stories sitting in QA, which need their independent QA agent now
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
-- the Mac is strained: a test runner has held a core for over an hour, or the load is far above the core count
+- the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward and the board groom belong to `olivercode maintain --fix`)
 
-It prints nothing when nothing is wrong, so a healthy session pays no context for it.
+In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
+count, the last story landed and the digest to read before acting (#985).
+
+It prints nothing else when nothing is wrong, so a healthy session pays no context for it.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import repo_gates  # noqa: E402
 
-RULE_LINKS = ("CLAUDE.md", "VOICE.md")
+RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
 
 
-def notes(cwd: Path, claude_dir: Path) -> list[str]:
+def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
     out = []
     for name in RULE_LINKS:
         link = claude_dir / name
         if link.is_symlink() and not link.exists():
             out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
                        "Run `scripts/olivercode install` from the OliverCode folder.")
-    out += placement_notes() + context_notes() + gh_notes()
+    out += ([] if headless() else placement_notes()) + gh_notes() + checkout_notes()
     root = repo_gates.repo_root(cwd)
     if root:
         if repo_gates.has_gates(root):
             problem = repo_gates.gate_problem(root)
             if problem:
-                out.append(f"In {root.name}, {problem}. Commits are refused until it is fixed: "
-                           f"`git -C \"{root}\" config core.hooksPath .githooks`.")
+                out.append(f"In {root.name}, the gates are not running: {problem}. Commits are refused until it is fixed. "
+                           f"Run `{repo_gates.fix_command(root)}`" + ("" if (root / ".git").is_file() else ", or `olivercode sync-hooks` for a fleet repo") + ".")
         else:
             out.append(f"{root.name} has no commit gates of its own (no .githooks/pre-commit), "
                        "so nothing checks a commit here for secrets or broken rules.")
-        queue = qa_queue(root)
-        if queue:
-            out.append(queue)
     return out
+
+
+def headless() -> bool:
+    """True inside a session that run_cli started. A builder starts near its token budget, so it skips the placement scan (#911)."""
+    return os.environ.get("OLIVERCODE_HEADLESS") == "1"  # model.HEADLESS_ENV
+
+
+def digest_notes(cwd: Path) -> list[str]:
+    """The three session-start lines from a refreshed status digest, or nothing in a headless builder, an ungoverned folder or a failed read (#985)."""
+    if headless():
+        return []
+    try:
+        root = repo_gates.repo_root(cwd)
+        if not root or not repo_gates.has_gates(root):
+            return []
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from lib import cmd_status, repo_state
+        done = cmd_status.write_digest(repo_state.origin(root), out=lambda _text: None)
+    except Exception as exc:  # noqa: BLE001 -- a digest bug never blocks a session
+        print(f"session_check: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return []
+    return done[2] if done else []
+
+
+def run_notes(cwd: Path) -> list[str]:
+    """One line while a run is active in this repo: the story in flight, and that requests are filed as stories and join the queue (#992)."""
+    if headless():
+        return []
+    try:
+        root = repo_gates.repo_root(cwd)
+        if not root:
+            return []
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from lib import repo_state, run_lock
+        slug = repo_state.origin(root)
+        rec = run_lock.active(slug) if slug else {}
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        print(f"session_check: run lock check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return []
+    if not rec:
+        return []
+    building = ", ".join(f"#{n}" for n in rec.get("building") or [])
+    return [f"A run is active in {root.name}, {'building ' + building if building else 'building nothing yet'}. "
+            "Start no builder here. A request that changes files is filed as a story and joins the queue."]
 
 
 def placement_notes() -> list[str]:
@@ -59,7 +101,8 @@ def placement_notes() -> list[str]:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import placement
         stray = placement.findings()
-    except Exception:  # noqa: BLE001 -- a placement bug never blocks a session
+    except Exception as exc:  # noqa: BLE001 -- a placement bug never blocks a session
+        print(f"session_check: placement check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
         return []
     if not stray:
         return []
@@ -68,86 +111,27 @@ def placement_notes() -> list[str]:
             "Run `olivercode place` for the fix for each, and `olivercode clean` for merged worktrees."]
 
 
-def context_notes() -> list[str]:
-    """A note when the files a session loads at start exceed the contextWords budget, else nothing."""
+def checkout_notes() -> list[str]:
+    """Names an OliverCode checkout that holds commits origin/main lacks (#785); runs no git merge, since scheduled maintenance does the fast-forward (#901)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from lib import context_budget
-        ok, text = context_budget.report(None)
-    except Exception:  # noqa: BLE001 -- a budget bug never blocks a session
+        from lib import main_checkout, maintain
+        ahead = main_checkout.ahead_refusal(maintain.OC_ROOT) or main_checkout.stale_refusal(maintain.OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        print(f"session_check: checkout fast-forward failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
         return []
-    return [] if ok else [text.replace("\n", " ")]
+    return [ahead] if ahead else []
 
 
 def gh_notes() -> list[str]:
     """A note while the shared GitHub rate-limit hold is on, else nothing."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
         import gh_budget
         why = gh_budget.refusal()
-    except Exception:  # noqa: BLE001 -- never blocks a session
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        print(f"session_check: rate-limit note failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
         return []
     return [why] if why else []
-
-
-def qa_queue(root: Path, run=subprocess.run) -> str:
-    """Names the stories a repo's Project holds in QA, or nothing when it has no backlog config, no gh or no answer in 8 seconds."""
-    config = root / "docs" / "backlog-config.json"
-    try:
-        cfg = json.loads(config.read_text())
-        done = run(["gh", "project", "item-list", str(cfg["projectNumber"]), "--owner", cfg["projectOwner"],
-                    "--limit", "400", "--format", "json"], capture_output=True, text=True, timeout=8)
-        items = json.loads(done.stdout)["items"]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return ""
-    stuck = sorted(i["content"]["number"] for i in items if i.get("status") == "QA" and i.get("content", {}).get("number"))
-    if not stuck:
-        return ""
-    return (f"{root.name} has {len(stuck)} stor{'y' if len(stuck) == 1 else 'ies'} waiting in QA "
-            f"({', '.join('#' + str(n) for n in stuck)}). Start an independent QA agent for them now: it logs its verdict, "
-            "then the story moves to Complete on a pass or back to In Progress on a fail.")
-
-RUNNERS = ("vitest", "jest", "pytest", "unittest")
-
-
-def machine_strain(ps_text: str, load: float, cores: int) -> list[str]:
-    """Names test runners that ran over an hour at over 50% CPU, and a load above 1.5 times the core count."""
-    out = []
-    for line in ps_text.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 4 or not any(r in parts[3] for r in RUNNERS):
-            continue
-        pid, cpu, etime, command = parts
-        try:
-            hours = _hours(etime)
-            busy = float(cpu) > 50
-        except ValueError:
-            continue
-        if hours >= 1 and busy:
-            out.append(f"A test runner (pid {pid}, `{command[:60]}`) has run for {etime} at {cpu}% CPU. "
-                       f"If no session of yours is using it, stop it with `kill {pid}`.")
-    if cores and load > 1.5 * cores:
-        out.append(f"The Mac's load is {load:.1f} on {cores} cores, so scheduled jobs may time out. "
-                   "Hold heavy runs until it falls.")
-    return out
-
-
-def _hours(etime: str) -> float:
-    """Converts ps elapsed time ([[dd-]hh:]mm:ss) to hours."""
-    days, _, rest = etime.rpartition("-")
-    nums = [int(x) for x in rest.split(":")]
-    while len(nums) < 3:
-        nums.insert(0, 0)
-    return int(days or 0) * 24 + nums[0] + nums[1] / 60 + nums[2] / 3600
-
-
-def live_strain(run=subprocess.run) -> list[str]:
-    """Reads the process table and load average; any failure means no note."""
-    try:
-        ps = run(["ps", "-Ao", "pid=,pcpu=,etime=,command="], capture_output=True, text=True, timeout=5).stdout
-        return machine_strain(ps, os.getloadavg()[0], os.cpu_count() or 0)
-    except (OSError, subprocess.SubprocessError):
-        return []
 
 
 def main() -> int:
@@ -155,15 +139,17 @@ def main() -> int:
         data = json.load(sys.stdin)
     except json.JSONDecodeError:
         data = {}
-    found = notes(Path(data.get("cwd") or "."), Path.home() / ".claude") + live_strain()
-    if found:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                                 "additionalContext": "OliverCode session check: " + " ".join(found)}}))
+    cwd = Path(data.get("cwd") or ".")
+    found = notes(cwd, Path.home() / ".claude", str(data.get("session_id") or ""))
+    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd)
+    if parts:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}))
     return 0
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception:  # noqa: BLE001 -- a broken check must never stop a session from starting
+    except Exception as exc:  # noqa: BLE001 -- a broken check must never stop a session from starting
+        print(f"session_check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
         raise SystemExit(0)

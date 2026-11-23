@@ -1,4 +1,4 @@
-"""The local failure log that the commit hooks write, and the learning proposals and gate-block report built on it.
+"""The local failure log that the commit hooks write, and the gate-block report built on it.
 
 One line per blocked commit or audit finding: time, repo, gate, reason, tab separated. The file sits in
 ~/.olivercode (OLIVERCODE_HOME overrides it), outside every repo, so no commit can carry it.
@@ -6,126 +6,131 @@ One line per blocked commit or audit finding: time, repo, gate, reason, tab sepa
 
 from __future__ import annotations
 
-import json
+import fcntl
 import os
-import re
-import subprocess
-from collections import Counter
-from datetime import datetime, timedelta, timezone
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-
-RECUR = 3
 
 
 def home() -> Path:
-    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode")
+    """The OliverCode home. It holds the owner's words and repo names, so only its user can read it:
+    the folder is made mode 700 and every file in it is tightened to 600."""
+    path = Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode")
+    try:
+        if not path.is_dir() or (path.stat().st_mode & 0o777) != 0o700:  # a folder already private was walked on an earlier call
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            privatize(path)
+    except OSError:
+        pass
+    return path
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write through a temporary file and a rename, so two writers never leave a half file. Raises OSError."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def privatize(path: Path) -> None:
+    """Set a folder to mode 700 and every file and folder under it to 600 and 700."""
+    os.chmod(path, 0o700)
+    for entry in os.scandir(path):
+        if entry.is_symlink():
+            continue
+        if entry.is_dir():
+            privatize(Path(entry.path))
+        elif (entry.stat().st_mode & 0o777) != 0o600:
+            os.chmod(entry.path, 0o600)
 
 
 def log_path() -> Path:
     return Path(os.environ.get("OLIVERCODE_FAILURE_LOG") or home() / "failures.log")
 
 
+def append_private(path: Path, text: str) -> None:
+    """Append text to a file that only the owner can read, creating it at mode 600."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(path, 0o600)
+
+
+@contextmanager
+def locked(path: Path):
+    """One writer at a time for a state file: hold an exclusive flock on a sibling .lock file (the pattern of candidates._locked)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path.with_name(path.name + ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace a file with text through a temp file and a rename, so a reader sees the old or the new file, never half of one. Mode 600."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def stamp() -> str:
+    """The UTC second a log line carries. Stamps of one format compare as text, so a window of lines is read by comparing them."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def record(gate: str, reason: str, repo: str = "") -> None:
     """Append one finding, the way the hooks do."""
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    when = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = stamp()
     clean = " ".join(reason.split())[:200]
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(f"{when}\t{repo or Path.cwd().name}\t{gate}\t{clean}\n")
+    append_private(path, f"{when}\t{repo or Path.cwd().name}\t{gate}\t{clean}\n")
+    trim(path)
+
+
+# A log keeps its newest lines, so it never grows past a fixed size however long the machine runs.
+KEEP_LINES = 1000
+
+
+def trim(path: Path, keep: int = KEEP_LINES) -> None:
+    """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite."""
+    try:
+        if path.stat().st_size < 2 * keep * 8:  # a line is never under 8 bytes, so a smaller file cannot hold twice `keep`
+            return
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except OSError:
+        return
+    if len(lines) > 2 * keep:
+        write_atomic(path, "".join(lines[-keep:]))
 
 
 def entries() -> list[tuple[str, str, str, str]]:
     path = log_path()
     if not path.is_file():
         return []
-    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8", errors="ignore").splitlines()]
     return [tuple(r) for r in rows if len(r) == 4]
 
 
-def normalize(reason: str) -> str:
-    """The reason without file names, so the same failure in different files counts together."""
-    return re.sub(r"\S*[/.]\S*\w", "<file>", reason)
+def since(repo: str, start: str) -> list[tuple[str, str, str, str]]:
+    """The lines a repo wrote at or after `start`, a stamp from `stamp`, oldest first (#1058)."""
+    return [row for row in entries() if row[1] == repo and row[0] >= start]
 
 
-def key(gate: str, reason: str) -> str:
-    return f"{gate} | {normalize(reason)}"
+REPEAT = 3
 
 
-def _list(name: str) -> list[str]:
-    path = home() / name
-    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-
-
-def rejected() -> set[str]:
-    return set(_list("rejected.txt"))
-
-
-def reject(proposal_key: str) -> None:
-    home().mkdir(parents=True, exist_ok=True)
-    with open(home() / "rejected.txt", "a", encoding="utf-8") as f:
-        f.write(proposal_key + "\n")
-
-
-def proposals() -> list[tuple[str, list[str]]]:
-    """Each failure that has recurred three times and was not rejected, with its three newest log lines."""
-    groups: dict[str, list[str]] = {}
-    for when, repo, gate, reason in entries():
-        groups.setdefault(key(gate, reason), []).append("\t".join((when, repo, gate, reason)))
-    skip = rejected()
-    return [(k, lines[-RECUR:]) for k, lines in groups.items() if len(lines) >= RECUR and k not in skip]
-
-
-def command_learn(argv: list[str]) -> int:
-    """`olivercode learn`: propose one check or memory entry for a failure that keeps recurring."""
-    if argv[:1] == ["--reject"] and len(argv) == 2:
-        reject(argv[1])
-        print("Rejected. That proposal will not be offered again.")
-        return 0
-    if argv[:1] == ["--accept"]:
-        return _accept(argv[1:])
-    if argv:
-        print("Usage: olivercode learn [--reject KEY | --accept KEY --comparison FILE]")
-        return 1
-    due = proposals()
-    if not due:
-        print("Nothing due")
-        return 0
-    k, lines = due[0]
-    print(f"Proposal: add one check or memory entry for the failure `{k}`, which has recurred {RECUR} or more times.")
-    print("Evidence:")
-    for line in lines:
-        print(f"  {line}")
-    print(f"Accept with: olivercode learn --accept \"{k}\" --comparison <file from olivercode eval compare>")
-    print(f"Reject with: olivercode learn --reject \"{k}\"")
-    return 0
-
-
-def _accept(argv: list[str]) -> int:
-    """Accept a proposal only with a comparison whose pass rate did not fall."""
-    if len(argv) != 3 or argv[1] != "--comparison":
-        print("Stopped: accepting a rule needs the comparison. Run `olivercode eval compare BEFORE AFTER --out FILE` and pass `--comparison FILE`.")
-        return 1
-    comparison = Path(argv[2]).expanduser()
-    if not comparison.is_file():
-        print(f"Stopped: {comparison} does not exist. Run `olivercode eval compare` first.")
-        return 1
-    data = json.loads(comparison.read_text(encoding="utf-8"))
-    if data.get("after", {}).get("pass_rate", 0) < data.get("before", {}).get("pass_rate", 1):
-        print("Stopped: the pass rate fell after the change, so the rule is not accepted by default. "
-              f"Failing tasks: {', '.join(data.get('regressed', [])) or 'none named'}.")
-        return 1
-    print(f"Accepted. Add the rule, then link {comparison} in the story.")
-    return 0
-
-
-def command_report(argv: list[str]) -> int:
-    """`olivercode report [--days N]`: how many times each gate blocked in the last N days."""
-    days = int(argv[1]) if argv[:1] == ["--days"] and len(argv) == 2 else 7
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-    blocks = Counter(g for when, _r, g, _x in entries() if when >= f"{since:%Y-%m-%dT%H:%M:%SZ}")
-    print(f"Harness report, last {days} days")
-    print("Gate blocks:" + ("" if blocks else " none logged"))
-    for gate, n in blocks.most_common():
-        print(f"  {gate}: {n}")
-    return 0
+def repeated(minimum: int = REPEAT) -> dict[tuple[str, str], list[str]]:
+    """(gate, reason) -> times, for each blocker the log holds `minimum` or more times. No model call; maintain findings are left out."""
+    seen: dict[tuple[str, str], list[str]] = {}
+    for when, _repo, gate, reason in entries():
+        if gate != "maintain":
+            seen.setdefault((gate, reason), []).append(when)
+    return {k: v for k, v in seen.items() if len(v) >= minimum}

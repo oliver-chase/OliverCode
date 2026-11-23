@@ -1,10 +1,17 @@
 {
+  "_comment": "This repo's permission policy: the commands and paths an agent may use, and the actions that ask the owner first.",
   "version": 1,
   "commands": {
     "allow": [],
     "deny": [
-      "curl\\s+.*\\|\\s*(ba|z)?sh"
+      "(curl|wget)\\s+.*\\|\\s*(ba|z)?sh",
+      "git\\s+-c\\s+core\\.hooksPath=(?!(\\./)?\\.githooks\\b)",
+      "git\\s+config\\s+(\\S+\\s+)*--unset(-all)?\\s+core\\.hooksPath",
+      "git\\s+config\\s+(\\S+\\s+)*core\\.hooksPath\\s+(?!(\\./)?\\.githooks\\b)[^\\s;&|]"
     ]
+  },
+  "installs": {
+    "deny": []
   },
   "paths": {
     "allow": [
@@ -15,7 +22,8 @@
       ".env",
       ".env.*",
       ".secrets/**",
-      ".githooks/**"
+      ".githooks/**",
+      ".olivercode/**"
     ]
   },
   "triggers": {

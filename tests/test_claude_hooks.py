@@ -7,18 +7,19 @@ real temporary git repo.
 
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, scratch_repo
+from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import claude_settings  # noqa: E402
+from lib import placement  # noqa: E402
 
 guard = load_script("scripts/hooks/commit_guard.py")
 session = load_script("scripts/hooks/session_check.py")
@@ -26,12 +27,8 @@ session = load_script("scripts/hooks/session_check.py")
 
 class RepoCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="olivercode-claudehooks-")).resolve()
-        self.repo = self.tmp / "repo"
-        scratch_repo(self.repo)
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.tmp = temp_dir(self, "olivercode-claudehooks-", resolve=True)
+        self.repo = scratch_repo(self.tmp / "repo")
 
     def gates(self, point_git_at_them: bool):
         hooks = self.repo / ".githooks"
@@ -41,6 +38,33 @@ class RepoCase(unittest.TestCase):
         pre.chmod(pre.stat().st_mode | stat.S_IXUSR)
         if point_git_at_them:
             git(self.repo, "config", "core.hooksPath", ".githooks")
+
+
+class TestSessionDigest(RepoCase):
+    LINES = ["o/r: 3 open stories.", "Last story landed: #5 Done.", "Read /h/status-digest.md before acting."]
+
+    def digest(self, env=None):
+        with mock.patch.dict(os.environ, env or {}), mock.patch("lib.cmd_status.write_digest", return_value=(Path("/h/x"), "t", self.LINES)) as write:
+            return session.digest_notes(self.repo), write
+
+    def test_a_governed_repo_gets_the_three_lines(self):
+        self.gates(point_git_at_them=True)
+        os.environ.pop("OLIVERCODE_HEADLESS", None)
+        found, write = self.digest()
+        self.assertEqual(self.LINES, found)
+        write.assert_called_once()
+
+    def test_a_headless_builder_gets_none_and_refreshes_nothing(self):
+        self.gates(point_git_at_them=True)
+        found, write = self.digest({"OLIVERCODE_HEADLESS": "1"})
+        self.assertEqual([], found)
+        write.assert_not_called()
+
+    def test_a_repo_without_gates_gets_none(self):
+        os.environ.pop("OLIVERCODE_HEADLESS", None)
+        found, write = self.digest()
+        self.assertEqual([], found)
+        write.assert_not_called()
 
 
 class TestCommitGuard(RepoCase):
@@ -79,6 +103,7 @@ class TestCommitGuard(RepoCase):
         "git -c alias.ci='!f() { git commit ${1} -m x; }; f' ci -n",
         "git -c alias.ci='!f() { git commit \"${@}\"; }; f' ci -n -m x",
         "git -c alias.ci='!git -c alias.ci=\"commit -n\" ci' ci -m x", "V='commit -n' git --config-env=alias.ci=V ci -m x",
+        "/usr/bin/git commit -n -m x", "echo `git commit -n -m x`",
     )
     OVERRIDES = (
         "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x",
@@ -89,6 +114,7 @@ class TestCommitGuard(RepoCase):
         "git config core.hooksPath /dev/null && git commit -m x", "git config --local core.hookspath /dev/null; git commit -m x",
         "git config --unset core.hooksPath && git commit -m x",
         "git -c alias.ci='-c core.hooksPath=/dev/null commit' ci -m x",
+        "GIT_CONFIG_GLOBAL=/tmp/hooks.cfg git commit -m x",
     )
     ALLOWED = (
         "git commit --no-edit -m x", "git commit --no-verify=1 -m x",  # git rejects a value on --no-verify
@@ -130,6 +156,13 @@ class TestCommitGuard(RepoCase):
     def test_skipping_hooks_in_a_repo_with_no_gates_skips_nothing_and_is_allowed(self):
         self.assertEqual(guard.reason("git commit --no-verify -m x", self.repo), "")
 
+    def test_each_skip_refusal_is_one_line_under_200_characters_and_names_the_gates_doc(self):
+        self.gates(point_git_at_them=True)
+        for why in (guard.reason("git commit --no-verify -m x", self.repo), guard.reason("git -c core.hooksPath=/dev/null commit -m x", self.repo)):
+            self.assertTrue(why)
+            self.assertLessEqual(len(why), 200, why)
+            self.assertIn("docs/GATES.md", why)
+
     def test_the_hook_prints_a_deny_decision(self):
         self.gates(point_git_at_them=False)
         out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "commit_guard.py")],
@@ -152,15 +185,36 @@ class TestSessionCheck(RepoCase):
 
     def test_names_gates_that_git_skips(self):
         self.gates(point_git_at_them=False)
-        self.assertIn("Commits are refused", " ".join(session.notes(self.repo, self.claude)))
+        text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("Commits are refused", text)
+        self.assertIn("the gates are not running", text)
+        self.assertIn("olivercode sync-hooks", text)
+        self.assertIn("core.hooksPath is unset", text)
+        self.assertIn("config core.hooksPath .githooks", text)
+        git(self.repo, "config", "core.hooksPath", ".git/hooks")  # set, but not to the repo's gates
+        text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("never run", text)
+        self.assertIn("config core.hooksPath .githooks", text)
 
     def test_names_a_repo_with_no_gates(self):
         self.assertIn("no commit gates", " ".join(session.notes(self.repo, self.claude)))
+
+    def test_a_headless_start_runs_no_placement_scan(self):
+        self.addCleanup(setattr, session, "checkout_notes", session.checkout_notes)
+        session.checkout_notes = lambda: []  # the checkout under test trails origin/main whenever main moves
+        with mock.patch.object(placement, "findings", return_value=[]) as scan, mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            session.notes(self.tmp, self.claude)
+        scan.assert_not_called()
+        with mock.patch.object(placement, "findings", return_value=[]) as scan, mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": ""}):
+            session.notes(self.tmp, self.claude)
+        scan.assert_called_once()
 
     def test_says_nothing_when_all_is_well(self):
         self.gates(point_git_at_them=True)
         self.addCleanup(setattr, session, "placement_notes", session.placement_notes)
         session.placement_notes = lambda: []  # this machine's own repos are not the subject here
+        self.addCleanup(setattr, session, "checkout_notes", session.checkout_notes)
+        session.checkout_notes = lambda: []  # the checkout under test is this worktree, which trails origin/main whenever main moves
         self.assertEqual(session.notes(self.repo, self.claude), [])
         self.assertEqual(session.notes(self.tmp, self.claude), [])  # not a git repo
 
@@ -168,40 +222,45 @@ class TestSessionCheck(RepoCase):
         os.symlink(self.tmp / "gone.md", self.claude / "CLAUDE.md")
         self.assertIn("broken link", " ".join(session.notes(self.tmp, self.claude)))
 
-    def test_machine_strain_names_a_runaway_test_runner_and_high_load(self):
-        ps = "  71592  99.3 22:54:46 node (vitest 1)\n  100  2.0 22:54:46 node server\n  200  90.0 00:10:00 node (vitest 2)"
-        found = session.machine_strain(ps, 2.0, 8)
-        self.assertEqual(len(found), 1)
-        self.assertIn("pid 71592", found[0])
-        self.assertIn("kill 71592", found[0])
-        self.assertIn("load is 13.0 on 8 cores", " ".join(session.machine_strain("", 13.0, 8)))
-        self.assertEqual(session.machine_strain("", 4.0, 8), [])
-        self.assertEqual(session._hours("1-02:00:00"), 26.0)
-
-    def test_stories_waiting_in_qa_are_named_and_a_missing_config_or_gh_stays_silent(self):
-        self.assertEqual(session.qa_queue(self.repo), "")  # no backlog config
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"projectNumber": 5, "projectOwner": "o"}))
-        items = {"items": [{"status": "QA", "content": {"number": 7}}, {"status": "Complete", "content": {"number": 8}},
-                           {"status": "QA", "content": {"number": 3}}]}
-        run = lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(items), "")  # noqa: E731
-        self.assertIn("2 stories waiting in QA (#3, #7)", session.qa_queue(self.repo, run))
-        def no_gh(*a, **k):
-            raise FileNotFoundError("gh")
-        self.assertEqual(session.qa_queue(self.repo, no_gh), "")
-
-
 class TestSettingsMerge(unittest.TestCase):
     OWNER = {"model": "opus", "permissions": {"deny": ["Bash(rm -rf *)"]},
              "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "~/mine.sh"}]}]}}
 
     def test_adds_its_hooks_and_keeps_everything_of_the_owners(self):
         merged = claude_settings.merge(self.OWNER, Path("/oc/scripts/hooks"))
-        self.assertEqual((merged["model"], merged["permissions"]), ("opus", self.OWNER["permissions"]))
+        self.assertEqual((merged["model"], merged["permissions"]["deny"]), ("opus", self.OWNER["permissions"]["deny"]))
+        self.assertEqual(merged["permissions"]["allow"], list(claude_settings.ALLOW))
         commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertIn("~/mine.sh", commands)
         for _, _, script in claude_settings.MANAGED:
             self.assertEqual(sum(script in c for c in commands), 1, script)
+
+    def test_allow_entries_keep_the_owners_and_health_names_a_missing_one(self):
+        owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.ALLOW[0]]}}
+        allow = claude_settings.merge(owner)["permissions"]["allow"]
+        self.assertEqual(allow, ["Bash(ls)", *claude_settings.ALLOW])
+        path = temp_dir(self, "olivercode-settings-") / "settings.json"
+        path.write_text(json.dumps(owner))
+        self.assertEqual(claude_settings.missing_allow(path), list(claude_settings.ALLOW[1:]))
+        claude_settings.install(path)
+        self.assertEqual(claude_settings.missing_allow(path), [])
+        for rule in ("mcp__ccd_sidebar__set_pinned", "mcp__ccd_session__start_session", "Bash(olivercode clean*)"):
+            self.assertIn(rule, claude_settings.ALLOW)
+        for rule in ("Bash(git worktree remove *)", "Bash(git -C * worktree remove *)", "Bash(bash scripts/validate.sh*)"):
+            self.assertNotIn(rule, claude_settings.ALLOW)
+        old = {"permissions": {"allow": ["Bash(ls)", "Bash(git worktree remove *)", "Bash(bash scripts/validate.sh*)"]}}
+        self.assertEqual(claude_settings.merge(old)["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
+
+    def test_show_allow_names_each_rule_with_what_it_permits(self):
+        path = temp_dir(self, "olivercode-settings-") / "settings.json"
+        path.write_text(json.dumps({"permissions": {"allow": [claude_settings.ALLOW[0]]}}))
+        lines = claude_settings.allow_lines(path)
+        self.assertEqual(len(lines), len(claude_settings.ALLOW))
+        self.assertIn("[PRESENT]", lines[0])
+        self.assertTrue(all("[WILL ADD]" in line for line in lines[1:]))
+        self.assertEqual(set(claude_settings.ALLOW_WHY), set(claude_settings.ALLOW))
+        path.write_text("{}")
+        self.assertTrue(all("[WILL ADD]" in line for line in claude_settings.allow_lines(path)))
 
     def test_reinstalling_or_moving_the_checkout_never_duplicates(self):
         once = claude_settings.merge(self.OWNER, Path("/old/place/scripts/hooks"))
@@ -211,8 +270,7 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(claude_settings.merge(moved, Path("/new/place/scripts/hooks")), moved)
 
     def test_a_settings_shape_the_merge_would_guess_at_is_refused_and_left_alone(self):
-        tmp = Path(tempfile.mkdtemp(prefix="olivercode-settings-"))
-        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
         for bad in ({"hooks": None}, {"hooks": []}, {"hooks": {"Stop": ["a string"]}}, ["not", "an", "object"]):
             path.write_text(json.dumps(bad))
@@ -221,8 +279,7 @@ class TestSettingsMerge(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), bad)
 
     def test_install_writes_once_and_then_reports_already(self):
-        tmp = Path(tempfile.mkdtemp(prefix="olivercode-settings-"))
-        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
         path.write_text(json.dumps(self.OWNER))
         self.assertEqual(claude_settings.install(path), "updated")
@@ -234,8 +291,7 @@ class TestSettingsRemove(unittest.TestCase):
     OWNER = TestSettingsMerge.OWNER
 
     def setUp(self):
-        tmp = Path(tempfile.mkdtemp(prefix="olivercode-settings-"))
-        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp = temp_dir(self, "olivercode-settings-")
         self.path = tmp / "settings.json"
 
     def test_install_then_remove_gives_back_the_owners_settings(self):
@@ -246,10 +302,65 @@ class TestSettingsRemove(unittest.TestCase):
 
     def test_an_owner_hook_sharing_a_group_with_oliver_codes_stays(self):
         mine = {"type": "command", "command": "~/mine.sh"}
-        ours = {"type": "command", "command": 'python3 "/oc/scripts/hooks/commit_guard.py"'}
+        ours = {"type": "command", "command": 'python3 "/oc/scripts/hooks/pretool_guard.py"'}
         settings = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [mine, ours]}]}}
         self.assertEqual(claude_settings.without(settings),
                          {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [mine]}]}})
+
+    def test_install_removes_the_retired_manager_entries_from_any_checkout(self):
+        retired = [{"type": "command", "command": f'python3 "/old/checkout/scripts/hooks/{n}"'} for n in claude_settings.RETIRED]
+        mine = {"type": "command", "command": "~/mine.sh"}
+        settings = {"hooks": {"PreToolUse": [{"hooks": retired}, {"matcher": "Bash", "hooks": [mine]}],
+                              "UserPromptSubmit": [{"hooks": [retired[3]]}]}}
+        merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
+        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
+        for name in claude_settings.RETIRED:
+            self.assertFalse(any(name in c for c in commands), name)
+        self.assertIn("~/mine.sh", commands)
+        self.assertFalse({n for _, _, n in claude_settings.MANAGED} & set(claude_settings.RETIRED))
+
+    def test_install_drops_the_denial_watch_entry_and_leaves_its_script(self):
+        entry = {"type": "command", "command": 'python3 "/old/checkout/scripts/hooks/denial_watch.py"'}
+        merged = claude_settings.merge({"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [entry]}]}}, Path("/oc/scripts/hooks"))
+        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
+        self.assertFalse(any("denial_watch" in c for c in commands))
+        self.assertNotIn("denial_watch.py", [n for _, _, n in claude_settings.MANAGED])
+        self.assertTrue((claude_settings.HOOKS_DIR / "denial_watch.py").is_file())
+
+    def test_dead_names_a_managed_entry_whose_script_does_not_exist(self):
+        root = temp_dir(self, "olivercode-dead-", resolve=True)
+        (root / "scripts" / "hooks").mkdir(parents=True)
+        (root / "scripts" / "hooks" / "here.py").write_text("")
+        cmds = [f'python3 "{root}/scripts/hooks/{n}"' for n in ("session_check.py", "gh_watch.py")]
+        path = root / "settings.json"
+        path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in cmds]}}))
+        self.assertEqual(claude_settings.dead(path), cmds)
+        (root / "scripts" / "hooks" / "gh_watch.py").write_text("")
+        self.assertEqual(claude_settings.dead(path), cmds[:1])
+        self.assertEqual(claude_settings.dead(root / "absent.json"), [])
+
+    def test_a_reinstall_removes_a_cut_hook(self):
+        cut = {"type": "command", "command": 'python3 "/oc/scripts/hooks/trace_watch.py"'}
+        settings = {"hooks": {"PostToolUse": [{"hooks": [cut]}]}}
+        merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
+        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
+        self.assertNotIn(cut["command"], commands)
+
+    def test_install_drops_an_entry_whose_script_is_gone_and_keeps_the_rest(self):
+        hooks_dir = temp_dir(self, "olivercode-hooksdir-", resolve=True)
+        (hooks_dir / "still_here.py").write_text("")
+        gone = {"type": "command", "command": f'python3 "{hooks_dir}/gone.py"'}
+        kept = [{"type": "command", "command": c} for c in (
+            f'python3 "{hooks_dir}/still_here.py"',  # the script exists, so it stays
+            'python3 "/elsewhere/scripts/hooks/gone.py"',  # another checkout's folder
+            f'python3 "{hooks_dir}/gone.py" --flag',  # not the form install writes
+            "~/mine.sh")]
+        settings = {"hooks": {"PostToolUse": [{"hooks": [gone]}, {"matcher": "Bash", "hooks": [gone, *kept]}]}}
+        merged = claude_settings.merge(settings, hooks_dir)
+        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
+        self.assertNotIn(gone["command"], commands)
+        self.assertTrue(all(h["command"] in commands for h in kept))
+        self.assertEqual(merged["hooks"]["PostToolUse"][0], {"matcher": "Bash", "hooks": kept})
 
     def test_a_file_with_none_of_oliver_codes_hooks_is_not_rewritten(self):
         text = '{"model":"opus","hooks":{}}'
@@ -304,5 +415,75 @@ class TestSettingsRemove(unittest.TestCase):
             self.assertEqual(json.loads(self.path.read_text()), bad)
 
 
-if __name__ == "__main__":
-    unittest.main()
+hint = load_script("scripts/hooks/status_hint.py")
+DIGEST = """# Status digest
+Written 2026-11-23 13:00 UTC.
+Board: owner/repo: 3 open stories.
+
+## Open, 2 in priority order
+- #991 P1 The guide teaches efficient use
+- #979 P1 Stories build one at a time
+
+## Landed, the last five
+- #985 A new thread starts from the digest
+
+## Waits on the owner
+Nothing.
+"""
+
+
+class StatusHint(unittest.TestCase):
+    """#991: a status question is answered from the digest with no tool call, and any other message gets nothing."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self)
+        self.digest = self.tmp / "status-digest.md"
+        self.digest.write_text(DIGEST, encoding="utf-8")
+
+    def test_a_status_question_gets_the_board_and_open_lines_with_the_path_and_no_landed_section(self):
+        for prompt in ("what's building right now?", "what is left on the board", "when will it finish?", "any status on the queue",
+                       "what's the status?", "status of the queue", "status?"):
+            text = hint.context(prompt, self.digest)
+            self.assertIn("Board: owner/repo: 3 open stories.", text, prompt)
+            self.assertIn("#991 P1", text, prompt)
+            self.assertIn(str(self.digest), text, prompt)
+            self.assertIn("no tool call", text, prompt)
+            self.assertNotIn("## Landed", text, prompt)
+
+    def test_any_other_message_gets_nothing(self):
+        for prompt in ("fix the parser bug in cmd_land", "what does the status code in cmd_land do", "", "Add a status field to the story schema",
+                       "fix the status handling in cmd_land", "the PR status is red", "when the hook is ready to commit, fix the parser"):
+            self.assertEqual("", hint.context(prompt, self.digest), prompt)
+
+    def test_a_message_from_another_session_gets_nothing(self):
+        prompt = "Another Claude session sent a message: what is building?"
+        self.assertEqual("", hint.context(prompt, self.digest))
+
+    def test_a_missing_digest_is_said_and_no_tool_call_is_implied(self):
+        text = hint.context("what's left?", self.tmp / "absent.md")
+        self.assertIn("No status digest is written yet", text)
+        self.assertIn("olivercode status digest", text)
+
+    def test_the_hook_adds_context_only_for_a_status_question_and_fails_open_on_bad_input(self):
+        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
+        env = dict(os.environ, OLIVERCODE_HOME=str(self.tmp))
+        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
+        status = subprocess.run([sys.executable, script], input='{"prompt": "what is building?"}', capture_output=True, text=True, env=env)
+        self.assertEqual(0, status.returncode)
+        self.assertIn("additionalContext", status.stdout)
+        other = subprocess.run([sys.executable, script], input='{"prompt": "fix the parser bug"}', capture_output=True, text=True, env=env)
+        self.assertEqual((0, ""), (other.returncode, other.stdout))
+        bad = subprocess.run([sys.executable, script], input="not json", capture_output=True, text=True, env=env)
+        self.assertEqual(0, bad.returncode)
+
+
+class TestRetiredDesignHook(unittest.TestCase):
+    """A settings file written by a later install can name design_hook.py, so the script stays as a no-op that install strips."""
+
+    def test_the_script_exits_0_and_prints_nothing(self):
+        script = str(REPO_ROOT / "scripts" / "hooks" / "design_hook.py")
+        ran = subprocess.run([sys.executable, script], input='{"tool_name": "Edit"}', capture_output=True, text=True)
+        self.assertEqual((0, "", ""), (ran.returncode, ran.stdout, ran.stderr))
+
+    def test_install_strips_its_entry(self):
+        self.assertIn("design_hook.py", claude_settings.RETIRED)

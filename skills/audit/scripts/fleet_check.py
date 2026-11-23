@@ -1,102 +1,78 @@
 #!/usr/bin/env python3
-"""Fleet budgets, voice violations and board drift for one repo, as the audit's lean-fleet pass.
+"""Failing tests, voice violations and board drift for one repo, as the audit's lean-fleet pass.
 
 Usage:
-    fleet_check.py [repo]                  # budgets and voice, plus board drift when the repo has a backlog config
-    fleet_check.py --time [repo]           # also runs the repo's tests and reports the runtime
+    fleet_check.py [repo]                  # voice, plus board drift when the repo has a backlog config
+    fleet_check.py --time [repo]           # also runs the repo's own validation once, behind load_guard, and times it
     fleet_check.py --fields-file F [repo]  # board drift from a saved `gh project field-list` JSON
 
-The budget file is `docs/BUDGET.json` in the repo, with testCount, testSeconds, docWords and skillWords.
-Each line of output is a measure against its budget, a voice finding as `file:line`, or a board difference.
-Exit status is 1 when anything is over budget or flagged. It edits nothing.
+Each line of output is a voice finding as `file:line`, a failed validation or a board difference.
+Exit status is 1 when anything is flagged. It edits nothing.
 Tests: python3 -m unittest test_fleet_check   (from this scripts/ folder)
 """
 
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from _fleet import is_test, tracked
+import load_guard
+from _fleet import FLEET_ROOT, archived_state, load_local, read, tracked, validation_command
 
-BUDGET_FILE = "docs/BUDGET.json"
-BASELINE_SCRIPT = Path(__file__).resolve().parents[2] / "backlog" / "scripts" / "check_kanban_baseline.py"
+BASELINE_SCRIPT = FLEET_ROOT / "backlog" / "scripts" / "check_kanban_baseline.py"
 
 CONTRAST = re.compile(
     r"\b(?:not\b[^.\n]{1,60}?,?\s*\bbut\b|rather than\b|instead of\b|less\b[^.\n]{1,40}?,\s*more\b|it is not about\b)"
-    r"|,\s+not\s+(?:a|an|the|by|at|in|on|to|for|from|this|that|its|their|my|our|your)\b", re.I)
+    r"|,\s+not\s+(?:a|an|the|by|at|in|on|to|for|from|this|that|its|their|my|our|your)\b"
+    r"|\band\s+not\s+(?:a|an|the|by|at|in|on|to|for|from|with)\b", re.I)
 QUOTED = re.compile(r'"[^"\n]*"')
 SMALL = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "vs", "is", "at", "by"}
 CURLY = "‘’“”"
 
 
-def read(repo, rel):
-    try:
-        return (Path(repo) / rel).read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError):
-        return ""
+def queued(command):
+    """The command behind the machine's validation queue helper (the same neutral `validate-queue` shim every repo's validate.sh
+    uses), so a timing run waits for a slot like any validation. Inside a held slot, or with no helper, the command runs as given."""
+    shim = Path.home() / ".local" / "bin" / "validate-queue"
+    inside = any(os.environ.get(v, "").endswith(".json") for v in ("OLIVERCODE_VALIDATE_SLOT", "VALIDATE_QUEUE_SLOT"))
+    return command if inside or not shim.is_file() else f"{shim} run {command}"
 
 
-def measure(repo, files):
-    docs = skills = tests = 0
-    for rel in files:
-        if rel.endswith(".md"):
-            words = len(read(repo, rel).split())
-            if rel.startswith(("skills/", "references/")) or "/skills/" in rel or "/references/" in rel or Path(rel).name == "SKILL.md":
-                skills += words
-            else:
-                docs += words
-        elif rel.endswith(".py") and is_test(rel):
-            tests += len(re.findall(r"^\s*(?:async\s+)?def test_", read(repo, rel), re.M))
-    return {"testCount": tests, "docWords": docs, "skillWords": skills}
-
-
-def run_tests(repo, per_module=None):
-    """Wall seconds to run every `tests/test_*.py` module, each in its own process as validate.sh does,
-    or None when the repo has no such module. A dict passed as `per_module` gets each module's seconds."""
-    tests_dir = Path(repo) / "tests"
-    modules = sorted(p.stem for p in tests_dir.glob("test_*.py")) if tests_dir.is_dir() else []
-    if not modules:
+def run_validation(repo):
+    """(seconds, passed, last line of output) for the repo's own validation, run once while the machine has room,
+    or None when load_guard says to wait."""
+    if load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0] == 0:
         return None
-    def run_one(module):
-        began = time.monotonic()
-        subprocess.run([sys.executable, "-m", "unittest", "-b", module], cwd=tests_dir, capture_output=True)
-        if per_module is not None:
-            per_module[module] = time.monotonic() - began
-
     start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(run_one, modules))
-    return round(time.monotonic() - start, 1)
-
-
-def budget_lines(measured, budget, timed=False):
-    """One line per measure against its budget, and how many are over."""
-    lines, over = [], 0
-    for key in ("testCount", "testSeconds", "docWords", "skillWords"):
-        value, limit = measured.get(key), budget.get(key)
-        if value is None:
-            hint = (" (no tests/test_*.py to run)" if timed else " (pass --time)") if key == "testSeconds" else ""
-            lines.append(f"{key}: not measured{hint}")
-        elif limit is None:
-            lines.append(f"{key}: {value}, no budget set")
-        elif value > limit:
-            over += 1
-            lines.append(f"{key}: {value} is over the budget of {limit}")
-        else:
-            lines.append(f"{key}: {value} within the budget of {limit}")
-    return lines, over
+    done = subprocess.run(queued(validation_command(repo)), cwd=repo, shell=True, capture_output=True, text=True)
+    last = ((done.stdout + done.stderr).strip().splitlines() or [""])[-1][:120]
+    return round(time.monotonic() - start, 1), done.returncode == 0, last
 
 
 def title_case(text):
     words = re.findall(r"[A-Za-z][A-Za-z'-]*", text)
     major = [w for w in words[1:] if w.lower() not in SMALL and not w.isupper()]
     return len(major) >= 2 and all(w[0].isupper() for w in major)
+
+
+def names_the_repo(text, repo, stripped):
+    """A top-level title that spells the repo's own name is a proper noun, so Title Case is its name."""
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    return stripped.startswith("# ") and squash(text) == squash(Path(repo).resolve().name)
+
+
+def voice_configured():
+    """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md (#719)."""
+    if os.environ.get("OLIVERCODE_VOICE_FILE"):
+        return Path(os.environ["OLIVERCODE_VOICE_FILE"]).expanduser().is_file()
+    if load_local().get("voiceFile"):
+        return True
+    return (Path.home() / ".claude" / "VOICE.md").is_file()
 
 
 def voice_findings(repo, files):
@@ -120,7 +96,7 @@ def voice_findings(repo, files):
                 found.append((rel, n, "trailing period on a bullet"))
             if any(c in line for c in CURLY):
                 found.append((rel, n, "curly quotes"))
-            if heading and title_case(heading.group(1)):
+            if heading and title_case(heading.group(1)) and not names_the_repo(heading.group(1), repo, stripped):
                 found.append((rel, n, "Title Case heading"))
     return found
 
@@ -135,10 +111,18 @@ def board_drift(repo, fields_file):
         name = f"{config['repoOwner']}/{config['repoName']}" if config else "the saved board"
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return "docs/backlog-config.json", None, f"unreadable backlog config: {exc}"
+    if not Path(BASELINE_SCRIPT).is_file():
+        return name, None, "the backlog skill is not installed beside this one"
     try:
         spec = importlib.util.spec_from_file_location("check_kanban_baseline", BASELINE_SCRIPT)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        if config:
+            check = importlib.util.spec_from_file_location("check_board_hygiene", Path(BASELINE_SCRIPT).with_name("check_board_hygiene.py"))
+            hygiene = importlib.util.module_from_spec(check)
+            sys.path.insert(0, str(Path(BASELINE_SCRIPT).parent))
+            check.loader.exec_module(hygiene)
+            hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board (#687)
         fields = json.loads(Path(fields_file).read_text(encoding="utf-8")) if fields_file else mod.read_fields_from_gh(config)
     except (SystemExit, OSError, ValueError) as exc:
         return name, None, str(exc)
@@ -155,29 +139,30 @@ def main(argv=None):
     parser.add_argument("--fields-file", help="saved board field list, in place of a gh call")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
+    state = archived_state(repo)
+    if state:
+        print(f"skip {repo.name}: {state} on GitHub")
+        return 0
     files = tracked(repo)
     problems = 0
 
-    budget_path = repo / BUDGET_FILE
-    budget = json.loads(budget_path.read_text(encoding="utf-8")) if budget_path.is_file() else {}
-    measured = measure(repo, files)
-    per_module = {}
-    measured["testSeconds"] = run_tests(repo, per_module) if args.time else None
-    print(f"== Budgets ({BUDGET_FILE if budget else 'no budget file'})")
-    lines, over = budget_lines(measured, budget, args.time)
-    print("\n".join(lines))
-    if per_module:
-        slowest = sorted(per_module.items(), key=lambda kv: kv[1], reverse=True)[:3]
-        print("slowest test files: " + ", ".join(f"{m} {t:.1f}s" for m, t in slowest))
-    problems += over
+    if args.time:
+        print("== Tests")
+        result = run_validation(repo)
+        if result is None:
+            print("tests: not run, the machine is busy. Ask again in five minutes")
+        else:
+            seconds, passed, last = result
+            print(f"tests: the repo's validation {'passed' if passed else 'failed'} in {seconds}s" + ("" if passed else f": {last}"))
+            problems += 0 if passed else 1
 
     print("== Voice")
-    findings = voice_findings(repo, files)
+    findings = voice_findings(repo, files) if voice_configured() else []
     kinds = {}
     for rel, n, kind in findings:
         print(f"{rel}:{n}: {kind}")
         kinds[kind] = kinds.get(kind, 0) + 1
-    print("voice: " + (", ".join(f"{v} {k}" for k, v in sorted(kinds.items())) if kinds else "no violations found"))
+    print("voice: " + ("skipped, no voice file is configured" if not voice_configured() else ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())) if kinds else "no violations found"))
     problems += len(findings)
 
     print("== Board")

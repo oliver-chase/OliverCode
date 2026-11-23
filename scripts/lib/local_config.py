@@ -25,6 +25,11 @@ def claude_dir() -> Path:
 LOCAL_FILE = OC_ROOT / "olivercode.local.json"
 REAL_LOCAL_FILE = LOCAL_FILE
 
+# A setting a release adds gets its default here. The saved value wins, so a default only fills a key the user never set.
+DEFAULTS: dict = {"allowOutside": [], "allowedAuthors": [], "personalRepos": [], "deleteMergedRemoteBranches": False}
+BACKLOG_CONFIG = "docs/backlog-config.json"
+LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file
+
 
 def load_local() -> dict:
     """The local file's contents. OLIVERCODE_LOCAL_CONFIG names another file; the test harness
@@ -38,6 +43,11 @@ def load_local() -> dict:
         return json.load(f)
 
 
+def delete_merged_remote_branches() -> bool:
+    """True only when the owner set deleteMergedRemoteBranches in olivercode.local.json. The daily job lists merged origin branches and deletes them only with this."""
+    return load_local().get("deleteMergedRemoteBranches") is True
+
+
 def _path(value: str | None) -> Path | None:
     return Path(value).expanduser() if value else None
 
@@ -49,9 +59,38 @@ def private_repos() -> dict[str, Path]:
     return repos
 
 
+DEFAULT_FLEET_REGISTRY = "~/.olivercode/fleet/repo-profiles.json"
+FLEET_NAME = "olivercode-fleet"  # the fleet repo's folder beside the checkout and its name on GitHub (#1057)
+
+
+def fleet_home(oc_root: Path = OC_ROOT) -> Path:
+    """Where install keeps the fleet repo: olivercode-fleet beside the OliverCode checkout, the same name init-fleet gives the GitHub copy (#1057).
+    OLIVERCODE_FLEET_DIR names another folder, which the test harness uses so no test writes beside this checkout."""
+    return Path(os.environ["OLIVERCODE_FLEET_DIR"]) if "OLIVERCODE_FLEET_DIR" in os.environ else Path(oc_root).parent / FLEET_NAME
+
+
+def fleet_registry_path() -> Path:
+    """Where this machine keeps the fleet registry: `fleetRegistry` in olivercode.local.json, else the default
+    under ~/.olivercode. `olivercode init-fleet` creates the file there. The environment variable
+    OLIVERCODE_FLEET_REGISTRY wins over both."""
+    value = os.environ.get("OLIVERCODE_FLEET_REGISTRY") or load_local().get("fleetRegistry") or DEFAULT_FLEET_REGISTRY
+    return Path(value).expanduser()
+
+
 def skills_root() -> Path | None:
-    """The personal skills folder that health and audit-fleet check."""
+    """The personal skills folder that health checks."""
     return _path(os.environ.get("OLIVERCODE_SKILLS_ROOT") or load_local().get("skillsRoot"))
+
+
+def other_device() -> tuple[set[str], set[str]]:
+    """(repo names, GitHub accounts) that belong to another of the owner's devices, lowercased.
+
+    `otherDeviceRepos` names repos that never belong on this machine and `otherDeviceOwners` names the GitHub
+    accounts or orgs whose repos stay off it. Every fleet walk skips the first, and `health` and the clone
+    guard refuse a checkout of either (#637)."""
+    local = load_local()
+    return ({str(n).lower() for n in local.get("otherDeviceRepos", [])},
+            {str(o).lower() for o in local.get("otherDeviceOwners", [])})
 
 
 def repo_paths() -> dict[str, Path]:
@@ -64,3 +103,81 @@ def voice_file(oc_root: Path = OC_ROOT) -> Path:
     OLIVERCODE_VOICE_FILE) names one that exists, else the neutral voice this checkout ships."""
     own = _path(os.environ.get("OLIVERCODE_VOICE_FILE") or load_local().get("voiceFile"))
     return own if own and own.is_file() else oc_root / "docs" / "VOICE.md"
+
+
+def design_file(oc_root: Path = OC_ROOT) -> Path:
+    """The design file install links as ~/.claude/DESIGN.md: the user's own file when `designFile` (or
+    OLIVERCODE_DESIGN_FILE) names one that exists, else the design standard this checkout ships (#719)."""
+    own = _path(os.environ.get("OLIVERCODE_DESIGN_FILE") or load_local().get("designFile"))
+    return own if own and own.is_file() else oc_root / "docs" / "DESIGN.md"
+
+
+def local_path() -> Path:
+    """The file load_local reads: OLIVERCODE_LOCAL_CONFIG when set, else olivercode.local.json."""
+    return Path(os.environ["OLIVERCODE_LOCAL_CONFIG"]) if "OLIVERCODE_LOCAL_CONFIG" in os.environ else LOCAL_FILE
+
+
+def save_local(updates: dict) -> None:
+    """Merge `updates` into the local file and keep every other key. Refuses /dev/null, which means no file."""
+    path = local_path()
+    if str(path) == os.devnull:
+        raise RuntimeError("no local config file in use (OLIVERCODE_LOCAL_CONFIG is /dev/null)")
+    data = json.loads(path.read_text()) if path.is_file() else {}
+    data.update(updates)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def settings() -> dict:
+    """Every setting: the shipped DEFAULTS with the user's saved values on top, so only a missing key takes a default."""
+    return {**DEFAULTS, **load_local()}
+
+
+def setting(key: str):
+    """One setting: the user's saved value, else the default a release ships, else None."""
+    return settings().get(key)
+
+
+def default_builders(cores: int | None = None, mem_gb: int | None = None) -> int:
+    """The builder limit with no saved value: half the cores or the memory in GB less 4, whichever is smaller, never below 1.
+    A builder session holds 150 to 350 MB and mostly waits on the model, and 4 GB stays free for the system and the one validation run (#1055)."""
+    cores = cores or os.cpu_count() or 1
+    if mem_gb is None:
+        try:
+            mem_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
+        except (ValueError, OSError, AttributeError):  # a platform without sysconf gets the 8 GB this default was measured on
+            mem_gb = 8
+    return max(1, min(cores // 2, mem_gb - 4))
+
+
+def max_builders() -> int:
+    """The machine-wide builder limit drain and dispatch share: maxBuilders in the local file, else the default for this machine."""
+    saved = setting("maxBuilders")
+    if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
+        return saved
+    return default_builders()
+
+
+def _overlay(base: dict, top: dict) -> dict:
+    """base with top's values on top, merging nested objects key by key."""
+    out = dict(base)
+    for key, value in top.items():
+        out[key] = _overlay(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def has_backlog_config(repo: Path) -> bool:
+    """True when the repo holds the tracked backlog config or the user's own local one."""
+    return (Path(repo) / BACKLOG_CONFIG).is_file() or (Path(repo) / LOCAL_BACKLOG_CONFIG).is_file()
+
+
+def backlog_config(repo: Path) -> dict:
+    """The repo's backlog config: the tracked docs/backlog-config.json with the git-ignored
+    docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project
+    without editing a tracked file. Raises OSError or ValueError as reading one file would."""
+    tracked, local = Path(repo) / BACKLOG_CONFIG, Path(repo) / LOCAL_BACKLOG_CONFIG
+    base = json.loads(tracked.read_text(encoding="utf-8")) if tracked.is_file() or not local.is_file() else {}
+    if local.is_file():
+        base = _overlay(base, json.loads(local.read_text(encoding="utf-8")))
+    return base

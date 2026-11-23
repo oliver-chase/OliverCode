@@ -1,7 +1,9 @@
 """olivercode maintain repairs what is safe, reports what is not, and writes both to the logs."""
 
 import contextlib
+import fcntl
 import io
+import json
 import os
 import plistlib
 import subprocess
@@ -9,28 +11,48 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import git, git_env, load_script, scratch_repo, temp_dir
+from _maintain_case import Base
+from _support import REPO_ROOT, git, git_env, load_script, quiet, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import failure_log, hygiene, maintain, placement  # noqa: E402
+from lib import failure_log, health_checks, hygiene, maintain, placement  # noqa: E402
 
 
-def quiet(fn, *a, **k):
-    with contextlib.redirect_stdout(io.StringIO()):
-        return fn(*a, **k)
+class TestRetiredJobs(Base):
+    def test_a_job_for_a_removed_command_is_reported_and_removed_by_fix(self):
+        agents = temp_dir(self)
+        plist = agents / f"com.olivercode.{maintain.RETIRED_JOBS[0]}.plist"
+        plist.write_text("x")
+        with mock.patch.object(maintain.subprocess, "run"):
+            self.assertEqual(["retiredjob"], [p.step for p in maintain.check_retired_jobs(False, agents)])
+            self.assertTrue(plist.exists())
+            self.assertTrue(maintain.check_retired_jobs(True, agents)[0].fixed)
+        self.assertFalse(plist.exists())
+        self.assertEqual([], maintain.check_retired_jobs(True, agents))
 
 
-class Base(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_dir(self)
-        self.root = temp_dir(self)
-        self.claude = temp_dir(self)
-        for target, value in (
-            (os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}),
-        ):
-            p = mock.patch.dict(target, value); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(maintain, "claude_dir", return_value=self.claude); p.start(); self.addCleanup(p.stop)
-        self.cfg = placement.Config(root=self.root, worktrees=self.root / "_worktrees", archive=self.root / "_archive", watch=[], allow=[])
+class TestHooksPath(Base):
+    def repo(self):
+        repo = scratch_repo(self.root / "app")
+        (repo / ".githooks").mkdir()
+        (repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\n")
+        (repo / ".githooks" / "pre-commit").chmod(0o755)
+        return repo
+
+    def test_an_absolute_hooks_path_is_reported_and_reset_by_fix(self):
+        repo = self.repo()
+        git(repo, "config", "core.hooksPath", str(repo / ".githooks"))
+        found = maintain.check_hooks_path(self.cfg, fix=False)
+        self.assertEqual(["hookspath"], [p.step for p in found])
+        self.assertFalse(found[0].fixed)
+        maintain.check_hooks_path(self.cfg, fix=True)
+        self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
+
+    def test_the_relative_value_and_an_unset_path_report_nothing(self):
+        repo = self.repo()
+        self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
+        git(repo, "config", "core.hooksPath", ".githooks")
+        self.assertEqual([], maintain.check_hooks_path(self.cfg, fix=True))
 
 
 class TestLinks(Base):
@@ -82,6 +104,49 @@ class TestWorktrees(Base):
         self.assertEqual(len(maintain.check_worktrees(self.cfg, False)), 1)
 
 
+class TestBranches(Base):
+    def make(self):
+        repo = self.root / "app"
+        scratch_repo(repo)
+        (repo / "a.txt").write_text("a")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        git(repo, "branch", "-M", "main")
+        git(repo, "branch", "done")  # at main's tip, so merged
+        git(repo, "checkout", "-q", "-b", "old")
+        (repo / "b.txt").write_text("b")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "y")
+        git(repo, "checkout", "-q", "main")
+        return repo
+
+    def test_a_merged_branch_is_listed_and_deleted_with_fix_and_an_unmerged_young_one_is_left(self):
+        repo = self.make()
+        found = maintain.check_branches(self.cfg, False)
+        self.assertEqual(["branches"], [p.step for p in found])
+        self.assertIn("done", found[0].text)
+        self.assertTrue(found[0].fixable)
+        fixed = maintain.check_branches(self.cfg, True)
+        self.assertTrue(fixed[0].fixed)
+        branches = git(repo, "branch", "--format=%(refname:short)").stdout.split()
+        self.assertEqual(["main", "old"], sorted(branches))
+
+    def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
+        repo = self.make()
+        git(repo, "branch", "-d", "done")
+        import time
+        found = maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)
+        self.assertEqual(1, len(found))
+        self.assertIn("old", found[0].text)
+        self.assertFalse(found[0].fixable)
+        self.assertIn("old", git(repo, "branch", "--format=%(refname:short)").stdout.split())
+
+    def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
+        repo = self.make()
+        git(repo, "worktree", "add", "-q", str(temp_dir(self) / "wt"), "done")
+        import time
+        self.assertEqual([p for p in maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600) if "done" in p.text], [])
+        self.assertIn("done", git(repo, "branch", "--format=%(refname:short)").stdout.split())
+
+
 class TestIcloud(Base):
     def test_evicted_git_files_are_downloaded(self):
         repo = self.root / "app"
@@ -92,7 +157,7 @@ class TestIcloud(Base):
         def fake_download(paths, seconds=0):
             state["left"] = []
             return len(paths)
-        with mock.patch.object(maintain, "dataless_files", fake_dataless), mock.patch.object(maintain, "download", fake_download):
+        with mock.patch.object(maintain, "dataless_files", fake_dataless), mock.patch.object(maintain.hygiene, "download", fake_download):
             self.assertTrue(maintain.check_icloud(self.cfg, True)[0].fixed)
 
 
@@ -168,136 +233,198 @@ class TestCopies(Base):
         self.assertEqual(maintain.check_copies(self.cfg, False), [])
 
 
-class TestSlowRepo(Base):
-    def test_a_git_call_that_times_out_skips_the_repo_and_does_not_stop_the_run(self):
-        scratch_repo(self.root / "app")
-        slow = subprocess.TimeoutExpired(["git"], 60)
-        with mock.patch.object(hygiene.subprocess, "run", side_effect=slow):
-            self.assertEqual([], hygiene.stray_copies(self.root / "app"))
-            self.assertEqual([], maintain.check_copies(self.cfg, True))
+SUITE_PASS = "  Ran 40 tests across 3 modules, all passed\nrun-tests: tests passed on commit abc123\n"
+SUITE_FAIL = ("--- test_maintain ---\nRan 9 tests in 2.0s\nFAILED (failures=2)\n"
+              "--- test_policy ---\nRan 12 tests in 1.0s\nFAILED (failures=1)\n"
+              "  Ran 40 tests across 3 modules, 2 failed: test_maintain, test_policy\n"
+              "=== validate: python smoke tests FAILED ===\nrun-tests: tests FAILED on commit abc123\n")
 
 
-class TestSyncedRoot(Base):
-    def synced(self):
-        root = self.root / "Dropbox" / "Repos"
-        root.mkdir(parents=True)
-        repo = root / "app"
-        scratch_repo(repo)
-        (repo / "a.txt").write_text("a")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
-        cfg = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
-        return repo, cfg
+class TestCleanCloneSuite(unittest.TestCase):
+    """The daily job runs the clean-clone suite once and records it; health fails a failed or stale record and names its modules (#977)."""
 
-    def test_git_moves_out_of_the_sync_and_still_works(self):
-        repo, cfg = self.synced()
-        self.assertTrue(maintain.check_git_sync(cfg, False)[0].fixable)
-        self.assertFalse((repo / ".git").is_symlink())
-        self.assertTrue(maintain.check_git_sync(cfg, True)[0].fixed)
-        self.assertTrue((repo / ".git").is_symlink())
-        self.assertTrue((repo / ".git.nosync" / "HEAD").exists())
-        self.assertEqual(git(repo, "log", "--oneline").stdout.count("\n"), 1)
-        self.assertEqual(maintain.check_git_sync(cfg, True), [])
+    def setUp(self):
+        self.record = temp_dir(self) / "clean-clone-suite.json"
 
-    def test_the_git_folder_is_ignored_and_the_main_checkout_is_not_a_stray_worktree(self):
-        repo, cfg = self.synced()
-        maintain.check_git_sync(cfg, True)
-        self.assertNotIn(".git.nosync", git(repo, "status", "--short").stdout)
-        self.assertEqual(placement.linked_worktrees(cfg), [])
+    def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
+        self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
 
-    def test_a_repo_protected_before_the_ignore_rule_existed_is_repaired(self):
-        repo, cfg = self.synced()
-        maintain.check_git_sync(cfg, True)
-        (repo / ".git.nosync" / "info" / "exclude").write_text("")
-        self.assertTrue(maintain.check_git_sync(cfg, True)[0].fixed)
-        self.assertNotIn(".git.nosync", git(repo, "status", "--short").stdout)
+    def test_a_failed_run_records_the_failing_modules(self):
+        record = maintain.suite_record(1, SUITE_FAIL)
+        self.assertEqual((1, 40, ["test_maintain", "test_policy"]), (record["exit"], record["tests"], record["failed"]))
 
-    def test_a_link_the_sync_renamed_is_restored(self):
-        repo, cfg = self.synced()
-        maintain.check_git_sync(cfg, True)
-        (repo / ".git").rename(repo / ".git 2")
-        self.assertTrue(maintain.check_git_sync(cfg, False)[0].fixable)
-        self.assertTrue(maintain.check_git_sync(cfg, True)[0].fixed)
-        self.assertTrue((repo / ".git").is_symlink())
-        self.assertFalse((repo / ".git 2").exists() or (repo / ".git 2").is_symlink())
-        self.assertEqual(git(repo, "log", "--oneline").stdout.count("\n"), 1)
+    def test_the_daily_run_runs_the_suite_once_and_writes_the_record(self):
+        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
+            self.assertEqual([], maintain.check_suite(True, record=self.record))
+        run.assert_called_once()
+        self.assertEqual(0, json.loads(self.record.read_text())["exit"])
 
-    def test_stray_git_folders_are_removed_or_archived_and_an_object_store_is_kept(self):
-        repo, cfg = self.synced()
-        maintain.check_git_sync(cfg, True)
-        (repo / ".git 2").mkdir()
-        (repo / ".git 3").mkdir()
-        (repo / ".git 3" / "index 7").write_text("old index")
-        (repo / ".git 4" / "objects").mkdir(parents=True)
-        self.assertTrue(maintain.check_git_sync(cfg, False)[0].fixable)
-        maintain.check_git_sync(cfg, True)
-        self.assertFalse((repo / ".git 2").exists())
-        self.assertFalse((repo / ".git 3").exists())
-        self.assertEqual("old index", (cfg.archive / "stray-copies" / "app" / ".git 3" / "index 7").read_text())
-        self.assertTrue((repo / ".git 4" / "objects").is_dir())
-        self.assertEqual(1, git(repo, "log", "--oneline").stdout.count("\n"))
+    def test_a_check_only_run_runs_no_suite(self):
+        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
+            self.assertEqual([], maintain.check_suite(False, record=self.record))
+        run.assert_not_called()
+        self.assertFalse(self.record.exists())
 
-    def test_a_running_git_operation_leaves_the_repo_alone(self):
-        repo, cfg = self.synced()
-        (repo / ".git" / "index.lock").write_text("")
-        problem = maintain.check_git_sync(cfg, True)[0]
-        self.assertFalse(problem.fixed)
-        self.assertIn("running", problem.text)
-        self.assertTrue((repo / ".git").is_dir() and not (repo / ".git").is_symlink())
+    def test_a_failed_daily_run_is_a_problem_that_names_the_modules(self):
+        with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(1, SUITE_FAIL)):
+            problems = maintain.check_suite(True, record=self.record)
+        self.assertEqual(["suite"], [p.step for p in problems])
+        self.assertIn("test_maintain, test_policy", problems[0].text)
 
-    def test_a_plain_root_reports_nothing(self):
-        scratch_repo(self.root / "app")
-        self.assertEqual(maintain.check_git_sync(self.cfg, True), [])
-        self.assertFalse((self.root / "app" / ".git").is_symlink())
+    def test_health_fails_a_recorded_failure_and_names_its_modules(self):
+        self.record.write_text(json.dumps(maintain.suite_record(1, SUITE_FAIL)))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = health_checks._check_clean_clone_suite(self.record)
+        self.assertEqual((0, 1, 0), result)
+        self.assertIn("[FAIL]", out.getvalue())
+        self.assertIn("test_maintain, test_policy", out.getvalue())
 
-    def test_documents_is_synced_when_icloud_mirrors_it(self):
-        home = temp_dir(self, resolve=True)
-        root = home / "Documents" / "Repos"; root.mkdir(parents=True)
-        self.assertEqual(hygiene.synced_marker(root, home), "")
-        (home / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "Documents").mkdir(parents=True)
-        self.assertEqual(hygiene.synced_marker(root, home), "iCloud Desktop & Documents")
+    def test_health_fails_a_record_older_than_two_days(self):
+        record = maintain.suite_record(0, SUITE_PASS)
+        record["at"] -= 3 * 86400
+        self.record.write_text(json.dumps(record))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            result = health_checks._check_clean_clone_suite(self.record)
+        self.assertEqual((0, 1, 0), result)
+        self.assertIn("3.0 days ago", out.getvalue())
+
+    def test_health_passes_a_fresh_green_record(self):
+        self.record.write_text(json.dumps(maintain.suite_record(0, SUITE_PASS)))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual((1, 0, 0), health_checks._check_clean_clone_suite(self.record))
 
 
-class TestStaleDocs(Base):
-    def commit(self, repo, when, *paths):
-        git(repo, "add", *paths)
-        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "x"], env=git_env(GIT_COMMITTER_DATE=when), check=True, capture_output=True)
+class TestFailureCandidates(unittest.TestCase):
+    """A failing check becomes one candidate for its own repo, and a second nightly run adds nothing (#978)."""
 
-    def test_a_doc_that_trails_the_file_it_names_is_flagged_and_a_fresh_one_is_not(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        (repo / "docs").mkdir()
-        (repo / "docs" / "A.md").write_text("See `run.sh`.")
-        (repo / "docs" / "B.md").write_text("See `run.sh`.")
-        (repo / "run.sh").write_text("1")
-        self.commit(repo, "2026-01-01T00:00:00", "docs/A.md", "run.sh")
-        (repo / "run.sh").write_text("2")
-        self.commit(repo, "2026-06-01T00:00:00", "run.sh", "docs/B.md")
-        found = hygiene.stale_docs(repo)
-        self.assertEqual(len(found), 1)
-        self.assertIn("docs/A.md names run.sh", found[0])
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_gap_becomes_one_candidate_and_a_second_run_adds_nothing(self):
+        from lib import candidates
+        gaps = [("acme/widget", "Rebase widget onto origin/main to refresh its commit hooks", "Fix: rebase")]
+        maintain.file_failure_candidates(gaps)
+        maintain.file_failure_candidates(gaps)
+        self.assertEqual(1, candidates.count())
+        self.assertEqual("acme/widget", candidates.items()[0]["repo"])
+
+    def test_the_nightly_run_files_each_failing_check_under_its_repo_and_check_only_files_none(self):
+        from lib import candidates
+        gaps = [("acme/widget", "Rebase widget", "Fix: x"), ("acme/gadget", "Gate for task nightly", "Fix: y")]
+        with mock.patch.object(maintain, "failure_gaps", return_value=gaps):
+            self.assertEqual([], maintain.check_failure_candidates(True))
+            self.assertEqual({"acme/widget", "acme/gadget"}, {i["repo"] for i in candidates.items()})
+            self.assertEqual([], maintain.check_failure_candidates(False))
+        self.assertEqual(2, candidates.count())
+
+    def test_a_stale_worktree_names_its_own_repo_and_a_task_names_the_engine(self):
+        repo = scratch_repo(temp_dir(self) / "widget")
+        git(repo, "remote", "add", "origin", "git@github.com:acme/widget.git")
+        wt = mock.Mock(path=repo)
+        with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
+                mock.patch("lib.health_checks.stale_hook", return_value="hooks.py changed on origin/main"), \
+                mock.patch("lib.schedules.ungated", return_value=[("nightly", 1.0)]), \
+                mock.patch("lib.schedules.task_crons", return_value={}):
+            gaps = maintain.failure_gaps()
+        self.assertEqual(["acme/widget"], [g[0] for g in gaps if g[1].startswith("Rebase")])
+        self.assertEqual([maintain.engine_slug()], [g[0] for g in gaps if g[1].startswith("Gate command")])
+
+    def test_a_gap_filed_on_the_public_engine_names_no_other_repo(self):
+        from lib import candidates
+        gaps = [(maintain.engine_slug(), "Gate command for scheduled task acme-widget-nightly", "Fix: give acme-widget-nightly a gate")]
+        with mock.patch("lib.repo_name_guard.fleet_names", return_value=["acme-widget"]):
+            maintain.file_failure_candidates(gaps)
+        item = candidates.items()[0]
+        self.assertEqual(1, candidates.count())
+        self.assertNotIn("acme-widget", item["title"] + item["body"])
 
 
-class TestReport(Base):
-    def test_an_unfixable_problem_is_logged_and_the_exit_code_is_one(self):
-        problems = [maintain.Problem("placement", "repo out of place: /x. move it")]
-        self.assertEqual(quiet(maintain.report, problems, True), 1)
-        self.assertEqual(failure_log.entries()[0][2], "maintain")
-        self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
+class TestStateFolder(Base):
+    LIMITS = {"stateEntries": 80, "stateBytes": 52428800, "stateLogBytes": 100}
 
-    def test_everything_fixed_exits_zero_and_logs_no_failure(self):
-        self.assertEqual(quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True), 0)
-        self.assertEqual(failure_log.entries(), [])
+    def lock_held_by_a_live_process(self, name):
+        """Hold a lock with flock on an open handle, as a live process does, and return the handle to close."""
+        path = self.home / name
+        path.touch()
+        handle = path.open("rb")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        self.addCleanup(handle.close)
+        return path
 
-    def test_usage_error_exits_one(self):
-        self.assertEqual(quiet(maintain.command_maintain, ["--bogus"]), 1)
+    def test_a_lock_no_process_holds_is_removed_and_a_held_one_stays(self):
+        stale = self.home / "board-my-shop-1.lock"
+        stale.touch()
+        held = self.lock_held_by_a_live_process("board-my-shop-2.lock")
+        found = maintain.check_state(False, self.home, self.LIMITS)
+        self.assertEqual(["state"], [p.step for p in found])
+        self.assertIn("1 lock file(s)", found[0].text)
+        self.assertTrue(stale.exists())
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertTrue(found[0].fixed)
+        self.assertFalse(stale.exists())
+        self.assertTrue(held.exists())
 
+    def test_output_of_a_removed_job_is_removed_and_a_live_output_stays(self):
+        dead = [self.home / "idle-sessions.out", self.home / "burndown.json", self.home / "work-map-state.json"]
+        for path in dead:
+            path.write_text("x")
+        live = self.home / "maintain.out"
+        live.write_text("x")
+        self.assertFalse(maintain.check_state(False, self.home, self.LIMITS)[0].fixed)
+        self.assertTrue(all(p.exists() for p in dead))
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertIn("3 output file(s) of removed jobs", found[0].text)
+        self.assertTrue(found[0].fixed)
+        self.assertFalse(any(p.exists() for p in dead))
+        self.assertTrue(live.exists())
 
-class TestSchedule(Base):
-    def test_the_job_runs_maintain_fix_daily(self):
-        job = maintain.plist()
-        self.assertEqual(job["ProgramArguments"][-2:], ["maintain", "--fix"])
-        self.assertIn("StartCalendarInterval", job)
-        plistlib.loads(plistlib.dumps(job))
+    def test_a_log_over_its_limit_is_cut_to_its_newest_whole_lines(self):
+        log = self.home / "commands.log"
+        lines = [f"line {n:03d}\n" for n in range(40)]  # 9 bytes each, so 11 whole lines fit in 100 bytes
+        log.write_text("".join(lines))
+        os.utime(log, (1, 1))  # quiet for a long time, so a run may cut it
+        found = maintain.check_state(False, self.home, self.LIMITS)
+        self.assertIn("1 log(s) over 100 bytes", found[0].text)
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertTrue(found[0].fixed)
+        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
+
+    def test_a_log_written_within_the_last_hour_is_left_for_a_quieter_run(self):
+        log = self.home / "commands.log"
+        log.write_text("".join(f"line {n:03d}\n" for n in range(40)))
+        self.assertEqual([], maintain.check_state(True, self.home, self.LIMITS))
+        self.assertEqual(360, log.stat().st_size)
+
+    def test_a_clean_home_reports_nothing(self):
+        (self.home / "commands.log").write_text("short\n")
+        self.assertEqual([], maintain.check_state(True, self.home, self.LIMITS))
+
+    def test_health_fails_over_the_entry_limit_and_passes_under_it(self):
+        for n in range(3):
+            (self.home / f"entry-{n}").write_text("x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            over = health_checks._check_state_folder(self.home, {**self.LIMITS, "stateEntries": 2})
+            under = health_checks._check_state_folder(self.home, self.LIMITS)
+        self.assertEqual((0, 1, 0), over)
+        self.assertEqual((1, 0, 0), under)
+        self.assertIn("[FAIL]", out.getvalue())
+        self.assertIn("maintain --fix", out.getvalue())
+
+    def test_the_health_command_runs_the_state_folder_check(self):
+        from lib import cmd_health
+        with mock.patch.object(cmd_health, "_check_state_folder", return_value=(0, 1, 0)) as check:
+            with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"):
+                quiet(cmd_health.command_health)
+        check.assert_called_once_with()
+
+    def test_health_reads_its_limits_from_the_limits_file(self):
+        limits = health_checks.state_limits(REPO_ROOT)
+        self.assertEqual({"stateEntries", "stateBytes", "stateLogBytes"}, set(limits))
+        self.assertTrue(all(isinstance(v, int) for v in limits.values()))
 
 
 if __name__ == "__main__":
