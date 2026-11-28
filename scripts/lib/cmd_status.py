@@ -110,12 +110,14 @@ def repo_claims(claims: dict, slug: str) -> dict:
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
     """The first story with no live claim in CLAIMS among those SLUG's drain last said it can start (#1486, #1570), or of any repo's drain with no slug.
-    None when no drain has recorded a queue for it, so it is unknown (#1574). '' when the last drain said it can start none. A story landed or closed since then is left out."""
+    None when no drain has recorded a queue for it, so it is unknown (#1574). '' when the last drain said it can start none. A story landed or closed since then is left out.
+    A queue row outside its repo's latest run is not read, so a run that stopped before it recorded a queue leaves it unknown (#1578)."""
     # shortcut: the list is as old as the drain's last pass, so a card moved while no drain runs shows after the next run; read the board when status may spend a call.
     latest = {r.get("slug"): i for i, r in enumerate(log) if r.get("stage") == "queue" and (not slug or r.get("slug") == slug)}
-    if not latest:
+    current = [i for i in sorted(latest.values(), reverse=True) if any(r is log[i] for r in run_rows(log, log[i].get("repo")))]
+    if not current:
         return None
-    for i in sorted(latest.values(), reverse=True):
+    for i in current:
         row = log[i]
         done = {r.get("story") for r in log[i + 1:] if r.get("repo") == row.get("repo") and r.get("stage") in ("landed", "closed")}
         for n, line in row.get("ready", []):
@@ -293,9 +295,12 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     return rows[start:]
 
 
-def next_step(repo: str, counted: dict, skipped: dict, limited: bool) -> str:
+def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False) -> str:
     """The `Next:` line after a run's end (#1571). A run that landed a story and left one to build or retry tells the session to start the drain
-    again, unless a usage limit or GitHub hold stopped it. Otherwise the step names the owner's work, or the step that needs no owner."""
+    again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
+    since it never read the queue (#1578). Otherwise the step names the owner's work, or the step that needs no owner."""
+    if held:
+        return f"Next: wait for GitHub's hold to lift, then start the drain again: `olivercode drain {repo}`."
     can_build = counted["stopped"] > 0 or any(k in ("blocker", "other") for k in skipped.values())
     if not can_build:
         size = ", ".join(f"#{n}" for n, k in skipped.items() if k == "size")
@@ -317,13 +322,14 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = run_total(rows)
         why = "It logged a restart and the new run never started." if _restarting(rows) else last.get("reason") or "No story it could start was left."
         limited = any(word in (last.get("reason") or "") for word in ("usage limit", "rate limit"))
+        held = "GitHub" in (last.get("reason") or "") and "hold" in (last.get("reason") or "")  # a hold stops the run before it reads the queue (#1578)
     else:
         done = {r.get("story") for r in rows if r["stage"] in ("landed", "closed")}
         stopped = {r.get("story") for r in rows if r["stage"] == "stopped" and str(r.get("story")).startswith("story-")} - done
         counted = {**last, "landed": len(done), "stopped": len(stopped)}
         why = "It logged no run-end row, so no drain finished it."
-        limited = False
-    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited)}"
+        limited = held = False
+    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held)}"
 
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:
