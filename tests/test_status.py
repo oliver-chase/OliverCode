@@ -1,6 +1,7 @@
 """`olivercode status`: open count, landing rate and projected zero date from gh REST, with no model call."""
 
 import io
+import json
 import os
 import sys
 import tempfile
@@ -501,19 +502,55 @@ class TestRunCount(unittest.TestCase):
             cmd_status.command_watch(["r"], sleep=lambda s: log.extend(after) if len(log) == len(before) else None, out=streamed.append, alive=lambda: True)
             status = cmd_status.live_lines(NOW, 1, "o/r")
             cmd_status.command_watch(["r", "--until-exit"], out=exited.append, sleep=lambda s: None, alive=lambda: False)
-        want = "Last run ended 2026-11-22 04:30 EST: 4 stories landed, 0 stopped."
+        want = "Last run of o/r ended 2026-11-22 04:30 EST: 4 stories landed, 0 stopped."
         self.assertIn(want, status)
         self.assertEqual(want, streamed[-1])
-        self.assertIn("Last run ended 2026-11-22 04:00 EST: 4 stories landed, 0 stopped.", streamed)  # watch's opening block, before the new run ends
+        self.assertIn("Last run of o/r ended 2026-11-22 04:00 EST: 4 stories landed, 0 stopped.", streamed)  # watch's opening block, before the new run ends
         self.assertEqual([f"{want} No story it could start was left.\nNext: nothing is left to build."], exited)
-        self.assertIn("Next Ready: nothing is left to build.", status)  # the drain's queue of [] was recorded after the watch began
-        self.assertIn("Next Ready: unknown until a drain runs.", streamed)  # the opening block was read before any queue row
+        self.assertIn("Next Ready for o/r: nothing is left to build.", status)  # the drain's queue of [] was recorded after the watch began
+        self.assertIn("Next Ready for o/r: unknown until a drain runs.", streamed)  # the opening block was read before any queue row
         self.assertFalse(any("queue" in line for line in status + streamed))
 
     def test_a_run_end_row_with_no_slug_is_matched_by_the_repos_name(self):
         log = [{**stage("run-r", "run-end", "09:00"), "landed": 2}, {**stage("run-other", "run-end", "09:10", repo="other"), "landed": 7}]
-        self.assertEqual(["Last run ended 2026-11-22 04:00 EST: 2 stories landed, 0 stopped."], cmd_status.last_run(log, "o/r"))
+        self.assertEqual(["Last run of r ended 2026-11-22 04:00 EST: 2 stories landed, 0 stopped."], cmd_status.last_run(log, "o/r"))
         self.assertEqual([], cmd_status.last_run(log, "o/none"))
+
+
+class TestEachLineNamesItsRepo(unittest.TestCase):  # #1579
+    def test_status_from_another_repos_checkout_names_the_next_and_last_run_of_each_running_repo(self):
+        log = [queue([[9, "P1 #9 Mine"]], slug="o/cur", hhmm="09:00"), queue([], slug="o/other", hhmm="08:00"),
+               {**stage("run-other", "run-end", "09:05", repo="other"), "slug": "o/other", "landed": 3, "stopped": 0}]
+        count, fetch, lines = mock.Mock(return_value=1), mock.Mock(return_value=[]), []
+        with mock.patch.object(cmd_status, "run_log", return_value=log), mock.patch.object(cmd_status, "live_claims", return_value={}), \
+                mock.patch.object(cmd_status, "runner_alive", return_value=True), mock.patch.object(cmd_status, "running_slugs", return_value=["o/other"]), \
+                mock.patch.object(cmd_status.run_lock, "active", return_value={}), mock.patch.object(cmd_status.gh_budget, "refusal", return_value=""):
+            cmd_status.run("o/cur", count=count, fetch=fetch, now=NOW, out=lines.append, waiting=lambda: [])
+        self.assertIn("Next Ready for o/cur: P1 #9 Mine.", lines)
+        self.assertIn("Next Ready for o/other: nothing is left to build.", lines)
+        self.assertIn("Last run of o/other ended 2026-11-22 04:05 EST: 3 stories landed, 0 stopped.", lines)
+        self.assertIn("Last run of o/cur: none recorded yet.", lines)
+        self.assertEqual((1, 1), (count.call_count, fetch.call_count))  # the GitHub reads are the page's own, none added for the other repo
+
+    def test_running_slugs_reads_the_live_lock_files_and_skips_a_dead_one(self):
+        now = NOW.timestamp()
+        runs = temp_dir(self) / "runs"
+        runs.mkdir()
+        (runs / "o__live.json").write_text(json.dumps({"pid": os.getpid(), "since": now, "beat": now}))
+        (runs / "o__dead.json").write_text(json.dumps({"pid": os.getpid(), "since": now - 7200, "beat": now - 7200}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(runs.parent)}):
+            self.assertEqual(["o/live"], cmd_status.running_slugs(now))
+
+    def test_watch_names_its_repo_in_its_next_and_last_run_lines(self):
+        log = [queue([[9, "P1 #9 Mine"]], slug="o/cur", hhmm="09:00"),
+               {**stage("run-cur", "run-end", "09:30", repo="cur"), "slug": "o/cur", "landed": 1, "stopped": 0}]
+        lines = []
+        with mock.patch.object(cmd_status, "run_log", return_value=log), mock.patch.object(cmd_status, "live_claims", return_value={}), \
+                mock.patch.object(cmd_status.run_lock, "active", return_value={}), mock.patch("lib.cmd_drain.resolve_repo", return_value=Path("/x/cur")), \
+                mock.patch("lib.cmd_drain.slug_of", return_value="o/cur"):
+            cmd_status.command_watch(["cur"], sleep=lambda s: None, out=lines.append, alive=lambda: False)
+        self.assertIn("Last run of o/cur ended 2026-11-22 04:30 EST: 1 story landed, 0 stopped.", lines)
+        self.assertIn("Next Ready for o/cur: P1 #9 Mine.", lines)
 
 
 class TestWatchFollowsRestart(unittest.TestCase):
@@ -585,13 +622,13 @@ class TestWatchUntilExit(unittest.TestCase):
     def test_it_is_quiet_while_stories_land_and_stop_then_prints_the_counts_and_why(self):
         old = [self.end("08:00", 9, 9)]
         lines, _ = self.watch([old, [stage("story-1", "landed", "09:00")], [stage("story-2", "stopped", "09:05")], [self.end("09:10", 1, 1)]])
-        self.assertEqual(["Last run ended 2026-11-22 04:10 EST: 1 story landed, 1 stopped. No story it could start was left.",
+        self.assertEqual(["Last run of r ended 2026-11-22 04:10 EST: 1 story landed, 1 stopped. No story it could start was left.",
                           "Next: start the drain again without asking the owner: `olivercode drain r`."], "\n".join(lines).split("\n"))
 
     def test_a_run_that_restarts_is_followed_into_the_new_run_and_both_are_counted(self):
         lines, _ = self.watch([[], [stage("run-r", "restarting", "09:00"), self.end("09:00", 2, 0)], [stage("story-3", "claimed", "09:01")],
                                [self.end("09:30", 1, 1, reason="The run stopped for the usage limit: x.")]])
-        self.assertEqual(["Last run ended 2026-11-22 04:30 EST: 3 stories landed, 1 stopped. The run stopped for the usage limit: x.",
+        self.assertEqual(["Last run of r ended 2026-11-22 04:30 EST: 3 stories landed, 1 stopped. The run stopped for the usage limit: x.",
                           "Next: wait for the usage limit or GitHub hold to clear, or diagnose the failure and file it; no owner step is needed."], "\n".join(lines).split("\n"))
 
     def test_a_drain_that_dies_with_no_run_end_row_is_counted_from_its_story_rows(self):
@@ -599,7 +636,7 @@ class TestWatchUntilExit(unittest.TestCase):
                stage("run-r", "stopped", "09:07")]
         lines, sleeps = self.watch([log], alive=False)
         self.assertEqual(3, sleeps)
-        self.assertEqual(["Last run ended 2026-11-22 04:07 EST: 1 story landed, 1 stopped. It logged no run-end row, so no drain finished it.",
+        self.assertEqual(["Last run of r ended 2026-11-22 04:07 EST: 1 story landed, 1 stopped. It logged no run-end row, so no drain finished it.",
                           "Next: start the drain again without asking the owner: `olivercode drain r`."], "\n".join(lines).split("\n"))
 
     def test_a_run_that_landed_nothing_never_says_to_start_the_drain_again(self):

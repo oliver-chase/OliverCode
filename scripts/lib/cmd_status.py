@@ -126,12 +126,30 @@ def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None
     return ""
 
 
-def next_line(ready: str | None) -> str:
+def running_slugs(now: float) -> list[str]:
+    """The repos whose drain holds the run lock now, read from the lock files with no GitHub call (#1579)."""
+    slugs = []
+    for record in sorted((gh_budget.home() / "runs").glob("*.json")):  # the lock file's name is the slug with '/' as '__' (run_lock.path)
+        slug = record.stem.replace("__", "/")
+        if run_lock.active(slug, now):
+            slugs.append(slug)
+    return slugs
+
+
+def status_repos(slug: str, now: float) -> list[str]:
+    """SLUG first, then every other repo whose drain runs now, so each one's next and last-run lines can name it (#1579). With no slug, just ''."""
+    if not slug:
+        return [""]
+    return [slug] + [other for other in running_slugs(now) if other != slug]
+
+
+def next_line(ready: str | None, slug: str = "") -> str:
     """The one `Next Ready` line status and watch print (#1574): the story the drain can start, nothing left to build when the last drain said none,
-    or unknown until a drain has recorded a queue."""
+    or unknown until a drain has recorded a queue. It names SLUG's repo when one is given (#1579)."""
+    name = f" for {slug}" if slug else ""
     if ready is None:
-        return "Next Ready: unknown until a drain runs."
-    return f"Next Ready: {ready}." if ready else "Next Ready: nothing is left to build."
+        return f"Next Ready{name}: unknown until a drain runs."
+    return f"Next Ready{name}: {ready}." if ready else f"Next Ready{name}: nothing is left to build."
 
 
 def stall_line(n: str, mine: dict, minutes: int, holder: dict | None) -> str:
@@ -235,8 +253,10 @@ def landing_line(row: dict, label: str) -> str:
 
 
 def run_end_line(row: dict) -> str:
-    """'Last run ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row (#1276, #1486)."""
-    return f"Last run ended {local_config.local_time(_epoch(row.get('at')), '%Y-%m-%d %H:%M %Z')}: {row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} landed, {row.get('stopped', 0)} stopped."
+    """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row (#1276, #1486). It names the row's slug, or its repo
+    for a row written before run-end rows carried a slug (#1579)."""
+    name = row.get("slug") or row.get("repo")
+    return f"Last run of {name} ended {local_config.local_time(_epoch(row.get('at')), '%Y-%m-%d %H:%M %Z')}: {row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} landed, {row.get('stopped', 0)} stopped."
 
 
 def run_total(rows: list[dict]) -> dict:
@@ -430,7 +450,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: i
     done = landings(log)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
     lines += last_run(log, slug)
-    return lines + [next_line(ready)] + warnings
+    return lines + [next_line(ready, slug)] + warnings
 
 
 def tokens_per_story(rows: list[dict], log: list[dict]) -> str:
@@ -482,6 +502,7 @@ def landed_today(log: list[dict], now: float) -> list[dict]:
 
 def live_lines(now: datetime, open_now: int | None, slug: str = "") -> list[str]:
     """The Building and Landed today sections for this machine, read from the claims, the run log, the process table and the run lock (#1334).
+    A next line and a last-run line come for SLUG's repo and for each other repo whose drain runs, each naming its repo (#1579).
     A run log that cannot be read is named as unknown, and nothing is guessed from it."""
     stamp = now.timestamp()
     try:
@@ -491,13 +512,17 @@ def live_lines(now: datetime, open_now: int | None, slug: str = "") -> list[str]
     holder = run_lock.active(slug, stamp) if slug else {}
     claims = live_claims(stamp)
     building, warnings = building_block(stamp, claims, log, runner_alive(), open_now, holder)
-    ready = next_ready(log, slug, claims)
+    repos = status_repos(slug, stamp)
+    nexts = [next_line(next_ready(log, repo, claims), repo) for repo in repos]
     found, last = landed_today(log, stamp), landings(log)
     landed = [landing_line(row, "Landed") for row in found] or ["Nothing has landed today."]
     if not found:
         landed.append(landing_line(last[0], "Last landed") if last else "Last landed: none recorded yet.")
-    lines = ["Building:"] + building + [next_line(ready)] + warnings
-    return lines + ["", "Landed today:"] + landed + last_run(log, slug)
+    runs = []
+    for repo in repos:
+        runs += last_run(log, repo) or ([f"Last run of {repo}: none recorded yet."] if repo else [])
+    lines = ["Building:"] + building + nexts + warnings
+    return lines + ["", "Landed today:"] + landed + runs
 
 
 def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slug: str) -> list[str]:
