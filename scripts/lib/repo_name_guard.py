@@ -1,7 +1,7 @@
 """OliverCode's issues, comments and commit messages never name the owner's other repos.
 
-The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, read from the main checkout when
-this is a linked worktree, so no repo name is ever written
+The names come from the checkouts under repoRoot and privateRepos through fleet_name_check.fleet_names, which reads the main checkout's
+config file when this is a linked worktree, so no repo name is ever written
 in a tracked file. This module refuses a text that names one (a commit message, a story body, a comment) and
 lists the existing issues and comments that already do. It edits nothing on GitHub.
 
@@ -26,33 +26,6 @@ from lib.fleet_name_check import fleet_names  # noqa: E402
 REPLACEMENT = 'another repo'
 
 
-def _main_checkout(root: Path) -> Path | None:
-    """The main checkout behind a linked worktree, or None. Only the main checkout holds olivercode.local.json."""
-    done = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                          capture_output=True, text=True)
-    common = Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
-    if common is None or common.name != ".git":
-        return None
-    main = common.parent
-    return main if main.resolve() != Path(root).resolve() and (main / "scripts" / "lib").is_dir() else None
-
-
-def default_names(root: Path = ROOT) -> list[str]:
-    """The other repo names for `root`. A worktree has no olivercode.local.json, so it reads its main checkout's."""
-    names = fleet_names()
-    main = None if names else _main_checkout(root)
-    if main is None:
-        return names
-    code = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1] + '/scripts'); "
-            "from lib.fleet_name_check import fleet_names; print(json.dumps(fleet_names()))")
-    done = subprocess.run([sys.executable, "-c", code, str(main)], capture_output=True, text=True, timeout=60)
-    try:
-        found = json.loads(done.stdout or "[]")
-    except ValueError:
-        return []
-    return [n for n in found if isinstance(n, str)] if isinstance(found, list) else []
-
-
 def is_olivercode(repo: str) -> bool:
     """True for OWNER/OliverCode, the only repo whose text this guard protects."""
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
@@ -66,7 +39,7 @@ def _pattern(names: list[str]):
 
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
     """(line number, matched name) for each line of `text` that names a fleet repo."""
-    pattern = _pattern(default_names(root) if names is None else names)
+    pattern = _pattern(fleet_names(root) if names is None else names)
     if pattern is None:
         return []
     found = []
@@ -122,7 +95,7 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
     p.add_argument("--scan-issues", action="store_true", help="list the issue numbers that already name a repo")
     p.add_argument("--repo", default="", help="OWNER/NAME for --scan-issues, default the origin of this checkout")
     args = p.parse_args(argv)
-    names = default_names(ROOT) if names is None else names
+    names = fleet_names(ROOT) if names is None else names
     if args.text_file:
         try:
             text = Path(args.text_file).read_text(encoding="utf-8")
