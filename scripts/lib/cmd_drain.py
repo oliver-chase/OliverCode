@@ -36,6 +36,7 @@ sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board
 USAGE = "Usage: olivercode drain REPO [--parallel N] [--foreground]"
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
+RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
@@ -139,6 +140,8 @@ def skipped_summary(skipped: dict, repo: str) -> str:
 class Io:
     """Every outside effect of a drain. Tests replace the methods; the defaults use REST, git, the headless loop and `olivercode land`."""
 
+    reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
+
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
         self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left (#877)
@@ -225,7 +228,7 @@ class Io:
         import check_board_hygiene
         self.unread = ""
         try:
-            items = check_board_hygiene.load_items(backlog_config(self.repo))
+            items = check_board_hygiene.load_items(backlog_config(self.repo), use_cache=not self.reread)
         except SystemExit as stop:  # the REST read could not finish, and the drain says so (#1310)
             self.unread = str(stop.code or "")
             return None
@@ -887,6 +890,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     hold_waited = False
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
     state.setdefault("head", io.code_head())  # the code this run started on (#1480)
+    due = time.monotonic() + RECHECK  # when the next pick during a build or landing reads the board again
 
     def halted() -> bool:
         """True once no new story may start. The first call that finds a gone command tells the owner (#1480)."""
@@ -943,8 +947,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             landing[lander.submit(land_batch, io, batch, say)] = batch
 
     def step() -> None:
-        """Wait for a builder or the batch to finish, and take in what finished."""
-        done, _ = wait([*running, *landing], return_when=FIRST_COMPLETED)
+        """Wait for a builder or the batch to finish, at most until the next recheck is due, and take in what finished (#1583)."""
+        nonlocal due
+        done, _ = wait([*running, *landing], timeout=max(0.0, due - time.monotonic()), return_when=FIRST_COMPLETED)
+        io.reread = time.monotonic() >= due  # a deadline, so builders that finish often never put the live read off
+        if io.reread:
+            due = time.monotonic() + RECHECK
         reap([f for f in done if f in running])
         for fut in [f for f in done if f in landing]:
             settle(fut)
