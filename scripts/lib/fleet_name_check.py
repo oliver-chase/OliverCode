@@ -4,16 +4,19 @@ The owner's other repo names are the git checkouts directly under repoRoot and t
 olivercode.local.json, both private to the machine. A tracked line that names one of them leaks the operator's
 other projects into the public repo. The check fails on each tracked line that names one, with the file and line.
 A machine with no other checkout and no private repo, such as a fork's, has no names to find and passes.
+A linked worktree holds no local config, so it reads its main checkout's file as data and runs no code from that checkout (#1586).
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from pathlib import Path
 
 from lib.gitfiles import tracked_files
 from lib import placement
-from lib.local_config import private_repos
+from lib.local_config import LOCAL_FILE, OC_ROOT, private_repos
 
 # The framework's own name is in every path and every doc, so it is never a fleet name to find.
 OWN_NAMES = frozenset({"olivercode"})
@@ -23,13 +26,26 @@ OWN_NAMES = frozenset({"olivercode"})
 SYNCED_GATES = frozenset({"core/hooks/gates/owner-identifiers.sh", ".githooks/pre-commit"})
 
 
-def fleet_names() -> list[str]:
+def _sources(root: Path) -> tuple[Path, dict]:
+    """(repoRoot, private repos) for the checkout at `root`. OLIVERCODE_LOCAL_CONFIG or the checkout's own file wins over a main checkout's."""
+    own = "OLIVERCODE_LOCAL_CONFIG" in os.environ or (root / LOCAL_FILE.name).is_file()
+    main = None if own else placement.main_checkout(root)
+    if main is None:
+        return placement.config().root, private_repos()
+    file = main / LOCAL_FILE.name
+    local = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+    repo_root = Path(local["repoRoot"]).expanduser() if local.get("repoRoot") else main.parent
+    return repo_root, local.get("privateRepos", {})
+
+
+def fleet_names(root: Path = OC_ROOT) -> list[str]:
     """The lowercased names of the git checkouts directly under repoRoot and of the private repos, longest first."""
+    repo_root, private = _sources(root)
     try:
-        found = {d.name.lower() for d in placement.config().root.iterdir() if (d / ".git").is_dir()}  # a linked worktree's .git is a file
+        found = {d.name.lower() for d in repo_root.iterdir() if (d / ".git").is_dir()}  # a linked worktree's .git is a file
     except OSError:
         found = set()  # no repoRoot folder, so only the private repos are named, and validation must not crash
-    names = found | {name.lower() for name in private_repos()}
+    names = found | {name.lower() for name in private}
     return sorted(names - OWN_NAMES, key=lambda n: (-len(n), n))
 
 

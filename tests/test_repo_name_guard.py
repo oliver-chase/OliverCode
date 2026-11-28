@@ -8,7 +8,8 @@ import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+from _support import REPO_ROOT, scratch_repo, temp_dir
+from test_fleet_name_check import make_worktree, worktree_env
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import repo_name_guard as guard  # noqa: E402
@@ -37,17 +38,6 @@ class GuardTests(unittest.TestCase):
         config.write_text(json.dumps({"repoRoot": str(root), "privateRepos": {"notes-vault": str(root / "notes-vault")}}), encoding="utf-8")
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}):
             self.assertEqual(guard.hits("a widget-app b\nnotes-vault\nOliverCode", root=root), [(1, "widget-app"), (2, "notes-vault")])
-
-    def test_a_worktree_reads_its_main_checkout(self):
-        main = scratch_repo(temp_dir(self) / "main")
-        (main / "scripts" / "lib").mkdir(parents=True)
-        (main / "scripts" / "lib" / "keep").write_text("", encoding="utf-8")
-        git(main, "add", "-A")
-        git(main, "commit", "-q", "-m", "init")
-        tree = main.parent / "tree"
-        git(main, "worktree", "add", "-q", "-b", "side", str(tree))
-        self.assertEqual(guard._main_checkout(tree).resolve(), main.resolve())
-        self.assertIsNone(guard._main_checkout(main))
 
     def test_only_olivercode_is_protected(self):
         self.assertTrue(guard.is_olivercode("o/OliverCode"))
@@ -91,6 +81,16 @@ class CommitMsgHookTests(unittest.TestCase):
         self.assertIn("another repo", refused.stdout)
         self.assertNotIn("zz-example-repo", refused.stdout + refused.stderr)
         self.assertNotIn("names another repo", run(good).stdout)
+
+    def test_the_hook_in_a_worktree_blocks_a_name_only_its_main_checkout_config_holds(self):
+        _, tree = make_worktree(self)
+        message = tree / "message.txt"
+        message.write_text("Sync with notes-vault (#1)\n", encoding="utf-8")
+        hook = REPO_ROOT / "core" / "templates" / "project" / "commit-msg"
+        refused = subprocess.run(["bash", str(hook), str(message)], cwd=tree, capture_output=True, text=True, env=worktree_env())
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("names another repo", refused.stdout)
+        self.assertNotIn("notes-vault", refused.stdout + refused.stderr)
 
 
 if __name__ == "__main__":
