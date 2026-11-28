@@ -251,8 +251,8 @@ class TestCostLog(Isolated):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def points(self, left, rest=None):
-        return lambda: {"remaining": left, "reset": 0, **({} if rest is None else {"rest": rest})}
+    def points(self, left, rest=None, reset=0):
+        return lambda: {"remaining": left, "reset": reset, **({} if rest is None else {"rest": rest})}
 
     def test_the_report_opens_with_github_remaining_points_and_reset(self):
         gh_budget.note_before("a", fetch=self.points(4000), now=100)
@@ -296,14 +296,39 @@ class TestCostLog(Isolated):
             for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
                 gh_budget.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
                 gh_budget.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
-            self.assertIn("over its share", gh_budget.share_refusal("busy", now=110))
-            self.assertEqual("", gh_budget.share_refusal("quiet", now=110))
+            self.assertIn("over its share", gh_budget.share_refusal("busy", now=110, fetch=self.points(2000)))
+            self.assertEqual("", gh_budget.share_refusal("quiet", now=110, fetch=self.points(2000)))
+
+    def test_a_rest_command_records_no_graphql_points_even_when_a_drain_spent_them(self):
+        gh_budget.note_before("d", fetch=self.points(5000), now=100)
+        gh_budget.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
+        gh_budget.note_before("l", fetch=self.points(4000, rest=4900), now=102)
+        gh_budget.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
+        rows = {r["session"]: r for r in gh_budget._read_rows(104, 3600)}
+        self.assertEqual(0, rows["lead"]["points"])
+        self.assertEqual(1000, rows["drain"]["points"])
+
+    def test_a_session_is_not_held_for_points_a_drain_spent(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
+            gh_budget.note_before("d", fetch=self.points(5000), now=100)
+            gh_budget.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
+            gh_budget.note_before("l", fetch=self.points(4000, rest=4900), now=102)
+            gh_budget.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
+            self.assertEqual("", gh_budget.share_refusal("lead", now=110, fetch=self.points(1500)))
+
+    def test_spend_before_the_last_reset_does_not_count(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
+            # GitHub's hour last reset at 2000 and resets next at 5600, so the rows at 1500 are from the hour before.
+            for key, session, t, left in (("old", "busy", 1500, 2000), ("q", "quiet", 2100, 4990), ("new", "busy", 2200, 4990)):
+                gh_budget.note_before(key, fetch=self.points(5000), now=t - 1)
+                gh_budget.note_after(key, session, "gh x", fetch=self.points(left), now=t)
+            self.assertEqual("", gh_budget.share_refusal("busy", now=5000, fetch=self.points(2000, reset=5600)))
 
     def test_one_active_session_may_use_the_whole_budget(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
             gh_budget.note_before("a", fetch=self.points(5000), now=100)
             gh_budget.note_after("a", "solo", "gh x", fetch=self.points(2000), now=101)
-            self.assertEqual("", gh_budget.share_refusal("solo", now=102))
+            self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(2000)))
 
     def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
         gh_budget.note_before("a", fetch=self.points(5000), now=100)
