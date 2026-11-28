@@ -1873,7 +1873,7 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual(("run-end", 2, 1), (end["stage"], end["landed"], end["stopped"]))
         from lib import cmd_status
         lines = cmd_status.activity(time.time(), {}, self.rows(), False, 0, "")
-        self.assertRegex(lines[2], r"^Last run ended \d{4}-\d\d-\d\d \d\d:\d\d (EST|EDT): 2 stories landed, 1 stopped\.$")
+        self.assertRegex(lines[2], r"^Last run of o/r ended \d{4}-\d\d-\d\d \d\d:\d\d (EST|EDT): 2 stories landed, 1 stopped\.$")
         self.assertNotIn("reason", end)
         with mock.patch.object(cmd_drain, "drain", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
@@ -1971,7 +1971,7 @@ class DetachedRun(unittest.TestCase):
         code = cmd_status.command_watch(["r"], sleep=lambda s: next(steps)(), out=lines.append, alive=lambda: True)
         self.assertEqual(0, code)
         self.assertEqual("The runner is running and no story is building.", lines[0])
-        self.assertEqual("Next Ready: unknown until a drain runs.", lines[2])  # no queue row was logged, so the next line says so (#1574)
+        self.assertEqual("Next Ready for o/r: unknown until a drain runs.", lines[2])  # no queue row was logged, so the next line says so (#1574)
         self.assertRegex(lines[3], r"^\d\d:\d\d (EST|EDT) #169 in r: claimed$")
         self.assertRegex(lines[4], r"^\d\d:\d\d (EST|EDT) #169 in r: validating$")
         self.assertRegex(lines[5], r"^\d\d:\d\d (EST|EDT) #169 in r: landed\. Building took under a minute, validation under a minute, landing under a minute, under a minute in all\.$")
@@ -1985,12 +1985,12 @@ class DetachedRun(unittest.TestCase):
         lines = []
         code = cmd_status.command_watch(["r"], sleep=lambda s: next(steps)(), out=lines.append, alive=lambda: True)
         self.assertEqual(0, code)
-        self.assertEqual("Next Ready: unknown until a drain runs.", lines[2])  # no queue row was logged (#1574)
+        self.assertEqual("Next Ready for o/r: unknown until a drain runs.", lines[2])  # no queue row was logged (#1574)
         self.assertRegex(lines[3], r"^\d\d:\d\d (EST|EDT) #r in r: restarting$")  # the restarting row, then the old run's run-end line, both printed
-        self.assertTrue(lines[4].startswith("Last run ended"))
+        self.assertTrue(lines[4].startswith("Last run of r ended"))  # the fixture's run-end row has no slug, so its repo names it
         self.assertRegex(lines[5], r"^\d\d:\d\d (EST|EDT) #170 in r: claimed$")  # the restarted run's rows stream on
         self.assertRegex(lines[6], r"^\d\d:\d\d (EST|EDT) #170 in r: landed")
-        self.assertTrue(lines[7].startswith("Last run ended") and lines[7].endswith("1 story landed, 0 stopped."))
+        self.assertTrue(lines[7].startswith("Last run of r ended") and lines[7].endswith("1 story landed, 0 stopped."))
         self.assertEqual(8, len(lines))
 
     def test_watch_exits_when_no_drain_holds_the_run_lock_and_leaves_the_drain_alone(self):
