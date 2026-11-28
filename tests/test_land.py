@@ -551,6 +551,59 @@ class TestHealthListsSpentWorktrees(Base):
             self.assertEqual([], cmd_health.spent_worktree_lines())
 
 
+class TestWorktreeRunsTheReposHooks(unittest.TestCase):
+    """A prepared worktree runs the hooks folder its repo names, and .githooks when it names none (#1576)."""
+
+    def setUp(self):
+        self.root = temp_dir(self, resolve=True)
+        p = mock.patch.dict(os.environ, git_env(), clear=True); p.start(); self.addCleanup(p.stop)
+        self.repo, self.wt = scratch_repo(self.root / "app", branch="main"), self.root / "wt"
+
+    def hooks(self, folder):
+        """Commit a pre-commit hook in `folder` that refuses every commit with the folder's name."""
+        hook = self.repo / folder / "pre-commit"
+        hook.parent.mkdir()
+        hook.write_text(f"#!/bin/sh\necho ran {folder} >&2\nexit 1\n")
+        hook.chmod(0o755)
+        git(self.repo, "add", "-A"); git(self.repo, "commit", "-q", "--no-verify", "-m", folder)
+
+    def prepared(self, add=True):
+        """Prepare the worktree, then return its core.hooksPath and what a commit there printed."""
+        if add:
+            git(self.repo, "worktree", "add", "-q", "-b", "story/1", str(self.wt))
+        self.assertEqual([], cmd_land.prepare_worktree(self.wt))
+        done = REAL_RUN(["git", "-C", str(self.wt), "commit", "--allow-empty", "-m", "x (#1)"], capture_output=True, text=True)
+        return git(self.wt, "config", "--get", "core.hooksPath").stdout.strip(), done.stderr.strip()
+
+    def test_the_folder_the_repo_names_runs_on_a_commit(self):
+        self.hooks("hooks")
+        git(self.repo, "config", "core.hooksPath", "hooks")
+        self.assertEqual(("hooks", "ran hooks"), self.prepared())
+
+    def test_an_absolute_path_inside_the_repo_becomes_the_worktrees_own_folder(self):
+        self.hooks("hooks")
+        git(self.repo, "config", "core.hooksPath", str(self.repo / "hooks"))
+        self.assertEqual(("hooks", "ran hooks"), self.prepared())
+
+    def test_a_repo_that_names_none_uses_githooks(self):
+        self.hooks(".githooks")
+        self.assertEqual((".githooks", "ran .githooks"), self.prepared())
+
+    def test_a_folder_the_branch_does_not_hold_leaves_githooks_running(self):
+        self.hooks(".githooks")
+        git(self.repo, "config", "core.hooksPath", "elsewhere")
+        self.assertEqual((".githooks", "ran .githooks"), self.prepared())
+
+    def test_a_kept_worktree_follows_the_hooks_that_moved(self):
+        self.hooks(".githooks")
+        self.assertEqual(".githooks", self.prepared()[0])
+        git(self.repo, "mv", ".githooks", "hooks"); git(self.repo, "commit", "-q", "--no-verify", "-m", "move")
+        git(self.repo, "config", "core.hooksPath", "hooks")
+        git(self.wt, "reset", "-q", "--hard", "main")
+        self.assertFalse((self.wt / ".githooks").exists())
+        self.assertEqual(("hooks", "ran .githooks"), self.prepared(add=False))
+
+
 class TestSessionStart(Base):
     def push_commit(self):
         with open(os.devnull, "w") as log:
