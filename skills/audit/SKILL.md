@@ -67,7 +67,7 @@ Fix nothing during the audit itself. The exceptions: the whole-target route's to
 A plan, docs or changes audit is small: its report is a findings list with each finding's `file:line`, evidence and fix, or "Checked, nothing found" with what was checked, and `check_report.py - --route plan|docs|changes` checks only that. Every other audit prints these headings in this order, which `check_report.py` enforces. A heading with nothing to say reads "Checked, nothing found" with what was checked.
 
 1. **What it is.** What the target is meant to be and for whom, in one or two sentences, and its sharing verdict (portable, portable after fixes, or personal) with the reason
-2. **Goal.** The result this audit aims at, with a size target in lines
+2. **Goal.** The result this audit aims at, with a size goal in lines
 3. **Size today.** The per-folder file and line counts from `references/system.md`, the verdict on whether it is the right size and the test runtime from `python3 scripts/fleet_check.py --time <target>`, which runs the repo's own validation once and waits when `load_guard.py` says the machine is busy. No other step runs the tests. State what loads in every session and what loads on use
 4. **Findings.** One table per lens (the ten in `references/lenses.md`, plus test necessity) with `file:line`, the evidence, the smallest fix and the issue that holds it. Each lens opens with one or two plain sentences before its table, saying what its findings mean for the owner and what to do next; `check_report.py` fails a lens with none
 5. **Cuts and simplifications.** A table of every deletion, merge and tool swap: what goes, lines removed, feature kept, issue, and the total against today's size. Estimates are labeled
@@ -79,7 +79,7 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 
 ## Rules
 
-- An audit aims at a smaller, simpler target that keeps its features, and weighs over-engineering, dead code, oversized files and tests that cannot fail as heavily as bugs. The epic writes its size target as `Size target: at most N lines`
+- An audit aims at a smaller, simpler target that keeps its features, and weighs over-engineering, dead code, oversized files and tests that cannot fail as heavily as bugs. The epic writes its size as `Size goal: at most N lines`. The goal is a figure the work aims at: it appears in no scenario and never holds an epic or a story open, so the epic closes on working features, and its close comment states the size reached against the goal
 - A finding is a defect with evidence. A style preference outside the voice, a hypothetical and a "consider" are not findings
 - A layout or design fix is judged by whether the composition holds up to realistic longer content, not only the sample shown: uniform margins, deliberate element placement and real slack for longer text
 - An example or source file (a template, fixture, deck-copy example or transcript) may break a content rule on purpose, so it is never filed as a defect. Text a build copies into a finished document as written is output and keeps its rules

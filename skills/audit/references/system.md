@@ -38,4 +38,4 @@ Give each reader this brief, one reader per batch from `audit_ledger.py --batche
 
 ## Filing
 
-Build a ledger first: one row per finding and per "Simplify" item, each with its issue number, before the report goes out. The epic states `Size target: at most N lines` and the order of the stories. One epic named for the result, such as "Every job has one home". One story per boundary that can land on its own: a security fix, a set of deletions, one merge of skills, the docs, the voice, the tests. Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go.
+Build a ledger first: one row per finding and per "Simplify" item, each with its issue number, before the report goes out. The epic states `Size goal: at most N lines` and the order of the stories. One epic named for the result, such as "Every job has one home". One story per boundary that can land on its own: a security fix, a set of deletions, one merge of skills, the docs, the voice, the tests. Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go.
