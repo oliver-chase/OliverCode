@@ -458,6 +458,13 @@ class TestOwnerZone(unittest.TestCase):
         self.assertIsNone(cmd_status.next_ready(log, "o/other"))
         self.assertIsNone(cmd_status.next_ready([], "o/r"))
 
+    def test_a_run_that_stopped_before_it_recorded_a_queue_leaves_the_next_ready_story_unknown(self):  # #1578
+        old = [queue([[1479, "P0 #1479 Staging CI passes again"]], hhmm="08:00"), {**stage("run-r", "run-end", "08:30"), "landed": 0, "stopped": 0}]
+        self.assertEqual("P0 #1479 Staging CI passes again", cmd_status.next_ready(old, "o/r"))
+        self.assertIsNone(cmd_status.next_ready(old + [stage("run-r", "stopped", "09:00")], "o/r"))
+        self.assertEqual("Next Ready: unknown until a drain runs.", cmd_status.next_line(cmd_status.next_ready(old + [stage("run-r", "stopped", "09:00")], "o/r")))
+        self.assertEqual("P1 #1289 Next story", cmd_status.next_ready(old + [queue([[1289, "P1 #1289 Next story"]], hhmm="09:10")], "o/r"))
+
     def test_next_line_says_unknown_before_any_drain_and_nothing_left_when_the_drain_said_none(self):  # #1574
         self.assertEqual("Next Ready: unknown until a drain runs.", cmd_status.next_line(cmd_status.next_ready([], "o/r")))
         self.assertEqual("Next Ready: unknown until a drain runs.", cmd_status.next_line(cmd_status.next_ready([queue([], slug="o/other")], "o/r")))
@@ -599,6 +606,14 @@ class TestWatchUntilExit(unittest.TestCase):
         lines, _ = self.watch([[self.end("09:00", 0, 2, skipped={"7": "blocker"})]], alive=False)
         self.assertNotIn("start the drain", "\n".join(lines))
         self.assertIn("Next: wait for the usage limit or GitHub hold to clear, or diagnose the failure and file it", "\n".join(lines))
+
+    def test_a_run_a_github_hold_stopped_says_to_wait_for_the_hold_and_never_that_nothing_is_left(self):  # #1578
+        hold = "The run stopped: GitHub has 100 GraphQL points left, under the shared reserve of 500, so gh calls hold until about 10:00. Queue the pending work."
+        lines, _ = self.watch([[queue([[5, "P1 #5 Open story"]], hhmm="07:50"), self.end("08:00", 9, 0)],
+                               [stage("run-r", "stopped", "09:00"), self.end("09:00", 0, 0, reason=hold)]])
+        text = "\n".join(lines)
+        self.assertEqual("Next: wait for GitHub's hold to lift, then start the drain again: `olivercode drain r`.", text.split("\n")[-1])
+        self.assertNotIn("nothing is left to build", text)
 
     def test_when_only_owner_work_is_left_the_next_line_names_the_split_and_the_gated_stories_once(self):
         lines, _ = self.watch([[self.end("09:00", 2, 0, skipped={"5": "size", "9": "owner"})]], alive=False)
