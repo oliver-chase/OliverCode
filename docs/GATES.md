@@ -23,7 +23,7 @@ The gates guard against honest mistakes and careless agents. A commit that rewri
 
 Hook drift fails validation: OliverCode's hook, the public template and the private template run the same gates, each gate's body lives once in `core/hooks/gates/`, and `scripts/build-hooks.py` assembles the four hooks (two pre-commit templates, pre-push and commit-msg) from one ordered gate list. The built hooks are untracked, and install, bootstrap, sync-hooks and `validate.sh` build them before reading them.
 
-Hook enforcement fails open: a repo with an unset or broken `core.hooksPath` runs no gates and prints nothing. `olivercode health` fails for OliverCode and each repo in `privateRepos` whose `core.hooksPath` is unset and names `olivercode sync-hooks` as the fix.
+Hook enforcement fails open: a repo with an unset or broken `core.hooksPath` runs no gates and prints nothing. `olivercode health` fails for OliverCode and each repo in `privateRepos` whose `core.hooksPath` is unset or wrong. Its line names the fix: `git -C <repo> config core.hooksPath .githooks` for OliverCode, and `olivercode sync-hooks --commit --story N` for a private repo.
 
 `.github/workflows/framework-ci.yml` runs `validate.sh` (health checks the machine, so CI skips it) and the install rehearsal on every push to main or staging and on every pull request into main, so `olivercode promote` finds a passing check on staging's head before it fast-forwards main to it. `validate.sh` includes `tests/test_drain_canary.py` through the smoke tests, so each run drives a fake story through the drain. Until the owner turns the workflow on in GitHub Actions, the local commands are the enforcement.
 
@@ -38,7 +38,7 @@ Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook
 | Owner identifiers | A staged file that names an identifier the gate derives from git and config, described below. Markdown and tests are scanned. It names the file and line, and skips where nothing can be derived | 3 | 3 | 2 |
 | Version files | A staged `VERSION` or `CHANGELOG.md`. The daily cut (`olivercode version-cut`) sets `OLIVERCODE_VERSION_CUT=1` for its own commit, and `validate.sh --tree` skips the gate because it stages nothing (`docs/VERSIONING.md`) | after 3 | after 3 | after 2 |
 
-`sync-hooks` deploys `core/templates/project/pre-commit-private` to every repo in `privateRepos` in `olivercode.local.json`. It does not touch OliverCode's own hook, which `install`, `bootstrap` and `validate.sh` build.
+`sync-hooks` covers private repos only: it deploys `core/templates/project/pre-commit-private` to every repo in `privateRepos` in `olivercode.local.json`, and sets their `core.hooksPath`. It does not touch OliverCode's own hook, which `install`, `bootstrap` and `validate.sh` build. `install` sets `core.hooksPath` in the OliverCode checkout when it is unset.
 
 The private variant drops the PII gate because a private repo holds personal data by design. `build-hooks.py` generates OliverCode's own hook and the two templates and never a variant repo's hook.
 
