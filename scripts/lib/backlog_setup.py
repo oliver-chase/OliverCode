@@ -1,6 +1,6 @@
 """One repeatable setup and repair for a repo's GitHub Project board.
 
-`olivercode backlog-setup [DIR] [--apply]` calls `run_setup`. `boards_health` lists the drift of a set of boards. The baseline itself lives once in `shared/kanban-baseline.json`, and the
+`olivercode backlog-setup [DIR] [--apply]` calls `run_setup`. The baseline itself lives once in `shared/kanban-baseline.json`, and the
 comparison lives once in `skills/backlog/scripts/check_kanban_baseline.py`, which this module imports.
 
 Every GitHub call goes through the injectable `Api` in `lib/board_api.py`, so the unit tests run with a fake runner and no network.
@@ -26,10 +26,9 @@ from lib import board_api, repo_gates  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
-    gh_field_list, plan_board, read_board, read_fields, restore_values, snapshot_board,
+    gh_field_list, plan_board, read_board, restore_values, snapshot_board,
     update_field)
 
-FIX = "olivercode backlog-setup {path} --apply"
 WORKFLOWS = (("Item closed", "set Status to Complete"), ("Auto-add to project", "set the filter to is:issue is:open"))
 WORKFLOW_URL = "https://github.com/users/{owner}/projects/{number}/workflows"
 
@@ -351,55 +350,3 @@ def _create_project(api, owner, repo, cfg_path, out) -> dict:
     api.graphql("mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{id}}}",
                 p=made["id"], r=repo_id)
     return read_board(api, made["id"])
-
-
-def board_status(target: Path, api: Api, oc_root: Path = OC_ROOT) -> tuple[str, list[str]]:
-    """('ok'|'fail'|'warn', problems) for one repo's board against the baseline."""
-    slug = origin_owner_name(target)
-    if slug is None:
-        return "warn", ["board check skipped: the checkout has no origin remote, so there is no board to verify"]
-    cfg_path = config_path(target)
-    try:
-        config = load_config(cfg_path)
-    except SetupError as exc:
-        return "fail", [str(exc)]
-    if config is None:
-        return "fail", [f"no usable backlog config at {cfg_path.relative_to(target) if cfg_path.is_relative_to(target) else cfg_path}"]
-    if f"{config['repoOwner']}/{config['repoName']}".lower() != f"{slug[0]}/{slug[1]}".lower():
-        return "fail", ["the backlog config names another repo's Project"]
-    baseline = kanban.load_baseline()
-    try:
-        board = read_fields(api, config["projectId"])
-    except SetupError as exc:
-        return "warn", [f"board not read ({exc})"]
-    problems = kanban.check_baseline(gh_field_list(board), baseline, config) + config_problems(config, board)
-    return ("fail" if problems else "ok"), problems
-
-
-def boards_health(repos: list[tuple[str, Path]], api: Api, oc_root: Path = OC_ROOT, out=print, check_hook: bool = True) -> tuple[int, int, int]:
-    """Per repo: does its board match the baseline and, with `check_hook`, does it carry the commit-msg hook. Lists the fix."""
-    passed = failed = skipped = 0
-    seen: set[Path] = set()
-    templates = repo_gates.hook_templates(oc_root) if check_hook else None
-    for name, path in repos:
-        if Path(path).resolve() in seen:
-            continue
-        seen.add(Path(path).resolve())
-        fix = FIX.format(path=path)
-        status, problems = board_status(path, api, oc_root)
-        hook = commit_msg_problem(path, templates) if check_hook else ""
-        optout = (hooks_dir_for(path)[0] / "commit-msg.optout").exists()
-        if status == "ok" and (not hook or optout):
-            out(f"  [OK] {name}: board matches the baseline" + (", commit-msg hook present" if check_hook else ""))
-            passed += 1
-            continue
-        if status == "warn" and not hook:
-            out(f"  [WARN] {name}: {problems[0]}")
-            skipped += 1
-            continue
-        detail = ([hook] if hook and not optout else []) + [p.split(". Fix:")[0] for p in problems]
-        shown = "; ".join(detail[:4]) + (f"; and {len(detail) - 4} more" if len(detail) > 4 else "")
-        out(f"  [FAIL] {name}: {shown}")
-        out(f"         Fix: {fix}")
-        failed += 1
-    return passed, failed, skipped

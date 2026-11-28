@@ -11,7 +11,6 @@ import itertools
 import json
 import re
 import unittest
-from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
@@ -400,48 +399,7 @@ class TestPlanning(unittest.TestCase):
         self.assertEqual(["a"], [o["id"] for o in plan["final"]])
 
 
-class TestHealth(SetupCase):
-    def health(self):
-        lines = []
-        result = backlog_setup.boards_health([("widgets", self.repo)], backlog_setup.Api(self.fake.runner), REPO_ROOT, out=lines.append)
-        return result, "\n".join(lines)
-
-    def test_a_checkout_with_no_origin_remote_skips_the_board_check(self):
-        self.run_setup()
-        git(self.repo, "remote", "remove", "origin")
-        (passed, failed, skipped), text = self.health()
-        self.assertEqual((0, 0, 1), (passed, failed, skipped))
-        self.assertIn("[WARN] widgets: board check skipped", text)
-        self.assertIn("no origin remote", text)
-
-    def test_an_unhealthy_repo_fails_with_its_count_and_message(self):
-        # Each row is a repo state the health check must fail: how to reach it, the failure count, and the messages printed.
-        def fork():
-            self.run_setup()
-            git(self.repo, "remote", "set-url", "origin", "https://github.com/someone/fork.git")
-
-        def malformed_config():
-            (self.repo / "docs").mkdir(exist_ok=True)
-            (self.repo / "docs" / "backlog-config.json").write_text("{ not json")
-
-        def off_baseline():
-            self.seed_existing_board()
-
-        rows = [
-            ("a fork whose origin differs from the config", fork, 1, ["names another repo's Project"]),
-            ("a malformed config", malformed_config, 1, ["Fix the file or delete it"]),
-            ("no config", lambda: None, 1, ["no usable backlog config", "Fix: olivercode backlog-setup {repo} --apply"]),
-            ("a repo off the baseline", off_baseline, 1, ["missing option", "no commit-msg hook"]),
-        ]
-        for name, prepare, expected_failed, messages in rows:
-            self.setUp()  # a fresh repo and fake board for each row
-            with self.subTest(name):
-                prepare()
-                (passed, failed, skipped), text = self.health()
-                self.assertEqual(expected_failed, failed)
-                for message in messages:
-                    self.assertIn(message.format(repo=self.repo), text)
-
+class TestConfigPath(SetupCase):
     def test_a_bare_file_name_in_prose_does_not_hide_the_real_config_path(self):
         self.run_setup()
         (self.repo / "CLAUDE.md").write_text("A repo that names a `backlog-config.json` files stories.\nThe board is `docs/backlog-config.json`.\n")
@@ -450,26 +408,6 @@ class TestHealth(SetupCase):
     def test_a_bare_name_with_no_file_yet_lands_in_docs(self):
         (self.repo / "CLAUDE.md").write_text("A repo that names a `backlog-config.json` files stories.\n")
         self.assertEqual(self.repo / "docs" / "backlog-config.json", backlog_setup.config_path(self.repo))
-
-    def test_a_set_up_repo_passes(self):
-        self.run_setup()
-        (passed, failed, skipped), text = self.health()
-        self.assertEqual((1, 0, 0), (passed, failed, skipped))
-
-    def test_the_hooks_are_built_once_for_many_repos(self):
-        self.run_setup()
-        repos = [("a", self.repo), ("b", self.repo / "b"), ("c", self.repo / "c")]
-        with mock.patch.object(backlog_setup.repo_gates, "hook_templates", wraps=backlog_setup.repo_gates.hook_templates) as built:
-            backlog_setup.boards_health(repos, backlog_setup.Api(self.fake.runner), REPO_ROOT, out=lambda _: None)
-        built.assert_called_once()
-
-    def test_an_unreadable_board_is_a_warning(self):
-        self.run_setup()
-        down = FakeGitHub(rate_limit_after=0)
-        lines = []
-        result = backlog_setup.boards_health([("widgets", self.repo)], backlog_setup.Api(down.runner), REPO_ROOT, out=lines.append)
-        self.assertEqual((0, 0, 1), result)
-        self.assertIn("board not read", "\n".join(lines))
 
 
 class TestLauncher(SetupCase):
