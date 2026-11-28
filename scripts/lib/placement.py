@@ -102,6 +102,15 @@ def synced_place(path: Path, home: Path | None = None) -> str:
     return ""
 
 
+def main_checkout(path: Path) -> Path | None:
+    """The main checkout of the repo `path` belongs to, or None when `path` is that checkout or is not in a git repo (#1575)."""
+    common = gitfiles.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=30)
+    if common.returncode or not common.stdout.strip():
+        return None
+    main = Path(common.stdout.strip()).resolve().parent
+    return None if main == path.resolve() or not main.is_dir() else main
+
+
 def is_worktree(path: Path) -> bool:
     """A linked worktree has a `.git` file that points into the owner's .git/worktrees."""
     git = path / ".git"

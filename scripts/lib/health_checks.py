@@ -340,6 +340,19 @@ def _check_worktree_hooks() -> tuple[int, int, int]:
 MEMORY_WORDS = 5000
 
 
+def _check_memory_link(oc_root: Path) -> tuple[int, int, int]:
+    """A checkout with no memory or state folder, while the main checkout of its repo has one, names the gap and the command that links it (#1575)."""
+    from lib import placement
+
+    main = placement.main_checkout(oc_root)
+    gaps = [name for name in ("state", ".claude-optimization/memory") if main and (main / name).is_dir() and not (oc_root / name).exists() and not (oc_root / name).is_symlink()]
+    if not gaps:
+        print("  [OK] memory and state folders are linked or not needed here")
+        return 1, 0, 0
+    print(f"  [WARN] {', '.join(gaps)} is missing from {oc_root} and the main checkout {main} holds it (nothing was copied). Run `olivercode install` from this checkout to link it")
+    return 0, 0, 1
+
+
 def _check_memory(oc_root: Path, budget: int = MEMORY_WORDS) -> tuple[int, int, int]:
     """The memory files stay within 5,000 words, and an entry that names a gone path is stale.
 
