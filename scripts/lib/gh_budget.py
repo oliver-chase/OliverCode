@@ -444,9 +444,18 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
         pass
 
 
+def _spends_graphql(command: str) -> bool:
+    try:
+        from gh_guard import spends_points
+    except ImportError:  # loaded outside the hook, where the guard is not on the path: charge the drop as before
+        return True
+    return spends_points(command)
+
+
 def note_after(key: str, session: str, command: str, fetch=None, now: float | None = None) -> None:
-    """Log what a finished gh call spent: the drop in GraphQL points and in REST requests since note_before. Both readings are fresh,
-    and the figures are approximate when other agents spend at the same moment. One line per call in ~/.olivercode/gh-cost.jsonl, kept for 24 hours."""
+    """Log what a finished gh call spent: the drop in REST requests since note_before, and the drop in GraphQL points only when the
+    command spends points. A REST command is charged no points, so a drain's spend in the same window is not its. The figures are
+    approximate when other agents spend GraphQL points at the same moment. One line per call in ~/.olivercode/gh-cost.jsonl, kept for 24 hours."""
     try:
         now = now or time.time()
         path = home() / "gh-pending.json"
@@ -456,7 +465,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
         left = points_reading(fetch, now, fresh=True)
         if "remaining" not in left:
             return
-        points = max(0, before["remaining"] - left["remaining"])
+        points = max(0, before["remaining"] - left["remaining"]) if _spends_graphql(command) else 0
         rest = max(0, before["rest"] - left["rest"]) if before.get("rest") is not None and left.get("rest") is not None else 0
         row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
         log = home() / COST_LOG
@@ -473,12 +482,16 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
         pass
 
 
-def share_refusal(session: str, now: float | None = None) -> str:
-    """Hold a session that has spent more than its fair share of the hour's points while others are also active."""
+def share_refusal(session: str, now: float | None = None, fetch=None) -> str:
+    """Hold a session that has spent more than its fair share of the hour's points while others are also active. Only spend since
+    GitHub's hourly count last reset counts, because GitHub's count starts again at each reset."""
     floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
     if not session or floor <= 0:
         return ""
-    rows = _read_rows(now or time.time(), 3600)
+    now = now or time.time()
+    reset = points_reading(fetch, now).get("reset", 0)
+    since = (reset if reset <= now else reset - 3600) if reset else 0
+    rows = [r for r in _read_rows(now, 3600) if r["t"] >= since]
     sessions = {r["session"] for r in rows} | {session}
     if len(sessions) < 2:
         return ""
