@@ -208,6 +208,55 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([1, 2, 3], sorted(st["closed"]))
         self.assertIn(2, order[0][2])  # story 2 was building when story 1 was landing
 
+    def run_while_story_1_builds(self, io, during, until):
+        """Drain with story 1's build held open: `during` runs as it starts, and it ends once `until` is true, or after 5 seconds. Returns what
+        `until` last said, the other stories built by then and the drain's output (#1583)."""
+        seen, reads = {}, []
+        real_build, real_list = io.build, io.list_open
+        io.list_open = lambda: reads.append(getattr(io, "reread", False)) or real_list()
+        def build(i, wt, note):
+            if i["number"] == 1:
+                during()
+                for _ in range(500):
+                    if until(reads):
+                        break
+                    time.sleep(0.01)
+                seen["met"], seen["started"] = until(reads), list(io.started)
+            return real_build(i, wt, note)
+        io.build = build
+        with mock.patch.object(cmd_drain, "RECHECK", 0.02, create=True):
+            _, out, _ = self.run_drain(io)
+        return seen["met"], seen["started"], out
+
+    def test_a_story_that_becomes_ready_during_a_build_is_claimed_before_that_build_ends(self):  # #1583
+        io = FakeIo([issue(1)], cap=4)
+        met, _, _ = self.run_while_story_1_builds(io, lambda: io.issues.append(issue(2)), lambda reads: 2 in io.started)
+        self.assertTrue(met)
+        self.assertEqual([1, 2], sorted(io.closed))
+
+    def test_a_full_drain_starts_a_newly_ready_story_only_after_a_builder_finishes(self):  # #1583
+        io = FakeIo([issue(1)], cap=1)
+        met, started, _ = self.run_while_story_1_builds(io, lambda: io.issues.append(issue(2)), lambda reads: len(reads) >= 4)
+        self.assertEqual((True, [], [1, 2]), (met, started, io.started))  # no other builder ran during story 1's
+
+    def test_a_recheck_with_nothing_new_reads_the_board_live_and_repeats_no_skip_line(self):  # #1583
+        io = FakeIo([issue(1), issue(2, status="Backlog")], cap=4)
+        reread = []
+        met, started, out = self.run_while_story_1_builds(io, lambda: None, lambda reads: reread.extend(reads) or sum(reads) >= 3)
+        self.assertEqual((True, [], [1]), (met, started, io.started))
+        self.assertFalse(reread[0])  # the pick at the start keeps the shared board copy
+        self.assertEqual(1, out.count("Skipped #2"))
+        self.assertLess(cmd_drain.RECHECK, 300)
+
+    def test_only_a_recheck_reads_the_board_past_the_shared_copy(self):  # #1583
+        import check_board_hygiene
+        io = cmd_drain.Io(Path("/repo"), "o/r")
+        with mock.patch.object(cmd_drain, "backlog_config", return_value={}), mock.patch.object(check_board_hygiene, "load_items", return_value=[]) as load:
+            io.board_cards()
+            io.reread = True
+            io.board_cards()
+        self.assertEqual([True, False], [c.kwargs["use_cache"] for c in load.call_args_list])
+
     def test_a_story_whose_files_overlap_a_story_waiting_to_land_does_not_start(self):  # #1317
         io = FakeIo([issue(1, "Files area: scripts/x.py"), issue(2, "Files area: scripts/x.py")], cap=2)
         _, _, st = self.run_drain(io)
