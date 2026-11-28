@@ -197,6 +197,53 @@ class TestLandSquash(Base):
         for name in ("b", "c", "d"):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
 
+    def conflicting_commits(self):
+        """The story's first commit and main both rewrite a.txt."""
+        (self.wt / "a.txt").write_text("story")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
+        (self.main / "a.txt").write_text("main")
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
+        git(self.wt, "fetch", "-q", "origin")
+
+    def test_a_conflict_resolved_by_a_merge_commit_lands_as_one_commit(self):  # #1585
+        self.conflicting_commits()
+        self.assertNotEqual(0, subprocess.run(["git", "-C", str(self.wt), "merge", "-q", "origin/main"], capture_output=True).returncode)
+        (self.wt / "a.txt").write_text("resolved")
+        git(self.wt, "add", "a.txt"); git(self.wt, "commit", "-q", "-m", "Merge main (#9)")
+        tree = git(self.wt, "rev-parse", "HEAD^{tree}").stdout
+        code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+        self.assertEqual(["Add b (#9)", "Main moves (#1)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
+        self.assertEqual(tree, git(self.main, "rev-parse", "origin/main^{tree}").stdout)
+        self.assertEqual("resolved", git(self.main, "show", "origin/main:a.txt").stdout)
+
+    def test_a_branch_that_still_conflicts_pushes_nothing_and_keeps_its_commits(self):  # #1585
+        self.conflicting_commits()
+        head, pushed = git(self.wt, "rev-parse", "HEAD").stdout, git(self.main, "rev-parse", "origin/main").stdout
+        code, out = self.land()
+        self.assertEqual(1, code, out)
+        self.assertIn("RESULT rebase-conflict", out)
+        self.assertEqual(pushed, git(self.root / "origin.git", "rev-parse", "main").stdout)
+        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
+        self.assertEqual("story/9", git(self.wt, "branch", "--show-current").stdout.strip())
+        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
+
+    def test_a_conflict_after_main_moved_during_a_land_restores_the_branchs_commits(self):  # #1585
+        (self.wt / "a.txt").write_text("story")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
+        head, real = git(self.wt, "rev-parse", "HEAD").stdout, cmd_land._validates
+        def moving(wt, log):
+            passed = real(wt, log)
+            (self.main / "a.txt").write_text("main")
+            git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
+            return passed
+        with mock.patch.object(cmd_land, "_validates", moving):
+            code, out = self.land()
+        self.assertIn("RESULT rebase-conflict", out)
+        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
+        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
+
     def test_ten_stories_add_ten_commits(self):
         before = int(git(self.main, "rev-list", "--count", "origin/main").stdout)
         for n in range(10):

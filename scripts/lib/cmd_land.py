@@ -1,6 +1,6 @@
 """Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main (#608).
 
-It rebases the worktree on origin/main, squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
+It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`; a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
@@ -173,19 +173,23 @@ def _main_checkout(wt: Path) -> Path | None:
 
 
 def squash(wt: Path, story: str, log) -> bool:
-    """Replace a branch's commits on top of origin/main with one commit holding the same tree, so main gains one commit per story (#898).
-    Its message is the first commit's subject with the story number. A branch of one commit keeps its own message. Returns False when the squash failed."""
-    subjects = gitfiles.run(wt, "log", "--reverse", "--format=%s", f"origin/{agent_loop.default_branch(wt)}..HEAD").stdout.splitlines()
-    if len(subjects) < 2:
+    """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
+    story (#898) and a conflict a merge commit resolved stays resolved through the rebase (#1585). Its message is the first non-merge commit's subject
+    with the story number. A branch of one commit keeps its own message. Returns False when the squash failed."""
+    upstream = f"origin/{agent_loop.default_branch(wt)}"
+    commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
+    if len(commits) < 2:
         return True
-    title = re.sub(r"\s*\(#\d+\)\s*$", "", subjects[0]).strip() or f"Story {story}"
+    subjects = [subject for parents, _, subject in (c.partition("\t") for c in commits) if " " not in parents]  # two parents make a merge
+    title = re.sub(r"\s*\(#\d+\)\s*$", "", next(iter(subjects), "")).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
-    made = gitfiles.run(wt, "commit-tree", tree, "-p", f"origin/{agent_loop.default_branch(wt)}", "-m", f"{title} (#{story})")
+    fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
+    made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})")
     new = made.stdout.strip()
     if made.returncode or not new or gitfiles.run(wt, "reset", "--soft", new).returncode:
         log.write(f"--- squash failed: {made.stderr.strip()}\n")
         return False
-    log.write(f"--- squashed {len(subjects)} commits into {new[:8]}\n")
+    log.write(f"--- squashed {len(commits)} commits into {new[:8]}\n")
     return True
 
 
@@ -423,6 +427,7 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         return "scope-unchecked", ""
     area = intake.files_area(body)
     deadline, attempt, told = time.monotonic() + BUDGET, 0, set()
+    head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()  # the branch's own commits, put back when the squashed commit conflicts (#1585)
     while attempt < TRIES or time.monotonic() < deadline:
         if attempt >= TRIES:
             log.write("--- main moved again, waiting to retry\n")
@@ -430,11 +435,12 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
             time.sleep(PAUSE)
         attempt += 1
         _run(wt, log, "git", "fetch", "-q", "origin")
-        if not _run(wt, log, "git", "rebase", f"origin/{base}"):
-            _run(wt, log, "git", "rebase", "--abort")
-            return "rebase-conflict", ""
         if not squash(wt, story, log):
             return "squash-failed", ""
+        if not _run(wt, log, "git", "rebase", f"origin/{base}"):
+            _run(wt, log, "git", "rebase", "--abort")
+            _run(wt, log, "git", "reset", "-q", "--keep", head)
+            return "rebase-conflict", ""
         # a file outside the Files area is named and still lands: refusing it made every restart repeat the edit, and the reader judges it (#1073)
         outside = [p for p in gitfiles.run(wt, "diff", "--name-only", "--no-renames", f"origin/{base}", "HEAD").stdout.splitlines()
                    if area and not intake.in_area(p, area)]
