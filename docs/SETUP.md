@@ -33,7 +33,7 @@ ls -la ~/.claude/skills/ 2>/dev/null            # existing skills, real dirs vs 
 scripts/olivercode discover --root ~/dev --root ~/work   # read-only, one --root per folder
 ```
 
-`discover` reports each repo's agent-rules file and hook state, inventories `~/.claude` and ends with a profile per repo. An existing setup usually surfaces three things:
+`discover` reports each repo's agent-rules file and `core.hooksPath`, then reports what `~/.claude` holds. It changes nothing. An existing setup usually surfaces three things:
 
 - **Rules files not named `CLAUDE.md`.** `AGENTS.md` and `.cursorrules` do not auto-load in Claude Code, and Step 4 merges them in
 - **Repos with `hooksPath=unset`.** They have no gates at all, silently
@@ -65,18 +65,18 @@ Start from `core/templates/project/CLAUDE.md`, keep only what is specific to the
 
 ## Step 5: find your repos
 
-`install` asks nothing and makes no repo. Run `scripts/olivercode discover --root <dir>` for each folder that holds the repos the user confirmed. It lists each repo with the validation command the repo names. Name each private repo in `privateRepos` in `olivercode.local.json`, and set the command by hand for each repo it names as having none.
+`install` asks nothing and makes no repo. Run `scripts/olivercode discover --root <dir>` for each folder that holds the repos the user confirmed. It lists each repo with its rules file and `core.hooksPath`. Name each private repo in `privateRepos` in `olivercode.local.json`, and confirm each repo's validation command with the user, since `discover` does not report it. The command belongs in that repo's `CLAUDE.md`.
 
 Your own stories for your other repos belong in those repos, and this repo's issues stay on the engine.
 
 ## Step 6: install enforcement
 
 ```bash
-scripts/olivercode sync-hooks            # writes .githooks/ and sets core.hooksPath in OliverCode and each private repo
+scripts/olivercode sync-hooks            # writes the hooks and sets core.hooksPath in each private repo
 scripts/olivercode health                # hooks pass now
 ```
 
-`sync-hooks` reads OliverCode and the repos in `privateRepos`. A repo reported as `[SKIP] not present on this machine` is one it did not govern, and the exit code does not show them, so read that list. `--commit --story REF` commits the hook files it changed and pushes nothing.
+`sync-hooks` covers the repos in `privateRepos` only. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP] not present on this machine` is one it did not govern, and the exit code does not show them, so read that list. `--commit --story REF` commits the hook files it changed and pushes nothing.
 
 Give your OliverCode checkout its own board before the first commit. Run `gh auth login`, then `gh auth refresh -s project`, then `scripts/olivercode backlog-setup --apply`. The `docs/backlog-config.json` you received names the repo it came from, so the commit-msg gate skips story checks until this replaces it.
 
@@ -156,7 +156,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
 - `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo for a folder that has no origin and reports the folder to the owner
 - `watchRoots` and `allowOutside`: the folders `olivercode place` scans for strays, and checkouts allowed to stay elsewhere
-- `repoPaths`: a repo outside the fleet folder
 - `liveCopies`: each path a running bot reads, mapped to its agent copy. `install` fails when OliverCode runs from a live path and name the agent copy to use
 - `maxBuilders`: how many builder sessions drain and dispatch run at once across every repo on this machine. Unset, it is half the cores or the memory in GB less 4, whichever is smaller, which is 4 on an 8-core 8 GB Mac
 - `auditMode`: `full` or `gated`. Unset, the audit stops at its report and filed issues, and `python3 skills/audit/scripts/audit_mode.py set full|gated` stores the opt-in to fix them too
@@ -233,14 +232,16 @@ Git runs hooks only when `core.hooksPath` resolves to a directory holding an exe
 ```bash
 git config --get core.hooksPath      # expect: .githooks
 scripts/olivercode health            # FAILs with the exact reason if OliverCode or a private repo is in that state
-scripts/olivercode sync-hooks        # repairs it in OliverCode and the private repos
+scripts/olivercode sync-hooks        # repairs it in each private repo
 ```
+
+For OliverCode, `health` names the fix, `git -C <checkout> config core.hooksPath .githooks`. `sync-hooks` does not walk OliverCode.
 
 Use the relative `.githooks` and never an absolute path, because an absolute one breaks silently when the repo moves.
 
 ### Hooks report drift after a gate edit
 
-`health` compares each repo's live hook against the templates built from `core/hooks/`, so every repo diverges after a gate change until `scripts/olivercode sync-hooks` re-syncs it.
+`health` compares each repo's live hook against the templates built from `core/hooks/`, so every private repo diverges after a gate change until `scripts/olivercode sync-hooks` re-syncs it. OliverCode's own hook is rebuilt by `install` and `validate.sh`, not by `sync-hooks`.
 
 ### `validate.sh` fails with "not a git repository"
 

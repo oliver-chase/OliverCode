@@ -14,9 +14,9 @@ OliverCode is the baseline framework for every downstream repo, so it stays smal
 A generated report or cache is ignored and never tracked. Downstream repos inherit the baseline through the template and bootstrap path. `docs/CONTRACT.md` lists the requirements and the allowed differences.
 
 - Claude Code is the sole runtime and Anthropic the sole model provider
-- `core/templates/project/` is the single template home. Documents, governance scripts and the built hooks ship to downstream repos from there through the bootstrap manifest and `sync-hooks`
+- `core/templates/project/` is the single template home. Documents and governance scripts ship to downstream repos from there through the bootstrap manifest, and the built hooks ship to each private repo through `sync-hooks`
 - The hooks are written in `core/hooks/` and built into `core/templates/project/`, untracked, by `scripts/build-hooks.py`, which every command that reads them runs first. `.githooks/` links to the built files. Edit the gate files and never a built hook
-- Validation is `bash scripts/validate.sh` from the repo root, which wraps `.githooks/pre-commit` and the tests in `tests/`. Downstream repos name their own validation command in their `CLAUDE.md`, and `olivercode discover` finds it from their `validate.sh`, `package.json` or `Makefile`
+- Validation is `bash scripts/validate.sh` from the repo root, which wraps `.githooks/pre-commit` and the tests in `tests/`. Downstream repos name their own validation command in their `CLAUDE.md`
 
 ## Execution
 
