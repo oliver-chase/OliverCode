@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, temp_dir
+from _support import REPO_ROOT, git, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_install, cmd_owner, health_checks  # noqa: E402
@@ -269,6 +269,60 @@ class MemoryFollowsCheckout(unittest.TestCase):
         cmd_install._inherit_memory(self.oc, self.claude)
         self.assertFalse((self.oc / ".claude-optimization" / "memory").exists())
         self.assertFalse((self.oc / "state").exists())
+
+
+class MemoryFromMainCheckout(unittest.TestCase):
+    """An active worktree with no memory folder links to the main checkout's, and health names the gap until install links it (#1575)."""
+
+    def setUp(self):
+        root = temp_dir(self)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.main = root / "main"
+        self.main.mkdir()
+        git(self.main, "init", "-q")
+        git(self.main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init")
+        self.wt = root / "worktree"
+        git(self.main, "worktree", "add", "-q", "-b", "story-1575", str(self.wt))
+        (self.wt / "CLAUDE.md").write_text("rules\n")
+        (self.claude / "CLAUDE.md").symlink_to(self.wt / "CLAUDE.md")
+        (self.main / ".claude-optimization" / "memory").mkdir(parents=True)
+        (self.main / ".claude-optimization" / "memory" / "USER.md").write_text("owner facts\n")
+        (self.main / "state").mkdir()
+        (self.main / "state" / "current_state.md").write_text("handoff\n")
+
+    def test_an_active_worktree_with_no_folder_links_to_the_main_checkouts_and_copies_nothing(self):
+        cmd_install._inherit_memory(self.wt, self.claude)
+        memory = self.wt / ".claude-optimization" / "memory"
+        self.assertTrue(memory.is_symlink())
+        self.assertTrue((self.wt / "state").is_symlink())
+        self.assertEqual(os.path.realpath(self.main / ".claude-optimization" / "memory"), os.path.realpath(memory))
+        self.assertEqual(["USER.md"], os.listdir(self.main / ".claude-optimization" / "memory"))
+        self.assertEqual(["current_state.md"], os.listdir(self.main / "state"))
+
+    def test_the_links_leave_the_worktree_clean(self):
+        (self.wt / ".gitignore").write_text((REPO_ROOT / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8")
+        cmd_install._inherit_memory(self.wt, self.claude)
+        status = git(self.wt, "status", "--porcelain").stdout
+        self.assertNotIn(".claude-optimization", status)
+        self.assertNotIn("state", status)
+
+    def test_health_names_the_gap_and_the_command_until_install_links_it(self):
+        _, out = quiet(health_checks._check_memory_link, self.wt)
+        self.assertIn("[WARN]", out)
+        self.assertIn("`olivercode install`", out)
+        cmd_install._inherit_memory(self.wt, self.claude)
+        result, out = quiet(health_checks._check_memory_link, self.wt)
+        self.assertEqual((1, 0, 0), result)
+        self.assertNotIn("[WARN]", out)
+
+    def test_a_worktree_with_its_own_memory_folder_keeps_it(self):
+        mine = self.wt / ".claude-optimization" / "memory"
+        mine.mkdir(parents=True)
+        (mine / "USER.md").write_text("mine\n")
+        cmd_install._inherit_memory(self.wt, self.claude)
+        self.assertFalse(mine.is_symlink())
+        self.assertEqual("mine\n", (mine / "USER.md").read_text())
 
 
 class RetiredCityShortcut(unittest.TestCase):

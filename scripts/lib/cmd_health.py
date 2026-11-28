@@ -12,6 +12,7 @@ from lib import queue_shim as _queue_shim
 from lib.health_checks import (
     _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_stopped_hooks, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
     _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder,
+    _check_memory_link,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 from lib.local_config import private_repos as _private_repos
@@ -170,6 +171,7 @@ def command_health() -> int:
     # failure classes.
     print("\nMemory and commits behind:")
     t.add(*_check_memory(OC_ROOT))
+    t.add(*_check_memory_link(OC_ROOT))
     t.add(*_check_commits_behind(OC_ROOT))
     t.add(*_check_clean_clone_suite())
     t.add(*_check_stopped_hooks(OC_ROOT, _private_repos()))

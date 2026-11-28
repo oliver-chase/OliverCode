@@ -341,15 +341,14 @@ MEMORY_FOLDERS = (".claude-optimization/memory", "state")
 
 
 def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
-    """A checkout with no memory or state folder links to the one in the checkout ~/.claude/CLAUDE.md links to (#1554), since sessions
-    read $OC/.claude-optimization/memory and $OC/state. One copy is kept: nothing is copied, and a folder the checkout already holds stays
-    as it is. A first install has no prior checkout and links nothing."""
-    prior = _prior_checkout(oc_root, claude_dir)
-    if prior is None:
-        return
+    """A checkout with no memory or state folder links to the one in the checkout ~/.claude/CLAUDE.md links to (#1554), else to the
+    main checkout of the same repo (#1575), since sessions read $OC/.claude-optimization/memory and $OC/state. One copy is kept: nothing
+    is copied, and a folder the checkout already holds stays as it is. A first install in the main checkout links nothing."""
+    sources = [s for s in (_prior_checkout(oc_root, claude_dir), placement.main_checkout(oc_root)) if s is not None]
     for name in MEMORY_FOLDERS:
-        source, dest = prior / name, oc_root / name
-        if not source.is_dir() or dest.exists() or dest.is_symlink():
+        dest = oc_root / name
+        source = next((s / name for s in sources if (s / name).is_dir()), None)
+        if source is None or dest.exists() or dest.is_symlink():
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.symlink_to(Path(os.path.realpath(source)))
