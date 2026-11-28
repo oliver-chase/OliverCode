@@ -434,6 +434,14 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 1, ["s1"]), (out["done"], out["rounds"], calls))  # done sends it to the drain's landing step
         self.assertIn("no commit on the branch", out["reason"])
 
+    def test_a_builder_with_no_commit_and_no_changed_file_is_stopped_before_any_validation(self):  # #1582
+        run, calls = self.repo_run(self.nothing)
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        checks = []
+        out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
+        self.assertEqual(([], False, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["rounds"], calls))
+        self.assertIn("reply 1", out["reason"])  # the builder's own reason
+
     def test_a_round_with_a_commit_on_the_branch_starts_the_reader(self):  # #1547
         run, calls = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))  # an empty diff, yet a commit that could land
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
