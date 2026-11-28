@@ -26,7 +26,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, run_lock, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, run_lock, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.local_config import OC_ROOT
 from lib import gitfiles
@@ -100,16 +100,27 @@ def link_venv(main: Path, wt: Path) -> bool:
     return linked
 
 
+def _hooks_folder(main: Path, wt: Path) -> str:
+    """The folder the repo's core.hooksPath names, relative to the worktree, when it lies inside the repo and the worktree's branch holds a git
+    hook there. Else .githooks (#1576).
+    shortcut: an untracked hooks folder such as .husky/_ is not copied into a worktree, so .githooks is set, upgrade when a repo generates its hooks."""
+    named = Path(gitfiles.run(main, "config", "--type=path", "--get", "core.hooksPath").stdout.strip())
+    if named.is_absolute() and named.is_relative_to(main):
+        named = named.relative_to(main)
+    inside = named.parts and not named.is_absolute() and ".." not in named.parts
+    return str(named) if inside and any((wt / named / hook).is_file() for hook in repo_profiles.GIT_HOOKS) else ".githooks"
+
+
 def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
     """Make a worktree accept its first commit (#786): hooksPath set for this worktree alone (plain `git config` does not override
-    config.worktree), the hooks built, the virtualenv linked. Returns what failed, each with its words."""
+    config.worktree) to the folder the repo uses, the hooks built, the virtualenv linked. Returns what failed, each with its words."""
     main, problems = main or _main_checkout(wt), []
     if main and main != wt:
         link_venv(main, wt)
     builder = wt / "scripts" / "build-hooks.py"
     if builder.is_file() and subprocess.run([sys.executable, str(builder)], cwd=wt, capture_output=True).returncode:
         problems.append("scripts/build-hooks.py failed, so the hooks are not built")
-    if gitfiles.run(wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", ".githooks").returncode:
+    if gitfiles.run(wt, "config", "extensions.worktreeConfig", "true").returncode or gitfiles.run(wt, "config", "--worktree", "core.hooksPath", _hooks_folder(main or wt, wt)).returncode:
         problems.append("git would not set core.hooksPath for this worktree")
     return problems
 
