@@ -56,7 +56,7 @@ class FakeIo:
     def staged(self): return False
     def stopped(self, n, reason): self.stops_logged = getattr(self, "stops_logged", []) + [(n, reason)]
 
-    def blockers(self, i):
+    def blockers(self, i, still_open):
         """The blockers of a story that are still open, as GitHub's dependency link would name them."""
         return [b for b in self.deps.get(i["number"], []) if b not in self.closed]
 
@@ -393,6 +393,41 @@ class DrainCase(unittest.TestCase):
         self.assertIn("Skipped #1: it is blocked by open #2.", out)
         self.assertEqual(({}, {}), (st["skipped"], st["why"]))  # a story that starts later is not reported at the run's end (#1510)
 
+    def with_real_blockers(self, io, linked=()):
+        """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
+        rows = json.dumps([{"number": n, "state": "open"} for n in linked])
+        io.blockers = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, rows, "")).blockers
+        return io
+
+    def test_an_open_story_on_the_blocked_by_line_holds_a_story_with_no_dependency_link(self):  # #1580
+        for line in ("Blocked by: #2", "- Blocked by: o/r#2.", "**Blocked by:** #2 (the parser)", "blocked by: O/R#2\r"):
+            io = self.with_real_blockers(FakeIo([issue(1, f"Epic: #9\n{line}\nPriority: P0"), issue(2, "Priority: P1")], cap=2))
+            io.builds = {2: [{"done": False, "fatal": True, "reason": "x"}]}  # story 2 stays open
+            _, out, st = self.run_drain(io)
+            self.assertEqual([2], io.started, line)
+            self.assertIn("Skipped #1: it is blocked by open #2.", out)
+            self.assertEqual("blocker", st["skipped"][1])
+
+    def test_a_story_builds_once_every_story_on_its_blocked_by_line_is_closed(self):  # #1580
+        io = self.with_real_blockers(FakeIo([issue(1, "Blocked by: #2, #3\nPriority: P0"), issue(2), issue(3)], cap=1))
+        _, out, _ = self.run_drain(io)
+        self.assertEqual([2, 3, 1], io.started)
+        self.assertIn("Skipped #1: it is blocked by open #2, #3.", out)
+        self.assertIn("Skipped #1: it is blocked by open #3.", out)
+
+    def test_a_story_waits_for_every_open_story_its_dependency_link_or_its_line_names(self):  # #1580
+        story = {**issue(1, "Blocked by: #2, #7"), "issue_dependencies_summary": {"blocked_by": 2}}
+        io = self.with_real_blockers(FakeIo([]), linked=[7, 8])
+        self.assertEqual([2, 7, 8], io.blockers(story, {1, 2, 7}))
+
+    def test_text_that_names_no_story_here_holds_nothing_and_links_still_apply(self):  # #1580
+        linked = {"issue_dependencies_summary": {"blocked_by": 1}}
+        for line in ("Blocked by: none.", "Blocked by: None, since #2 only shares a file.", "Blocked by: other/repo#2", "Blocked by: #1",
+                     "Given a Blocked by: #2 line", "Blocked by:\n#2 is open"):
+            io = self.with_real_blockers(FakeIo([]), linked=[7])
+            self.assertEqual([], io.blockers(issue(1, line), {1, 2}), line)
+            self.assertEqual([7], io.blockers({**issue(1, line), **linked}, {1, 2}), line)
+
     def test_the_default_blockers_read_only_open_ones_and_skip_the_call_when_none_are_open(self):
         calls = []
 
@@ -402,10 +437,10 @@ class DrainCase(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(rows), stderr="")
 
         io = cmd_drain.Io(Path("/repo"), "o/r", runner=gh)
-        self.assertEqual([], io.blockers({"number": 1}))
-        self.assertEqual([], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 2}}))
+        self.assertEqual([], io.blockers({"number": 1}, set()))
+        self.assertEqual([], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 2}}, set()))
         self.assertEqual([], calls)
-        self.assertEqual([7], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 1}}))
+        self.assertEqual([7], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 1}}, set()))
         self.assertEqual(["api", "repos/o/r/issues/1/dependencies/blocked_by"], calls[0])
 
     def test_a_repo_with_no_validation_is_refused_before_any_builder_starts(self):

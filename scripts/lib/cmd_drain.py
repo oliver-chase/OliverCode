@@ -37,6 +37,8 @@ USAGE = "Usage: olivercode drain REPO [--parallel N] [--foreground]"
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
+BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
+ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
 def notify(text: str) -> None:
@@ -270,17 +272,22 @@ class Io:
         self.comment(n, f"The drain added this story's {line}")
         return True
 
-    def blockers(self, issue: dict) -> list[int]:
-        """The numbers of the open stories that block this one, through GitHub's REST dependency link. The list read says how many are open, so a story
-        with none costs no call. A read that fails holds nothing back (#1064)."""
+    def blockers(self, issue: dict, still_open: set[int]) -> list[int]:
+        """The numbers of the open stories that block this one, through its Blocked by line (#1580) and GitHub's REST dependency link (#1064).
+        `still_open` holds this repo's open numbers, so the line costs no call. A line that begins with none, or a number in another repo, holds
+        nothing. The list read says how many links are open, so a story with none costs no call. A link read that fails adds nothing.
+        shortcut: a Blocked by line quoted at a line's start inside a code fence holds too, skip fences when a story is held that way."""
+        named = {int(n) for line in BLOCKED_BY.findall(issue.get("body") or "") if not line.lower().startswith("none")
+                 for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", self.slug.lower())}
+        held = named & still_open - {issue["number"]}
         if not (issue.get("issue_dependencies_summary") or {}).get("blocked_by"):
-            return []
+            return sorted(held)
         done = self.gh(["api", f"repos/{self.slug}/issues/{issue['number']}/dependencies/blocked_by"])
         try:
             rows = json.loads(done.stdout) if done.returncode == 0 else []
         except ValueError:
             rows = []
-        return sorted(r["number"] for r in rows if isinstance(r, dict) and r.get("state") == "open" and "number" in r)
+        return sorted(held | {r["number"] for r in rows if isinstance(r, dict) and r.get("state") == "open" and "number" in r})
 
     def claimed(self, issue: dict) -> bool:
         """True when another session holds a live claim."""
@@ -1011,7 +1018,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too (#1496)
                 notify(f"#{n} needs you. The story says what to do.")
             skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | {i["number"] for i in running.values()} | set(committed)
-            todo = []
+            todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
                 if issue.get("status") == "Backlog" and issue["number"] not in unparked and not owner_gated(issue):  # a story parked for an overlap or a Size returns once that cause is gone (#1348)
                     unparked.add(issue["number"])
@@ -1038,7 +1045,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     mismatched.add(issue["number"])
                     say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size} (#1342, #1348).")
                     io.set_card(issue["number"], {"size": text_size})
-                if held := io.blockers(issue):  # a story waits until every blocker is closed, and the skip names the blocker (#1064)
+                if held := io.blockers(issue, still_open):  # a story waits until every blocker is closed, and the skip names the blocker (#1064)
                     skipped[issue["number"]] = "blocker"
                     reasons[issue["number"]] = f"it is blocked by open {', '.join(f'#{b}' for b in held)}"
                     if (issue["number"], tuple(held)) not in reported:
