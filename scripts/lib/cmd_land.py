@@ -39,6 +39,8 @@ SLOWER = 1.25  # staging whose quick validation takes this many times main's pro
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
 CUT_LOCK = "version-cut.lock"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")
+# shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
+COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
 SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|mark\.xfail")
 OR_TRUE = re.compile(r"\|\|\s*true\b")
@@ -318,32 +320,75 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
     return gone, excused
 
 
-def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None) -> list[str]:
+def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list[int]]]:
+    """(path, key, assertion line numbers) of each statement holding an assertion in the Python sources that parse. A line belongs to the innermost
+    statement around it. The key is the statement's whole lines without their indentation, and its syntax tree, so indentation inside a string
+    still counts (#1577)."""
+    found = []
+    for path, source in sources.items():
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            continue
+        lines, owner, held = source.split("\n"), {}, {}
+        for node in ast.walk(tree):  # breadth first, so an inner statement takes its lines from the one around it
+            if isinstance(node, ast.stmt):
+                owner.update(dict.fromkeys(range(node.lineno, node.end_lineno + 1), node))
+        for number, node in sorted(owner.items()):
+            if ASSERT.search(lines[number - 1]):
+                held.setdefault(node, []).append(number)
+        for node, numbers in held.items():
+            text = "\n".join(line.strip() for line in lines[node.lineno - 1:node.end_lineno])
+            found.append((path, (text, ast.dump(node)), numbers))
+    return found
+
+
+def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
+             deleted: dict[str, str] | None = None, added: dict[str, str] | None = None) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
     `excused` holds the assertion lines of the declared tests the commit deletes whole. Only those the diff removes are left out of the count, and an
-    added assertion with the text of one is that line moved, so it makes up for no other removal (#1484)."""
+    added assertion with the text of one is that line moved, so it makes up for no other removal (#1484).
+    `deleted` and `added` hold the sources of the Python test files the commit deletes and of the new ones the test runner collects. A removed
+    statement that appears whole in a new one has moved: each new statement covers one removal and offsets nothing else (#1577)."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
     code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
     net_code = code.count("-") - code.count("+")
+    counted = set()  # (sign, path, line) of the assertion lines left out of the count; a removed line goes by its number before the commit
+    for path, line, sign, text, _ in rows:
+        if sign == "+" and TEST_FILE.search(path) and ASSERT.search(text) and moved[text.strip()]:
+            moved[text.strip()] -= 1
+            counted.add(("+", path, line))
+    new, unmatched = {}, {}
+    for path, key, numbers in _asserting(added or {}):
+        if not any(("+", path, n) in counted for n in numbers):  # the copy of a declared removal covers nothing else
+            new.setdefault(key, []).append((path, numbers))
+    for path, key, numbers in _asserting(deleted or {}):
+        if any(n in excused.get(path, ()) for n in numbers):
+            continue
+        if new.get(key):
+            to, came = new[key].pop()
+            counted.update([("-", path, n) for n in numbers] + [("+", to, n) for n in came])
+        elif added:
+            unmatched.setdefault(path, []).append(" ".join(key[0].split())[:120])
     for path, line, sign, text, was in rows:
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text):
             found.append(f"{path}:{line} adds a skip")
         if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text):
             found.append(f"{path}:{line} adds || true to a test command")
-        if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())):
-            if sign == "+" and moved[text.strip()]:
-                moved[text.strip()] -= 1
-                continue
+        if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())) \
+                and (sign, path, was if sign == "-" else line) not in counted:
             first, net = lost.get(path, (None, 0))
             if sign == "-" and first is None:
                 first = line
             lost[path] = (first, net + (1 if sign == "-" else -1))
     if net_code <= 0:
-        found += [f"{path}:{first} removes {net} assertion(s) without removing the code they cover" for path, (first, net) in lost.items() if net > 0]
+        found += [f"{path}:{first} removes {net} assertion(s) without removing the code they cover"
+                  + (f", unmatched in the new test files: {' | '.join(unmatched[path])}" if path in unmatched else "")
+                  for path, (first, net) in lost.items() if net > 0]
     return found
 
 
@@ -355,7 +400,10 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     unlisted = [p for p in dict.fromkeys(entry.partition("::")[0] for entry in declared) if p not in area]
     gone, excused = _removed_whole(wt, since, declared)
     found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]
-    found += weakened(_changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout), excused)
+    changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
+    deleted = {p: gitfiles.run(wt, "show", f"{since}:{p}").stdout for s, p in changed if s == "D" and p.endswith(".py") and TEST_FILE.search(p)}
+    added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)} if deleted else {}
+    found += weakened(_changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout), excused, deleted, added)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 

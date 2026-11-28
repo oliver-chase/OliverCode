@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -894,6 +895,100 @@ class TestDeclaredRemovals(Base):
         self.body = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
         code, out = self.land()
         self.assertEqual(0, code, out)
+
+
+MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
+MOVE_TESTS = """import unittest
+
+
+class TestLane(unittest.TestCase):
+    def test_the_lane_opens(self):
+        self.assertTrue(True)
+        self.assertEqual(
+            1,
+            1)
+
+    def test_the_lane_closes(self):
+        with self.assertRaises(ValueError):
+            int("x")
+        self.assertIsNone(None)
+"""
+
+
+class TestMovedTests(Base):
+    """A test file that moves with its code lands when each assertion's whole statement is in a new test file (#1577)."""
+
+    def setUp(self):
+        super().setUp()
+        self.body = "Files area: lane/, extra/"
+        self.put(MOVE_FROM, MOVE_TESTS)
+        self.put("lane/lane.py", "def lane():\n    return 1\n")
+        self.push()
+
+    def put(self, path, text):
+        (self.wt / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.wt / path).write_text(text)
+
+    def push(self):
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the lane (#9)"); git(self.wt, "push", "-q", "origin", "HEAD:main")
+
+    def move(self, files, body=None):
+        """The refusal of a commit that moves the lane's code, deletes its test file and writes `files`."""
+        (self.wt / "extra").mkdir(exist_ok=True)
+        git(self.wt, "mv", "lane/lane.py", "extra/lane.py"); git(self.wt, "rm", "-q", MOVE_FROM)
+        for path, text in files.items():
+            self.put(path, text)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
+        return cmd_land.weakening(self.wt, "origin/main", body or self.body)[0]
+
+    def test_a_test_file_moved_with_its_code_lands(self):
+        self.assertEqual("", self.move({MOVE_TO: MOVE_TESTS}))
+        with mock.patch.object(cmd_land, "_validates", return_value=True):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+
+    def test_a_split_into_collected_files_at_another_indentation_lands(self):
+        head, tail = MOVE_TESTS.split("    def test_the_lane_closes(self):\n")
+        flat = "def test_closes(self):\n" + textwrap.indent(textwrap.dedent(tail), "    ")
+        self.assertEqual("", self.move({MOVE_TO: head, "extra/tests/test_lane_closes.py": flat}))
+
+    def test_a_dropped_assertion_is_refused_and_named(self):
+        refused = self.move({MOVE_TO: MOVE_TESTS.replace("        self.assertIsNone(None)\n", "")})
+        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
+        self.assertIn("unmatched in the new test files: self.assertIsNone(None)", refused)
+
+    def test_a_changed_continuation_line_leaves_the_statement_unmatched(self):
+        refused = self.move({MOVE_TO: MOVE_TESTS.replace("            1)\n", "            2)\n")})
+        self.assertIn("removes 1 assertion(s)", refused)
+        self.assertIn("unmatched in the new test files: self.assertEqual( 1, 1)", refused)
+
+    def test_a_changed_body_of_an_asserting_block_leaves_it_unmatched(self):
+        self.assertIn("unmatched in the new test files: with self.assertRaises(ValueError): int(\"x\")", self.move({MOVE_TO: MOVE_TESTS.replace('int("x")', "pass")}))
+
+    def test_one_added_copy_covers_only_one_of_two_removals(self):
+        self.put(MOVE_FROM, MOVE_TESTS + "        self.assertIsNone(None)\n")
+        self.push()
+        refused = self.move({MOVE_TO: MOVE_TESTS})
+        self.assertIn("removes 1 assertion(s)", refused)
+        self.assertIn("unmatched in the new test files: self.assertIsNone(None)", refused)
+
+    def test_a_file_the_runner_does_not_collect_covers_nothing(self):
+        self.assertIn(f"{MOVE_FROM}:1 removes 4 assertion(s)", self.move({"extra/tests/lane.py": MOVE_TESTS}))
+
+    def test_an_assertion_added_to_a_test_file_that_was_there_covers_nothing(self):
+        self.put(MOVE_TO, "")
+        self.push()
+        self.assertIn(f"{MOVE_FROM}:1 removes 4 assertion(s)", self.move({MOVE_TO: MOVE_TESTS}))
+
+    def test_a_statement_only_quoted_in_a_new_file_covers_nothing(self):
+        self.assertIn("removes 4 assertion(s)", self.move({MOVE_TO: f"TEXT = '''\n{MOVE_TESTS}'''\n"}))
+
+    def test_the_copy_of_a_declared_removal_covers_no_other_removal(self):
+        self.put(MOVE_FROM, MOVE_TESTS + "\n    def test_the_lane_waits(self):\n        self.assertIsNone(None)\n")
+        self.push()
+        body = f"Removes tests: {MOVE_FROM}::test_the_lane_waits\nFiles area: {MOVE_FROM}, extra/"
+        self.assertIn("removes 1 assertion(s)", self.move({MOVE_TO: MOVE_TESTS}, body))
 
 
 class TestRemovalReader(unittest.TestCase):
