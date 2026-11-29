@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1083,7 +1084,8 @@ class TestRealIo(unittest.TestCase):
         """#1552: a line before the validation runs and one with its seconds after it, or one line for a recorded pass."""
         git(self.repo, "remote", "add", "origin", str(self.repo))
         start = "Validating the base, origin/main, before any new builder starts."
-        for code, ended in ((0, "Base validation passed in 94s"), (1, "Base validation failed in 94s: FAIL: gate")):
+        saved = Path(os.environ["OLIVERCODE_HOME"]) / "logs" / f"base-{self.repo.name}.log"
+        for code, ended in ((0, "Base validation passed in 94s"), (1, f"Base validation failed in 94s: FAIL: gate (whole output: {saved})")):
             with mock.patch.object(cmd_drain.time, "monotonic", side_effect=[100.0, 194.4]), mock.patch("builtins.print") as out:
                 def validate(wt):
                     print("(validating)")
@@ -1889,6 +1891,46 @@ class NotTheStorysFailure(unittest.TestCase):
                 mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, f"gate\n{BROKEN}")):
             self.assertEqual(("", BROKEN), (self.io.base_failure(), self.io.base_failure(fresh=True)))
+
+    def checked(self, script, tests=""):
+        """(the base check's line, what it printed) for a real validation `script` beside a test module holding `tests`."""
+        repo = self.real(script)
+        (repo / "test_x.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n" + (tests or "    pass\n"))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "tests", "--no-verify")
+        self.io = cmd_drain.Io(repo, "o/r")
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))):
+            return quiet(self.io.base_failure)
+
+    PRINTS = "    def test_passes(self):\n        print('FAIL: printed on purpose')\n"
+    UNITTEST = f'"{sys.executable}" -B -m unittest test_x\n'
+
+    def test_an_errored_or_failed_test_is_named_and_a_passing_tests_printed_fail_line_is_not(self):
+        """#1602: stdout is flushed after unittest's summary, so the printed line is the output's last one that says FAIL."""
+        tests = self.PRINTS + "    def test_errors(self):\n        raise ValueError\n    def test_wrong(self):\n        self.fail()\n"
+        line, _ = self.checked(self.UNITTEST, tests)
+        self.assertRegex(line, r"^ERROR: test_errors \(test_x\.T[\w.]*\), FAIL: test_wrong \(test_x\.T[\w.]*\)$")
+
+    def test_a_named_test_is_found_when_the_kept_tail_has_lost_its_heading(self):
+        script = self.UNITTEST.strip() + "; seq 200; echo 'FAIL: printed on purpose'; exit 1\n"
+        line, _ = self.checked(script, "    def test_errors(self):\n        raise ValueError\n")
+        self.assertIn("ERROR: test_errors", line)
+
+    def test_a_landing_log_is_compared_by_the_tests_its_last_run_names(self):
+        heading = "=" * 70 + "\nERROR: {} (test_x.T)\n"
+        log = f"{heading.format('test_first')}--- validate failed, rerun\n{heading.format('test_last')}--- validate failed, rerun\nRESULT validate-failed\n"
+        self.assertEqual("ERROR: test_last (test_x.T)", cmd_drain.failing_line(cmd_drain.agent_loop.gate_tail(log)))
+
+    def test_a_step_that_fails_without_unittest_is_named_by_its_failure_line(self):
+        script = self.UNITTEST + "echo 'docs check FAILED'\nexit 1\n"
+        line, _ = self.checked(script, self.PRINTS)
+        self.assertEqual("docs check FAILED", line)
+
+    def test_a_failed_base_check_saves_the_whole_output_to_the_file_its_line_names(self):
+        line, said = self.checked("echo first line; seq 200; echo 'gate FAILED'; exit 1\n")
+        saved = Path(re.search(r"Base validation failed in \d+s: gate FAILED \(whole output: (.+)\)", said)[1])
+        self.assertEqual(self.home / "logs", saved.parent)
+        self.assertEqual(["first line", *map(str, range(1, 201)), "gate FAILED"], saved.read_text().splitlines())
 
     def test_a_new_drain_starts_a_storys_backstop_from_what_the_run_log_says_it_spent(self):
         rows = [{"story": "story-5", "round": 1, "cost_usd": 11.50, "slug": "o/r"}, {"story": "story-5-review", "round": 1, "cost_usd": 0.20, "slug": "o/r"},
