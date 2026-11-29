@@ -1304,6 +1304,190 @@ class TestSkipFollowsAReExport(Base):
                 self.assertIn("adds a skip", self.check(after, before))
 
 
+OR = "|" + "| true"
+QUIET = f"2>/dev/null {OR}"
+FREEZE = f'freeze() {{ local c; kill -STOP "$1" {QUIET}; for c in $(pgrep -P "$1" 2>/dev/null); do freeze "$c"; done; }}\n'
+END = f'end_children() {{ local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill -TERM "$c" {QUIET}; kill -CONT "$c" {QUIET}; done; }}\n'
+STOP = f'stop_tree() {{ freeze "$1"; end_children "$1"; kill -KILL "$1" {QUIET}; }}\n'
+SCRIPT = "scripts/validate.sh"
+SHELL = "#!/usr/bin/env bash\n"
+GUARDS = SHELL + FREEZE + END + STOP
+
+
+def _stop(*body, opener="stop() {", closer="}"):
+    return "\n".join([opener, *(f"  {line}" for line in body), closer]) + "\n"
+
+
+class CommitCheck(Base):
+    put = TestMovedTests.put
+
+    def commits(self, before, after):
+        """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
+        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
+        for files, message in ((before, "base"), (after, "change")):
+            for path, text in files.items():
+                self.put(path, text)
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "--allow-empty", "-m", f"{message} (#9)")
+        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
+
+
+class TestStopGuards(CommitCheck):
+    """A signal guard in a stop function of a shell validation script is no weakened test (#1665)."""
+
+    def script(self, after, before="exit 0\n", path=SCRIPT):
+        return self.commits({path: before}, {path: after})
+
+    def test_three_stop_functions_land(self):
+        (self.wt / SCRIPT).write_text(GUARDS)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Stop the children (#9)")
+        with mock.patch.object(cmd_land, "_validates", return_value=True):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+
+    def test_each_allowed_form_passes(self):
+        kill = f'kill -9 123 "$!" "$name" "${{name}}" "$9" "$@" >/dev/null 2>&1 {OR}'
+        cases = {
+            "every target and redirection": SHELL + _stop(kill),
+            "every signal": SHELL + _stop(*(f'kill -{sig} "$1" {OR}' for sig in "TERM KILL INT HUP STOP CONT 15 9 2 1".split())),
+            "a loop over lines, with comments": SHELL + _stop("# the children", "local a b", 'for b in "$@" $(pgrep -P "$!" 2>/dev/null)', "do",
+                                                              f'kill -9 "$b" {QUIET}', "sleep 1", "done", closer="}  # done"),
+            "a comment between the code and the opener": SHELL + "echo\n\n# stops\n" + _stop(kill),
+            "a call to a stop function below": SHELL + _stop(kill, "later") + _stop(kill, opener="later() {"),
+            "a shebang and no suffix": SHELL + _stop(kill),
+        }
+        for form, text in cases.items():
+            with self.subTest(form):
+                self.assertEqual("", self.script(text, path=".githooks/pre-commit" if "suffix" in form else SCRIPT))
+
+    def test_anything_else_in_or_after_the_function_is_refused(self):
+        guard = f'kill -9 "$1" {QUIET}'
+        lines = [f'kill "$1" {OR}', f'kill -USR1 "$1" {OR}', f'kill -s TERM "$1" {OR}', f'kill -9 -KILL "$1" {OR}', f"kill -9 {OR}",
+                 f"kill -9 $1 {OR}", f"kill -9 $! {OR}", f'kill -9 "$10" {OR}', f'kill -9 "$*" {OR}', f'kill -9 "${{1:-0}}" {OR}',
+                 f"kill -9 -1 {OR}", f'kill -9 "a$b" {OR}', f'kill -9 "$1" 2> /dev/null {OR}', f'kill -9 "$1" &>/dev/null {OR}',
+                 f'kill -9 "$1" >out {OR}', f'make "$1" {OR}']
+        cases = {line: _stop(line) for line in lines}
+        for line in ("echo", "local c=1", "local -r c", 'for c in "$1"; do sleep 1; done', 'local c; for c in *; do sleep 1; done',
+                     'local c; for c in $(pgrep -f "$1" 2>/dev/null); do sleep 1; done', 'local c; for c in "$1"; do sleep 1; done 2>/dev/null',
+                     "sleep 0.5", "sleep 1 &", "sleep 1 && sleep 1", "sleep 1 # wait", "stop 1", "other", "done", "# a \\", "sleep 1;;"):
+            cases[line] = _stop(guard, line)
+        for closer in ("} 2>/dev/null", "} &", "} && echo", "}; echo", "}#", f"}} {OR}", ""):
+            cases[f"closed by {closer!r}"] = _stop(guard, closer=closer)
+        cases["an indented opener"] = "  " + _stop(guard)
+        cases["another opener"] = _stop(guard, opener="function stop {")
+        cases["a call to a function that is none"] = _stop(guard, "other") + _stop(guard, "echo", opener="other() {")
+        cases["a carriage return"] = _stop(guard) + "echo\r\n"
+        for difference, text in cases.items():
+            with self.subTest(difference):
+                self.assertIn("adds " + "|" + "| true", self.script(SHELL + text))
+
+    def test_only_a_shell_validation_script_outside_test_and_workflow_folders_counts(self):
+        for path, text in (("tests/validate.sh", GUARDS), (".github/workflows/validate.sh", GUARDS), ("scripts/validate.py", "\n" + FREEZE),
+                           (SCRIPT, "#!/usr/bin/env python3\n" + FREEZE)):
+            with self.subTest(path):
+                self.assertIn(f"{path}:2 adds", self.script(text, path=path))
+
+    def test_a_line_with_another_swallowed_result_is_refused(self):
+        refused = self.script(GUARDS.replace(STOP, STOP.rstrip() + f" # make {OR}\n") + f"make {OR}\n")
+        self.assertIn(f"{SCRIPT}:4 adds", refused)
+        self.assertIn(f"{SCRIPT}:5 adds", refused)
+        self.assertEqual(2, refused.count("adds"), refused)
+
+    def test_a_function_joined_to_the_line_before_is_refused(self):
+        for above in ("echo \\", "echo |", "echo |&", "echo &&", f"echo {'|' * 2}", "echo # then", "echo |\n\n# why"):
+            with self.subTest(above):
+                self.assertIn("adds", self.script(f"{SHELL}{above}\n{FREEZE}"))
+
+    def test_a_redefined_name_is_refused(self):
+        extra = ["kill() { :; }", "function pgrep { :; }", "  sleep () { :; }", "alias true=false", "alias -g a=b 'local'=c", "freeze() { :; }",
+                 "function freeze { :; }", "alias freeze=:", "if x; then kill\\\n() { :; }; fi"]
+        for line in extra:
+            with self.subTest(line):
+                self.assertIn("adds", self.script(GUARDS + line + "\n"))
+
+    def test_a_guard_that_stops_qualifying_is_refused_without_an_added_line(self):
+        held = SHELL + _stop(f'kill -9 "$1" {QUIET}', "sleep 1")
+        self.assertEqual("", self.script("echo\n" + held.replace("sleep 1", "sleep 2"), held))
+        self.assertEqual("", self.script(SHELL + _stop("sleep 1"), held), "a removed guard")
+        cases = {"a statement": held.replace("sleep 1", "echo"), "text after the brace": held.replace("\n}", "\n} 2>/dev/null"),
+                 "an alias": held + "alias kill=:\n", "another shell": held.replace("bash", "fish"),
+                 "a joined line": held.replace("stop()", "echo |\nstop()")}
+        for difference, text in cases.items():
+            with self.subTest(difference):
+                refused = self.script(text, held)
+                self.assertIn(f"{SCRIPT}:{text.split(chr(10)).index(f'  kill -9 \"$1\" {QUIET}') + 1} keeps", refused)
+                self.assertNotIn("adds", refused)
+
+
+GATE = "unittest.skip" + 'Unless(shutil.which("node"), "needs node")'
+IMPORTS = "import shutil\nimport unittest\n\n"
+GATED = f"{IMPORTS}\n@{GATE}\nclass TestA(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\nclass TestB(unittest.TestCase):\n    @{GATE}\n    def test_b(self):\n        pass\n"
+
+
+def _shared(name="needs_node", call=GATE):
+    return GATED.replace(f"\n@{GATE}\nclass TestA", f"{name} = {call}\n@{name}\nclass TestA").replace(f"    @{GATE}", f"    @{name}")
+
+
+class TestSharedSkip(CommitCheck):
+    """Identical skips that become one name are no new skip (#1665)."""
+
+    def gate(self, after=None, before=GATED, others=None):
+        return self.commits({SUITE: before}, {SUITE: _shared() if after is None else after, **(others or {})})
+
+    def test_identical_skips_that_become_one_name_pass(self):
+        self.assertEqual("", self.gate())
+        call = "unittest.skip" + 'Unless(all(shutil.which(c) for c in ("node",)) and (lambda x: len(x))("a"), "needs node")'
+        self.assertEqual("", self.gate(_shared(call=call), GATED.replace(GATE, call)))
+
+    def test_the_name_used_anywhere_else_is_refused(self):
+        after = _shared()
+        cases = {
+            "a comment": (after + "# needs_node\n", {}),
+            "a call": (after + "needs_node(print)\n", {}),
+            "a use that held no skip": (after + "\n\n@needs_node\nclass TestC:\n    pass\n", {}),
+            "two uses for one removed skip": (after.replace("    @needs_node\n", "    @needs_node\n    @needs_node\n"), {}),
+            "a use that moved": (after.replace("def test_b", "def test_c"), {}),
+            "a shared qualified name": (after + "\n    def test_b(self):\n        pass\n", {}),
+            "a use with a comment": (after.replace("    @needs_node", "    @needs_node  # here"), {}),
+            "one use": (after.replace("    @needs_node\n", ""), {}),
+            "another Python file": (after, {"lib/gates.py": "from test_gate import needs_node\n"}),
+        }
+        for difference, (text, others) in cases.items():
+            with self.subTest(difference):
+                self.assertIn("adds a skip", self.gate(text, others=others))
+
+    def test_a_name_with_a_meaning_is_refused(self):
+        self.assertIn("adds a skip", self.gate(before=GATED + "# needs_node\n", after=_shared() + "# kept\n"))
+        for name in ("any", "pytestmark", "load_tests", "__node__", "test_node", "setUpNode", "tearDownNode"):
+            with self.subTest(name):
+                self.assertIn("adds a skip", self.gate(_shared(name)))
+
+    def test_anything_but_the_same_skip_is_refused(self):
+        after, line = _shared(), f"needs_node = {GATE}\n"
+        cases = {
+            "another condition": (_shared(call=GATE.replace('"node")', '"git")')), GATED),
+            "another reason": (_shared(call=GATE.replace("needs node", "later")), GATED),
+            "a second target": (after.replace(line, "other = " + line), GATED),
+            "a second statement": (after.replace(line, line.rstrip() + "; shutil = None\n"), GATED),
+            "a comment on the line": (after.replace(line, line.rstrip() + "  # node\n"), GATED),
+            "not at the top level": (after.replace(line, "if True:\n    " + line), GATED),
+            "a blank line after it": (after.replace(line, line + "\n"), GATED),
+            "a statement before the last use": (after.replace("class TestB", "shutil.which = bool\n\n\nclass TestB"), GATED),
+        }
+        for difference, call, imports in (
+                ("an import below", GATE, "import unittest\n\n"),
+                ("a name bound twice", GATE, "import shutil\nimport unittest\nshutil = None\n\n"),
+                ("a name that is no import", GATE, "import unittest\nshutil = None\n\n"),
+                ("a conditional import", GATE, "import unittest\nif True:\n    import shutil\n\n"),
+                ("a builtin the file binds", GATE.replace('shutil.which("node")', "any([])"), IMPORTS + "any = all\n"),
+                ("a walrus", GATE.replace('shutil.which("node")', '(n := shutil.which("node"))'), IMPORTS)):
+            below = "\nimport shutil\n" if difference == "an import below" else ""
+            cases[difference] = tuple(text.replace(IMPORTS, imports) + below for text in (_shared(call=call), GATED.replace(GATE, call)))
+        for difference, (text, before) in cases.items():
+            with self.subTest(difference):
+                self.assertIn("adds a skip", self.gate(text, before))
+
+
 class TestRemovalReader(unittest.TestCase):
     """The reader checks each test a story names for removal, on a routine story too (#1484)."""
 
