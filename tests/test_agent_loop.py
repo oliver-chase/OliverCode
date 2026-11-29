@@ -127,6 +127,38 @@ class TestRunLogRounds(unittest.TestCase):
         self.assertTrue(out["done"])
 
 
+class TestRunLogKinds(unittest.TestCase):
+    """#1660: every call's row holds its session id and its kind."""
+
+    def setUp(self):
+        self.repo, self.home = temp_dir(self), temp_dir(self)
+        scratch_repo(self.repo, branch="main")
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def calls(self):
+        rows = (json.loads(line) for line in agent_loop.run_log_lines())
+        return [(r["story"], r["kind"], r.get("session")) for r in rows if "round" in r]
+
+    def test_a_builder_and_a_reader_round_name_their_session_and_whether_they_built_or_read(self):
+        run = Scripted(model.ModelTimeout("too slow", "b1"), reply(session_id="b1"), model.ModelTimeout("too slow", "r1"), reply("PASS", session_id="r2"))
+        agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None)
+        self.assertEqual([("story-1", "build", "b1")] * 2 + [("story-1-review", "read", "r1"), ("story-1-review", "read", "r2")], self.calls())
+
+    def test_a_judgement_or_any_other_question_is_drain_overhead(self):
+        for session, brief in (("bug-intake", "Is this a bug? {task}"), ("story-5", settle_stopped.JUDGE_BRIEF)):
+            agent_loop.review("the task", self.repo, session, "", run=Scripted(reply("answer", session_id=session)), say=lambda *_: None, brief=brief)
+        self.assertEqual([("bug-intake-review", "overhead", "bug-intake"), ("story-5-review", "overhead", "story-5")], self.calls())
+
+    def test_a_row_from_before_the_change_or_with_no_id_has_an_unknown_session(self):
+        agent_loop.append_run_log({"story": "story-1", "round": 1, "cost_usd": 0.5})
+        agent_loop.log_round("story-1", 2, "haiku", {"session_id": ""}, kind="build")
+        self.assertEqual([None, None], [json.loads(line).get("session") for line in agent_loop.run_log_lines()])
+
+
 class TestExitOne(unittest.TestCase):
     """#877: a session that stops on the turn cap or the timeout is resumed once, and every non-zero exit records the CLI's own stop reason and stderr."""
 

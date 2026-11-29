@@ -947,7 +947,7 @@ def _log_chat_tokens(lead: Path, session: str, began: float, row: dict) -> None:
     A row's `from` and `until` are the span it covered. Raises OSError or ValueError when the kept rows cannot be read."""
     from lib import cmd_status  # local import: only a chat landing reads the whole history
 
-    earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session]
+    earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
     counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
     start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
     for runner, path in [("thread", lead), *(("subagent", p) for p in sorted((lead.parent / session / "subagents").rglob("*.jsonl")))]:  # a workflow's agents sit a folder deeper
