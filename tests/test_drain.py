@@ -63,7 +63,7 @@ class FakeIo:
     def list_open(self):
         return [i for i in self.issues if i["number"] not in self.closed]
 
-    def claimed(self, i): return i["number"] in self.claims
+    def claimed(self, i): return "claimed by b1 at 2026-01-02T03:04:05Z" if i["number"] in self.claims else ""
     def capacity(self):
         return self.cap.pop(0) if isinstance(self.cap, list) and len(self.cap) > 1 else (self.cap[0] if isinstance(self.cap, list) else self.cap)
     def limit(self): return 4
@@ -1492,11 +1492,68 @@ class TestRealIo(unittest.TestCase):
             log = Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl"
             self.assertEqual(expected, [json.loads(l)["stage"] for l in log.read_text().splitlines()] if log.exists() else [])
 
-    def test_release_drops_the_local_claim(self):
-        cmd_drain.cmd_dispatch._local_claim("o/r", 7, cmd_drain.time.time(), write="drain")
-        with mock.patch.object(cmd_drain.cmd_dispatch.gh_budget, "refusal", return_value="held"):
-            self.io.release(7)
-        self.assertEqual(cmd_drain.cmd_dispatch._local_claim("o/r", 7, cmd_drain.time.time()), "")
+    def test_a_graphql_hold_lets_a_stopped_story_comment_and_release_over_rest(self):  # #1603
+        cmd_drain.gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
+        sent, real_run = [], subprocess.run
+
+        def only_gh(args, *a, **kw):
+            if args[0] != "gh":
+                return real_run(args, *a, **kw)
+            sent.append(args[1:])
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+
+        self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
+        self.io.build = lambda *a: {"done": True, "tokens": 1}
+        self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda wt, n: False
+        self.io.land = lambda wt, n: (False, "RESULT validate-failed")
+        with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(cmd_drain, "notify"), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
+                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
+            self.io.claim(7)
+            del sent[:]
+            self.assertEqual((False, 1), cmd_drain.work_story(self.io, issue(7), state()))
+            bodies = [a for args in sent for a in args if a.startswith("body=")]
+            self.assertTrue(any(b.startswith("body=Drain blocked: Landing failed") for b in bodies), bodies)
+            self.assertTrue(any(b.startswith("body=Claim released") for b in bodies), bodies)
+            before = len(sent)
+            for call in (["api", "graphql", "-f", "query={viewer{login}}"], ["project", "item-list", "1"]):
+                refused = cmd_drain.cmd_dispatch.gh(call)
+                self.assertEqual((1, True), (refused.returncode, "GraphQL" in refused.stderr))
+            self.assertEqual(before, len(sent))
+        self.assertEqual("", cmd_drain.cmd_dispatch._local_claim("o/r", 7, time.time()))
+
+    def test_a_release_that_cannot_be_posted_keeps_the_claim_until_a_run_that_can_write(self):  # #1603
+        budget, claim = cmd_drain.gh_budget, cmd_drain.cmd_dispatch._local_claim
+        posted = []
+        ok = lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", "")
+        failed = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502:\nbad gateway")
+        for n, (cause, patch, runner, agent) in enumerate((
+                ("rate limit was hit", mock.patch.object(budget, "refusal", lambda resource="": "GitHub's rate limit was hit" if resource != "graphql" else ""), ok, "drain"),
+                ("its share", mock.patch.object(budget, "reserve_write", return_value="The drain is at its share"), ok, "drain"),
+                ("HTTP 502: bad gateway", mock.patch.object(budget, "refusal", return_value=""), failed, "a-session-id")), start=7):
+            with self.subTest(cause):
+                claim("o/r", n, time.time(), write=agent)
+                del posted[:]
+                with patch:
+                    sent, said = quiet(cmd_drain.Io(self.repo, "o/r", agent, runner).release, n)
+                self.assertEqual((False, []), (sent, posted))
+                self.assertEqual(1, len(said.splitlines()), said)
+                self.assertIn(f"#{n} keeps its claim", said)
+                self.assertIn(cause, said)
+                self.assertEqual(f"held by {agent}", claim("o/r", n, time.time()))
+                out = []
+                with mock.patch.object(cmd_drain, "status_page", return_value=""):
+                    self.assertTrue(cmd_drain.take_run(cmd_drain.Io(self.repo, "o/r", runner=ok), "o/r", "drain r", say=out.append))
+                self.assertIn("body=Claim released\n- Session: drain", " ".join(posted[0]))
+                self.assertIn(f"Released the claims no run holds: #{n}.", out[-1])
+                self.assertEqual("", claim("o/r", n, time.time()))
+                run_lock.release("o/r", os.getpid())
+
+    def test_a_stop_comment_during_a_rest_hold_is_queued_and_sent_at_the_next_replay(self):  # #1603
+        cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
+        self.io.comment(7, "Drain blocked: validation failed.")
+        sent = []
+        cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append((argv, cwd)) or subprocess.CompletedProcess(argv, 0, "", ""))
+        self.assertEqual([(["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=Drain blocked: validation failed."], str(self.repo))], sent)
 
 
 class Held(FakeIo):
@@ -1998,6 +2055,17 @@ class DetachedRun(unittest.TestCase):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
         calls = [c for c in run.call_args_list if c.args and c.args[0][0] == "osascript"]
         self.assertIn("Not started: 1 blocked by an open story, 1 owner-gated, 2 too large to build and not split.", calls[-1].args[0][2])
+
+    def test_a_ready_story_with_a_live_claim_is_named_once_and_the_run_end_row_says_why(self):  # #1603
+        io = FakeIo([issue(1), issue(2)], cap=1)
+        io.claims = {1}
+        with mock.patch.object(cmd_drain, "notify") as notify:
+            _, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io)
+        why = "it is claimed by b1 at 2026-01-02T03:04:05Z"
+        self.assertEqual([2], io.started)
+        self.assertEqual(1, out.count(f"Skipped #1: {why}."), out)
+        self.assertEqual({"1": why}, self.rows()[-1]["skipped"])
+        self.assertIn("Not started: 1 already claimed.", notify.call_args.args[0])
 
     def test_a_run_that_skips_every_story_says_why_in_watch_and_the_notification(self):  # #1510
         from lib import cmd_status

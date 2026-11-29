@@ -132,7 +132,7 @@ def new_state() -> dict:
 
 def skipped_summary(skipped: dict, repo: str) -> str:
     """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met (#1456, #1510). `skipped` maps a story number to its kind."""
-    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "size": "too large to build and not split", "other": "not ready to build"}
+    labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "size": "too large to build and not split", "claimed": "already claimed", "other": "not ready to build"}
     counts = [f"{n} {labels[k]}" for k in labels if (n := sum(1 for v in skipped.values() if v == k))]
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 
@@ -292,8 +292,8 @@ class Io:
             rows = []
         return sorted(held | {r["number"] for r in rows if isinstance(r, dict) and r.get("state") == "open" and "number" in r})
 
-    def claimed(self, issue: dict) -> bool:
-        """True when another session holds a live claim."""
+    def claimed(self, issue: dict) -> str:
+        """Who holds a live claim on the story, as 'claimed by NAME at TIME' or 'held by NAME', else ''."""
         n, now = issue["number"], time.time()
         rows: list = []
         if issue.get("comments"):
@@ -303,7 +303,7 @@ class Io:
             except ValueError:
                 rows = []
         story = {"comments": rows}
-        return bool(cmd_dispatch.live_claim(self.gh, self.slug, n, story, now))
+        return cmd_dispatch.live_claim(self.gh, self.slug, n, story, now)
 
     def limit(self) -> int:
         """The most builders this run may hold: --parallel N, else the machine-wide limit (#1055)."""
@@ -481,8 +481,12 @@ class Io:
         return cmd_land.stack([(wt, str(n)) for wt, n in items])
 
     def comment(self, n: int, body: str) -> None:
+        """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it (#1603)."""
         self.said[n] = body
-        self.gh(["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"])
+        post = ["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"]
+        done = self.gh(post)
+        if done.returncode and (gh_budget.refusal("rest") or gh_budget.is_limit(done.stderr)):
+            gh_budget.enqueue(["gh", *post], cwd=str(self.repo))
 
     def close_by_script(self, worktree: Path, n: int, why: str, stage: str = "landed") -> tuple[bool, str]:
         """Log the builder entry for the commit that names the story on origin's default branch, then close the story through complete_story.py
@@ -573,27 +577,31 @@ class Io:
         now = now or time.time()
         for n, posted in list(self.claimed_at.items()):
             cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
-            if now - posted < cmd_dispatch.log_action.CLAIM_HOURS * 900 or gh_budget.refusal() or gh_budget.reserve_write(lane="drain"):
+            if now - posted < cmd_dispatch.log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             body = cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
             cmd_dispatch.log_action.post_comment(self.slug, n, body, lambda args: self.gh(["api", *args]))
             self.claimed_at[n] = now
 
-    def release(self, n: int) -> None:
-        """Drop the local claim and post the release comment, so no outcome leaves the story held (#877)."""
+    def release(self, n: int) -> bool:
+        """Post the release comment and drop the local claim, so no outcome leaves the story held (#877). When the comment cannot be posted,
+        the local claim stays, one line says why, and the next run that takes the repo posts it (#1603). Returns True when it was posted."""
         self.claimed_at.pop(n, None)
-        cmd_dispatch._local_claim(self.slug, n, time.time(), clear=True)
-        if gh_budget.refusal() or gh_budget.reserve_write(lane="drain"):
-            return
-        stamp = cmd_dispatch.datetime.datetime.now(cmd_dispatch.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            cmd_dispatch.log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
-                                                 lambda args: self.gh(["api", *args]))
-        except RuntimeError:
-            pass
+        why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
+        if not why:
+            stamp = cmd_dispatch.datetime.datetime.now(cmd_dispatch.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            try:
+                cmd_dispatch.log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
+                                                     lambda args: self.gh(["api", *args]))
+            except RuntimeError as exc:
+                why = str(exc)
+        cmd_dispatch._local_claim(self.slug, n, time.time(), write=self.agent if why else "", clear=not why, owed=bool(why))
+        if why:
+            print(f"#{n} keeps its claim until a later run posts Claim released: {' '.join(why.split())}", flush=True)
+        return not why
 
     def claim(self, n: int, size: str = "") -> None:
-        """Write the claim, locally and as a comment, before the builder starts. While the GitHub budget is held, the comment waits and the card's move to In Progress is queued."""
+        """Write the claim, locally and as a comment, before the builder starts. While REST is held or the drain is at its write share, no comment is posted and the card's move to In Progress is queued."""
         now = time.time()
         cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
         self.claimed_at[n] = self.claim_start[n] = now
@@ -602,7 +610,7 @@ class Io:
         agent_loop.STORY_SLUG[f"story-{n}"] = self.slug
         agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent (#1481)
         agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed")
-        if gh_budget.refusal() or gh_budget.reserve_write(lane="drain"):
+        if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
             cfg = backlog_config(self.repo)
             cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": "In Progress"}}]}]))
             return
@@ -1060,8 +1068,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         reported.add((issue["number"], tuple(held)))
                         say(f"Skipped #{issue['number']}: {reasons[issue['number']]}.")
                     continue
-                skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
-                reasons.pop(issue["number"], None)
+                if skipped.get(issue["number"]) != "claimed":  # a claim is read again below, and only its end clears that reason
+                    skipped.pop(issue["number"], None)
+                    reasons.pop(issue["number"], None)
                 todo.append(issue)
             state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so (#1490)
             if todo:
@@ -1087,9 +1096,15 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
                     continue
-                if io.claimed(issue):
+                if claim := io.claimed(issue):
                     taken.add(issue["number"])
+                    skipped[issue["number"]], reasons[issue["number"]] = "claimed", f"it is {claim}"
+                    if (issue["number"], "claimed") not in reported:  # once per drain, though a renewed claim changes its time (#1603)
+                        reported.add((issue["number"], "claimed"))
+                        say(f"Skipped #{issue['number']}: it is {claim}.")
                     continue
+                skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
+                reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
                 running[pool.submit(work_story, io, issue, state, enqueue)] = issue
                 busy.append(areas)
@@ -1151,15 +1166,15 @@ def status_page() -> str:
 
 def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
-    behind (#1076). A claim under any other agent is a chat session's, which only ages out (#1536). A dead `dispatch --from` run claims as its
-    session, and the lock's building list names its story."""
+    behind (#1076), or one whose release comment is still to be posted (#1603). Any other claim under another agent is a chat session's, which
+    only ages out (#1536). A dead `dispatch --from` run claims as its session, and the lock's building list names its story."""
     try:
         claims = json.loads((gh_budget.home() / "dispatch-claims.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.items()
-                  if key.startswith(prefix) and key[len(prefix):].isdigit() and mine.get("agent") in ("drain", "dispatch"))
+                  if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") in ("drain", "dispatch") or mine.get("release")))
 
 
 def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool:
@@ -1174,10 +1189,8 @@ def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) 
     if taken:
         say(f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board.")
     stale = sorted(set(taken.get("building") or []) | set(local_claims(slug)))  # no live run holds the repo, so every claim a runner left is stale (#1076)
-    if stale:
-        say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in stale)}.")
-    for n in stale:
-        io.release(n)
+    if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself (#1603)
+        say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
     return True
 
 
