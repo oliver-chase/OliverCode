@@ -581,14 +581,15 @@ def digest_path() -> Path:
 
 
 def run_log() -> list[dict]:
-    """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty."""
+    """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty.
+    The daily check's row is left out, since it records no story or run (#1607)."""
     rows = []
     for line in agent_loop.run_log_lines():
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict):
+        if isinstance(row, dict) and "check" not in row:
             rows.append(row)
     return rows
 

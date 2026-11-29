@@ -341,6 +341,64 @@ class TestRunLog(unittest.TestCase):
         self.assertEqual(("project", 900), (row["settings"], row["start_tokens"]))
 
 
+class TestRunLogHistory(unittest.TestCase):
+    """#1607: a roll keeps the older backup, and each new row names the commit that wrote it."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.log, self.backup = self.home / "run-log.jsonl", self.home / "run-log.jsonl.1"
+
+    def full(self, name):
+        return json.dumps({"story": name, "pad": "x" * agent_loop.LOG_CAP}) + "\n"
+
+    def kept(self):
+        return sorted((self.home / "backups").glob("run-log.jsonl.*"))
+
+    def test_each_roll_keeps_the_older_backup_under_its_own_name_and_the_readers_see_the_two_live_files(self):
+        self.backup.write_text(self.full("first"))
+        self.log.write_text(self.full("second"))
+        agent_loop.append_run_log({"story": "third"})
+        self.assertEqual([self.full("first")], [p.read_text() for p in self.kept()])
+        self.assertEqual(["second", "third"], [json.loads(line)["story"] for line in agent_loop.run_log_lines()])
+        self.log.write_text(self.full("fourth"))
+        agent_loop.append_run_log({"story": "fifth"})
+        self.assertEqual([self.full("first"), self.full("second")], [p.read_text() for p in self.kept()])
+        self.assertEqual(["fourth", "fifth"], [json.loads(line)["story"] for line in agent_loop.run_log_lines()])
+
+    def test_the_first_roll_has_no_older_backup_to_keep(self):
+        self.log.write_text(self.full("first"))
+        agent_loop.append_run_log({"story": "second"})
+        self.assertEqual([], self.kept())
+        self.assertEqual(self.full("first"), self.backup.read_text())
+
+    def test_a_backup_that_cannot_be_kept_is_not_overwritten_and_the_row_is_still_written(self):
+        self.backup.write_text(self.full("first"))
+        self.log.write_text(self.full("second"))
+        (self.home / "backups").write_text("a file where the folder goes")
+        agent_loop.append_run_log({"story": "third"})
+        self.assertEqual(self.full("first"), self.backup.read_text())
+        self.assertEqual("third", json.loads(self.log.read_text().splitlines()[-1])["story"])
+
+    def test_a_log_rolled_with_no_keep_folder_replaces_its_backup_as_before(self):
+        log = self.home / "drain-x.log"
+        log.write_text("n" * (agent_loop.LOG_CAP + 1))
+        log.with_name("drain-x.log.1").write_text("old")
+        agent_loop.roll(log)
+        self.assertFalse(log.exists())
+        self.assertFalse((self.home / "backups").exists())
+
+    def test_a_new_row_names_the_checkouts_commit_and_a_written_row_is_not_changed(self):
+        old = '{"story": "old"}\n'
+        self.log.write_text(old)
+        agent_loop.append_run_log({"story": "new"})
+        text = self.log.read_text()
+        self.assertTrue(text.startswith(old))
+        self.assertEqual(git(REPO_ROOT, "rev-parse", "HEAD").stdout.strip(), json.loads(text.splitlines()[-1])["commit"])
+
+
 class TestStartSize(unittest.TestCase):
     """#976: the start size is the context of the session's first call, read from the first assistant line of its transcript and nothing after it."""
 
