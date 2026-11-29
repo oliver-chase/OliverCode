@@ -3,7 +3,7 @@
 It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`; a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function and skips rewritten as one name (#1665); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484).
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566).
 
@@ -14,6 +14,7 @@ stays in its worktree, and no branch is pushed for it.
 from __future__ import annotations
 
 import ast
+import builtins
 import contextlib
 import fcntl
 import json
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -45,6 +47,17 @@ VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
 SKIP = re.compile(r"@(?:unittest\.|pytest\.mark\.)?skip|\bskip(?:Test|If|Unless)?\(|\.skip\(|\bx(?:it|describe|test)\(|mark\.xfail")
 OR_TRUE = re.compile(r"\|\|\s*true\b")
 ASSERT = re.compile(r"\bassert\w*\(|\bassert\s|\bexpect\(")
+# A stop function of a shell script holds only these statements, and only its guards may swallow a result (#1665)
+SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+SHELL_VAR = rf'"\$(?:{SHELL_NAME}|\{{{SHELL_NAME}\}}|[1-9]|@)"'
+SHELL_TARGET = rf'(?:[0-9]+|"\$!"|{SHELL_VAR})'
+STOP_OPENER = re.compile(rf"({SHELL_NAME})\(\) \{{(?=[ \t]|$)")
+STOP_STATEMENT = re.compile(
+    rf"(?:(?P<guard>kill[ \t]+-(?:TERM|KILL|INT|HUP|STOP|CONT|15|9|2|1)(?:[ \t]+{SHELL_TARGET})+(?:[ \t]+(?:2>/dev/null|>/dev/null|2>&1))*[ \t]*\|\|[ \t]*true)"
+    rf"|local(?P<local>(?:[ \t]+{SHELL_NAME})+)"
+    rf"|for[ \t]+(?P<loop>{SHELL_NAME})[ \t]+in(?:[ \t]+(?:{SHELL_VAR}|\$\(pgrep[ \t]+-P[ \t]+{SHELL_TARGET}[ \t]+2>/dev/null\)))+"
+    rf"|(?P<done>done)|sleep[ \t]+[0-9]+|(?P<call>{SHELL_NAME})(?:[ \t]+{SHELL_VAR})*)[ \t]*(?:;|$)")
+SHELL_SHEBANG = re.compile(r"#![ \t]*(?:\S*/)?(?:env[ \t]+)?(?:ba|da)?sh(?![\w.-])")
 PENDING = "After-landing step pending"  # how the line starts that the drain reads from a land's output (#1566)
 # a section headed by a Markdown heading or a bold line, up to the next heading, so a scenario that only says "after landing" is none
 AFTER_LANDING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*\**|\*\*)(?:After landing|Machine step)\b(.*?)(?=^#{1,6}[ \t]|\Z)", re.I | re.M | re.S)
@@ -484,9 +497,175 @@ def _followed_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, i
     return followed
 
 
+def _outside_names(call: ast.expr) -> set[str]:
+    """The names an expression reads that no lambda or comprehension inside it binds."""
+    inner = set()
+    for node in ast.walk(call):
+        if isinstance(node, ast.Lambda):
+            bound, parts = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}, [node.body]
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            bound = {name.id for loop in node.generators for name in ast.walk(loop.target) if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)}
+            parts = [part for part in ast.iter_child_nodes(node) if not isinstance(part, ast.comprehension)]
+            for i, loop in enumerate(node.generators):
+                parts += [loop.target, *loop.ifs, *([loop.iter] if i else [])]  # the first iterable is read outside
+        else:
+            continue
+        inner |= {id(name) for part in parts for name in ast.walk(part) if isinstance(name, ast.Name) and name.id in bound}
+    return {node.id for node in ast.walk(call) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in inner}
+
+
+def _shares_skip(path: str, line: int, before: str, after: dict[str, str], removed: set[int]) -> bool:
+    """Whether added line `line` of test file `path` only names a skip that two or more removed decorators held, and each use of the name takes the
+    place of one of them (#1665). `after` holds the commit's Python files and `removed` the numbers of the lines it takes out of `path`."""
+    tree, old = _parsed(after[path]), _parsed(before)
+    assign = next((node for node in tree.body if node.lineno == line), None) if tree and old else None
+    if not (isinstance(assign, ast.Assign) and len(assign.targets) == 1 and isinstance(assign.targets[0], ast.Name)):
+        return False
+    name, call, lines = assign.targets[0].id, assign.value, after[path].split("\n")
+    if assign.col_offset or assign.end_lineno != line or lines[line - 1].encode()[assign.end_col_offset:].strip():
+        return False
+    if not (isinstance(call, ast.Call) and ast.unparse(call.func) == "unittest.skipUnless") or any(isinstance(n, ast.NamedExpr) for n in ast.walk(call)):
+        return False
+    if hasattr(builtins, name) or name in ("pytestmark", "load_tests") or name.startswith(("test", "setUp", "tearDown")) or name[:2] == name[-2:] == "__":
+        return False
+    word = re.compile(rf"\b{name}\b")
+    if word.search(unicodedata.normalize("NFKC", before)):  # Python reads an identifier in this form
+        return False
+    imports = {id(alias) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom)) and node.end_lineno < line for alias in node.names}
+    for read in _outside_names(call):
+        bound = _bindings(tree, read)
+        if not (len(bound) == 1 and id(bound[0]) in imports if bound else hasattr(builtins, read)):
+            return False
+    uses = []
+    for other, source in after.items():
+        for number, text in enumerate(unicodedata.normalize("NFKC", source).split("\n"), 1):
+            if word.search(text) and (other, number) != (path, line):
+                if other != path or lines[number - 1].strip() != f"@{name}":
+                    return False
+                uses.append(number)
+    if len(uses) < 2 or min(uses) < line:
+        return False
+    decorators = {d.lineno: d for node in ast.walk(old) for d in getattr(node, "decorator_list", [])}
+    held = before.split("\n")
+    spare = Counter(owner for number, owner in _decorated(old).items()
+                    if number in removed and decorators[number].end_lineno == number and held[number - 1].lstrip().startswith("@")
+                    and ast.dump(decorators[number]) == ast.dump(call))
+    owners = _decorated(tree)
+    taken = Counter(owners.get(number) for number in uses)  # None, a line that decorates nothing or a name two share, is never spare
+    if taken - spare:
+        return False
+    span = [(min(n.lineno for n in [node, *getattr(node, "decorator_list", [])]), node) for node in tree.body]
+    span = [(start, node) for start, node in span if line < start <= max(uses)]
+    return span[0][0] == line + 1 and all(isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) for _, node in span)
+
+
+def _shared_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> set[tuple[str, int]]:
+    """(path, line) of each added line in a Python test file that only gives repeated skips one name (#1665)."""
+    asked = [(path, line) for path, line, sign, text, _ in rows
+             if sign == "+" and path.endswith(".py") and TEST_FILE.search(path) and SKIP.search(text)]
+    if not asked:
+        return set()
+    after = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s != "D" and p.endswith(".py")}
+    return {(path, line) for path, line in asked if path in after and _shares_skip(
+        path, line, gitfiles.run(wt, "show", f"{since}:{path}").stdout, after, {was for p, _, sign, _, was in rows if p == path and sign == "-"})}
+
+
+def _definitions(source: str, name: str) -> int:
+    """How often the lines of a shell script define a function or an alias called `name`."""
+    joined = source.replace("\\\n", "")
+    functions = re.findall(rf"(?<![\w-]){name}[ \t]*\([ \t]*\)|(?<![\w-])function[ \t]+{name}(?![\w-])", joined)
+    aliases = re.findall(rf"\balias\b.*?(?<![\w-]){name}=", re.sub(r"[\"'\\]", "", joined))
+    return len(functions) + len(aliases)
+
+
+def _stop_body(lines: list[str], first: int, column: int) -> tuple[list[int], set[str]] | None:
+    """(the line number of each guard, the names called) of the function whose body starts at `column` of lines[first], when it holds only what a
+    stop function may and closes with a brace that only a comment follows. Else None."""
+    guards, calls, local, depth, looping = [], set(), set(), 0, False
+    for i in range(first, len(lines)):
+        if "\\" in lines[i]:
+            return None
+        rest = lines[i][column if i == first else 0:].lstrip(" \t")
+        if i > first and rest.startswith("#"):
+            continue
+        while rest:
+            if looping:  # a for loop's `do` comes next
+                do = re.match(r"do(?:[ \t]+|$)", rest)
+                if not do:
+                    return None
+                looping, depth, rest = False, depth + 1, rest[do.end():]
+                continue
+            if rest.startswith("}"):
+                return (guards, calls) if not depth and re.fullmatch(r"\}(?:[ \t]+#.*|[ \t]*)", rest) else None
+            found = STOP_STATEMENT.match(rest)
+            if not found:
+                return None
+            if found["guard"]:
+                guards.append(i + 1)
+            elif found["local"]:
+                local.update(found["local"].split())
+            elif found["loop"]:
+                if found["loop"] not in local:
+                    return None
+                looping = True
+            elif found["done"]:
+                depth -= 1
+                if depth < 0:
+                    return None
+            elif found["call"]:
+                calls.add(found["call"])
+            rest = rest[found.end():].lstrip(" \t")
+    return None
+
+
+def _stop_guards(path: str, source: str) -> set[int]:
+    """The numbers of the lines of a shell validation script on which each `|| true` ends a guard in a stop function (#1665).
+    shortcut: a definition from a sourced file, eval or PATH is not seen, nor an opener inside an earlier open quote or heredoc; parse the shell when
+    one hides a result."""
+    shell = SHELL_SHEBANG.match(source) if source.startswith("#!") else path.endswith((".sh", ".bash"))
+    if not shell or TEST_FILE.search(path) or "workflows/" in path or re.search("[\r\0\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", source):
+        return set()
+    if any(_definitions(source, name) for name in ("kill", "pgrep", "sleep", "true", "local")):
+        return set()
+    lines, functions = source.split("\n"), {}
+    for i, line in enumerate(lines):
+        opener = STOP_OPENER.match(line)
+        if not opener or _definitions(source, opener[1]) != 1:
+            continue
+        # the line may join the one before. A stop function's own lines hold no # and end in no operator, so only its opener needs this check
+        above = next((text.rstrip() for text in reversed(lines[:i]) if text.strip() and not text.lstrip().startswith("#")), "")
+        body = None if "#" in above or above.endswith(("\\", "|", "|&", "&&")) else _stop_body(lines, i, opener.end())
+        if body:
+            functions[opener[1]] = body
+    while lost := [name for name, (_, calls) in functions.items() if calls - functions.keys()]:
+        for name in lost:
+            del functions[name]
+    guards = Counter(number for numbers, _ in functions.values() for number in numbers)
+    return {number for number, count in guards.items() if count == len(OR_TRUE.findall(lines[number - 1]))}
+
+
+def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> tuple[set[tuple[str, int]], list[str]]:
+    """((path, line) of each guard line the changed validation scripts hold after the commit, the refusal of each kept line that was a guard before
+    it and is none now) (#1665)."""
+    guarded, found = set(), []
+    for _, path in changed:
+        if not VALIDATION_FILE.search(path):
+            continue
+        before, after = (gitfiles.run(wt, "show", f"{rev}:{path}", text=False).stdout.decode(errors="replace") for rev in (since, "HEAD"))
+        was, now = _stop_guards(path, before), _stop_guards(path, after)
+        gone = {number for p, _, sign, _, number in rows if p == path and sign == "-"}
+        came = {number for p, number, sign, _, _ in rows if p == path and sign == "+"}
+        # the lines the diff keeps pair up in order
+        kept = zip(*([n for n in range(1, source.count("\n") + 2) if n not in changes] for source, changes in ((before, gone), (after, came))))
+        found += [f"{path}:{new} keeps || true where it no longer ends a stop function's guard" for old, new in kept if old in was and new not in now]
+        guarded |= {(path, number) for number in now}
+    return guarded, found
+
+
 def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
              before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
-             modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset()) -> list[str]:
+             modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset(),
+             guarded: set[tuple[str, int]] = frozenset()) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
@@ -496,7 +675,8 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one has moved: each new statement
     covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
     still matches when only such a base name became such a new one (#1584). `followed` holds the (file, line) of each added skip that
-    only follows a removed re-export, which is not counted (#1625)."""
+    only follows a removed re-export (#1625) or names repeated skips once, and `guarded` that of each line whose every `|| true` ends a guard in a
+    stop function (#1665). Neither is counted."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
     code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
@@ -541,7 +721,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text) and (path, line) not in followed:
             found.append(f"{path}:{line} adds a skip")
-        if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text):
+        if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text) and (path, line) not in guarded:
             found.append(f"{path}:{line} adds || true to a test command")
         if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())) \
                 and (sign, path, was if sign == "-" else line) not in counted:
@@ -573,7 +753,9 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
                     for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
     rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout)
-    found += weakened(rows, excused, before, added, after, modules, _followed_skips(wt, since, rows))
+    guarded, unguarded = _guards(wt, since, rows, changed)
+    followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed)
+    found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
