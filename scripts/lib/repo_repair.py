@@ -1,21 +1,37 @@
-"""Daily repair of adopted repos: a clean fast-forward to the default branch, and one repair story for their setup gaps (#1643).
+"""Daily repair of adopted repos: a clean fast-forward to the default branch, one repair story for their setup gaps (#1643) and the repair
+of their managed files, permission policy and ignore rules (#1644).
 
 An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
 device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded through
 maintain.fast_forward; any other checkout is left as it is and the report says why. A repo with setup gaps (health_checks._file_gaps) gets
-one repair story in Backlog under its errorEpic while that epic is open, and none while a story of that title is open. Nothing is queued
-for the owner: a repo that stays unrepaired is named in the report and tried again on the next daily run.
+one repair story in Backlog under its errorEpic while that epic is open, and none while a story of that title is open. A recorded contract
+exception leaves its gap out of both the story and the repair.
+
+With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
+missing permission policy and the missing ignore lines, in one commit of those paths that cites the repair story. Nothing is repaired where
+one of those paths holds uncommitted work or while an earlier repair commit waits to be pushed, and a refused commit puts the files back.
+The repair never pushes. Nothing is queued for the owner: a repo that stays unrepaired is named in the report and tried again on the next
+daily run.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 
 from lib import gitfiles, intake, local_config, open_issues, placement, repo_state
 
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
 TITLE = "Repair the setup of {name}"
+REPAIRED = ("managed-files", "permission-policy", "ignore")  # the requirements of docs/CONTRACT.md that repair themselves
+SUBJECT = "Repair the setup files from OliverCode"  # begins each repair commit, which is how a waiting one is found
+
+
+def handles(health_failure: str) -> bool:
+    """True when a health failure line, "<repo>: <requirement>: ...", names a gap the daily repair handles."""
+    parts = health_failure.split(": ", 2)
+    return len(parts) == 3 and parts[1] in REPAIRED
 
 
 def _default_branch(path: Path) -> str:
@@ -57,39 +73,152 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> None:
         problems.append(maintain.Problem(STEP, f"{path.name} is {behind} commit(s) behind origin/{branch} and clean", fixable=True))
 
 
-def _body(path: Path, gaps: list[tuple[str, str, str]], epic: int) -> str:
-    lines = [f"- {requirement}: {why}. Fix: `{fix}`" for requirement, why, fix in gaps]
+def _gaps(path: Path) -> list:
+    """The repo's setup gaps, without those its contract records an unexpired exception for."""
+    from lib import health_checks
+    granted = health_checks.contract_exceptions(path)
+    return [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if gap.requirement not in granted]
+
+
+def _body(path: Path, gaps: list, epic: int) -> str:
+    lines = [f"- {gap.requirement}: {gap.why}. Fix: `{gap.fix}`" for gap in gaps]
     return (f"Daily maintenance finds {path} short of the repo standards in docs/CONTRACT.md, so its repair needs a story to cite:\n\n"
             + "\n".join(lines)
             + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
-def _file_repair(path: Path, fix: bool, problems: list) -> None:
-    """File one repair story for the setup gaps, under the repo's open errorEpic. A missing epic is named by its config key."""
-    from lib import health_checks
+def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | None:
+    """File one repair story for the setup gaps, under the repo's open errorEpic, and return the number of the filed or already open one.
+    A missing epic is named by its config key."""
     from lib.local_config import OC_ROOT
-    gaps = health_checks._file_gaps(path, OC_ROOT)
     if not gaps:
-        return
+        return None
     found = intake.epic_of(path, OC_ROOT) if intake.has_backlog_config(path) else None
     if not found or found[2] != "open":
         config = path / (intake.BACKLOG_CONFIG if (path / intake.BACKLOG_CONFIG).is_file() else intake.LOCAL_BACKLOG_CONFIG)
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no open errorEpic to file a repair story under: "
                                          f"set the errorEpic key, to an open epic's issue number, in {config}"))
-        return
+        return None
     slug, epic, _ = found
     title = TITLE.format(name=path.name)
     opened = open_issues.fetch(slug)
+    waiting = [issue for issue in opened or [] if str(issue.get("title", "")).startswith(title)]
     if opened is None:
         problems.append(_problem(f"{path.name}: the open issues of {slug} could not be read, so no repair story was filed", fixable=True))
-    elif any(str(issue.get("title", "")).startswith(title) for issue in opened):
+    elif waiting:
         problems.append(_problem(f"{path.name}: a repair story is already open, so none is filed"))
+        return waiting[0].get("number")
     elif not fix:
         problems.append(_problem(f"{path.name}: a repair story would be filed in Backlog (run with --fix)", fixable=True))
     else:
         number = intake.file_story(slug, path, title, _body(path, gaps, epic), intake.gh_api, status="Backlog")
         problems.append(_problem(f"{path.name}: filed repair story #{number} in Backlog" if number
                                          else f"{path.name}: the repair story could not be filed", fixable=True, fixed=bool(number)))
+        return number
+    return None
+
+
+def _shipped(source: str, copy: Path) -> bool:
+    """True when COPY is byte for byte a version an OliverCode commit held at SOURCE, so nobody edited it."""
+    oc_root = local_config.OC_ROOT
+    blob = gitfiles.out(oc_root, "hash-object", "--no-filters", str(copy.resolve()), timeout=60).strip()
+    return bool(blob) and blob in gitfiles.out(oc_root, "log", "--format=", "--raw", "--no-abbrev", "--", source, timeout=60).split()
+
+
+def _plain(repo: Path, rel: str) -> bool:
+    """True when writing REL changes a file of the repo itself: it is no link and no folder, and its folder does not lead outside."""
+    target = repo / rel
+    return not target.is_symlink() and (target.is_file() or not target.exists()) and target.parent.resolve().is_relative_to(repo.resolve())
+
+
+def _append(target: Path, lines: tuple[str, ...]) -> None:
+    with target.open("ab") as handle:
+        handle.write(("\n" + "\n".join(lines) + "\n").encode())
+
+
+def _plan(repo: Path, gaps: list) -> tuple[dict[str, Callable], list[str]]:
+    """(the write that repairs each path, the managed files that stay because they match no shipped copy or are not plain files)."""
+    from lib import policy
+    writes, kept = {}, []
+    for gap in gaps:
+        if gap.requirement == "managed-files":
+            for rel, source in zip(gap.paths, gap.needs):
+                target = repo / rel
+                if _plain(repo, rel) and (not target.exists() or _shipped(source, target)):
+                    writes[rel] = lambda target=target, source=source: target.write_bytes((local_config.OC_ROOT / source).read_bytes())
+                else:
+                    kept.append(rel)
+        elif gap.requirement == "permission-policy" and _plain(repo, policy.POLICY_FILE):
+            writes[policy.POLICY_FILE] = lambda: policy.write_default(repo)
+        elif gap.requirement == "ignore" and _plain(repo, ".gitignore"):
+            writes[".gitignore"] = lambda lines=gap.needs: _append(repo / ".gitignore", lines)
+    return writes, kept
+
+
+def _commit(repo: Path, writes: dict[str, Callable], story: int) -> str:
+    """Write the repair and commit those paths alone. Returns what commit_changes says, and puts the files back unless it committed."""
+    targets = [repo / rel for rel in writes]
+    before = {target: target.read_bytes() if target.is_file() else None for target in targets}
+    new_folders = {folder for target in targets for folder in target.parents if folder.is_relative_to(repo) and not folder.exists()}
+    message = (f"{SUBJECT} (#{story})\n\nDaily maintenance repairs {', '.join(writes)}.\n\n"
+               "No test: setup files written by OliverCode's daily maintenance\nSize: XS\n")
+    said = "not committed"
+    try:
+        for target, write in zip(targets, writes.values()):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            write()
+        said = gitfiles.commit_changes(repo, list(writes), message)
+    except OSError as error:
+        said = f"not committed, a file could not be written ({error})"
+    finally:
+        if not said.startswith("committed "):
+            for target, data in before.items():
+                if data is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    target.write_bytes(data)
+            for folder in sorted(new_folders, key=lambda f: len(f.parts), reverse=True):
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+    return said
+
+
+def _blocked(path: Path, branch: str, paths: list[str]) -> str:
+    """Why the repair of PATHS must wait, or "" when the checkout is level with its remote and none of them holds uncommitted work."""
+    if gitfiles.out(path, "rev-parse", "--abbrev-ref", "HEAD", timeout=60).strip() != branch:
+        return f"the checkout is off {branch}"
+    if gitfiles.out(path, "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}", timeout=60).split() != ["0", "0"]:
+        return f"{branch} is not level with origin/{branch}"
+    dirty = gitfiles.changed_paths(path, *paths)
+    return f"{', '.join(dirty)} holds uncommitted work" if dirty else ""
+
+
+def _repair(path: Path, gaps: list, story: int | None, fix: bool, problems: list) -> None:
+    """Repair the managed files, permission policy and ignore rules the repo misses, in one local commit that cites STORY."""
+    branch = _default_branch(path)
+    writes, kept = _plan(path, gaps)
+    if kept:
+        problems.append(_problem(f"{path.name}: {', '.join(kept)} matches no shipped copy, so it stays, since it may hold a check the repo runs"))
+    waiting = gitfiles.out(path, "log", "--format=%h", f"--grep=^{SUBJECT} (#", f"origin/{branch}..{branch}", timeout=60).split()
+    if waiting:
+        problems.append(_problem(f"{path.name}: repair commit {', '.join(waiting)} waits to be pushed, so no second one is made"))
+        return
+    if not writes:
+        return
+    names = ", ".join(writes)
+    why = _blocked(path, branch, list(writes))
+    if not why and fix and not story:
+        why = "there is no repair story to cite"
+    if why:
+        problems.append(_problem(f"{path.name}: {names} not repaired, because {why}"))
+    elif not fix:
+        problems.append(_problem(f"{path.name}: {names} would be repaired and committed (run with --fix)", fixable=True))
+    else:
+        said = _commit(path, writes, story)
+        done = said.startswith("committed ")
+        text = (f"{path.name}: repaired {names} and {said}, citing #{story}. The commit waits to be pushed" if done
+                else f"{path.name}: {names} {said}, so the files are back as they were")
+        problems.append(_problem(text, fixable=True, fixed=done))
 
 
 def _problem(text: str, fixable: bool = False, fixed: bool = False):
@@ -98,9 +227,10 @@ def _problem(text: str, fixable: bool = False, fixed: bool = False):
 
 
 def check(cfg, fix: bool) -> list:
-    """The daily repair of every adopted repo: its fast-forward, then its repair story. Each repo is reported as fixed or reported."""
+    """The daily repair of every adopted repo: its fast-forward, its repair story, then its setup files. Each repo is reported as fixed or reported."""
     problems: list = []
     for path in adopted(cfg):
         _fast_forward(path, fix, problems)
-        _file_repair(path, fix, problems)
+        gaps = _gaps(path)
+        _repair(path, gaps, _file_repair(path, gaps, fix, problems), fix, problems)
     return problems

@@ -10,6 +10,7 @@ Once a day `--fix` also ends each handed-off chat that is still running and quie
 It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
+With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
 """
 
 from __future__ import annotations
@@ -308,7 +309,7 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
-    return [Problem("health", l) for l in lines] if code else []
+    return [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines] if code else []
 
 
 STRAY_COMMANDS = {"claude", "ffmpeg", "python", "python3", "Python"}

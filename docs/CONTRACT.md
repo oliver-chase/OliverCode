@@ -25,6 +25,16 @@ Health checks its requirements on every adopted repo, which holds `QUALITY_BASEL
 | `branches` | origin holds only its default branch, so a stray branch is found within a day ("The backlog" in `docs/RULES.md`) | a person, who reads origin with `git ls-remote` | `olivercode clean --apply` for the merged branches, and delete the rest |
 | `delete-on-merge` | GitHub deletes a pull request's branch when it merges | a person, who reads the repo's GitHub setting | `gh repo edit OWNER/REPO --delete-branch-on-merge` |
 
+## What repairs itself
+
+Daily maintenance (`olivercode maintain --fix`) repairs three gaps in each adopted repo except OliverCode itself, and commits the repaired files alone, citing the repo's repair story:
+
+- `managed-files`: a missing file, or one equal to an earlier shipped copy. A file that matches no shipped copy stays and the report names it, since it may hold a check the repo runs
+- `permission-policy`: a missing `.olivercode/policy.json` gets the default policy
+- `ignore`: the missing lines are added to `.gitignore`
+
+It repairs only a checkout level with its remote's default branch, and changes nothing in a repo where a file it would change holds uncommitted work, while an earlier repair commit is not pushed, or with no repair story to cite. When the repo's own gates refuse the commit, the files are put back. It never pushes, so the commit waits on this computer, and the checkout cannot fast-forward once its remote moves until that commit is sent. A recorded exception is not repaired. None of these three gaps adds an owner queue line. Every other gap is fixed with the command in the table.
+
 ## What may differ
 
 - Language and toolchain, because the validation command wraps whatever the repo uses
