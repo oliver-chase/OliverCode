@@ -137,7 +137,7 @@ class TestLeftOff(LocalFile):
     def _health(self, values):
         path = self.save(values)
         before = path.read_text()
-        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure")  # the network, and readings that change between two runs
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # the network, and readings that change between two runs
         with mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0)) for name in still}):
             code, text = quiet(cmd_health.command_health)
         self.assertEqual(before, path.read_text())
