@@ -7,10 +7,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, temp_dir
+from _support import REPO_ROOT, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_handoff, cmd_owner  # noqa: E402
+
+
+def thread(session):
+    """The environment of a desktop-app thread whose session key is `session`, and whose app id is app-SESSION."""
+    return {"CLAUDE_CODE_SESSION_ID": session, "CLAUDE_CODE_HOST_SESSION_ID": f"app-{session}"}
 
 
 class Handoff(unittest.TestCase):
@@ -22,6 +27,15 @@ class Handoff(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"OLIVERCODE_HANDOFF_DIR": str(self.folder), "OLIVERCODE_HOME": str(self.home)})
         self.env.start()
         self.addCleanup(self.env.stop)
+        for key in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"):  # a desktop run carries real ones, so each test sets its own
+            os.environ.pop(key, None)
+
+    def claim(self, session, project="OliverCode"):
+        with mock.patch.dict(os.environ, thread(session)):
+            return cmd_handoff.claim_thread(project, session)
+
+    def state(self):
+        return json.loads((self.home / cmd_handoff.THREAD_SESSIONS).read_text(encoding="utf-8"))
 
     def put(self, name, text="x"):
         path = self.folder / name
@@ -139,11 +153,11 @@ class Handoff(unittest.TestCase):
     def write_draft(self, session="s1"):
         draft = self.tmp / "draft.md"
         draft.write_text("Next steps: read the board.", encoding="utf-8")
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+        with mock.patch.dict(os.environ, thread(session)):
             return self.run_cmd("write", "OliverCode", str(draft))[1]
 
     def read_as(self, session):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+        with mock.patch.dict(os.environ, thread(session)):
             return self.run_cmd("read", "OliverCode")[1]
 
     def test_write_prints_the_desktop_calls_and_starts_nothing_itself(self):
@@ -159,8 +173,64 @@ class Handoff(unittest.TestCase):
         self.assertTrue(start.endswith(f"and this prompt: {cmd_handoff.read_prompt('OliverCode', self.folder)}"), start)
         self.assertNotIn("set_session_title", out)
         self.assertIn("call set_pinned for the new session with pinned=true", out)
-        self.assertIn("call set_pinned for s1 with pinned=false", out)
+        self.assertIn("Pin: once the new session has started, call set_pinned for app-s1 with pinned=false.", out)
+        self.assertNotIn("for s1 ", out)  # the calls name the app id, never the session key
         self.assertNotIn("Remote Control", out)
+
+    def test_the_old_thread_stops_its_background_commands_after_a_land_or_validation(self):
+        lines = self.write_draft().splitlines()
+        background = next(line for line in lines if line.startswith("Background:"))
+        self.assertIn("after any land or validation this thread waits on has ended, stop the background commands it runs", background)
+        self.assertLess(lines.index(background), next(i for i, line in enumerate(lines) if line.startswith("Watch:")))
+
+    def test_the_next_thread_retires_the_writer_and_offers_its_archive_once(self):
+        self.write_draft()
+        out = self.read_as("s2")
+        retired = self.state()["retired"]["s1"]
+        self.assertEqual("app-s1", retired["app"])
+        self.assertRegex(retired["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+        self.assertEqual(1, out.count("call archive_session"))
+        self.assertIn("Archive: app-s1 is retired. Only when the owner agrees to archive it, call archive_session once for app-s1.", out)
+        self.assertIn("A refusal, a declined approval or a permission denial is final, and the old thread stays.", out)
+        self.assertNotIn("archive_session once for s1", out)
+
+    def test_a_writer_an_owner_item_names_by_either_id_stays_unpinned_and_unarchived(self):
+        for n, named in enumerate(("s1", "app-s1")):
+            reader = f"reader{n}"  # each pass needs a thread that has no number yet
+            with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": named, "status": "open"}]):
+                self.write_draft()
+                out = self.read_as(reader)
+            self.assertNotIn("archive_session", out, named)
+            self.assertNotIn("app-s1", out, named)
+            self.assertEqual({}, self.state()["retired"], named)
+            self.assertIn(f"call set_pinned for app-{reader} with pinned=true", out)
+
+    def test_a_folder_with_uncommitted_changes_gets_no_archive_step_and_says_why(self):
+        scratch_repo(self.folder)
+        self.write_draft()
+        (self.folder / "notes.txt").write_text("unsaved", encoding="utf-8")
+        out = self.read_as("s2")
+        self.assertNotIn("archive_session", out)
+        self.assertIn(f"Not archived: {self.folder} holds uncommitted git changes", out)
+        self.assertEqual("app-s1", self.state()["retired"]["s1"]["app"])  # still retired, just never offered an archive here
+
+    def test_a_handoff_nobody_reads_or_only_its_writer_reads_retires_nothing(self):
+        self.write_draft()
+        self.assertEqual({}, self.state()["retired"])
+        out = self.read_as("s1")
+        self.assertNotIn("archive_session", out)
+        self.assertEqual({}, self.state()["retired"])
+
+    def test_a_run_with_no_app_id_retires_nothing_and_prints_no_archive_step(self):
+        draft = self.tmp / "draft.md"
+        draft.write_text("Next steps: read the board.", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
+            write_out = self.run_cmd("write", "OliverCode", str(draft))[1]
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s2"}):
+            read_out = self.run_cmd("read", "OliverCode")[1]
+        self.assertNotIn("call set_pinned for s1", write_out)  # no app id, so no pin call names the old thread
+        self.assertNotIn("archive_session", write_out + read_out)
+        self.assertEqual({}, self.state()["retired"])
 
     def test_write_says_to_detach_the_new_session_right_after_start(self):
         self.home.mkdir()
@@ -197,56 +267,57 @@ class Handoff(unittest.TestCase):
         self.assertEqual(({"OliverCode": 9}, "s2", {}), (state["sessions"]["s2"], state["pinned"]["OliverCode"], state["reserved"]))
 
     def test_a_thread_that_did_not_get_writes_calls_is_given_its_title_and_the_pin(self):
-        cmd_handoff.claim_thread("OliverCode", "s1")
+        self.claim("s1")
         self.write_draft()
         out = self.read_as("pasted")
-        self.assertIn('call set_session_title for pasted with "OliverCode 2"', out)
-        self.assertIn("call set_pinned for pasted with pinned=true", out)
-        self.assertIn("call set_session_model for pasted with model sonnet", out)
-        self.assertIn("call set_pinned for s1 with pinned=false", out)
+        self.assertIn('call set_session_title for app-pasted with "OliverCode 2"', out)
+        self.assertIn("call set_pinned for app-pasted with pinned=true", out)
+        self.assertIn("call set_session_model for app-pasted with model sonnet", out)
+        self.assertIn("call set_pinned for app-s1 with pinned=false", out)
 
     def test_a_chat_opened_between_write_and_read_loses_the_pin(self):
-        cmd_handoff.claim_thread("OliverCode", "s1")
+        self.claim("s1")
         self.write_draft()
-        cmd_handoff.claim_thread("OliverCode", "by-hand")
+        self.claim("by-hand")
         before, _, if_missing = self.read_as("s2").partition("Thread: this one is")
-        self.assertIn("call set_pinned for by-hand with pinned=false", before)
+        self.assertIn("call set_pinned for app-by-hand with pinned=false", before)
         self.assertNotIn("by-hand", if_missing)
 
     def test_a_numbered_session_that_reads_a_handoff_gets_no_pin_call(self):
-        cmd_handoff.claim_thread("OliverCode", "s2")
-        cmd_handoff.claim_thread("OliverCode", "s1")
+        self.claim("s2")
+        self.claim("s1")
         self.write_draft()
         out = self.read_as("s2")
         self.assertIn('"OliverCode 1", and no new name is needed', out)
         self.assertNotIn("set_pinned", out)
 
     def test_write_also_unpins_a_newer_thread_that_took_the_pin(self):
-        cmd_handoff.claim_thread("OliverCode", "newer")
+        self.claim("newer")
         out = self.write_draft()
-        self.assertIn("call set_pinned for s1 with pinned=false", out)
-        self.assertIn("call set_pinned for newer with pinned=false", out)
+        self.assertIn("call set_pinned for app-s1 with pinned=false", out)
+        self.assertIn("call set_pinned for app-newer with pinned=false", out)
 
     def test_the_old_thread_unpins_itself_unless_the_owner_queue_names_it(self):
         with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": "s1", "status": "open"}]):
             out = self.write_draft()
         self.assertNotIn("pinned=false", out)
-        self.assertIn("leave it pinned", out)
+        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
 
     def test_a_thread_write_did_not_name_is_pinned_in_place_of_the_old_one(self):
-        cmd_handoff.claim_thread("OliverCode", "s1")
+        self.claim("s1")
         self.put("OliverCode-handoff-2026-11-26.md")
         out = self.read_as("s2")
-        self.assertIn("call set_pinned for s2 with pinned=true", out)
-        self.assertIn("call set_pinned for s1 with pinned=false", out)
+        self.assertIn("call set_pinned for app-s2 with pinned=true", out)
+        self.assertIn("call set_pinned for app-s1 with pinned=false", out)
 
     def test_the_new_thread_is_numbered_from_the_stored_count(self):
         self.home.mkdir()
         (self.home / cmd_handoff.THREAD_NUMBERS).write_text('{"OliverCode": 2}', encoding="utf-8")
         self.put("OliverCode-handoff-2026-11-26.md", "continue here")
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s2"}):
+        with mock.patch.dict(os.environ, thread("s2")):
             _, out = self.run_cmd("read", "OliverCode")
-        self.assertIn('call set_session_title for s2 with "OliverCode 3"', out)
+        self.assertIn('call set_session_title for app-s2 with "OliverCode 3"', out)
+        self.assertNotIn("for s2 with", out)  # the app id, never the session key, names the thread
         self.assertIn("Owner ·", out)
         self.assertEqual({"OliverCode": 3}, json.loads((self.home / cmd_handoff.THREAD_NUMBERS).read_text(encoding="utf-8")))
 

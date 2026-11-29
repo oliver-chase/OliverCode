@@ -107,16 +107,18 @@ class NewThread(unittest.TestCase):
         self.home.mkdir()
         (self.home / cmd_handoff.THREAD_NUMBERS).write_text('{"OliverCode": 8}', encoding="utf-8")
         (self.home / cmd_handoff.THREAD_SESSIONS).write_text(
-            json.dumps({"sessions": {"A": {"OliverCode": 8}}, "pinned": {"OliverCode": "A"}}), encoding="utf-8")
+            json.dumps({"sessions": {"A": {"OliverCode": 8}}, "pinned": {"OliverCode": "A"}, "apps": {"A": "app-A"}}), encoding="utf-8")
         env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID", None)  # each hook run sets the app id of its own session
 
     def run_hook(self, prompt="we need to go back to olivercode", session="B", cwd=None, transcript="absent.jsonl"):
         script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd or self.tmp), "transcript_path": str(self.tmp / transcript)}
-        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True)
+        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=f"app-{session}")
+        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env)
         self.assertEqual((0, ""), (done.returncode, done.stderr))
         return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout else ""
 
@@ -128,25 +130,26 @@ class NewThread(unittest.TestCase):
 
     def test_a_chat_opened_by_hand_that_names_olivercode_is_numbered_and_pinned(self):
         out = self.run_hook()
-        self.assertIn('call set_session_title for B with "OliverCode 9"', out)
-        self.assertIn("call set_pinned for B with pinned=true", out)
-        self.assertIn("call set_pinned for A with pinned=false", out)
-        self.assertIn("call set_session_model for B with model sonnet", out)
+        self.assertIn('call set_session_title for app-B with "OliverCode 9"', out)
+        self.assertIn("call set_pinned for app-B with pinned=true", out)
+        self.assertIn("call set_pinned for app-A with pinned=false", out)
+        self.assertIn("call set_session_model for app-B with model sonnet", out)
+        self.assertNotIn("for B with", out)  # the calls name the app id, never the session key
         self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
         self.assertEqual("B", self.state()["pinned"]["OliverCode"])
 
     def test_a_chat_in_the_olivercode_repo_is_numbered_whatever_the_prompt_says(self):
         for session, cwd in (("B", REPO_ROOT), ("C", REPO_ROOT / "scripts")):
-            self.assertIn(f"call set_pinned for {session} with pinned=true", self.run_hook("fix the parser", session, cwd))
+            self.assertIn(f"call set_pinned for app-{session} with pinned=true", self.run_hook("fix the parser", session, cwd))
         self.assertEqual(10, self.last_number())
 
     def test_the_main_checkout_counts_when_the_hook_runs_from_a_worktree(self):
         main, worktree = scratch_repo(self.tmp / "OC", branch="main"), self.tmp / "oc-staging"
         git(main, "commit", "-q", "--allow-empty", "-m", "first")
         git(main, "worktree", "add", "-q", str(worktree))
-        with mock.patch.object(hint, "OC_ROOT", worktree):
+        with mock.patch.object(hint, "OC_ROOT", worktree), mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": "app-B"}):
             out = hint.new_thread_note({"prompt": "fix the parser", "session_id": "B", "cwd": str(main)})
-        self.assertIn("call set_pinned for B with pinned=true", out)
+        self.assertIn("call set_pinned for app-B with pinned=true", out)
 
     def test_a_chat_about_something_else_is_left_alone(self):
         self.assertEqual("", self.run_hook("fix the parser"))
@@ -179,7 +182,8 @@ class NewThread(unittest.TestCase):
         cmd_owner.add("A", "approve the deploy")
         out = self.run_hook()
         self.assertNotIn("pinned=false", out)
-        self.assertIn("names A, so leave it pinned", out)
+        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
+        self.assertNotIn("app-A", out)
 
     def test_the_title_call_keeps_the_owner_prefix(self):
         self.assertIn(f'keeping an "{cmd_owner.OWNER_PREFIX}" prefix in front', self.run_hook())
@@ -197,22 +201,26 @@ class NewThread(unittest.TestCase):
             (repo / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "App"}', encoding="utf-8")
         return self.run_hook(prompt, session, repo / "docs")
 
+    def claim_as(self, session, project="App"):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": f"app-{session}"}):
+            return cmd_handoff.claim_thread(project, session)
+
     def test_a_started_session_in_a_backlog_repo_is_detached_numbered_and_pinned(self):
-        cmd_handoff.claim_thread("App", "old")
+        self.claim_as("old")
         out = self.started()
         self.assertIn('call detach_session with "self"', out)
-        self.assertIn('call set_session_title for B with "App 2"', out)
-        self.assertIn("call set_pinned for B with pinned=true", out)
-        self.assertIn("call set_pinned for old with pinned=false", out)
+        self.assertIn('call set_session_title for app-B with "App 2"', out)
+        self.assertIn("call set_pinned for app-B with pinned=true", out)
+        self.assertIn("call set_pinned for app-old with pinned=false", out)
         self.assertNotIn("for A with", out)
         self.assertEqual(({"App": 2}, "B"), (self.state()["sessions"]["B"], self.state()["pinned"]["App"]))
 
     def test_an_open_owner_item_keeps_a_started_sessions_old_pin(self):
-        cmd_handoff.claim_thread("App", "old")
+        self.claim_as("old")
         cmd_owner.add("old", "approve the deploy")
         out = self.started()
         self.assertNotIn("pinned=false", out)
-        self.assertIn("names old, so leave it pinned", out)
+        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
 
     def test_a_started_session_outside_a_backlog_repo_is_only_detached(self):
         for out in (self.started(config=False), self.run_hook(STARTED, "C")):  # a repo with no config, and no repo
