@@ -209,8 +209,10 @@ def _cost(rows: list[dict]) -> float:
 
 
 def _tokens(rows: list[dict]) -> int:
-    """The input, output, cache_read and cache_write tokens of the round rows in ROWS."""
-    return sum(int(r.get(k) or 0) for r in rows if "round" in r for k in usage_sessions.TOKENS)
+    """The input, output, cache_read and cache_write tokens of the round rows in ROWS. A chat row that names no session is left out, since the stories one session
+    built side by side each summed the same messages into such rows (#1621)."""
+    return sum(int(r.get(k) or 0) for r in rows if "round" in r and (usage_sessions.runner(r) == "drain" or r.get("session"))
+               for k in usage_sessions.TOKENS)
 
 
 def token_words(count: float) -> str:
@@ -848,7 +850,7 @@ def token_kinds(total: dict) -> str:
 
 def _session_totals(rows: list[dict]) -> tuple[list[dict], dict | None, int]:
     """The session rows among ROWS, the sum of each token kind over those that recorded usage (None when none did) and how many did not. A row marked
-    usage_unknown, or with no token of any kind, records none: its zeros are a gap."""
+    usage_unknown, or with no token that _tokens counts, records none: its zeros are a gap."""
     sessions = [r for r in rows if "round" in r and "stage" not in r]
     counted = [r for r in sessions if not r.get("usage_unknown") and _tokens([r])]
     total = {key: sum(int(r.get(key) or 0) for r in counted) for key in usage_sessions.TOKENS} if counted else None
@@ -875,8 +877,8 @@ def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since
         lines = [f"Stories landed: {len(stories)}{after}." + (f" {left} built in a chat or claimed before the kept rows, left out of the next two lines." if left else ""),
                  f"Sessions per story: {per}. Passed first time: {first}.", f"Median minutes: {', '.join(medians)}."]
     sessions, total, gaps = _session_totals(rows)
-    lines.append(f"Tokens: {token_kinds(total)}." + (f" Unknown for {gaps} of {len(sessions)} sessions." if gaps else "")
-                 if total else "Tokens: unknown, no session usage is recorded.")
+    lines.append((f"Tokens: {token_kinds(total)}." if total else "Tokens: unknown, no session usage is recorded.")
+                 + (f" Unknown for {gaps} of {len(sessions)} sessions." if gaps else ""))
     costs = priced(sessions)
     lines.append(f"Reported cost: ${sum(float(r['cost_usd']) for r in costs):.2f} ({PRICE_NOTE}), from {len(costs)} of {len(sessions)} sessions."
                  if costs else "Reported cost: unknown, no session reports one.")

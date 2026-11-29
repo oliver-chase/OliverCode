@@ -48,6 +48,7 @@ class TestUsageBetween(unittest.TestCase):
         self.assertEqual({"input": 10, "output": 1, "cache_read": 2, "cache_write": 3, "model": "x"}, got)
         self.assertEqual("", usage_sessions.usage_between(path, start + 60, start + 70)["model"])
         self.assertEqual(0, usage_sessions.usage_between(path / "none", 0, 1e12)["input"])
+        self.assertEqual(1100, usage_sessions.usage_between(path, start, start + 60, counted=(start + 20, start + 30))["input"])
 
     def test_a_row_with_no_runner_reads_as_drain(self):
         self.assertEqual("drain", usage_sessions.runner({"story": "story-1"}))

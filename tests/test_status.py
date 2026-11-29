@@ -768,6 +768,32 @@ class TestUsageReport(unittest.TestCase):
             self.assertIn(want, text)
         self.assertNotRegex(text, r"\$0\.00|: 0[.,]| 0 build")
 
+    def test_chat_rows_that_name_no_session_are_in_no_token_total_and_read_unknown(self):
+        """#1621: the older rows of one session summed the same messages, so only a row that names its session is counted. No row is rewritten."""
+        def chat(n: int, runner: str, **extra):
+            return {"story": f"story-{n}", "repo": "r", "runner": runner, "round": 1, "input": 5000, "output": 0, "at": "2026-11-20T10:05:00Z", **extra}
+
+        def stamp_row(n: int, name: str):
+            return {"story": f"story-{n}", "repo": "r", "stage": name, "runner": "thread", "size": "S", "at": "2026-11-20T10:06:00Z"}
+
+        old = [stamp_row(7, "claimed"), chat(7, "thread"), chat(7, "subagent"), stamp_row(7, "landed")]
+        self.write("run-log.jsonl", old)
+        before = (self.home / "run-log.jsonl").read_bytes()
+        text = self.report()[1]
+        self.assertIn("Tokens: unknown, no session usage is recorded. Unknown for 2 of 2 sessions.", text)
+        self.assertNotIn("5,000", text)
+        self.assertEqual(0, cmd_status.landings(old)[0]["tokens"])
+        self.assertIn("not recorded", cmd_status.tokens_per_story([dict(issue("2026-11-01", "2026-11-20"), number=7)], old))
+        self.assertEqual(before, (self.home / "run-log.jsonl").read_bytes())
+        new = [stamp_row(8, "claimed"), chat(8, "thread", session="secret-session", input=300), stamp_row(8, "landed")]
+        self.write("run-log.jsonl", old + new)
+        text = self.report()[1]
+        self.assertIn("Tokens: input 300, output 0", text)
+        self.assertIn("Unknown for 2 of 3 sessions.", text)
+        shown = [text, cmd_status.build_digest("board", [], old + new, NOW), *cmd_status.activity(NOW.timestamp(), {}, old + new, False, 0, ""),
+                 *cmd_status.size_lines(old + new, NOW.timestamp())]
+        self.assertNotIn("secret-session", "\n".join(shown))
+
     def test_no_kept_row_and_no_transcript_read_unknown(self):
         code, text = self.report()
         self.assertEqual(0, code)

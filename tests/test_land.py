@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ from _support import git, git_env, load_script, quiet, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, intake, maintain, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, maintain, usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -436,6 +437,20 @@ class TestLandChatTelemetry(Base):
         (projects / "sess" / "subagents" / "workflows" / "wf_1").mkdir(parents=True)
         (projects / "sess" / "subagents" / "workflows" / "wf_1" / "agent-1.jsonl").write_text(line("b", "sub-model", 7) + "\n")
         p = mock.patch.object(usage_sessions, "transcript", return_value=projects / "sess.jsonl"); p.start(); self.addCleanup(p.stop)
+        self.projects = projects
+
+    def say(self, name: str, *messages):
+        """Write the transcript NAME with one assistant line per (id, epoch second, input tokens)."""
+        lines = [json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
+                             "message": {"id": mid, "model": "m", "usage": {"input_tokens": n}}}) for mid, at, n in messages]
+        (self.projects / name).write_text("\n".join(lines) + "\n")
+
+    def chat(self, story: str, began: int, end: int):
+        with mock.patch.object(cmd_land.time, "time", return_value=end):
+            cmd_land.log_chat_build(self.wt, story, "sess", "S", began)
+
+    def counted(self, story: str) -> int:
+        return sum(r["input"] for r in self.rows() if r["story"] == f"story-{story}" and "round" in r)
 
     def rows(self):
         return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()] if (self.home / "run-log.jsonl").exists() else []
@@ -454,7 +469,49 @@ class TestLandChatTelemetry(Base):
         thread, sub = rows[1], rows[2]
         self.assertEqual((10, 2, 3, 4, "lead-model"), tuple(thread[k] for k in ("input", "output", "cache_read", "cache_write", "model")))
         self.assertEqual((7, "sub-model"), (sub["input"], sub["model"]))
-        self.assertTrue(all("round" in r and "cost_usd" not in r for r in (thread, sub)))
+        self.assertTrue(all("round" in r and "cost_usd" not in r and r["session"] == "sess" for r in (thread, sub)))
+
+    def test_two_stories_of_one_session_with_overlapping_time_count_each_message_once(self):
+        """#1621: story 2 began first and story 1 landed first. Message "split" has a line on each side of the first landing."""
+        t = 1_800_000_000
+        self.say("sess.jsonl", ("early", t + 5, 1), ("both", t + 20, 10), ("split", t + 29, 100), ("split", t + 31, 100), ("late", t + 40, 1000))
+        self.say("sess/subagents/workflows/wf_1/agent-1.jsonl", ("both", t + 20, 10), ("sub", t + 25, 10000), ("sub-late", t + 45, 100000))
+        self.chat("1", t + 10, t + 30)
+        self.chat("2", t, t + 50)
+        self.assertEqual((10110, 101001), (self.counted("1"), self.counted("2")))
+
+    def test_a_later_story_counts_from_the_earlier_landing_even_when_its_branch_is_newer(self):
+        t = 1_800_000_000
+        self.say("sess.jsonl", ("a", t + 5, 1), ("between", t + 35, 10), ("b", t + 45, 100))
+        self.say("sess/subagents/workflows/wf_1/agent-1.jsonl")
+        self.chat("1", t, t + 30)
+        self.chat("2", t + 40, t + 50)
+        self.chat("3", t, t + 60)
+        self.assertEqual((1, 110, 0), (self.counted("1"), self.counted("2"), self.counted("3")))
+
+    def test_two_landings_that_finish_together_count_no_message_twice(self):
+        read = cmd_status.kept_rows
+
+        def slow():
+            found = read()
+            time.sleep(0.3)  # without the lock both landings have read the log before either writes
+            return found
+
+        with mock.patch.object(cmd_status, "kept_rows", slow):
+            both = [threading.Thread(target=cmd_land.log_chat_build, args=(self.wt, n, "sess", "S", time.time() - 60)) for n in ("1", "2")]
+            with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
+                for thread in both:
+                    thread.start()
+                for thread in both:
+                    thread.join()
+        self.assertEqual(17, self.counted("1") + self.counted("2"))
+        self.assertEqual(2, sum(1 for r in self.rows() if "round" in r))
+
+    def test_a_run_log_that_cannot_be_read_writes_no_token_row_and_still_logs_the_landing(self):
+        with mock.patch.object(cmd_status, "kept_rows", side_effect=OSError("no")):
+            _, said = quiet(cmd_land.log_chat_build, self.wt, "9", "sess", "S", time.time() - 60)
+        self.assertEqual(["claimed", "landed"], [r.get("stage") for r in self.rows()])
+        self.assertIn("No token row was written for story #9", said)
 
     def test_the_window_starts_at_the_first_reflog_entry_and_not_at_its_commits_date(self):
         with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"}):
