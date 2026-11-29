@@ -223,7 +223,7 @@ class GroomingReads(unittest.TestCase):
                 repo = {f"e{n}": {"subIssuesSummary": {"total": 2, "completed": 2}} for n in numbers}
                 return json.dumps({"data": {"repository": repo}})
             if args[-1] == "repos/o/r/issues/1/comments":
-                return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built"}]])
+                return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": "OWNER"}]])
             return "[]"
 
         found = bh.check_grooming(items, CONFIG, "Complete", {"Ready", "Backlog"}, runner)
@@ -235,6 +235,13 @@ class GroomingReads(unittest.TestCase):
         self.assertTrue(any(f.startswith("o/other#9") and "another repo" in f for f in found))
         self.assertEqual(30, sum(1 for f in found if "sub-issues closed" in f))
         self.assertTrue(any(f.startswith("#1 ") and "builder entry" in f for f in found))
+
+    def test_only_a_builder_entry_by_the_repos_own_people_counts(self):  # #1630
+        for who, listed in (("OWNER", True), ("MEMBER", True), ("COLLABORATOR", True), ("CONTRIBUTOR", False), ("NONE", False)):
+            with self.subTest(who=who):
+                pages = json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": who}]])
+                found = bh.check_grooming([Grooming.titled(1, "Ready", "story one")], CONFIG, "Complete", {"Ready"}, lambda args: pages)
+                self.assertEqual(listed, any("builder entry" in f for f in found))
 
 
 class ConfigLoading(unittest.TestCase):
@@ -268,6 +275,10 @@ class CloseGateDimension(unittest.TestCase):
     CFG = {"repoOwner": "o", "repoName": "r", "closeGateFromIssue": 50}
 
     @staticmethod
+    def own(body, who="OWNER"):
+        return {"body": body, "author_association": who}
+
+    @staticmethod
     def runner(comments_by_issue, reasons=None):
         def run(args):
             number = int(args[-1].split("/")[-2] if args[-1].endswith("/comments") else args[0].split("/")[-1])
@@ -280,10 +291,18 @@ class CloseGateDimension(unittest.TestCase):
 
     def test_an_issue_closed_without_the_mark_is_flagged_with_its_number_and_fix(self):
         items = [item(60, "Complete"), item(61, "Complete")]
-        found = bh.check_close_gate(items, self.CFG, runner=self.runner({61: [{"body": "done\n\nClosed by complete_story.py."}], 60: [{"body": "Closing."}]}))
+        found = bh.check_close_gate(items, self.CFG, runner=self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]}))
         self.assertEqual(1, len(found))
         self.assertIn("#60", found[0])
         self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
+
+    def test_only_a_close_mark_by_the_repos_own_people_counts(self):  # #1630
+        for who, gaps in (("OWNER", 0), ("MEMBER", 0), ("COLLABORATOR", 0), ("CONTRIBUTOR", 1), ("NONE", 1)):
+            with self.subTest(who=who):
+                comments = {60: [self.own("Closed by complete_story.py.", who)]}
+                found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments))
+                self.assertEqual(gaps, len(found))
+                self.assertTrue(all("closed without complete_story.py" in f for f in found))
 
     def test_a_duplicate_closed_as_not_planned_is_not_flagged(self):
         comments = {60: [{"body": "Duplicate of #70. Findings folded into #70."}]}
@@ -296,7 +315,7 @@ class CloseGateDimension(unittest.TestCase):
         self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
 
     def test_a_comment_that_only_quotes_the_mark_does_not_count(self):
-        quoted = {60: [{"body": "> Closed by complete_story.py."}, {"body": "Closed by complete_story.py. is the mark\nthanks"}]}
+        quoted = {60: [self.own("> Closed by complete_story.py."), self.own("Closed by complete_story.py. is the mark\nthanks")]}
         self.assertEqual(1, len(bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(quoted))))
 
     def test_older_and_open_items_and_a_null_key_are_not_read(self):
