@@ -1210,6 +1210,100 @@ class TestMovedWithRenamedModule(Base):
                                         edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane') + KEPT_TEST}, keep=keep))
 
 
+def _gated(module, reason="'needs the tool'", indent="    "):
+    return indent + "@" + "unittest.skip" + f"Unless({module}.have(), {reason})\n"
+
+
+def _suite(imports="import old\n", gate=_gated("old"), second="", body="pass"):
+    return (f"import unittest\n\n{imports}\n\nclass TestLane(unittest.TestCase):\n{gate}    def test_opens(self):\n        {body}\n\n"
+            f"{second}    def test_closes(self):\n        pass\n")
+
+
+NEW_SUITE = _suite("import new\n", _gated("new"))
+SUITE = "tests/test_gate.py"
+REPO = {SUITE: _suite(), "lib/old.py": "from new import have\n", "lib/new.py": "def have():\n    return True\n"}
+
+
+class TestSkipFollowsAReExport(Base):
+    """A skip decorator that only follows a removed re-export is not a new skip (#1625)."""
+
+    put = TestMovedTests.put
+
+    def check(self, after=None, before=None):
+        """The refusal of a commit that writes `after` over a base holding REPO, changed by `before`."""
+        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
+        for files, message in (({**REPO, **(before or {})}, "base"), ({SUITE: NEW_SUITE, "lib/old.py": "", **(after or {})}, "change")):
+            for path, text in files.items():
+                self.put(path, text)
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", f"{message} (#9)")
+        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
+
+    def test_a_skip_that_follows_a_removed_re_export_lands(self):
+        for path, text in REPO.items():
+            self.put(path, text)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Gate the lane (#9)"); git(self.wt, "push", "-q", "origin", "HEAD:main")
+        self.put(SUITE, NEW_SUITE); self.put("lib/old.py", "")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Drop the re-export (#9)")
+        with mock.patch.object(cmd_land, "_validates", return_value=True):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+
+    def test_aliases_packages_and_a_kept_re_export_are_followed(self):
+        aliased = {SUITE: _suite("import pkg.old as a\n", _gated("a")), "lib/pkg/old.py": "from pkg.new import have as have\n",
+                   "lib/pkg/new/__init__.py": REPO["lib/new.py"]}
+        self.assertEqual("", self.check({SUITE: _suite("import pkg.new as b\n", _gated("b"))}, aliased))
+        self.assertEqual("", self.check({"lib/old.py": REPO["lib/old.py"]}))
+
+    def test_one_removed_line_pays_for_one_added_line(self):
+        refused = self.check({SUITE: _suite("import new\n", _gated("new") * 2)})
+        self.assertIn(f"{SUITE}:8 adds a skip", refused)
+        self.assertEqual(1, refused.count("adds a skip"), refused)
+        self.assertEqual("", self.check({SUITE: _suite("import new\n", _gated("new") * 2)},
+                                        {SUITE: _suite(gate=_gated("old") * 2)}))
+
+    def test_an_unmet_condition_is_refused(self):
+        imports = "import new\nimport old\n"
+        cases = {
+            "the reason also changes": ({SUITE: _suite("import new\n", _gated("new", "'later'"))}, {}),
+            "the name also changes": ({SUITE: NEW_SUITE.replace("new.have()", "new.other()")}, {}),
+            "it moves to another function": ({SUITE: _suite("import new\n", "", _gated("new"))}, {}),
+            "it moves past a kept line": ({SUITE: _suite("import new\n", "    @staticmethod\n" + _gated("new"))},
+                                          {SUITE: _suite(gate=_gated("old") + "    @staticmethod\n")}),
+            "it is a call": ({SUITE: _suite("import new\n", "", body="self.skip" + "Test(new.have())")},
+                             {SUITE: _suite(gate="", body="self.skip" + "Test(old.have())")}),
+            "no removed line is left": ({SUITE: _suite("import new\n", _gated("new"))}, {SUITE: _suite(gate="")}),
+            "the decorator spans lines": ({SUITE: _suite("import new\n", _gated("new", "\n        'x'"))},
+                                          {SUITE: _suite(gate=_gated("old", "\n        'x'"))}),
+            "the change is inside a string": ({SUITE: _suite(imports, _gated("old", "'new.have'"))},
+                                              {SUITE: _suite(imports, _gated("old", "'old.have'"))}),
+            "the change is inside an f-string": ({SUITE: _suite(imports, _gated("old", "f'{new.have}'"))},
+                                                 {SUITE: _suite(imports, _gated("old", "f'{old.have}'"))}),
+            "two names change": ({SUITE: _suite("import new\n", _gated("new", "new.have"))}, {SUITE: _suite(gate=_gated("old", "old.have"))}),
+            "the test file did not parse": ({}, {SUITE: _suite() + "(\n"}),
+            "the test file does not parse": ({SUITE: NEW_SUITE + "(\n"}, {}),
+            "the test file had a star import": ({}, {SUITE: _suite("import old\nfrom os import *\n")}),
+            "the test file has a star import": ({SUITE: _suite("import new\nfrom os import *\n", _gated("new"))}, {}),
+            "a is bound again": ({}, {SUITE: _suite(body="old = 1")}),
+            "b is bound again": ({SUITE: _suite("import new\n", _gated("new"), body="new = 1")}, {}),
+            "b is imported conditionally": ({SUITE: _suite("if True:\n    import new\n", _gated("new"))}, {}),
+            "b is a from import": ({SUITE: _suite("from lib import new\n", _gated("new"))}, {}),
+            "A has a star import": ({}, {"lib/old.py": "from new import have\nfrom os import *\n"}),
+            "A defines the name": ({}, {"lib/old.py": "def have():\n    return False\n"}),
+            "A binds the name again": ({}, {"lib/old.py": "from new import have\nhave = None\n"}),
+            "A imports it conditionally": ({}, {"lib/old.py": "try:\n    from new import have\nexcept ImportError:\n    pass\n"}),
+            "A imports it from elsewhere": ({}, {"lib/old.py": "from other import have\n"}),
+            "A imports another name as it": ({}, {"lib/old.py": "from new import other as have\n"}),
+            "A imports it relatively": ({}, {"lib/old.py": "from .new import have\n"}),
+            "two files are module A": ({}, {"extra/old.py": "from new import have\n"}),
+            "two files are module B": ({}, {"extra/new.py": ""}),
+            "the commit adds a second module B": ({"extra/new.py": "def have():\n    return False\n"}, {}),
+        }
+        for difference, (after, before) in cases.items():
+            with self.subTest(difference):
+                self.assertIn("adds a skip", self.check(after, before))
+
+
 class TestRemovalReader(unittest.TestCase):
     """The reader checks each test a story names for removal, on a routine story too (#1484)."""
 
