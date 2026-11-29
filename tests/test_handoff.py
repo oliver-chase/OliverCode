@@ -10,7 +10,7 @@ from unittest import mock
 from _support import REPO_ROOT, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_handoff, cmd_owner  # noqa: E402
+from lib import cmd_drain, cmd_handoff, cmd_owner, session_reap  # noqa: E402
 
 
 def thread(session):
@@ -193,6 +193,42 @@ class Handoff(unittest.TestCase):
         self.assertIn("Archive: app-s1 is retired. Only when the owner agrees to archive it, call archive_session once for app-s1.", out)
         self.assertIn("A refusal, a declined approval or a permission denial is final, and the old thread stays.", out)
         self.assertNotIn("archive_session once for s1", out)
+
+    def test_remote_control_goes_off_before_the_archive_call_and_only_when_the_owner_agrees(self):
+        self.write_draft()
+        lines = self.read_as("s2").splitlines()
+        remote = next(i for i, line in enumerate(lines) if line.startswith("Remote Control:"))
+        self.assertIn("only when the owner agrees to archive app-s1, call set_remote_control with session_id app-s1 and enabled=false", lines[remote])
+        self.assertIn("A refusal, a declined approval or a permission denial is final", lines[remote])
+        self.assertTrue(lines[remote + 1].startswith("Archive: app-s1 is retired."))
+
+    def test_read_starts_the_check_for_the_retired_writer_as_its_own_process(self):
+        self.write_draft()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": ""}), mock.patch.object(session_reap.subprocess, "Popen") as popen, \
+                mock.patch.object(cmd_handoff, "uncommitted", return_value=False):
+            self.read_as("s2")
+        popen.assert_called_once()
+        self.assertEqual(["-m", "lib.session_reap", "s1"], popen.call_args.args[0][1:])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.assertIsInstance(self.state()["retired"]["s1"]["wrote"], float)
+
+    def test_no_check_starts_without_background_processes(self):
+        self.write_draft()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": "1"}), mock.patch.object(session_reap.subprocess, "Popen") as popen, \
+                mock.patch.object(cmd_handoff, "uncommitted", return_value=False):  # git runs through Popen too
+            self.read_as("s2")
+        popen.assert_not_called()
+
+    def test_with_close_handed_off_chats_off_no_check_starts_and_no_step_is_added(self):
+        config = self.tmp / "local.json"
+        config.write_text('{"closeHandedOffChats": false}', encoding="utf-8")
+        self.write_draft()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": "", "OLIVERCODE_LOCAL_CONFIG": str(config)}), \
+                mock.patch.object(session_reap.subprocess, "Popen") as popen, mock.patch.object(cmd_handoff, "uncommitted", return_value=False):
+            out = self.read_as("s2")
+        popen.assert_not_called()
+        self.assertNotIn("Remote Control", out)
+        self.assertEqual(1, out.count("call archive_session"))
 
     def test_a_writer_an_owner_item_names_by_either_id_stays_unpinned_and_unarchived(self):
         for n, named in enumerate(("s1", "app-s1")):
