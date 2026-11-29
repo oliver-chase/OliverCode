@@ -308,15 +308,8 @@ class Io:
     def claimed(self, issue: dict) -> str:
         """Who holds a live claim on the story, as 'claimed by NAME at TIME' or 'held by NAME', else ''."""
         n, now = issue["number"], time.time()
-        rows: list = []
-        if issue.get("comments"):
-            done = self.gh(["api", f"repos/{self.slug}/issues/{n}/comments"])
-            try:
-                rows = json.loads(done.stdout) if done.returncode == 0 else []
-            except ValueError:
-                rows = []
-        story = {"comments": rows}
-        return cmd_dispatch.live_claim(self.gh, self.slug, n, story, now)
+        rows = self.own_comments(n)[0] if issue.get("comments") else []  # every page; a failed read leaves only the local claim
+        return cmd_dispatch.live_claim(self.gh, self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
         """The most builders this run may hold: --parallel N, else the machine-wide limit (#1055)."""

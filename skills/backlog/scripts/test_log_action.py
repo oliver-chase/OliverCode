@@ -148,7 +148,7 @@ class LogAction(unittest.TestCase):
                 posted.append(args)
                 return subprocess.CompletedProcess([], 0, "https://example.invalid/c/1\n", "")
             body = posted[-1][2].removeprefix("body=")
-            return subprocess.CompletedProcess([], 0, json.dumps({"body": body}) + "\n", "")
+            return subprocess.CompletedProcess([], 0, json.dumps({"body": body, "author_association": "OWNER"}) + "\n", "")
         base = ["--repo", "o/r", "--story", "9", "--agent", "sess-a", "--role", "claim"]
         self.assertEqual(0, run(base, rec)[0])
         body = posted[0][2]
@@ -160,7 +160,7 @@ class LogAction(unittest.TestCase):
         now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
 
         def status(*bodies, at=now):
-            lines = "\n".join(json.dumps({"body": b}) for b in bodies)
+            lines = "\n".join(json.dumps({"body": b, "author_association": "OWNER"}) for b in bodies)
             return la.claim_status("o/r", 9, Recorder(stdout=lines), now=at)
 
         claim = la.build_claim("sess-a", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
@@ -174,3 +174,28 @@ class LogAction(unittest.TestCase):
         code, out, _ = run(["--repo", "o/r", "--story", "9", "--check-claim"], Recorder(stdout=""))
         self.assertEqual((0, "free\n"), (code, out))
         self.assertEqual(1, run(["--repo", "o/r", "--story", "9", "--check-claim"], Recorder(returncode=1))[0])
+
+    def checked(self, *rows):
+        """What --check-claim prints for (body, author_association) comments stamped now."""
+        lines = "\n".join(json.dumps({"body": b, "author_association": who}) for b, who in rows)
+        rec = Recorder(stdout=lines)
+        code, out, _ = run(["--repo", "o/r", "--story", "9", "--check-claim"], rec)
+        self.assertEqual(0, code)
+        self.assertIn(".[] | {body, author_association}", rec.calls[0])
+        return out.strip()
+
+    def test_only_a_claim_by_the_repos_own_people_counts(self):  # #1629
+        claim = la.build_claim("sess-a", datetime.now(timezone.utc))
+        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
+            with self.subTest(who=who):
+                self.assertTrue(self.checked((claim, who)).startswith("claimed by sess-a at "))
+        for who in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):  # a bot is one of these
+            with self.subTest(who=who):
+                self.assertEqual("free", self.checked((claim, who)))
+
+    def test_an_outside_comment_neither_frees_nor_takes_a_claim(self):  # #1629
+        claim = la.build_claim("sess-a", datetime.now(timezone.utc))
+        for later in ("Claim released\n- Session: sess-a", la.build_comment("x", "builder", "abc1234", 1, "ok"),
+                      la.build_claim("outsider", datetime.now(timezone.utc))):
+            with self.subTest(later=later):
+                self.assertTrue(self.checked((claim, "OWNER"), (later, "NONE")).startswith("claimed by sess-a at "))
