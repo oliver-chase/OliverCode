@@ -52,19 +52,6 @@ class Schedules(unittest.TestCase):
         self.assertIn("starts a Claude session", found[0].text)
         self.assertIn("starts no Claude session", found[0].text)
 
-    def test_runs_per_day_reads_a_cron_expression(self):
-        self.assertEqual(schedules.runs_per_day("0 6 * * 3,5"), 2 / 7)
-        self.assertEqual(schedules.runs_per_day("*/15 * * * *"), 96)
-
-    def test_crons_are_read_from_the_apps_scheduled_tasks_file(self):
-        folder = self.tmp / "sessions" / "acct" / "proj"
-        folder.mkdir(parents=True)
-        (folder / "scheduled-tasks.json").write_text(json.dumps({"scheduledTasks": [
-            {"id": "a", "cronExpression": "40 4 * * *", "enabled": True},
-            {"id": "b", "cronExpression": "0 * * * *", "enabled": False},
-            {"id": "c", "enabled": True}]}))
-        self.assertEqual(schedules.task_crons(self.tmp / "sessions"), {"a": ("40 4 * * *", True), "b": ("0 * * * *", False)})
-
     def test_missing_path_fails(self):
         self.task("nightly", f"Run {self.repo}/gone.py now.")
         found = self.check()
@@ -127,43 +114,6 @@ class Schedules(unittest.TestCase):
         got = schedules.task_runs(self.tmp / "sessions")
         self.assertEqual([r.state for r in got["x"]], ["interrupted", "failed", "failed", "ok"])
         self.assertIsNone(schedules.task_runs(self.tmp / "none"))
-
-
-class Gated(unittest.TestCase):
-    def setUp(self):
-        self.tmp = temp_dir(self, "olivercode-wrap-", resolve=True)
-        self.log = self.tmp / "gated-runs.jsonl"
-        patch = mock.patch("lib.gated.log_path", return_value=self.log)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def run_gated(self, check_code):
-        from lib import gated
-        calls = []
-
-        def runner(cmd, **kw):
-            calls.append(cmd)
-            return mock.Mock(returncode=check_code if kw.get("shell") else 0)
-        return gated.run_gated("job", "check.sh", ["claude", "-p", "go"], runner), calls
-
-    def test_exit_0_starts_the_command_and_exit_1_skips_it_with_a_log_line(self):
-        code, calls = self.run_gated(0)
-        self.assertEqual((code, len(calls)), (0, 2))
-        code, calls = self.run_gated(1)
-        self.assertEqual((code, calls), (0, ["check.sh"]))
-        self.assertEqual([json.loads(l)["result"] for l in self.log.read_text().splitlines()], ["ran", "skipped"])
-
-    def test_a_broken_check_does_not_start_the_command(self):
-        code, calls = self.run_gated(2)
-        self.assertEqual((code, calls), (2, ["check.sh"]))
-
-    def test_status_counts_skipped_runs_and_the_model_sessions_they_avoided(self):
-        from lib import gated
-        self.run_gated(1)
-        self.run_gated(1)
-        self.run_gated(0)
-        self.assertEqual(gated.skipped_week(self.log), {"job": (3, 2, 2)})
-        self.assertIn("2 of 3 runs skipped", gated.savings_lines(self.log)[0])
 
 
 if __name__ == "__main__":

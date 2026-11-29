@@ -159,60 +159,6 @@ def task_runs(directory: Path | None = None) -> dict[str, list[Run]] | None:
     return runs
 
 
-def task_crons(directory: Path | None = None) -> dict[str, tuple[str, bool]] | None:
-    """(cron expression, enabled) per scheduled task id, from the desktop app's scheduled-tasks.json. None when there is none to read."""
-    directory = directory or sessions_dir()
-    if not directory.is_dir():
-        return None
-    crons: dict[str, tuple[str, bool]] = {}
-    for f in directory.glob("*/*/scheduled-tasks.json"):
-        try:
-            tasks = json.loads(f.read_text(encoding="utf-8")).get("scheduledTasks", [])
-        except (OSError, ValueError, AttributeError):
-            continue
-        for t in tasks:
-            if isinstance(t, dict) and t.get("id") and t.get("cronExpression"):
-                crons[t["id"]] = (str(t["cronExpression"]), t.get("enabled", True) is not False)
-    return crons
-
-
-def _cron_count(field: str, low: int, high: int, wrap: int = 0) -> int:
-    """How many values one cron field (`*`, `*/n`, `a-b`, `a-b/n`, `a,b`) matches between low and high."""
-    values: set[int] = set()
-    for part in field.split(","):
-        rng, _, step = part.partition("/")
-        step_n = int(step) if step.isdigit() and int(step) > 0 else 1
-        if rng in ("*", ""):
-            a, b = low, high
-        elif "-" in rng:
-            a, b = (int(x) for x in rng.split("-", 1))
-        else:
-            a = b = int(rng)
-            if step:
-                b = high
-        values.update(range(a, b + 1, step_n))
-    return len({v % wrap if wrap else v for v in values if low <= v <= high})
-
-
-def runs_per_day(cron: str) -> float | None:
-    """Average runs per day of a five-field cron expression, None when it cannot be read. A weekday or day-of-month limit
-    scales the count by its share of the week or month."""
-    fields = cron.split()
-    if len(fields) != 5:
-        return None
-    try:
-        per_day = _cron_count(fields[0], 0, 59) * _cron_count(fields[1], 0, 23)
-        if fields[2] != "*":
-            per_day *= _cron_count(fields[2], 1, 31) / 30
-        if fields[3] != "*":
-            per_day *= _cron_count(fields[3], 1, 12) / 12
-        if fields[4] != "*":
-            per_day *= _cron_count(fields[4], 0, 7, wrap=7) / 7
-    except ValueError:
-        return None
-    return per_day
-
-
 def _git_root(path: Path) -> Path | None:
     probe = path if path.is_dir() else path.parent
     while not probe.exists() and probe != probe.parent:
