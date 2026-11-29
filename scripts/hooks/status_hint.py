@@ -7,10 +7,10 @@ turn runs and the message never enters the thread. A mixed message goes through 
 starts with "ask:", and every message from another session or a notification, gets no status lines. The hook fails open on its own error.
 
 It numbers a new OliverCode chat (#1488): on the first prompt of an interactive session that starts in a checkout of the OliverCode repo or names OliverCode, it
-records the next thread number and gives the calls that title and pin the session and set its model to Sonnet. A `handoff read` prompt is left to that command, which numbers its thread.
+records the next thread number and gives the calls that title and pin the session. A `handoff read` prompt is left to that command, which numbers its thread.
 
 It sets up a session another session started (#1573): on its first prompt it gives the detach call, and in a repo with a backlog config also the repo's
-next thread number with the same title, pin and model calls.
+next thread number with the same title and pin calls.
 
 It also flags a long thread (#1319): when an interactive session's transcript shows over 100,000 tokens of context, the next prompt gets one line telling
 the session to write the handoff with `olivercode handoff write`, which prints the calls that start the next thread (#1321, #1488), and what to do when no
@@ -188,7 +188,7 @@ def started_note(folder: str, session: str) -> str:
 
 
 def new_thread_note(data: dict) -> str:
-    """The calls that number and pin a new OliverCode chat (#1488) and set its model (#1556), or set up a started session (#1573), or ''.
+    """The calls that number and pin a new OliverCode chat (#1488), or set up a started session (#1573), or ''.
     Only a first prompt counts, so a later mention never takes the pin."""
     prompt, session = str(data.get("prompt") or ""), interactive_session(data)
     started = prompt.lstrip().lower().startswith(STARTED_PREFIX)

@@ -133,7 +133,7 @@ class NewThread(unittest.TestCase):
         self.assertIn('call set_session_title for app-B with "OliverCode 9"', out)
         self.assertIn("call set_pinned for app-B with pinned=true", out)
         self.assertIn("call set_pinned for app-A with pinned=false", out)
-        self.assertIn("call set_session_model for app-B with model sonnet", out)
+        self.assertNotIn("set_session_model", out)
         self.assertNotIn("for B with", out)  # the calls name the app id, never the session key
         self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
         self.assertEqual("B", self.state()["pinned"]["OliverCode"])
