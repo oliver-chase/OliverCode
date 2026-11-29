@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_owner, cmd_status, local_config  # noqa: E402
+from lib import cmd_drain, cmd_owner, cmd_status, local_config  # noqa: E402
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York, so "landed today" holds for the fixture's landings (#1486)
 
@@ -644,6 +644,14 @@ class TestWatchUntilExit(unittest.TestCase):
         lines, _ = self.watch([[self.end("09:00", 0, 2, skipped={"7": "blocker"})]], alive=False)
         self.assertNotIn("start the drain", "\n".join(lines))
         self.assertIn("Next: wait for the usage limit or GitHub hold to clear, or diagnose the failure and file it", "\n".join(lines))
+
+    def test_a_run_that_ended_at_its_end_time_never_says_to_start_the_drain_again(self):  # #1650
+        for reason in (cmd_drain.END_REACHED, f"The run stopped: GitHub's rate-limit hold was still on. {cmd_drain.END_REACHED}"):
+            lines, _ = self.watch([[self.end("09:00", 1, 1, reason=reason, skipped={"7": "blocker"})]], alive=False)
+            text = "\n".join(lines)
+            self.assertIn(cmd_drain.END_REACHED, text)
+            self.assertEqual("Next: start no new run, since this one reached its end time.", text.split("\n")[-1])
+            self.assertNotIn("start the drain", text)
 
     def test_a_run_a_github_hold_stopped_says_to_wait_for_the_hold_and_never_that_nothing_is_left(self):  # #1578
         hold = "The run stopped: GitHub has 100 GraphQL points left, under the shared reserve of 500, so gh calls hold until about 10:00. Queue the pending work."

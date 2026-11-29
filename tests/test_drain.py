@@ -10,8 +10,10 @@ import threading
 import time
 import unittest
 from concurrent.futures import wait
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
@@ -97,6 +99,8 @@ class FakeIo:
     def validation(self): return None if self.no_validation else ["bash", "scripts/validate.sh"]
     moves_on_land = False  # True makes each landed story move OliverCode's head (#1480)
     def code_head(self): return f"head{len(self.on_main) if self.moves_on_land else 0}"
+    clock = 0.0  # the fake time an end time is compared with (#1650)
+    def now(self): return self.clock
 
     def build(self, i, wt, note):
         n = i["number"]
@@ -1758,6 +1762,121 @@ class StoppedRun(unittest.TestCase):
                 mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"), mock.patch.object(cmd_drain, "drain", return_value=0):
             code, _ = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]), exit_now=ended.append)
         self.assertEqual((0, []), (code, ended))
+
+
+END = "2026-11-29T18:00+00:00"
+END_AT = datetime.fromisoformat(END).timestamp()
+
+
+class EndTime(unittest.TestCase):
+    """#1650: a drain starts no new story once the time in its end-time file has passed. The clock is FakeIo's."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.file = self.home / "end"
+        self.file.write_text(END + "\n")
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), cmd_drain.END_ENV: str(self.file)}).start()
+        mock.patch("lib.cmd_status.write_digest").start()
+        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        mock.patch.object(cmd_drain, "notify").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def command(self, io):
+        spawned = []
+        code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: spawned.append(kw))
+        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        return code, out, spawned, rows
+
+    def passes_during_the_build(self, io):
+        build = io.build
+
+        def late(i, wt, note):
+            out = build(i, wt, note)
+            io.clock = END_AT
+            return out
+
+        io.build = late
+
+    def test_once_the_time_passes_the_builders_and_landings_finish_no_builder_starts_and_the_run_end_says_so(self):
+        io = Held([issue(1), issue(2), issue(3)], cap=2)
+        claimed = []
+
+        def claim(n, size=""):
+            claimed.append(n)
+            io.clock = END_AT if len(claimed) == 2 else 0.0  # the time passes while both builders still run
+
+        io.claim = claim
+        with mock.patch.object(cmd_drain, "wait", lambda *a, **k: io.gate.set() or wait(*a, **k)):
+            code, out, spawned, rows = self.command(io)
+        self.assertEqual((0, [1, 2], [1, 2], []), (code, sorted(io.started), sorted(io.closed), spawned))
+        self.assertEqual((2, cmd_drain.END_REACHED), (rows[-1]["landed"], rows[-1]["reason"]))
+        self.assertEqual(1, out.count("No new story starts."))
+
+    def test_a_time_moved_to_now_starts_no_new_story_at_the_next_check(self):
+        self.file.write_text("2027-01-01T00:00+00:00")
+        io = FakeIo([issue(1, SHARED), issue(2, SHARED)], cap=1)
+        io.clock = END_AT
+        land = io.land
+        io.land = lambda wt, n: self.file.write_text(END) and land(wt, n)
+        _, _, _, rows = self.command(io)
+        self.assertEqual(([1], [1]), (io.started, io.closed))
+        self.assertEqual(cmd_drain.END_REACHED, rows[-1]["reason"])
+
+    def test_a_builder_that_crashed_after_the_end_time_is_not_restarted(self):
+        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "crashed"}]})
+        self.passes_during_the_build(io)
+        io.save_work = mock.Mock()
+        _, _, _, rows = self.command(io)
+        self.assertEqual(([1], [1], [1]), (io.started, io.kept, io.released))
+        io.save_work.assert_not_called()
+        self.assertEqual(1, len(io.comments))
+        self.assertIn("end time was reached, so the builder was not restarted. Last reason: crashed", io.comments[0][1])
+        self.assertEqual(1, rows[-1]["stopped"])
+
+    def test_the_variable_leaves_the_builders_environment_and_goes_to_the_restart(self):
+        io = FakeIo([issue(1)])
+        io.moves_on_land = True
+        seen, build = [], io.build
+        io.build = lambda *a: seen.append(os.environ.get(cmd_drain.END_ENV)) or build(*a)
+        _, _, spawned, _ = self.command(io)
+        self.assertEqual([None], seen)
+        self.assertEqual([str(self.file)], [kw["env"][cmd_drain.END_ENV] for kw in spawned])
+
+    def test_a_moved_head_past_the_end_time_restarts_nothing(self):
+        io = FakeIo([issue(1)])
+        io.moves_on_land = True
+        self.passes_during_the_build(io)
+        _, _, spawned, rows = self.command(io)
+        self.assertEqual(([], []), (spawned, [r for r in rows if r["stage"] == "restarting"]))
+
+    def test_a_run_that_also_met_the_usage_limit_says_both(self):
+        io = FakeIo([issue(1)], builds={1: [{"done": False, "usage_limit": True, "reason": "limit"}]})
+        self.passes_during_the_build(io)
+        reason = self.command(io)[3][-1]["reason"]
+        self.assertIn("usage limit", reason)
+        self.assertTrue(reason.endswith(cmd_drain.END_REACHED))
+
+    def test_a_time_with_no_zone_is_in_the_owners_zone_and_an_unread_file_keeps_the_last_time(self):
+        io, st = FakeIo([]), {"end_file": str(self.file)}
+        self.file.write_text("2026-11-29 13:00")  # 18:00 UTC in New York
+        with mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")):
+            self.assertFalse(cmd_drain.past_end(io, st))
+        io.clock = END_AT
+        self.file.write_text("six o'clock")
+        said_lines = []
+        self.assertEqual([True, True], [cmd_drain.past_end(io, st, said_lines.append) for _ in range(2)])
+        self.assertEqual(1, len(said_lines))
+
+    def test_with_no_end_time_every_story_builds_a_crash_restarts_and_the_row_gives_no_reason(self):
+        del os.environ[cmd_drain.END_ENV]
+        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "crashed"}]})
+        io.clock = END_AT * 2
+        io.moves_on_land = True
+        _, _, spawned, rows = self.command(io)
+        self.assertEqual(([1, 1], [1]), (io.started, io.closed))
+        self.assertNotIn("reason", rows[-1])
+        self.assertNotIn(cmd_drain.END_ENV, spawned[0]["env"])
 
 
 SHARED = "Files area: scripts/shared.py"
