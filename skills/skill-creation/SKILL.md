@@ -43,6 +43,7 @@ A request to repair or audit an existing skill against the baseline loads `refer
 15. **Written for the model that reads it.** The description is in the third person. Add only what Claude does not know, give one default in place of a menu, and use one term per idea. `SKILL.md` stays under 500 lines, references sit one level deep, and the name never contains `claude` or `anthropic`. Every numbered step ends on a criterion a second reader can verify: a step that ends "until it looks right" or similar goes back with a request for a checkable end
 16. **Steps call scripts.** A skill that ships scripts names the script or command in each step it runs, and the script holds the logic. A step that must happen every time is code, and a rule that must hold is a check that fails
 17. **Token-free by default.** A refresh, heartbeat or poll is a script with no model call, and a page refresh never starts a model. A recurring job that needs judgment runs a named gate script first and starts a model only when the gate finds work
+18. **Two experiences.** The skill works for a person who only uses it and did not write it, on an install whose settings name no `engineBranch`. Any step that only a maintainer runs, on an install whose settings name an `engineBranch` (`$OC/docs/RULES.md`, "Users and maintainers"), is named as maintainer-only in `SKILL.md`
 
 ## 0. Write the target in four lines
 
