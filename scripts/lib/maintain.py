@@ -455,7 +455,7 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
 
 STATE_STEP = "state"
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
-RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", "work-map-state.json")  # written by removed jobs under names that differ from theirs
+RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", "work-map-state.json", "city.html", "city-github.json")  # written by removed jobs under names that differ from theirs
 UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-due.json", "disabled-launchagents", "drain-*.out", "first-context.jsonl", "first-run.json",
                 "fleet-staging", "fleet-sync.out", "groom-state.json*", "handoff-starts.json", "hookspath-watch.log", "inbox", "lesson-flags", "limits.json",
                 "manager-edits.jsonl", "manager.json*", "migrations.json", "owner-decisions.jsonl*", "owner-morning.md", "owner-prompts.json", "owner-report.md", "pending-starts*",

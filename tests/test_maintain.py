@@ -398,7 +398,7 @@ class TestStateFolder(Base):
         self.assertTrue(held.exists())
 
     def test_output_of_a_removed_job_is_removed_and_a_live_output_stays(self):
-        dead = [self.home / "idle-sessions.out", self.home / "burndown.json", self.home / "work-map-state.json"]
+        dead = [self.home / "idle-sessions.out", self.home / "burndown.json", self.home / "work-map-state.json", self.home / "city.html", self.home / "city-github.json"]
         for path in dead:
             path.write_text("x")
         live = self.home / "maintain.out"
@@ -406,7 +406,7 @@ class TestStateFolder(Base):
         self.assertFalse(maintain.check_state(False, self.home, self.LIMITS)[0].fixed)
         self.assertTrue(all(p.exists() for p in dead))
         found = maintain.check_state(True, self.home, self.LIMITS)
-        self.assertIn("3 output file(s) of removed jobs", found[0].text)
+        self.assertIn("5 output file(s) of removed jobs", found[0].text)
         self.assertTrue(found[0].fixed)
         self.assertFalse(any(p.exists() for p in dead))
         self.assertTrue(live.exists())
