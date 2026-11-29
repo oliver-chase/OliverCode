@@ -366,6 +366,49 @@ class SleepSettings(unittest.TestCase):
         self.assertEqual(quiet(health._check_sleep, lambda: self.UNSAFE, "linux")[0], (0, 0, 0))
 
 
+class LongRunningClaude(unittest.TestCase):
+    """#1618: health reports this user's claude processes that have run for a day or more, with memory. A fake ps runner stands in
+    for the live process list, and nothing is ended or archived."""
+
+    PS = (" 101  2-03:14:55  kiana  307200  /usr/local/bin/claude\n"
+          " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n"
+          " 103  4-00:00:01  other  409600  /usr/local/bin/claude\n"
+          " 104  5-00:00:00  kiana  819200  /usr/bin/ffmpeg\n")
+
+    def test_processes_for_a_day_warn_with_count_memory_and_each_process(self):
+        result, out = quiet(health._check_long_claude, lambda: self.PS, "kiana")
+        self.assertEqual(result, (0, 0, 1))
+        self.assertIn("[WARN] 1 Claude process(es)", out)
+        self.assertIn("using 300 MB in total", out)
+        self.assertIn("process 101 has run 2-03:14:55, using 300 MB", out)
+        self.assertNotIn("process 102", out)
+        self.assertNotIn("process 103", out)
+        self.assertNotIn("process 104", out)
+        self.assertIn("Archive finished threads in the app", out)
+        self.assertNotIn("[FAIL]", out)
+
+    def test_no_long_running_claude_reports_ok(self):
+        result, out = quiet(health._check_long_claude, lambda: " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n", "kiana")
+        self.assertEqual(result, (1, 0, 0))
+        self.assertIn("[OK] no Claude process of yours has run for a day", out)
+
+    def test_a_process_list_that_fails_warns_once_and_adds_no_failure(self):
+        def broken():
+            raise subprocess.CalledProcessError(1, "ps")
+        result, out = quiet(health._check_long_claude, broken, "kiana")
+        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(out.count("[WARN]"), 1)
+        self.assertNotIn("[FAIL]", out)
+
+    def test_a_missing_ps_warns_once_and_adds_no_failure(self):
+        def missing():
+            raise FileNotFoundError("ps")
+        result, out = quiet(health._check_long_claude, missing, "kiana")
+        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(out.count("[WARN]"), 1)
+        self.assertNotIn("[FAIL]", out)
+
+
 class StaleWorktreeHook(HealthBase):
     """#902: a worktree branched before main removed a gate still runs that gate, so its hook is named as stale."""
 
