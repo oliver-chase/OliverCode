@@ -10,6 +10,9 @@ alone (#892), and the session-start hook refreshes it and prints `session_lines`
 `olivercode status usage [--days N]` compares the last N days with the N days before, and each OliverCode release the rows name, from the kept run log, the
 failure log and the Claude Code transcripts on this computer (#1608). A release is the commits on origin/main after one archive/main tag up to the next, and
 it lists each release's daily checks beside its rows (#1624). It changes no file and makes no network or model call.
+
+When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
+it once (#1662). It reads the run record, the run log, the owner queue, the open stories on each board and the maintenance log, with no model call.
 """
 
 from __future__ import annotations
@@ -1188,6 +1191,286 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         missing = f" Unknown for {gaps} sessions." if gaps else ""
         out(f"  {name}, runner{note}: " + (unknown or (f"{token_kinds(used)}.{missing}" if used else "unknown, no session usage is recorded.")))
     return code
+
+
+REPORT_NOTHING = "- Nothing."
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def report_path() -> Path:
+    return gh_budget.home() / "headsdown" / "report.md"
+
+
+def _secret_shapes() -> list[re.Pattern]:
+    """The commit gate's secret patterns, read from the file it is built from, in Python's spelling."""
+    text = (OC_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text(encoding="utf-8")
+    block = text.partition("SECRET_PATTERNS=(\n")[2].partition("\n)\n")[0]
+    return [re.compile(found[1].replace("'\\''", "'").replace("[:space:]", r"\s")) for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
+
+
+def _safe(value, limit: int = 160) -> str:
+    """VALUE as _text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a
+    secret. Both are checked before the cut, so no part of one slips through (#1662)."""
+    flat = " ".join(str(value or "").split())
+    if cmd_owner._SECRET.search(flat) or any(shape.search(flat) for shape in _secret_shapes()):
+        return "(left out, since it looks like it holds a secret)"
+    return _text(EMAIL.sub("(email left out)", flat), limit)
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "?", "!")) else text + "."
+
+
+def board_open(repo: dict) -> tuple[list[dict] | None, str]:
+    """(the open stories of one repo of a run, read from its board now, ''), or (None, why they were not read). Each story carries `blocked_by`, the open
+    stories that block it, and `held`, why a drain would not start it now, or ''. Epics are left out."""
+    from lib import cmd_drain
+    io = cmd_drain.Io(Path(repo["path"]), repo["slug"])
+    io.reread = True  # the shared board copy can be older than the run's last landing
+    issues = io.list_open()
+    if issues is None:
+        return None, getattr(io, "unread", "") or "the board or the issues did not answer"
+    numbers = {i["number"] for i in issues}
+    found = []
+    for issue in issues:
+        if cmd_drain.is_epic(issue):
+            continue
+        blocked = io.blockers(issue, numbers)
+        held = cmd_drain.skip_reason(issue, io.repo) or (f"it is blocked by open {', '.join(f'#{n}' for n in blocked)}" if blocked else "")
+        found.append({**issue, "blocked_by": blocked, "held": held})
+    return found, ""
+
+
+def maintenance_changes(start: float, end: float) -> list[str]:
+    """What the maintenance runs between START and END say they fixed, from the maintenance log's FIXED lines, each once. A log that cannot be read raises
+    OSError, and a computer with none has no line."""
+    try:
+        lines = _kept_failure_lines(failure_log.home_path() / "maintenance.log")
+    except FileNotFoundError:
+        return []
+    inside, found = False, []
+    for line in lines:
+        if head := re.match(r"OliverCode maintain (\S+) \(", line):
+            inside = int(start) <= _epoch(head[1]) <= end
+        elif inside and (fixed := re.match(r"  \[FIXED\] (.+)", line)):
+            found.append(fixed[1])
+    return list(dict.fromkeys(found))
+
+
+def _number(row: dict) -> str:
+    return str(row.get("story")).rsplit("-", 1)[-1]
+
+
+def _run_facts(rows: list[dict]) -> dict:
+    """From one repo's ROWS of a run: the landed and closed rows, why each story that did not land stopped, why the drains skipped stories (by number, as
+    text) and why the last drain ended."""
+    done = [r for r in rows if r.get("stage") in ("landed", "closed")]
+    stopped, skipped, ended = {}, {}, ""
+    for row in rows:
+        if row.get("stage") == "stopped" and str(row.get("story")).startswith("story-"):
+            stopped[_number(row)] = row.get("reason") or "no reason recorded"
+        elif row.get("stage") == "run-end":
+            skipped.update(row.get("skipped") or {})
+            ended = row.get("reason") or ""
+    for row in done:
+        stopped.pop(_number(row), None)
+        skipped.pop(_number(row), None)
+    return {"done": done, "stopped": stopped, "skipped": skipped, "ended": ended}
+
+
+def _record_lines(repo: dict) -> list[str]:
+    """The rewrites, epic closes and backlog changes the run record holds for REPO, each marked unverified unless the record says it was checked. A step
+    that makes one records it in the repo's entry: `rewrites` [{story, what}], `epics_closed` [{story}] and `changes` [{story, field, old, new}], each with
+    `checked` true once the run read the result back."""
+    def mark(item: dict) -> str:
+        return "" if item.get("checked") is True else " (unverified)"
+
+    def value(item: dict, key: str) -> str:
+        return "unknown" if item.get(key) is None else _safe(item[key], 60) or "empty"
+
+    lines = [f"- Rewrote #{value(i, 'story')}: {_safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
+    lines += [f"- Closed epic #{value(i, 'story')}{mark(i)}." for i in repo.get("epics_closed") or []]
+    return lines + [f"- Changed {value(i, 'field')} on #{value(i, 'story')} from {value(i, 'old')} to {value(i, 'new')}{mark(i)}." for i in repo.get("changes") or []]
+
+
+def _did_lines(record: dict, facts: dict) -> list[str]:
+    lines = []
+    for repo in record["repos"]:
+        found = facts.get(repo["slug"])
+        lines += ["", f"### {repo['slug']}"]
+        if found is None:
+            lines.append("- Landed stories: unknown, because the run log could not be read.")
+        else:
+            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed" else f"- Closed #{_number(r)}, which had already landed." for r in found["done"]]
+            if not found["done"]:
+                lines.append("- The run log names no landed story.")
+            if repo.get("landed", 0) > len(found["done"]):
+                lines.append(f"- The run record counts {repo['landed']} landed and the run log names {len(found['done'])}, so the count is unverified.")
+            lines += [f"- Stopped #{n}: {_sentence(_safe(why))}" for n, why in found["stopped"].items()]
+            if found["ended"]:
+                lines.append(f"- Its last drain said: {_sentence(_safe(found['ended']))}")
+        lines += _record_lines(repo)
+        if repo.get("why"):
+            lines.append(f"- The run left this repo because {_sentence(_safe(repo['why']))}")
+    if all(found is not None for found in facts.values()):
+        lines += ["", f"In all: {sum(len(f['done']) for f in facts.values())} landed or closed and {sum(len(f['stopped']) for f in facts.values())} stopped."]
+    return lines
+
+
+def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | None) -> list[str]:
+    """What waits on the owner: the queued questions, the owner-gated stories the run skipped and a release allowed at the start. Each says what waits on it
+    and a recommendation, or that either is unknown."""
+    lines = []
+    if queued is None:
+        lines.append("- Queued questions: unknown, because the owner queue could not be read.")
+    for item in queued or []:
+        key = re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))
+        story = f"story #{item['story']}" + (f" in {key[1]}" if key else "") if item.get("story") else ""
+        waits = story or _safe(item.get("after")) or "unknown"
+        advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
+        tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
+        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step')))}{tab} Waits on it: {_sentence(waits)} Recommendation: {_sentence(advice)}")
+    for repo in record["repos"]:
+        slug = repo["slug"]
+        issues = boards[slug][0]
+        by_number = None if issues is None else {str(i["number"]): i for i in issues}
+        for n, why in ((facts.get(slug) or {}).get("skipped") or {}).items():
+            if "owner-gated" not in why or (by_number is not None and n not in by_number):  # one closed since the skip waits on nobody
+                continue
+            if by_number is None:
+                title, waits = "", "unknown"
+            else:
+                title = f" {_safe(by_number[n].get('title'), 60)}"
+                waits = ", ".join(f"#{i['number']}" for i in issues if int(n) in i["blocked_by"]) or "no open story names it as a blocker"
+            lines.append(f"- {slug}#{n}{title}: the run skipped it as owner-gated. Waits on it: {waits}. Recommendation: unknown.")
+    if record.get("release"):
+        lines.append(f"- A release was allowed at the start: {_sentence(_safe(record['release']))} The run releases nothing, so the release waits on you. "
+                     "Whether it is ready is unverified. Recommendation: unknown.")
+    if any(facts.get(r["slug"]) is None for r in record["repos"]):
+        lines.append("- Skipped owner-gated stories: unknown, because the run log could not be read.")
+    return lines or [REPORT_NOTHING]
+
+
+def _open_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | None) -> list[str]:
+    lines, total, unread = [], 0, False
+    for repo in record["repos"]:
+        slug = repo["slug"]
+        issues, why_unread = boards[slug]
+        lines += ["", f"### {slug}"]
+        if issues is None:
+            unread = True
+            lines.append(f"- Open stories: unknown, because they were not read from the board: {_sentence(_safe(why_unread))}")
+            continue
+        total += len(issues)
+        found = facts.get(slug) or {"stopped": {}, "skipped": {}}
+        waiting = {str(i.get("key") or "").rsplit(":", 1)[-1] for i in queued or []}
+        for issue in sorted(issues, key=open_issues.rank):
+            n = str(issue["number"])
+            if f"{slug}#{n}" in waiting:
+                why = "it waits on your answer"
+            elif n in found["stopped"]:
+                why = f"the run stopped it: {_safe(found['stopped'][n])}"
+            elif issue["held"]:
+                why = _safe(issue["held"])
+            elif n in found["skipped"]:
+                why = f"the run skipped it: {_safe(found['skipped'][n])}"
+            else:
+                why = "unknown, no record says why"
+            lines.append(f"- #{n} {_safe(issue.get('title'), 60)}: {_sentence(why)}")
+        if not issues:
+            lines.append(REPORT_NOTHING)
+    return lines + ["", f"In all: {total} open" + (" in the repos that were read, so the total is unknown." if unread else ".")]
+
+
+def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float, end: float) -> list[str]:
+    partial = ", partial since a cost is unknown" if record.get("partial") else ""
+    spent = "unknown" if record.get("partial") and not record.get("spent") else f"${record.get('spent', 0):.2f}{partial} ({PRICE_NOTE})"
+    lines = [f"The run took {minutes(end - start)}."]
+    if record.get("cap_reached"):
+        lines.append(f"The run reached its spending cap of ${record['cap']:.2f}. Recorded spend: {spent}.")
+    else:
+        lines.append(f"Recorded spend: {spent}, with a cap of ${record['cap']:.2f}.")
+    if log is None:
+        return lines + ["The split and the earlier period: unknown, because the run log could not be read."]
+    before = start - (end - start)
+    unknown, since = coverage(before, start, min((_epoch(r.get("at")) for r in log if _epoch(r.get("at"))), default=None), "run log")
+    periods = [("This run", int(start), end + 1, ""), (f"The same length of time before it, from {local_config.local_time(before, '%Y-%m-%d %H:%M %Z')}", before, int(start), unknown)]
+
+    def figures(slugs: list[str], first: float, last: float, why: str) -> list[str]:
+        if why:
+            return [f"- Figures: {why}"]
+        rows = [r for slug in slugs for r in mine[slug] if first <= _epoch(r.get("at")) < last]
+        if not rows:
+            return ["- Figures: unknown, no row is recorded in this period."]
+        tagged = [(slug, r) for slug in slugs for r in mine[slug]]
+        stories = [s for s in usage_stories(tagged) if first <= s["at"] < last]
+        stops = [r for _, r in usage_stops(tagged) if first <= _epoch(r.get("at")) < last]
+        return [f"- {line}" for line in repo_figures(rows, stories, stops, since if first == before else "")]
+
+    for heading, slugs in [*((r["slug"], [r["slug"]]) for r in record["repos"]), ("Total", list(mine))]:
+        lines += ["", f"### {heading}"]
+        for name, first, last, why in periods:
+            lines += [f"{name}:", *figures(slugs, first, last, why)]
+    return lines
+
+
+def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:
+    """The report of an ended run, from its RECORD, the kept run-log rows, each repo's board_open answer by slug, the open owner-queue items and the
+    maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table (#1662)."""
+    start, end = record["start"], record["ended"]
+    # only the drains' rows: a story built in a chat during the run is not the run's work
+    mine = {repo["slug"]: [r for r in log or [] if usage_sessions.runner(r) == "drain"
+                           and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
+    facts = {slug: None if log is None else _run_facts([r for r in rows if int(start) <= _epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
+    stamp = "%Y-%m-%d %H:%M %Z"
+    lines = ["# Heads down run report", "",
+             f"The run started {local_config.local_time(start, stamp)} and ended {local_config.local_time(end, stamp)}. {record.get('why', '')}".rstrip()]
+    if record.get("goal"):
+        lines.append(f"Goal: {_sentence(_safe(record['goal']))} Whether the run met it is unverified.")
+    lines += ["", "## What we did", *_did_lines(record, facts)]
+    lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
+    lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
+    lines += ["", "## Speed and cost", "", *_speed_lines(record, log, mine, start, end)]
+    lines += ["", "## What changed on the computer", ""]
+    stated = [f"- {_sentence(_safe(line))}" for line in record.get("computer") or []]
+    if changes is None:
+        stated.append("- Maintenance changes: unknown, because the maintenance log could not be read.")
+    elif changes:
+        stated += ["The maintenance log states these, and the run did not check them, so they are unverified:", *(f"- {_sentence(_safe(c))}" for c in changes)]
+    lines += stated or ["- No record states a change."]
+    lines.append("Only a change that a record states is listed. A change no record states is not here.")
+    return "\n".join(lines) + "\n"
+
+
+def write_report(record: dict, opened=board_open) -> Path:
+    """Write the report of an ended run to report_path, mark it for the next new chat to show, and return the path (#1662)."""
+    def read(source):
+        try:
+            return source()
+        except (OSError, ValueError, KeyError):
+            return None
+
+    boards = {}
+    for repo in record["repos"]:
+        try:
+            boards[repo["slug"]] = opened(repo)
+        except Exception as exc:  # noqa: BLE001 -- one board that cannot be read never loses the report
+            boards[repo["slug"]] = None, f"{type(exc).__name__}: {exc}"
+    text = build_report(record, read(kept_rows), boards, read(cmd_owner.open_items), read(lambda: maintenance_changes(record["start"], record["ended"])))
+    path = report_path()
+    failure_log.write_private(path, text)
+    failure_log.write_private(path.with_suffix(".unshown"), "")
+    return path
+
+
+def claim_report() -> str:
+    """The newest run report that no chat has shown, marked as shown by this call, or ''."""
+    try:
+        text = report_path().read_text(encoding="utf-8")
+        report_path().with_suffix(".unshown").unlink()  # fails when none is marked or another chat took it first
+    except OSError:
+        return ""
+    return text
 
 
 def command_status(argv: list[str]) -> int:

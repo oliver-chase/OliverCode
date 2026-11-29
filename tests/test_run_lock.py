@@ -204,6 +204,9 @@ class FakeDrains(cmd_headsdown.Io):
     def returned(self, repo):
         return self.back.pop(repo["name"], [])
 
+    def open_stories(self, repo):
+        return [], ""
+
     def sleep(self, seconds):
         self.clock += seconds
         self.slept += 1
@@ -378,6 +381,34 @@ class TestHeadsDown(HeadsDownCase):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
             self.assertEqual(1, self.start(FakeDrains(), **kwargs)[0])
         self.assertEqual({}, cmd_headsdown.read())
+
+
+class TestHeadsDownReport(HeadsDownCase):
+    def test_the_end_writes_one_report_prints_its_path_and_the_next_chat_shows_it_once(self):
+        io = FakeDrains()
+        self.start(io)
+        code, out = quiet(cmd_headsdown.run, io)
+        path = cmd_status.report_path()
+        self.assertEqual(0, code)
+        self.assertEqual(cmd_headsdown.folder() / "report.md", path)
+        self.assertIn(f"Report written to {path}", out)
+        text = path.read_text()
+        self.assertIn("### o/a", text)
+        self.assertIn("### o/b", text)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual(("", []), session.run_report())
+        shown, told = session.run_report()
+        self.assertEqual(text, shown)
+        self.assertIn(str(path), told[0])
+        self.assertEqual(text, session.payload(told, [], shown)["systemMessage"])
+        self.assertNotIn(text, session.payload(told, [], shown)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(("", []), session.run_report())
+
+    def test_a_board_that_raises_still_ends_in_a_report(self):
+        io = FakeDrains()
+        io.open_stories = mock.Mock(side_effect=OSError("no network"))
+        self.run_it(io, repos=self.repos[:1])
+        self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
 
 
 class TestHeadsDownCap(HeadsDownCase):
