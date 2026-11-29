@@ -14,6 +14,7 @@ owner to agree to (#1612). With the user's own file holding true, which records 
 `olivercode handoff close` waits for that check, judges each retired thread again and prints those two calls for the session to make. It ends no process and
 deletes nothing. `close --busy ID` prints them again after the app answered that the thread was busy.
 `read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
+`write` records its session as having written a handoff, and a `read` in another session records that it was read, which the long-chat hooks go by (#1682).
 Once the check ends the old thread, it saves that thread's replies after the handoff for the next thread to read (#1668).
 `olivercode handoff check` reads the app's records of the reading thread and the writing one and prints only the detach, title and pin calls whose result
 they lack, each once (#1670).
@@ -113,7 +114,7 @@ def next_thread(project: str) -> int:
 def stored_state() -> dict:
     """thread-sessions.json with each key a dict, {} for a key that is absent or not one."""
     found = stored(THREAD_SESSIONS)
-    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "listed", "checks")
+    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "listed", "checks", "written")
     return {key: found[key] if isinstance(found.get(key), dict) else {} for key in keys}
 
 
@@ -122,7 +123,8 @@ def thread_state():
     """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
     `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time `read` retired it and
     the time its handoff was last written. `closes` is never cut: it maps each writer retired since #1669 to what `close` needs, its handoff folder, whether
-    it was offered an archive and its counts of further waits and busy answers. `listed` says that the older chats were named. `checks` maps each
+    it was offered an archive and its counts of further waits and busy answers. `written` is never cut: it maps each session() key that wrote a handoff
+    to whether another chat read it, so an old chat is never taken for one that wrote none. `listed` says that the older chats were named. `checks` maps each
     reading thread's app id to what `check` needs: its project and number, the writer it took over and the calls `check` already printed."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
@@ -141,6 +143,8 @@ def reserve_thread(project: str, writer: str, writer_app: str) -> tuple[int, str
         old = state["pinned"].get(project, "")
         if writer and writer_app:
             state["apps"][writer] = writer_app
+        if writer:
+            state["written"][writer] = False
         state["reserved"][project] = {"number": number, "unpinned": [writer, old]}
         return number, old, state["apps"].get(old, "")
 
@@ -169,6 +173,12 @@ def claim_thread(project: str, sid: str, handoff: bool = False) -> tuple[int, li
         if sid and app_session():
             state["apps"][sid] = app_session()
         reserved = state["reserved"].pop(project, None) if handoff else None
+        writer = next(iter(reserved["unpinned"]), "") if reserved else ""
+        if writer:
+            if writer == sid or (app_session() and state["apps"].get(writer) == app_session()):
+                state["written"].pop(writer, None)  # it read its own handoff back, which deletes it, so none is written
+            else:
+                state["written"][writer] = True
         held = state["sessions"].get(sid, {}).get(project)
         if held:
             return held, []
