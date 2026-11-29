@@ -328,6 +328,32 @@ class TestSettingsMerge(unittest.TestCase):
         old = {"permissions": {"allow": ["Bash(ls)", "Bash(git worktree remove *)", "Bash(bash scripts/validate.sh*)"]}}
         self.assertEqual(claude_settings.merge(old)["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
 
+    def test_a_saved_no_to_the_allow_rules_adds_none_and_keeps_the_owners_and_hooks(self):
+        tmp = temp_dir(self, "olivercode-settings-")
+        path = tmp / "settings.json"
+        owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.RETIRED_ALLOW[0]]}, "model": "opus"}
+        path.write_text(json.dumps(owner))
+        local = tmp / "local.json"
+        local.write_text(json.dumps({"addAllowRules": False}))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
+            self.assertEqual(claude_settings.install(path), "added")
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["permissions"]["allow"], ["Bash(ls)"])
+        self.assertEqual(saved["model"], "opus")
+        self.assertTrue(saved["hooks"])
+        self.assertEqual(len(claude_settings.missing_allow(path)), len(claude_settings.ALLOW))
+
+    def test_no_saved_allow_value_adds_the_rules_as_before(self):
+        tmp = temp_dir(self, "olivercode-settings-")
+        path = tmp / "settings.json"
+        path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}))
+        local = tmp / "local.json"
+        local.write_text("{}")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
+            claude_settings.install(path)
+        self.assertEqual(claude_settings.missing_allow(path), [])
+        self.assertEqual(json.loads(path.read_text())["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
+
     def test_show_allow_names_each_rule_with_what_it_permits(self):
         path = temp_dir(self, "olivercode-settings-") / "settings.json"
         path.write_text(json.dumps({"permissions": {"allow": [claude_settings.ALLOW[0]]}}))

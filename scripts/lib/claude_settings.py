@@ -20,6 +20,8 @@ import re
 import stat
 from pathlib import Path
 
+from lib import local_config
+
 OC_ROOT = Path(__file__).resolve().parent.parent.parent  # the checkout this file ships in
 
 HOOKS_DIR = Path(__file__).resolve().parent.parent / "hooks"
@@ -195,8 +197,9 @@ def _write(settings_path: Path, settings: dict) -> None:
     tmp.replace(target)  # one rename, so a crash never leaves half a settings file
 
 
-def merge(settings: dict, hooks_dir: Path = HOOKS_DIR) -> dict:
+def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True) -> dict:
     """Return settings with OliverCode's hooks current and every other key and hook unchanged.
+    `allow_rules` False adds no ALLOW entry (the owner's no, #1704); retired entries still go.
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))  # deep copy; the caller's dict stays as read
@@ -214,7 +217,8 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR) -> dict:
         raise ValueError('"permissions.allow" is not a list')
     allow = perms.setdefault("allow", [])
     allow[:] = [a for a in allow if a not in RETIRED_ALLOW]
-    allow.extend(a for a in ALLOW if a not in allow)
+    if allow_rules:
+        allow.extend(a for a in ALLOW if a not in allow)
     return out
 
 
@@ -261,7 +265,7 @@ def install(settings_path: Path, hooks_dir: Path = HOOKS_DIR) -> str:
     """Write the merged settings. Returns "added", "updated" or "already".
     Raises ValueError, leaving the file untouched, when it is not JSON or has a shape the merge refuses."""
     current = _read(settings_path)
-    merged = merge(current, hooks_dir)
+    merged = merge(current, hooks_dir, allow_rules=local_config.add_allow_rules())
     if merged == current:
         return "already"
     _write(settings_path, merged)
