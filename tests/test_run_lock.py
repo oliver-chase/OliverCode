@@ -207,7 +207,7 @@ class FakeDrains(cmd_headsdown.Io):
     def runner_alive(self):
         return self.successor
 
-    def returned(self, repo):
+    def settle(self, record, repo, may_review):
         return self.back.pop(repo["name"], [])
 
     def open_stories(self, repo):
@@ -286,6 +286,33 @@ class TestHeadsDown(HeadsDownCase):
         io.back = {"a": [7]}
         self.run_it(io)
         self.assertEqual(["a", "b", "a"], io.started())
+
+    def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
+        asked = []
+
+        class Judging(FakeDrains):
+            def settle(self, record, repo, may_review):
+                asked.append((repo["name"], may_review()))
+                return []
+
+        def limited(io):
+            run_end("a")
+            agent_loop.log_stage("run-a", "a", "run-end", slug="o/a", landed=0, stopped=1, reason="The run stopped for the usage limit: x.")
+            io.live.pop("a").code = 0
+            return True
+
+        def spend(io):
+            cost_row(5.0)
+            return False
+
+        self.run_it(Judging(ticks=[limited, lambda io: True]), repos=self.repos[:1], hours=0.1)
+        self.assertEqual([("a", False)], asked)
+        del asked[:]
+        self.run_it(Judging({"a": [(0, 1)]}), repos=self.repos[:1])
+        self.assertEqual([("a", True)], asked)
+        del asked[:]
+        self.run_it(Judging({"a": [(0, 1)]}, ticks=[spend]), repos=self.repos[:1], cap=1.0)
+        self.assertEqual([("a", False)], asked)
 
     def test_a_drain_that_restarted_on_new_code_is_followed_with_none_started_beside_it(self):
         def restart(io):

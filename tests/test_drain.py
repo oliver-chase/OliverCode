@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_status, policy, run_lock  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, policy, run_lock, settle_stopped  # noqa: E402
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -1997,6 +1997,280 @@ class HeadsDown(unittest.TestCase):
         errors = cmd_handoff.command_errors(f"`olivercode drain {a} {b}`\n`olivercode drain {a} no-such-repo --hours 2`")
         self.assertEqual(2, len(errors), errors)
         self.assertIn("names no-such-repo", errors[1])
+
+
+class SettleIo(FakeIo):
+    """A FakeIo as settle_stopped reads it: each story's comments, which the judgement joins, and the queued card writes it asks to send."""
+
+    def __init__(self, issues):
+        super().__init__(issues)
+        self.agent, self.notes, self.sent = "headsdown", {}, 0
+
+    def own_comments(self, n):
+        return list(self.notes.get(n, [])), ""
+
+    def comment(self, n, body):
+        super().comment(n, body)
+        self.notes.setdefault(n, []).append(said(body)[0])
+
+    def send_cards(self):
+        self.sent += 1
+
+
+def judgement(verdict="leave", recommend="Split the story.", reason="It is too wide.", **lines):
+    text = "\n".join([f"VERDICT: {verdict}", f"RECOMMENDED: {recommend}", f"REASON: {reason}", *(f"{k.upper()}: {v}" for k, v in lines.items())])
+    return {"verdict": "findings", "text": text}
+
+
+OWNER_ASK = judgement("owner", "Buy the licence.", category="spending", question="May the run buy the licence?")
+RETRY = judgement("retry", "Build it again.", "Its blocker landed.", changed="#9 landed after the stop.")
+
+
+class SettleStopped(unittest.TestCase):
+    """#1655: a second reviewer judges the stories a heads down run's drains stopped, with a fake reviewer and the owner queue in a home of its own."""
+
+    def setUp(self):
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
+        mock.patch.dict(agent_loop.STORY_SLUG).start()
+        self.addCleanup(mock.patch.stopall)
+        self.repo = {"name": "r", "slug": "o/r"}
+        self.record = {"start": time.time() - 60, "repos": [self.repo]}
+        self.asked, self.replies, self.said = [], {}, []
+        self.stamps = 0
+
+    def stop(self, n, reason="Drain stopped: Stuck: rounds 1 and 2 failed validation the same way.", **row):
+        self.stamps += 1
+        at = datetime.fromtimestamp(time.time() - 30 + self.stamps, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+        agent_loop.append_run_log({"story": f"story-{n}", "repo": "r", "slug": "o/r", "stage": "stopped", "at": at, "reason": reason, **row})
+
+    def review(self, task, cwd, session, tail, **kw):
+        self.asked.append((session, task, tail, kw))
+        reply = self.replies.get(session, judgement())
+        return reply() if callable(reply) else reply
+
+    def settle(self, io, may=True):
+        return settle_stopped.settle(self.record, self.repo, io, lambda: may, review=self.review, say=self.said.append)
+
+    def queued(self):
+        return [i for i in cmd_owner.items() if i["status"] == "open"]
+
+    def assertUntouched(self, io):
+        self.assertEqual(([], [], []), (io.comments, getattr(io, "cards", []), self.queued()))
+
+    def test_a_stopped_story_in_backlog_or_ready_gets_one_reviewers_recommendation_and_reason(self):
+        io = SettleIo([issue(1, "Do it.", status="Backlog"), issue(2), issue(3, status="In Progress")])
+        io.notes[1] = said("Drain blocked: it failed.") + said("Claim\n- Session: drain\n- Time: x")
+        for n in (1, 2, 3, 4):  # 4 is closed
+            self.stop(n)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual(["story-1", "story-2"], [a[0] for a in self.asked])
+        session, task, tail, kw = self.asked[0]
+        for part in ("Do it.", "Drain blocked: it failed.", "Repos in scope: o/r"):
+            self.assertIn(part, task)
+        self.assertNotIn("Claim", task)
+        self.assertIn("failed validation the same way", tail)
+        self.assertEqual((settle_stopped.JUDGE_BRIEF, 1), (kw["brief"], kw["attempts"]))
+        self.assertEqual("o/r", agent_loop.STORY_SLUG["story-1"])
+        self.assertEqual([1, 2], [n for n, _ in io.comments])
+        body = io.comments[0][1]
+        self.assertTrue(body.startswith(cmd_drain.JUDGED))
+        for part in ("Recommended: Split the story.", "Reason: It is too wide."):
+            self.assertIn(part, body)
+        self.assertEqual(([], [], "Do it.\nFiles area: scripts/story_1.py"), (getattr(io, "cards", []), self.queued(), io.issues[0]["body"]))
+
+    def test_a_row_of_a_chat_another_repo_or_before_the_run_is_not_judged(self):
+        io = SettleIo([issue(1), issue(2), issue(3)])
+        self.stop(1, runner="chat")
+        self.stop(2, slug="o/other")
+        self.stop(3, at="2000-01-01T00:00:00Z")
+        self.assertEqual(([], [], 0), (self.settle(io), self.asked, io.sent))
+
+    def test_a_judged_story_that_stops_again_queues_one_owner_line_and_starts_no_reviewer(self):
+        io = SettleIo([issue(1), issue(2)])
+        io.notes[2] = said(f"{cmd_drain.JUDGED}, earlier.")
+        self.stop(1)
+        self.stop(2)
+        self.settle(io)
+        self.settle(io)  # the same stops are recorded, so nothing is said twice
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertEqual(["settle-again:o/r#2"], [i["key"] for i in self.queued()])
+        for _ in range(2):
+            self.stop(1)
+            self.settle(io)
+        self.assertEqual(1, len(self.asked))
+        self.assertEqual(["settle-again:o/r#2", "settle-again:o/r#1"], [i["key"] for i in self.queued()])
+        self.assertEqual(1, len([n for n, _ in io.comments if n == 1]))
+
+    def test_a_story_tried_once_gets_no_second_reviewer(self):
+        io = SettleIo([issue(1)])
+        self.replies["story-1"] = {"verdict": "none", "text": "claude exited 1."}
+        for _ in range(2):
+            self.stop(1)
+            self.settle(io)
+        self.assertEqual(1, len(self.asked))
+        self.assertUntouched(io)
+
+    def test_no_reviewer_reads_a_gated_blocked_claimed_or_outside_story(self):
+        io = SettleIo([issue(1, labels=["owner-gate"]), issue(2), issue(3), {**issue(4), "author_association": "NONE"}, issue(5)])
+        io.deps, io.claims = {2: [5]}, {3}
+        for n in (1, 2, 3, 4):
+            self.stop(n)
+        self.settle(io)
+        self.assertEqual([], self.asked)
+        self.assertUntouched(io)
+
+    def test_a_stuck_blocker_this_run_stopped_is_the_one_judged(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2)])
+        io.deps = {2: [1]}
+        self.replies["story-1"] = RETRY
+        self.stop(1)
+        self.stop(2)
+        self.assertEqual([1], self.settle(io))
+        self.assertEqual((["story-1"], [(1, {"status": "Ready"})]), ([a[0] for a in self.asked], io.cards))
+
+    def test_with_nothing_to_spend_or_no_verdict_the_story_is_unchanged(self):
+        io = SettleIo([issue(1)])
+        self.stop(1)
+        self.settle(io, may=False)
+        self.refusal.return_value = "held"
+        self.settle(io)
+        self.refusal.return_value = ""
+        agent_loop.append_run_log({"story": "story-1-review", "slug": "o/r", "round": 1, "cost_usd": agent_loop.BACKSTOP})
+        self.settle(io)
+        self.assertEqual([], self.asked)
+        self.assertUntouched(io)
+        for number, reply in enumerate(({"verdict": "none", "text": "no reply"}, {"verdict": "findings", "text": "I am not sure."},
+                                        judgement("owner"), judgement("retry", reason="")), start=2):
+            with self.subTest(reply=reply):
+                io = SettleIo([issue(number)])
+                self.replies[f"story-{number}"] = reply
+                self.stop(number)
+                self.assertEqual([], self.settle(io))
+                self.assertUntouched(io)
+                self.assertEqual({"outcome": "no verdict", "posted": False}, self.repo["judgements"][str(number)])
+
+    def test_after_a_usage_limit_no_further_reviewer_starts(self):
+        io = SettleIo([issue(1), issue(2)])
+        self.replies["story-1"] = {"verdict": "none", "text": "usage limit", "usage_limit": True}
+        self.stop(1)
+        self.stop(2)
+        self.settle(io)
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertNotIn("2", self.repo["judgements"])  # it is still to be judged
+
+    def test_a_reply_with_a_secret_or_a_private_name_is_not_posted_and_the_record_says_so(self):
+        replies = {1: (judgement("retry", reason="Set password: hunter2 first.", changed="x"), "a secret"),
+                   2: (judgement(reason="The key is " + "ghp_" + "a" * 36), "a secret"),
+                   3: (judgement("owner", category="spending", question="Does secretproj pay?"), "a private repo")}
+        io = SettleIo([issue(n, status="Backlog") for n in replies])
+        for n, (reply, _) in replies.items():
+            self.replies[f"story-{n}"] = reply
+            self.stop(n)
+        self.assertEqual([], self.settle(io))
+        self.assertUntouched(io)
+        for n, (_, why) in replies.items():
+            self.assertIn(f"not posted, since it {'holds' if 'secret' in why else 'names'} {why}", self.repo["judgements"][str(n)]["outcome"])
+        self.assertNotIn("hunter2", json.dumps(self.record) + "".join(self.said))
+
+    def test_an_owner_question_is_queued_with_its_category_recommendation_and_what_waits(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2), issue(3)])
+        io.deps = {2: [1]}
+        self.replies["story-1"] = OWNER_ASK
+        self.replies["story-3"] = RETRY
+        for n in (1, 3):
+            self.stop(n)
+        self.assertEqual([3], self.settle(io))  # the question holds no other story back
+        (item,) = self.queued()
+        self.assertEqual(("settle:o/r#1", 1, "spending", "Buy the licence.", "#1, #2"),
+                         tuple(item[k] for k in ("key", "story", "category", "recommend", "waits")))
+        self.assertIn("May the run buy the licence? It holds #2.", item["step"])
+        self.assertEqual([(3, {"status": "Ready"})], io.cards)
+        self.assertIn("Question: May the run buy the licence?", io.comments[0][1])
+
+    def test_a_policy_ask_is_queued_for_the_owner_whatever_the_verdict(self):
+        io = SettleIo([issue(1, status="Backlog")])
+        self.replies["story-1"] = RETRY
+        self.stop(1, cmd_drain.policy_stop_comment({"rule": "triggers.deleteFiles", "gate": "", "finding": "", "file": ""}))
+        self.assertEqual([], self.settle(io))
+        (item,) = self.queued()
+        self.assertEqual(("settle:o/r#1", "permission", "Build it again."), (item["key"], item["category"], item["recommend"]))
+        self.assertEqual([], getattr(io, "cards", []))
+
+    def test_a_retry_that_names_what_changed_returns_the_story_to_ready_once(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2), issue(3, status="Backlog")])
+        self.replies = {"story-1": RETRY, "story-2": RETRY, "story-3": judgement("retry", changed="Nothing changed.")}
+        for n in (1, 2, 3):
+            self.stop(n)
+        self.assertEqual([1, 2], self.settle(io))
+        self.assertEqual([(1, {"status": "Ready"}), (2, {"status": "Ready"})], io.cards)
+        self.assertIn("Changed since the stop: #9 landed after the stop.", io.comments[0][1])
+        self.assertIn("names no change", io.comments[2][1])
+        self.assertEqual([{"story": 1, "field": "Status", "old": "Backlog", "new": "Ready"}], self.repo["changes"])
+        self.assertEqual(2, io.sent)  # sent before the read, and again so the next drain sees Ready
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual((3, 2), (len(self.asked), len(io.cards)))
+
+    def test_a_retry_never_lifts_a_stop_only_the_owner_may_lift(self):
+        saved = f"{cmd_drain.SAVED} story/1, which no drain lands by itself."
+        weak = f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\nRefused."
+        for name, note, key in (("saved work", saved, ""), ("weakened test", weak, ""), ("an open question", "", "policy-stop:o/r#1")):
+            with self.subTest(name):
+                self.repo.pop("judgements", None)
+                io = SettleIo([issue(1, status="Backlog")])
+                io.notes[1] = said(note) if note else []
+                if key:
+                    cmd_owner.add("drain", "Story #1 waits on you.", extra={"key": key})
+                self.replies["story-1"] = RETRY
+                self.stop(1)
+                self.assertEqual([], self.settle(io))
+                self.assertEqual([], getattr(io, "cards", []))
+                self.assertIn("The card stays where it is", io.comments[0][1])
+
+    def test_a_label_a_blocker_or_a_claim_that_appears_during_the_review_writes_nothing(self):
+        changes = {"an owner label": lambda io: io.issues[0].update(labels=[{"name": "owner-action"}]),
+                   "a Blocked by line": lambda io: io.deps.update({1: [2]}), "a claim": lambda io: io.claims.add(1)}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.repo.pop("judgements", None)
+                io = SettleIo([issue(1, status="Backlog"), issue(2)])
+                self.replies["story-1"] = lambda io=io, change=change: change(io) or RETRY
+                self.stop(1)
+                self.assertEqual([], self.settle(io))
+                self.assertUntouched(io)
+
+    def test_a_comment_github_refuses_moves_no_card(self):
+        io = SettleIo([issue(1, status="Backlog")])
+        io.comment = lambda n, body: False
+        self.replies["story-1"] = RETRY
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertUntouched(io)
+
+    def test_a_judgement_comment_that_quotes_parking_or_refusal_words_moves_no_card(self):
+        quoted = (f"{cmd_drain.JUDGED}, after a stop.\n\n> Reason: it shares a.py in its Files area, {cmd_drain.RETURNED} "
+                  f"{cmd_drain.REFUSED} no commit for (#7) on main.")
+        parking = "It shares a.py in its Files area with #2."
+        reader = lambda *bodies: cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*bodies)))
+        self.assertEqual("", reader(quoted).parked_for(7))
+        self.assertEqual("overlap", reader(parking, quoted).parked_for(7))
+        io = reader(quoted)
+        landed = subprocess.CompletedProcess([], 0, "COMMIT\tabc\tOther work (#8)\n\nscripts/story_7.py\n", "")
+        with mock.patch.object(io, "branch", return_value="main"), mock.patch.object(cmd_drain.subprocess, "run", return_value=landed):
+            self.assertIsNone(io.landed_lead({**issue(7), "comments": 1}))
+
+    def test_a_comment_says_whether_it_was_posted_or_queued(self):
+        for code, stderr, posted in ((0, "", True), (1, "HTTP 422", False), (1, "API rate limit exceeded", True)):
+            io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, code, "", stderr))
+            with mock.patch.object(cmd_drain.gh_budget, "enqueue"):
+                self.assertEqual(posted, io.comment(1, "x"), stderr)
+
+    def test_a_fault_in_the_judging_never_ends_the_run(self):
+        with mock.patch.object(settle_stopped, "settle", side_effect=ValueError("boom")), mock.patch.object(sys, "stderr") as err:
+            self.assertEqual([], cmd_headsdown.Io().settle(self.record, {**self.repo, "path": "/repo"}, lambda: True))
+        self.assertIn("boom", "".join(c.args[0] for c in err.write.call_args_list))
 
 
 class StaleCode(unittest.TestCase):

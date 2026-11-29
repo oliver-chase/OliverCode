@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittes
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, model  # noqa: E402
+from lib import agent_loop, cmd_drain, model, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -855,6 +855,20 @@ class TestLoop(unittest.TestCase):
         out = agent_loop.review("the failure", self.repo, "s1", "", run=run, say=lambda *_: None, brief="Read this: {task}{diff}{tail}")
         self.assertEqual("Read this: the failure", run.prompts[0])
         self.assertEqual("findings", out["verdict"])
+
+    def test_the_judge_brief_starts_one_reviewer_whose_cost_counts_for_the_story_only_when_it_answers(self):  # #1655
+        self.addCleanup(agent_loop.STORY_SLUG.pop, "story-5", None)
+        self.addCleanup(agent_loop.SPEND.pop, "story-5", None)
+        agent_loop.STORY_SLUG["story-5"] = "o/r"
+        failed = Scripted({**reply("", code=1), "cost_usd": 0.4}, reply("never asked"))
+        answered = Scripted({**reply("VERDICT: leave\nRECOMMENDED: Split it {here}.\nREASON: It is wide."), "cost_usd": 0.3})
+        for run, verdict, spent in ((failed, "none", 0.0), (answered, "findings", 0.3)):
+            out = agent_loop.review("Story {5}", self.repo, "story-5", "- stopped", run=run, say=lambda *_: None, brief=settle_stopped.JUDGE_BRIEF, attempts=1)
+            self.assertEqual((verdict, 1), (out["verdict"], len(run.prompts)))
+            self.assertEqual(spent, agent_loop.logged_spend("story-5", "o/r"))
+        self.assertIn("The story:\nStory {5}", run.prompts[0])
+        self.assertIn("Why it stopped, oldest first:\n- stopped", run.prompts[0])
+        self.assertEqual({"verdict": "leave", "recommended": "Split it {here}.", "reason": "It is wide."}, settle_stopped.parse(out["text"]))
 
     def test_a_reader_that_fails_once_is_asked_again_and_its_pass_lands_the_story(self):
         run = Scripted(reply("built"), model.ModelError("no reader"), reply("PASS"))
