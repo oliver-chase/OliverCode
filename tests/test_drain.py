@@ -2585,6 +2585,150 @@ class NotTheStorysFailure(unittest.TestCase):
         self.assertAlmostEqual(12.05, cmd_drain.agent_loop.SPEND["story-5"])
 
 
+class CurrentBase(unittest.TestCase):
+    """#1689: the runner validates a story on the landing branch as it is now, so the landing reuses the pass."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.origin = scratch_repo(temp_dir(self), bare=True, branch="main")
+        self.repo = scratch_repo(temp_dir(self), branch="main")
+        git(self.repo, "remote", "add", "origin", str(self.origin))
+        self.commit(self.repo, "scripts/validate.sh", "exit 0\n", "base")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.wt = temp_dir(self) / "wt"
+        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(self.wt), "origin/main")
+        self.commit(self.wt, "story.txt", "story\n", "work (#7)")
+        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
+
+    def commit(self, repo, path, text, subject):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+        git(repo, "add", path)
+        git(repo, "commit", "-qm", subject)
+
+    def move_base(self, path="other.txt", text="other\n"):
+        """Another story lands on origin's main, and no checkout here has fetched it."""
+        other = temp_dir(self) / "other"
+        git(self.repo, "clone", "-q", str(self.origin), str(other))
+        git(other, "config", "user.email", "test@example.invalid")
+        git(other, "config", "user.name", "Test")
+        self.commit(other, path, text, "another (#8)")
+        git(other, "push", "-q", "origin", "main")
+        return self.head(other)
+
+    def head(self, repo=None):
+        return git(repo or self.wt, "rev-parse", "HEAD").stdout.strip()
+
+    def check(self):
+        """What the check that `build` hands the loop returns for the worktree, with the real validation."""
+        with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as loop:
+            self.io.build(issue(7, "Size: S"), self.wt, "")
+        return quiet(loop.call_args.kwargs["check"], str(self.wt))[0]
+
+    def land(self):
+        """(result word, validations run, log) of the real landing of the worktree."""
+        log = temp_dir(self) / "land.log"
+        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(cmd_drain.cmd_land, "story_body", return_value="Files area: story.txt"), \
+                mock.patch.object(cmd_drain.cmd_land, "_validates", wraps=cmd_drain.cmd_land._validates) as runs:
+            word, _ = cmd_drain.cmd_land.land(self.wt, "7", fh)
+        return word, runs.call_count, log.read_text()
+
+    def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
+        moved = self.move_base()
+        self.commit(self.wt, "more.txt", "more\n", "more (#7)")
+        (self.wt / "scripts" / "validate.sh").write_text("test -f other.txt && test -f story.txt\n")
+        git(self.wt, "commit", "-qam", "gate (#7)")
+        self.assertTrue(self.check()[0])
+        self.assertEqual(moved, git(self.wt, "rev-parse", "HEAD~3").stdout.strip())  # the three commits sit on the fetched base
+        word, runs, log = self.land()
+        self.assertEqual(("pushed", 0), (word, runs))
+        self.assertIn("land reuses that record", log)
+
+    def test_a_base_that_moves_after_the_validation_began_is_validated_again_by_the_landing(self):
+        self.assertTrue(self.check()[0])
+        self.move_base()
+        self.assertEqual(("pushed", 1), self.land()[:2])
+
+    def test_a_merge_commit_keeps_its_resolution_through_the_rebase(self):
+        self.move_base("story.txt", "theirs\n")
+        git(self.wt, "fetch", "-q", "origin")
+        git(self.wt, "merge", "-q", "origin/main", check=False)
+        (self.wt / "story.txt").write_text("resolved\n")
+        git(self.wt, "commit", "-qam", "merge")
+        moved = self.move_base()
+        self.assertTrue(self.check()[0])
+        self.assertEqual((moved, "resolved\n"), (git(self.wt, "rev-parse", "HEAD~1").stdout.strip(), (self.wt / "story.txt").read_text()))
+        self.assertEqual(("pushed", 0), self.land()[:2])
+
+    def left_as_it_was(self):
+        """The check validates the branch and the files it found, and changes neither."""
+        def found():
+            return self.head(), git(self.wt, "status", "--porcelain", "--branch").stdout.splitlines()[1:], (self.wt / "story.txt").read_text()
+        before = found()
+        self.assertTrue(self.check()[0])
+        self.assertEqual(before, found())
+        self.assertIsNotNone(cmd_drain.validated.recorded_pass(cmd_drain.validated.working_tree(self.wt)))
+
+    def test_a_failed_fetch_leaves_the_branch_as_it_was(self):
+        self.move_base()
+        git(self.repo, "fetch", "-q", "origin")  # the ref is ahead, so only the fetch's failure holds the rebase back
+        git(self.repo, "remote", "set-url", "origin", str(self.origin / "gone"))
+        self.left_as_it_was()
+
+    def test_a_conflicting_rebase_is_aborted_and_the_landing_decides(self):
+        self.move_base("story.txt", "theirs\n")
+        self.left_as_it_was()
+        self.assertEqual("story/7", git(self.wt, "branch", "--show-current").stdout.strip())
+        self.assertEqual("rebase-conflict", self.land()[0])
+
+    def test_a_squashed_merge_that_conflicts_gets_the_branchs_own_commits_back(self):
+        self.move_base("side.txt", "side\n")
+        git(self.wt, "fetch", "-q", "origin")
+        git(self.wt, "merge", "-q", "--no-edit", "origin/main")
+        self.move_base("story.txt", "theirs\n")
+        self.left_as_it_was()
+
+    def test_uncommitted_changes_stay_and_are_validated(self):
+        self.move_base()
+        for path in ("story.txt", "new.txt"):  # an edited tracked file, then an untracked one
+            (self.wt / path).write_text("uncommitted\n")
+            self.left_as_it_was()
+            self.assertEqual("uncommitted\n", (self.wt / path).read_text())
+            git(self.wt, "checkout", "-q", "story.txt")
+
+    def test_an_unfinished_rebase_is_not_aborted(self):
+        self.move_base()
+        git(self.wt, "checkout", "-q", "--detach")
+        self.left_as_it_was()
+        self.assertEqual("", git(self.wt, "branch", "--show-current").stdout.strip())
+
+    def test_the_weakened_test_check_and_the_reader_judge_the_storys_own_diff(self):
+        self.move_base("tests/test_a.py", TWO_TESTS)
+        seen = {}
+
+        def run(prompt, cwd, **kw):
+            if kw["session"].endswith("-review"):
+                seen["prompt"] = prompt
+            else:
+                self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")
+            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
+
+        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None), \
+                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
+            out, _ = quiet(self.io.build, story, self.wt, "")
+        self.assertEqual((True, True), (out["done"], (self.wt / "tests" / "test_a.py").is_file()))
+        self.assertIn("the story's line", seen["prompt"])
+        self.assertNotIn("def test_two", seen["prompt"])
+
+    def test_a_rebased_story_that_fails_as_the_base_does_is_held(self):
+        self.move_base("scripts/validate.sh", "echo 'FAIL: tests/test_machine.py'; exit 1\n")
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))), self.assertRaises(cmd_drain.BaseFails):
+            self.check()
+
+
 class BackstopReason(unittest.TestCase):
     """#1527: the story comment and watch show the backstop's reason with its API-price label."""
 

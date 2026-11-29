@@ -409,18 +409,38 @@ class Io:
         agent_loop.log_stage(f"story-{n}", self.repo.name, "building")
 
         def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model (#1480)
+            self.onto_base(cwd, n)
             passed, tail = agent_loop.validate(cwd)
             if not passed:
                 self.blame(tail, n)
             return passed, tail
 
-        def gate(cwd):  # the landing's weakened-test check against the merge base, since the branch is not rebased yet (#1551)
+        def gate(cwd):  # the landing's weakened-test check against the merge base, since the rebase may not have run (#1551, #1689)
             if not (since := gitfiles.out(cwd, "merge-base", f"origin/{self.branch()}", "HEAD").strip()):
                 return ""  # the landing still checks
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             return cmd_land.weakening(worktree, since, issue.get("body") or "" if body is None else body)[0]
 
         return agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
+
+    def onto_base(self, worktree: Path, n: int) -> None:
+        """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks (#1689).
+        A failed fetch, uncommitted changes, a detached HEAD, such as in an unfinished rebase, or a conflict leaves the branch and the files as they were."""
+        base = f"origin/{self.branch()}"
+        if gitfiles.run(worktree, "fetch", "-q", "origin", self.branch()).returncode:
+            return
+        status = gitfiles.run(worktree, "status", "--porcelain")
+        if status.returncode or status.stdout.strip() or gitfiles.run(worktree, "symbolic-ref", "-q", "HEAD").returncode:
+            return
+        if not gitfiles.run(worktree, "merge-base", "--is-ancestor", base, "HEAD").returncode:
+            return
+        head = gitfiles.out(worktree, "rev-parse", "HEAD").strip()
+        # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does (#1585)
+        if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not cmd_land.squash(worktree, str(n), sys.stdout):
+            return
+        if gitfiles.run(worktree, "rebase", base).returncode:
+            gitfiles.run(worktree, "rebase", "--abort")
+            gitfiles.run(worktree, "reset", "-q", "--keep", head)
 
     def blame(self, tail: str, n: int = 0) -> None:
         """Raise when a failed validation is not the story's own: it calls a command that is gone (#1480), or the base, validated now, fails with the same failing line (#1481)."""
