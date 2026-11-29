@@ -9,6 +9,8 @@ With --fix the daily run of a maintainer's install (one whose settings name an e
 Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
 It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
+It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
+that no process holds and where nothing changed for 3 days (#1638).
 Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
 """
@@ -23,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -38,7 +41,8 @@ from lib import gitfiles
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
-REPORT_ONLY = {"blocker", "handoff", "memory", "repair"}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
+TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
+REPORT_ONLY = {"blocker", "handoff", "memory", "repair", TEMP_STEP}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 
 
 @dataclass
@@ -300,8 +304,10 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
 
 
 def check_health(daily: dict | None = None) -> list[Problem]:
-    """Anything `olivercode health` fails on that the steps above did not repair. `daily` is given each failure and warning health printed (#1607)."""
+    """Anything `olivercode health` fails on that the steps above did not repair, and its temp folder warning (#1638). `daily` is given each failure
+    and warning health printed (#1607)."""
     from lib.cmd_health import command_health
+    from lib.health_checks import TEMP_LINE
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = command_health()
@@ -309,7 +315,8 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
-    return [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines] if code else []
+    failed = [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines] if code else []
+    return failed + [Problem(TEMP_STEP, l) for l in warnings if l.startswith(TEMP_LINE)]
 
 
 STRAY_COMMANDS = {"claude", "ffmpeg", "python", "python3", "Python"}
@@ -513,6 +520,10 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
 
 STATE_STEP = "state"
 RUN_STEP = "run folders"
+TEMP_SWEEP_STEP = "temp sweep"
+OLD_SECONDS = 3 * 86400  # nothing under a temp entry changed for this long before a sweep removes it
+LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characters as tempfile draws them
+BARE_RUN_NAME = re.compile(rf"{run_scope.RUN_PREFIX}[a-z0-9_]{{8}}")
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", "work-map-state.json", "city.html", "city-github.json")  # written by removed jobs under names that differ from theirs
 UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-due.json", "disabled-launchagents", "drain-*.out", "first-context.jsonl", "first-run.json",
@@ -566,8 +577,9 @@ def _names(paths: list[Path]) -> str:
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
     """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
     each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
-    process holds is never touched."""
+    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders (#1638)."""
     from lib.health_checks import state_limits
+    real = home is None
     home = home or failure_log.home()
     cap = (state_limits() if limits is None else limits)["stateLogBytes"]
     found = []
@@ -599,12 +611,14 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         cut = [p for p in big if p.stat().st_size <= cap]
         found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {_names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {_names(cut)}" if cut else ""))
+    if real:
+        found += [*sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE]), *sweep_bare_run_folders(fix, [run_scope.BASE])]
     return found
 
 
 def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
     """A run folder whose runner is gone was left by a crash, and no process holds it. With --fix each is removed and counted. A folder whose
-    runner is alive is never touched, and nothing else in the temp folder is (#1617)."""
+    runner is alive is never touched, and this step removes nothing else (#1617)."""
     dead = run_scope.leftovers(base)
     if not dead:
         return []
@@ -617,6 +631,85 @@ def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
     if not left:
         return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {_names(dead)}", fixable=True, fixed=True, removed=removed)]
     return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {_names(left)}", fixable=True, removed=removed)]
+
+
+def _unchanged_since(path: Path, cutoff: float) -> bool:
+    """True when `path` and everything under it last changed before `cutoff`. No link is followed, and a part that cannot be read counts as changed."""
+    parts = [str(path)]
+    try:
+        while parts:
+            part = parts.pop()
+            info = os.lstat(part)
+            if max(info.st_mtime, info.st_ctime) > cutoff:  # ctime too: a copy or an unpack keeps an old mtime on a new file
+                return False
+            if stat.S_ISDIR(info.st_mode):
+                with os.scandir(part) as entries:
+                    parts += [entry.path for entry in entries]
+    except OSError:
+        return False
+    return True
+
+
+def _is_old(path: Path, name: re.Pattern, folders_only: bool) -> bool:
+    """True when `path` has the whole `name` form, belongs to this user, is no link (and is a folder when `folders_only`) and is unchanged for OLD_SECONDS."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    kind = stat.S_ISDIR(info.st_mode) if folders_only else not stat.S_ISLNK(info.st_mode)
+    return bool(name.fullmatch(path.name)) and kind and info.st_uid == os.getuid() and _unchanged_since(path, time.time() - OLD_SECONDS)
+
+
+def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
+    """The old entries of one name form in `folders` that no process holds. With `fix` each is judged again just before it is removed. When the holder
+    check fails, nothing more is removed and the problem says why."""
+    found: set[Path] = set()
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            found.update(Path(os.path.realpath(folder)).iterdir())
+    old = sorted(p for p in found if _is_old(p, name, folders_only))
+    if not old:
+        return []
+    tried: list[Path] = []
+    why = ""
+    try:
+        busy = run_scope.held(old)
+        old = [p for p in old if p not in busy]
+        for path in old if fix else []:
+            if run_scope.held([path]) or not _is_old(path, name, folders_only):  # the age is read last, closest to the removal
+                continue
+            tried.append(path)
+            if path.is_dir() and not path.is_symlink():
+                run_scope.remove(path)
+            else:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+    except OSError as exc:
+        why = f"{len(old) - len(tried)} {what} kept, because the check for processes that hold an entry failed: {exc}"
+    if not fix:
+        text = why or (f"{len(old)} {what}: {_names(old)}" if old else "")
+        return [Problem(TEMP_SWEEP_STEP, text, fixable=True)] if text else []
+    left = [p for p in tried if os.path.lexists(p)]
+    gone = [p for p in tried if p not in left]
+    removed = f"{len(gone)} {what}: {_names(gone)}" if gone else ""
+    problems = [Problem(TEMP_SWEEP_STEP, f"{len(gone)} {what} removed: {_names(gone)}", fixable=True, fixed=True, removed=removed)] if gone else []
+    if left:
+        problems.append(Problem(TEMP_SWEEP_STEP, f"{len(left)} {what} could not be removed: {_names(left)}", fixable=True))
+    if why:
+        problems.append(Problem(TEMP_SWEEP_STEP, why, fixable=True))
+    return problems
+
+
+def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
+    """Each file or folder in `folders` that a test of OliverCode left: this user's, named olivercode-, words and 8 random characters, unchanged
+    for 3 days and held by no process. With --fix each is removed and counted (#1638)."""
+    return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
+
+
+def sweep_bare_run_folders(fix: bool, folders: list[str]) -> list[Problem]:
+    """Each run folder in `folders` whose name carries no process number, so `check_run_folders` cannot tell whether its runner lives: this user's,
+    unchanged for 3 days and held by no process. With --fix each is removed and counted (#1638)."""
+    return _sweep_old(fix, folders, "old run folder(s) with no process number", BARE_RUN_NAME, folders_only=True)
 
 
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
@@ -662,7 +755,7 @@ def report(problems: list[Problem], fix: bool) -> int:
         lines.append(f"  [{state}] {p.step}: {p.text}")
         if state == "NEEDS A DECISION":
             _queue_decision(p)
-        if not p.fixed:
+        if not p.fixed and p.step != TEMP_STEP:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
     if not problems:

@@ -504,6 +504,7 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
 MIB = 1024 * 1024
 GIB = 1024 * MIB
+TEMP_LINE = "temp folder "  # each temp folder line starts with it, so maintain can tell its warnings from the others (#1638)
 
 
 def state_limits(root: Path | None = None) -> dict:
@@ -551,19 +552,23 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None) ->
     return 1, 0, 0
 
 
-def _check_temp_folder(base: str | None = None) -> tuple[int, int, int]:
-    """The temp folder's entries and bytes, as one line with its most common name prefixes. Over run_scope's TEMP_ENTRIES or TEMP_BYTES it warns,
-    and `maintain --fix` removes the run folders a crash left. Nothing else in it is removed (#1617)."""
-    print("\nTemp folder:")
-    where = base or run_scope.BASE
-    entries, size, prefixes = run_scope.temp_folder(where)
-    common = ", ".join(f"{name} ({n})" for name, n in prefixes) or "none"
-    text = f"{where} holds {entries} entries and {size / GIB:.1f} GB; most common prefixes: {common}"
-    if entries > run_scope.TEMP_ENTRIES or size > run_scope.TEMP_BYTES:
-        print(f"  [WARN] {text}, past {run_scope.TEMP_ENTRIES} entries or {run_scope.TEMP_BYTES // GIB} GB. Files outside the runner's own folders are yours to clear")
-        return 0, 0, 1
-    print(f"  [OK] {text}")
-    return 1, 0, 0
+def _check_temp_folder(*bases: str) -> tuple[int, int, int]:
+    """The entries and bytes of /tmp, which holds the run folders, and of the user temp folder, one line each with its most common name prefixes.
+    Over run_scope's TEMP_ENTRIES or TEMP_BYTES a line warns. `bases` names other folders to read (#1617, #1638)."""
+    print("\nTemp folders:")
+    folders = {os.path.realpath(f): f for f in bases or (run_scope.BASE, run_scope.user_temp())}.values()  # off macOS both can be one folder
+    warned = 0
+    for where in folders:
+        entries, size, prefixes = run_scope.temp_folder(where)
+        common = ", ".join(f"{name} ({n})" for name, n in prefixes) or "none"
+        text = f"{TEMP_LINE}{where} holds {entries} entries and {size / GIB:.1f} GB; most common prefixes: {common}"
+        if entries > run_scope.TEMP_ENTRIES or size > run_scope.TEMP_BYTES:
+            warned += 1
+            print(f"  [WARN] {text}, past {run_scope.TEMP_ENTRIES} entries or {run_scope.TEMP_BYTES // GIB} GB. `olivercode maintain --fix` removes "
+                  "old run folders and old test leftovers, and the other entries are yours to clear")
+        else:
+            print(f"  [OK] {text}")
+    return len(folders) - warned, 0, warned
 
 
 def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, templates: Path | None = None) -> str:
