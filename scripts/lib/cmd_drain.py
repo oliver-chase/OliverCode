@@ -25,6 +25,7 @@ import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, validated
@@ -622,8 +623,9 @@ class Io:
         return bool(agent_loop.setting("engineBranch")) and agent_loop.is_engine_repo(self.repo)
 
     def find_bugs(self) -> None:
-        """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code (#1371, #1397)."""
-        intake.bugs(self.repo)
+        """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code (#1371, #1397).
+        Its writes count in the drain's share."""
+        intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
 
     def stopped(self, n: int, reason: str) -> None:
         """Append the stopped row that says why a story left the status line (#1291)."""

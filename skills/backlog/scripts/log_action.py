@@ -14,6 +14,7 @@ not be posted and 2 on a usage error.
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 
+import gh_budget  # noqa: E402
 import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 
@@ -33,9 +35,20 @@ REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
 
 
+_guard_write_used = False  # True once this run has left out the one write the guard counted for its command
+
+
 def gh_api(args):
-    """Run `gh api ARGS` and return the CompletedProcess. Tests pass their own runner instead."""
-    return subprocess.run(["gh", "api"] + args, capture_output=True, text=True)
+    """Run `gh api ARGS` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
+    Outside the drain's lane the run's first write is left out, since the session guard counted one for the command.
+    shortcut: a run by hand in a terminal has no guard and records one write fewer, upgrade when the guard marks the commands it counted."""
+    global _guard_write_used
+    argv = ["gh", "api", *args]
+    if not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(argv):
+        _guard_write_used = True
+    else:
+        gh_budget.record_if_write(argv)
+    return subprocess.run(argv, capture_output=True, text=True)
 
 
 def commit_pushed(commit, root=None):

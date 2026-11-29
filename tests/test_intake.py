@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -463,6 +464,43 @@ class TestBugIntake(unittest.TestCase):
     def test_a_staging_ci_story_is_p1_and_others_p2(self):
         self.assertIn("Priority: P1.", intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])
         self.assertIn("Priority: P2.", intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
+
+
+class TestIntakeWritesAreCounted(unittest.TestCase):
+    """#1693: each write bug intake or repair filing sends through gh_api is recorded, never refused, and a read records nothing."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""})
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(intake.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr=""))
+        self.sent = p.start()
+        self.addCleanup(p.stop)
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
+        self.assertEqual("open", intake.epic_state("o/r", 5))
+        self.assertEqual([], self.stamps())
+        with mock.patch.object(intake, "backlog_config", return_value={}), mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
+            self.assertEqual(7, intake.file_story("o/r", Path("."), "t", "b", intake.gh_api))
+        self.assertEqual(1, len(self.stamps()))
+        intake.gh_api(["-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"])
+        self.assertEqual(2, len(self.stamps()))
+        intake.gh_api(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=This failure came back"])
+        self.assertEqual(3, len(self.stamps()))
+
+    def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
+        for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
+            with self.subTest(lane=lane):
+                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                self.sent.reset_mock()
+                intake.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"], lane=lane)
+                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
+                self.assertEqual({kind}, {type(t) for t in self.stamps()})
 
 
 class TestSlowValidation(unittest.TestCase):

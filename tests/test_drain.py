@@ -1876,6 +1876,14 @@ class RunnerWrites(unittest.TestCase):
         cmd_drain.gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([int], [type(t) for t in self.stamps()])
 
+    def test_the_drains_bug_intake_records_its_writes_in_the_drains_share(self):  # #1693
+        def intake_run(repo, gh):
+            gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
+
+        with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.intake.subprocess, "run") as run:
+            self.io.find_bugs()
+        self.assertEqual((1, [int]), (run.call_count, [type(t) for t in self.stamps()]))
+
     def test_the_landing_the_log_entry_and_the_close_are_told_their_writes_are_the_drains(self):
         scratch_repo(self.repo, branch="main")
         git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")

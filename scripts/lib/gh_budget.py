@@ -6,7 +6,7 @@ all stop at once. This module keeps the state in ~/.olivercode (outside every re
 - gh-limit.json records when a limit was seen and the time to hold off until
 - a rolling cap on writes per hour and per minute, so a burst of board writes stops before GitHub throttles it, and the
   drain is held to a share of the hourly cap, so queued board writes and the owner's sessions keep the rest. The runner's
-  comments and edits and the replayed writes are recorded and never refused
+  comments and edits, the writes of landing, bug intake and closing, and the replayed writes are recorded and never refused
 
 `scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a
 limit any agent hits, so one agent's failure protects all the others. Standard library only.
@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 try:
@@ -54,7 +54,6 @@ DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 150)
 # And no more than this many writes in any 60 seconds, across every agent. GitHub documents 80 a minute (#1685).
 WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
 # Set to "drain" in each process the runner starts to write to GitHub, so that process knows whose share its writes are (#1692).
-# shortcut: nothing reads it yet, upgrade in the story that counts landing, bug intake and close writes.
 LANE_ENV = "OLIVERCODE_GH_LANE"
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
@@ -244,8 +243,8 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
     return subprocess.run(argv, cwd=cwd if os.path.isdir(cwd) else None, capture_output=True, text=True, timeout=120)
 
 
-def _sends_a_write(argv: list[str]) -> bool:
-    """True when a queued gh command changes GitHub, by the rule the guard counts a session's writes with."""
+def sends_a_write(argv: list[str]) -> bool:
+    """True when a gh command changes GitHub, by the rule the guard counts a session's writes with."""
     hooks = str(Path(__file__).resolve().parents[1] / "hooks")
     if hooks not in sys.path:  # the drain and the replay job load this module without the hooks on the path
         sys.path.append(hooks)
@@ -282,7 +281,7 @@ def _replay(run) -> str:
     for row in rows:
         argv = row.get("argv", [])
         cmd = " ".join(argv)[:80]
-        if _sends_a_write(argv):
+        if sends_a_write(argv):
             record_write(row.get("lane", ""))  # before the send, so a record that fails sends nothing
         try:
             done = run(argv, row.get("cwd", ""))
@@ -380,6 +379,14 @@ def record_write(lane: str = "", now: float | None = None) -> None:
     """Count one GitHub write that is sent whatever the caps say, such as the comment on a landed story, so the count shows
     what GitHub receives. The "drain" lane counts it in the drain's share too. A later `reserve_write` sees it."""
     _reserve("gh-writes.json", 3600, sys.maxsize, now or time.time(), share=sys.maxsize if lane == "drain" else 0)
+
+
+def record_if_write(argv: list[str], lane: str = "") -> None:
+    """Record the write a gh command is about to send, in `lane` or else the lane LANE_ENV names. A read records nothing, and
+    a count that cannot be saved stops no send."""
+    if sends_a_write(argv):
+        with suppress(OSError):
+            record_write(lane or os.environ.get(LANE_ENV, ""))
 
 
 def reserve_call(now: float | None = None) -> str:

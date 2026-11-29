@@ -1561,6 +1561,43 @@ class TestStoryReads(Base):
         self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9/comments", "-f", "body=Landing refused."], run.call_args.args[0])
 
 
+class TestLandingWritesAreCounted(Base):
+    """#1693: each write a landing or a promotion sends is recorded, even at the cap or the drain's share, and a read records nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = temp_dir(self)
+        for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""}),
+                  mock.patch.object(cmd_land, "_story_slug", return_value="o/r")):
+            p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"check_runs": []}'))
+        self.sent = p.start(); self.addCleanup(p.stop)
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def test_a_comment_and_a_label_each_record_one_write(self):
+        REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
+        self.assertEqual(1, len(self.stamps()))
+        cmd_land._gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
+        self.assertEqual(2, len(self.stamps()))
+
+    def test_a_read_records_nothing(self):
+        REAL_STORY_BODY(self.wt, "9")
+        cmd_land._ci_refusal("o/r", "abc1234")
+        self.assertEqual((2, []), (self.sent.call_count, self.stamps()))
+
+    def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
+        for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
+            with self.subTest(lane=lane), mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": lane}):
+                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                self.sent.reset_mock()
+                REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
+                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
+                self.assertEqual({kind}, {type(t) for t in self.stamps()})
+
+
 class TestWeakenedTests(unittest.TestCase):
     """The weakening check reads a zero-context diff: a skip, a trailing true and removed assertions (#1073)."""
 
@@ -1614,6 +1651,7 @@ class TestPromote(Base):
 
     def setUp(self):
         super().setUp()
+        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}); p.start(); self.addCleanup(p.stop)
         git(self.main, "push", "-q", "origin", "main:staging")
         git(self.main, "checkout", "-q", "-b", "stg", "origin/staging")
         for n in ("5", "6"):
@@ -1666,6 +1704,7 @@ class TestPromote(Base):
         self.assertEqual(["Story 5 (#5)", "Story 6 (#6)"], git(self.main, "log", "--reverse", "--format=%s", "-2", "origin/main").stdout.splitlines())
         self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
         self.assertEqual([True, True, True], self.runs)
+        self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
 
     def test_second_promote_has_nothing_to_do(self):
         self.assertEqual(0, self.promote()[0])
