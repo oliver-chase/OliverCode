@@ -470,6 +470,13 @@ class TestLandChatTelemetry(Base):
         self.assertEqual((10, 2, 3, 4, "lead-model"), tuple(thread[k] for k in ("input", "output", "cache_read", "cache_write", "model")))
         self.assertEqual((7, "sub-model"), (sub["input"], sub["model"]))
         self.assertTrue(all("round" in r and "cost_usd" not in r and r["session"] == "sess" for r in (thread, sub)))
+        self.assertFalse([r for r in rows if "slug" in r])  # the origin here is a local folder, not GitHub
+
+    def test_a_repo_with_a_github_origin_names_it_on_every_row(self):
+        git(self.main, "remote", "set-url", "origin", "git@github.com:acme/widgets.git")
+        with mock.patch.object(cmd_land.time, "time", side_effect=lambda r=time.time: r() + 10):
+            cmd_land.log_chat_build(self.wt, "9", "sess", "S", time.time() - 60)
+        self.assertEqual(["acme/widgets"] * 4, [r.get("slug") for r in self.rows()])
 
     def test_two_stories_of_one_session_with_overlapping_time_count_each_message_once(self):
         """#1621: story 2 began first and story 1 landed first. Message "split" has a line on each side of the first landing."""

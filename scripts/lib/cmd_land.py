@@ -26,7 +26,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.local_config import OC_ROOT
 from lib import gitfiles
@@ -618,18 +618,20 @@ def _stamp(at: float) -> str:
 def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:
     """Write a chat build's run-log rows (#1533): claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
     reflog entry) to now, less what the session's earlier landings counted, so each message is in one story (#1621).
-    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens."""
+    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens. Each names the repo's GitHub origin as `slug`, when it has one (#1623)."""
     key, repo = f"story-{story}", _repo_name(wt)
     agent_loop.STORY_SIZE[key] = size
-    agent_loop.log_stage(key, repo, "claimed", runner="thread", at=_stamp(began))  # the claim is when the window began, so time to land is not zero
+    slug = repo_state.origin(wt)
+    named = {"slug": slug} if slug else {}
+    agent_loop.log_stage(key, repo, "claimed", runner="thread", at=_stamp(began), **named)  # the claim is when the window began, so time to land is not zero
     lead = usage_sessions.transcript(session)
     if lead:
         try:
             with failure_log.locked(failure_log.home() / "chat-tokens"):  # a second landing waits, then reads the rows this one wrote
-                _log_chat_tokens(lead, session, began, {"story": key, "repo": repo, "size": size})
+                _log_chat_tokens(lead, session, began, {"story": key, "repo": repo, "size": size, **named})
         except (OSError, ValueError) as err:
             print(f"No token row was written for story #{story}, because the run log could not be read or locked ({err}).")
-    agent_loop.log_stage(key, repo, "landed", started_at=began, runner="thread")
+    agent_loop.log_stage(key, repo, "landed", started_at=began, runner="thread", **named)
 
 
 def _log_chat_tokens(lead: Path, session: str, began: float, row: dict) -> None:
