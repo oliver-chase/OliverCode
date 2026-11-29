@@ -4,7 +4,7 @@
 desktop-app calls that start the next thread on Sonnet (#1556) under its name, pin it and unpin this one (#1488). It starts nothing itself. When the app would
 not start it without a card, the steps keep the work in the writing thread and ask the owner nothing (#1572).
 `olivercode handoff read PROJECT` prints the handoff and deletes it, with no archive copy. A thread with no number yet gets the calls that name it
-"PROJECT N", N from 1 to 10 (#1353), pin it and set its model to Sonnet. The thread that takes the number `write` reserved makes
+"PROJECT N", N from 1 to 10 (#1353), and pin it. The thread that takes the number `write` reserved makes
 them only when its title or pin is missing. Only regular files named PROJECT-handoff-*.md count, so
 another project's handoffs and a folder that merely holds the word are left alone. Before write files anything it parses each `olivercode drain`
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
@@ -15,6 +15,8 @@ owner to agree to (#1612). With the user's own file holding true, which records 
 deletes nothing. `close --busy ID` prints them again after the app answered that the thread was busy.
 `read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
 Once the check ends the old thread, it saves that thread's replies after the handoff for the next thread to read (#1668).
+`olivercode handoff check` reads the app's records of the reading thread and the writing one and prints only the detach, title and pin calls whose result
+they lack, each once (#1670).
 """
 
 from __future__ import annotations
@@ -31,7 +33,8 @@ from pathlib import Path
 
 from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log, gitfiles, local_config, session_reap
 
-USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff close [--busy ID]"
+USAGE = ("Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check | "
+         "olivercode handoff close [--busy ID]")
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
 FENCED_RE = re.compile(r"\s*(?:\$\s*)?olivercode\s+(drain|dispatch)\b(.*)")  # a whole line inside a code fence
 THREAD_NUMBERS = "thread-numbers.json"  # project -> last thread number, in the OliverCode home, never in the handoff folder
@@ -40,6 +43,10 @@ KEEP_SESSIONS = 20
 WAITS = 3  # further waits `close` asks for while a retired chat is still working, and the busy answers it takes (#1669)
 DETACH_STEP = ('Detach: if this session nests under the session that started it, call detach_session with "self". '
                'Skip the call when this session is already at the top level or the owner placed it.')
+FINAL = ("A refused call is not made again on that turn, and no other tool, schedule or chat is used to get its result. "
+         "A refused start is tried again only on a later turn the owner types that asks for it.")
+CHECK_STEP = ("Check: after the calls above, run `olivercode handoff check` and make the calls it prints. It reads the app's record of this chat "
+              "and of the last one.")
 
 
 def handoff_dir() -> Path:
@@ -63,20 +70,24 @@ def app_session() -> str:
     return os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
 
 
+def owner_keeps(old: str, app: str) -> bool:
+    """Whether an open owner-queue item names the thread by its session() key `old` or its app id `app`."""
+    return bool(({old, app} - {""}) & {i["session"] for i in cmd_owner.open_items()})
+
+
 def unpin_step(old: str, app: str, when: str = "") -> str:
     """The pin call that takes the pin from the old thread, named by its app id `app` ('' when unknown); `old` is its session() key. An open
     owner-queue item that names either id keeps the pin, and the line it gets names neither."""
-    if ({old, app} - {""}) & {i["session"] for i in cmd_owner.open_items()}:
+    if owner_keeps(old, app):
         return "Pin: an open owner-queue item names the old thread, so it stays pinned."
     return f"Pin: {when}call set_pinned for {app} with pinned=false." if app else ""
 
 
 def name_steps(project: str, number: int, sid: str, old: str, old_app: str) -> list[str]:
-    """The calls that give a thread its title, the pin and the Sonnet model, and take the pin from `old`, the session that held it."""
+    """The calls that give a thread its title and the pin, and take the pin from `old`, the session that held it."""
     who = app_session() or "this session"
     steps = [f'Title: call set_session_title for {who} with "{project} {number}", keeping an "{cmd_owner.OWNER_PREFIX}" prefix in front if its current title has one.',
-             f"Pin: call set_pinned for {who} with pinned=true.",
-             f"Model: call set_session_model for {who} with model sonnet."]
+             f"Pin: call set_pinned for {who} with pinned=true."]
     unpin = unpin_step(old, old_app) if old and old != sid else ""
     return [step for step in (*steps, unpin) if step]
 
@@ -102,7 +113,7 @@ def next_thread(project: str) -> int:
 def stored_state() -> dict:
     """thread-sessions.json with each key a dict, {} for a key that is absent or not one."""
     found = stored(THREAD_SESSIONS)
-    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "listed")
+    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "listed", "checks")
     return {key: found[key] if isinstance(found.get(key), dict) else {} for key in keys}
 
 
@@ -111,12 +122,13 @@ def thread_state():
     """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
     `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time `read` retired it and
     the time its handoff was last written. `closes` is never cut: it maps each writer retired since #1669 to what `close` needs, its handoff folder, whether
-    it was offered an archive and its counts of further waits and busy answers. `listed` says that the older chats were named."""
+    it was offered an archive and its counts of further waits and busy answers. `listed` says that the older chats were named. `checks` maps each
+    reading thread's app id to what `check` needs: its project and number, the writer it took over and the calls `check` already printed."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
         state = stored_state()
         yield state
-        for key in ("sessions", "apps", "retired"):
+        for key in ("sessions", "apps", "retired", "checks"):
             state[key] = dict(list(state[key].items())[-KEEP_SESSIONS:])
         failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
 
@@ -247,8 +259,11 @@ def next_thread_steps(project: str, folder: Path) -> list[str]:
                   "Read it with the command in the prompt before any other work.")
     if saving:  # told before the file exists, since the old thread saves it only once its check ends (#1668)
         background += f" The last thread's replies after its handoff are saved to {session_reap.replies_path(project)} once it ends."
-    steps = ['Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. If they did not, or the app refuses '
-             "the start or would only propose it, keep working in this thread: propose no card, ask the owner nothing and skip every step below.",
+    steps = [f"Refusal: {FINAL}",
+             'Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. A turn the owner did not type, such as '
+             "one an automated event began, makes no start call and offers no card. If their words did not ask, or the app refuses the start or would "
+             "only propose it, keep working in this thread with helpers: propose no card, ask the owner nothing and skip every step below. Write the "
+             "handoff again and start the next chat on a later turn the owner types that asks for the next chat.",
              f'Start: call start_session with initiation "user_asked", title "{project} {number}", model sonnet, background "{background}" '
              f"and this prompt: {read_prompt(project, folder)}",
              "Detach: call detach_session for the new session, so it sits at the top level of the sidebar and not under this one.",
@@ -501,6 +516,70 @@ def close(busy: str | None = None) -> int:
     return 0
 
 
+def record_check(project: str, number: int, writer: str, writer_app: str) -> None:
+    """Remember for `check` the name this reading thread takes and the writer it took over, keeping the calls an earlier check printed."""
+    app = app_session()
+    if not app:
+        return
+    if writer == session() or writer_app == app:  # a thread that read its own handoff took over no one
+        writer, writer_app = "", ""
+    with thread_state() as state:
+        state["checks"][app] = {**state["checks"].get(app, {}), "project": project, "number": number, "writer": writer, "writer_app": writer_app}
+
+
+def check() -> int:
+    """Print only the calls whose result the app's records lack: this reading thread at the top level, named and pinned, and its writer unpinned.
+    Each call is printed once. After that the owner is told what to click."""
+    app = app_session()
+    entry = stored_state()["checks"].get(app)
+    if not entry:
+        print("Could not check: no handoff read is recorded for this chat.")
+        return 0
+    try:
+        record = session_reap.newest_record(app)
+    except session_reap.Keep as keep:
+        print(f"Could not check {app}: {keep}.")
+        return 0
+    name, title = f'{entry["project"]} {entry["number"]}', str(record.get("title") or "")
+    here = f'"{title}"' if title else app
+    chosen = record.get("titleSource") == "user"  # the owner set the title, so no call renames it
+    title_call, pin_call = name_steps(entry["project"], entry["number"], "", "", "")
+    missing = []  # (what is remembered, the call, what the owner clicks)
+    parent = record.get("spawnedFrom")
+    if isinstance(parent, dict) and parent.get("sideSession") is True and record.get("lineageDetached") is not True:
+        missing.append(("detach", 'Detach: call detach_session with "self".', f"Detach on {here}"))
+    if not chosen and title.removeprefix(cmd_owner.OWNER_PREFIX).strip() != name:
+        missing.append((f"title {name}", title_call, f'Rename on {here}, to "{name}"'))
+    if record.get("isStarred") is not True:
+        missing.append(("pin", pin_call, f"Pin on {here}"))
+    old, old_app, last, unread = entry["writer"], entry["writer_app"], "", ""
+    if old_app and owner_keeps(old, old_app):
+        last = ", and an open owner item keeps the last chat pinned"
+    elif old_app:
+        try:
+            if session_reap.newest_record(old_app).get("isStarred") is True:
+                missing.append((f"unpin {old_app}", unpin_step(old, old_app), f"Unpin on {title_of(old_app)}"))
+            else:
+                last = f", and {title_of(old_app)} is unpinned"
+        except session_reap.Keep as keep:
+            unread = f"Could not check whether {old_app} is unpinned: {keep}."
+    with thread_state() as state:
+        saved = state["checks"].setdefault(app, entry)
+        asked = saved.get("asked", [])
+        calls = [call for key, call, _ in missing if key not in asked]
+        clicks = [click for key, _, click in missing if key in asked]
+        saved["asked"] = asked + [key for key, _, _ in missing if key not in asked]
+    if calls:
+        print("\n".join([f"Refusal: a call that was already refused or declined is never made again. {FINAL}", *calls]))
+    if clicks:
+        print(f"Not done, and asked once already, so make no call for it. Tell the owner to click, in the app: {'; '.join(clicks)}.")
+    if unread:
+        print(unread)
+    elif not missing:
+        print(f"Checked: {here} is top level, {'keeps the name the owner chose' if chosen else 'is named'} and is pinned{last}.")
+    return 0
+
+
 def read(project: str, folder: Path) -> int:
     found = handoffs(project, folder)
     if not found:
@@ -514,8 +593,10 @@ def read(project: str, folder: Path) -> int:
     for path in found:  # a second one is stale, so it goes too and one handoff is never left behind
         path.unlink()
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
+    record_check(project, number, writer, writer_app)
     archive = retire(writer, writer_app, folder, wrote, project)
-    print("\n".join([DETACH_STEP, *(steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']), *archive]))
+    thread = steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']
+    print("\n".join([f"Refusal: {FINAL}", DETACH_STEP, *thread, CHECK_STEP, *archive]))
     heads = headsdown_repos(text)
     for repo in drain_repos(text):
         if repo not in heads:
@@ -535,6 +616,8 @@ def command_handoff(argv: list[str]) -> int:
         return write(argv[1], Path(argv[2]).expanduser(), folder)
     if len(argv) == 2 and argv[0] == "read":
         return read(argv[1], folder)
+    if argv == ["check"]:
+        return check()
     if argv == ["close"]:
         return close()
     if len(argv) == 3 and argv[:2] == ["close", "--busy"]:
