@@ -51,6 +51,25 @@ class TestFit(unittest.TestCase):
             _, lines = intake.fit("Files area: a.py\n", "New", {}, ".")
         self.assertIn("did not run", lines[0])
 
+    def test_a_dot_file_and_a_dot_folder_keep_their_leading_dot(self):  # #1680
+        self.assertEqual([".env.example", ".github/workflows/ci.yml"],
+                         intake.files_area("Files area: .env.example, .github/workflows/ci.yml\n"))
+
+    def test_punctuation_around_a_dot_path_is_dropped_and_the_dot_stays(self):  # #1680
+        self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
+                         intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
+
+    def test_a_dot_file_on_main_is_not_printed_as_missing(self):  # #1680
+        with mock.patch.object(intake, "tracked", return_value={".env.example"}):
+            _, lines = intake.fit("Files area: .env.example\n", "New", {}, ".")
+        self.assertEqual([], lines)
+
+    def test_a_dot_file_not_on_main_is_printed_with_its_dot(self):  # #1680
+        with mock.patch.object(intake, "tracked", return_value={"env.example"}):
+            _, lines = intake.fit("Files area: .env.example\n", "New", {}, ".")
+        self.assertEqual(1, len(lines))
+        self.assertIn("names .env.example", lines[0])
+
 
 class TestRepeatedBlockers(unittest.TestCase):
     """A blocker the failure log holds three times is reported, two are not, and nothing is filed, commented or remembered (#1275)."""

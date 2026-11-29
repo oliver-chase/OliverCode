@@ -56,8 +56,8 @@ def repeated_blockers(repeats=None) -> list[str]:
 
 
 # Split open stories by files area so non-overlapping stories go to builders in parallel (#794).
-AREA = re.compile(r"^\W*Files area:\W*(.+)$", re.I | re.M)
-CREATES = re.compile(r"^\W*Creates:\W*(.+)$", re.I | re.M)
+AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator skips spaces and bold marks, never a leading dot (#1680)
+CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 WAIT_LINE = re.compile(r"\b(?:wait\w*|until|after|once|data|window)\b", re.I)
 WAIT_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
@@ -65,8 +65,13 @@ WAIT_SPAN = re.compile(r"\b(\d+)[- ]days?\s+(?:of\s+)?(?:data|window|wait)|\bwai
 WAIT_DAYS = 14
 
 
+def read_entry(word: str) -> str:
+    """One Files area entry as written: marks stripped from both ends, a period only from the end, so .env.example keeps its dot (#1680)."""
+    return word.lstrip("`,;*()[]").rstrip("`,;*()[].")
+
+
 def _tokens(text: str) -> list[str]:
-    return [t.strip("`.,;*()") for t in re.split(r"[,;\s]+", text) if t.strip("`.,;*()")]
+    return [e for e in (read_entry(t) for t in re.split(r"[,;\s]+", text)) if e]
 
 
 def _listed(line: re.Pattern, body: str) -> list[str]:

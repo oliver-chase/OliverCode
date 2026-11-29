@@ -28,7 +28,7 @@ PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z /|-]*>")
 COVERAGE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:\s*\S", re.I | re.M)
 STEP = re.compile(r"^\s*(Given|When|Then|And|But)\b", re.I)
 COVERAGE_TEXT = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:(.*)$", re.I | re.M)
-AREA = re.compile(r"^\W*Files area:\W*(.+)$", re.I | re.M)
+AREA = intake.AREA  # one reader of the Files area line, shared with the filing check and the land gate (#1680)
 FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line (#1514)
 FIT_LINE = re.compile(r"^[ \t*-]*Fit:[ \t*]*\S", re.I | re.M)
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
@@ -105,9 +105,9 @@ def kind_of(body, kind=None):
 
 
 def files_of(body):
-    """The entries on the Files area line, Markdown punctuation stripped."""
+    """The entries on the Files area line, read as intake reads them."""
     area = AREA.search(body)
-    return [e for e in (t.strip("`.,;*()") for t in re.split(r"[,;\s]+", area.group(1))) if e] if area else []
+    return intake._tokens(area.group(1)) if area else []
 
 
 def shares_files(mine, theirs):
@@ -153,7 +153,7 @@ def paths_of(body):
     paths = set()
     # shortcut: extensionless files separated by spaces alone are not counted, split on them when a story files that
     for item in re.split(r"[,;]|(?<!\S)(?:and|plus|&)(?!\S)", text):
-        words = [w for w in (t.strip("`.,;*()") for t in item.split()) if w]
+        words = [w for w in (intake.read_entry(t) for t in item.split()) if w]
         paths.update(w for w in words if len(words) == 1 or re.search(r"[/.]", w))
     return paths
 
