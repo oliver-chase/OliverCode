@@ -508,6 +508,8 @@ def log_stage(story: str, repo: str, stage: str, started_at: float | None = None
         row["reason"] = reason[:300]
     if STORY_SIZE.get(story):
         row["size"] = STORY_SIZE[story]
+    if STORY_SLUG.get(story):
+        row["slug"] = STORY_SLUG[story]  # which repo's story moved, since two repos reuse a number (#1664)
     row.update(extra)
     append_run_log(row)
 
