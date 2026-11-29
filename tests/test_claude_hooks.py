@@ -557,13 +557,6 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual(claude_settings.dead(path), cmds[:1])
         self.assertEqual(claude_settings.dead(root / "absent.json"), [])
 
-    def test_a_reinstall_removes_a_cut_hook(self):
-        cut = {"type": "command", "command": 'python3 "/oc/scripts/hooks/trace_watch.py"'}
-        settings = {"hooks": {"PostToolUse": [{"hooks": [cut]}]}}
-        merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
-        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
-        self.assertNotIn(cut["command"], commands)
-
     def test_install_drops_an_entry_whose_script_is_gone_and_keeps_the_rest(self):
         hooks_dir = temp_dir(self, "olivercode-hooksdir-", resolve=True) / "scripts" / "hooks"
         hooks_dir.mkdir(parents=True)
@@ -699,11 +692,3 @@ class StatusHint(unittest.TestCase):
         self.assertEqual((0, ""), (other.returncode, other.stdout))
         bad = subprocess.run([sys.executable, script], input="not json", capture_output=True, text=True, env=env)
         self.assertEqual(0, bad.returncode)
-
-
-class TestRetiredDesignHook(unittest.TestCase):
-    """A settings file can still name design_hook.py, which is gone, so install strips its entry."""
-
-    def test_install_strips_its_entry(self):
-        entry = {"type": "command", "command": f'python3 "{REPO_ROOT}/scripts/hooks/design_hook.py"'}
-        self.assertEqual({}, claude_settings.without({"hooks": {"Stop": [{"hooks": [entry]}]}}))

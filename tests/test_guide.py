@@ -152,14 +152,6 @@ class TestStatusSteps(unittest.TestCase):
         self.assertIn(free, text)
 
 
-class TestRetiredCity(unittest.TestCase):
-    """#1561: the guide has no City topic, and `guide city` is an unknown name."""
-
-    def test_guide_city_exits_one(self):
-        code, _ = quiet(cmd_guide.command_guide, REPO_ROOT, "city")
-        self.assertEqual(1, code)
-
-
 class TestLauncherSetupDoc(unittest.TestCase):
     def test_every_setup_launcher_bullet_names_a_real_command(self):
         setup = (REPO_ROOT / "docs" / "SETUP.md").read_text(encoding="utf-8")

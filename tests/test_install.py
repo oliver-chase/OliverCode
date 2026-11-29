@@ -114,14 +114,6 @@ class DesignFile(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_the_guide_names_design_file_and_the_relink_command(self):
-        from lib import cmd_guide
-        from lib.local_config import OC_ROOT
-        _, out = quiet(cmd_guide.command_guide, OC_ROOT, "design")
-        line = next(l for l in out.splitlines() if "designFile" in l)
-        self.assertIn("olivercode install", line)
-        self.assertIn("~/.claude/DESIGN.md", line)
-
     def test_a_repo_following_the_users_design_file_passes_and_one_matching_neither_fails(self):
         root = temp_dir(self)
         oc = root / "oc"

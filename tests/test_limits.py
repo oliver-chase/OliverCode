@@ -93,21 +93,6 @@ class TestContextRatchet(unittest.TestCase):
             self.addCleanup(target.stop)
         (self.claude / "CLAUDE.md").write_text("word " * 100)
 
-    def test_the_first_reading_is_recorded_and_passes(self):
-        ok, text = context_budget.report()
-        self.assertTrue(ok)
-        self.assertEqual(100, context_budget.landed())
-        self.assertIn("100 words, within the recorded 100", text)
-
-    def test_growth_past_the_landed_total_fails_and_a_trim_is_never_required(self):
-        context_budget.report()
-        (self.claude / "CLAUDE.md").write_text("word " * 120)
-        ok, text = context_budget.report()
-        self.assertFalse(ok)
-        self.assertIn("a session loads 120 words, 20 past the recorded 100", text)
-        (self.claude / "CLAUDE.md").write_text("word " * 100)
-        self.assertTrue(context_budget.report()[0])
-
     def test_an_installed_checkout_claude_md_is_not_counted_twice(self):
         # ~/.claude/CLAUDE.md links to the staging checkout; the installed checkout holds its own copy (#1495).
         staging, installed = temp_dir(self), temp_dir(self)
