@@ -2,8 +2,9 @@
 
 `olivercode handoff read` starts `python -m lib.session_reap WRITER` as its own process. It waits up to an hour for the retired writer to be quiet for two
 minutes, saves its uncommitted work, then ends its process and the commands under it. It never archives the chat and writes no transcript, app record or
-worktree. A chat that is starred, named by an open owner item, typed in after the handoff, mid-turn, running a land, validation or drain, or that cannot be
-read keeps running. session-reap.log in the OliverCode home names each chat that is kept or ended, and why. closeHandedOffChats false turns it off.
+worktree. A chat that is pinned, named by an open owner item, typed in after the handoff, mid-turn, running a land, validation or drain, or that cannot be
+read keeps running. A pin is judged again until the wait ends. session-reap.log in the OliverCode home names each chat that is kept or ended, and why.
+closeHandedOffChats false turns it off. `judge_closed` is what `olivercode handoff close` asks before it prints a call that archives a retired chat (#1669).
 `sweep` is the daily pass of `maintain --fix` (#1636): it judges every handed-off chat once, the retired ones and the older ones whose last handoff write
 another chat read, and ends the ones it can. An older chat no one read, or one with no process, is not named. Before a retired chat is ended, its replies
 after the handoff are saved to the project's replies file in the OliverCode home, for the next thread to read (#1668).
@@ -13,6 +14,7 @@ shortcut: a chat that stays busy past the hour waits for the next daily `maintai
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -24,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from time import monotonic, sleep, time
 
-from lib import agent_loop, cmd_owner, failure_log, local_config, schedules, usage_sessions, wip
+from lib import agent_loop, cmd_owner, failure_log, gitfiles, local_config, placement, schedules, usage_sessions, wip
 
 KEY = "closeHandedOffChats"
 QUIET = 120  # seconds with no transcript entry before a chat counts as quiet
@@ -39,6 +41,7 @@ RUNNERS = {"unittest", "pytest", "py.test", "jest", "jest.js", "vitest", "vitest
 PACKAGE_TOOLS = {"npm", "npm-cli.js", "pnpm", "pnpm.cjs", "yarn", "yarn.js"}
 CHECK_NAMES = re.compile(r"(test|validate|check)(:.*)?")
 NO_PROCESS = "no process of it is running"
+ARCHIVED = "it is archived"
 HANDOFF_WRITE = re.compile(r"\bhandoff\s+write\b")  # the command of `olivercode handoff write`
 HANDOFF_READ = re.compile(r"\bhandoff\s+read\b")
 WRITTEN = re.compile(r"^Handoff written: (.+?)\. It is the only ", re.M)  # the first line `write` prints on success
@@ -46,17 +49,27 @@ READ = re.compile(r"^Handoff read and deleted: (.+?)\. No copy is kept", re.M)  
 
 
 class Keep(Exception):
-    """Why a chat keeps running. A final reason ends the check, any other is judged again."""
+    """Why a chat keeps running or listed. A final reason ends the wait, any other is judged again. A busy chat is still working."""
 
-    def __init__(self, why: str, final: bool = False):
+    def __init__(self, why: str, final: bool = False, busy: bool = False):
         super().__init__(why)
         self.final = final
+        self.busy = busy
 
 
 def enabled() -> bool:
     try:
         return local_config.setting(KEY) is True
     except (OSError, ValueError):  # an unreadable local file may hold the owner's false, so nothing is ended
+        return False
+
+
+def consent() -> object:
+    """The closeHandedOffChats value the user's own file holds, None when it holds none, so a shipped default is never read as a yes. A file that cannot be
+    read counts as False."""
+    try:
+        return local_config.load_local().get(KEY)
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -67,6 +80,24 @@ def log_path() -> Path:
 def log(line: str) -> None:
     failure_log.append_private(log_path(), f"{failure_log.stamp()}\t{' '.join(line.split())}\n")
     failure_log.trim(log_path())
+
+
+@contextlib.contextmanager
+def check_lock(writer: str):
+    """Hold the lock one check of `writer` runs under. Yields False, holding nothing, when another process holds it."""
+    path = failure_log.home() / f"session-reap-{wip.label_for(writer)}.lock"
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def check_running(writer: str) -> bool:
+    with check_lock(writer) as free:
+        return not free
 
 
 def start(writer: str) -> None:
@@ -201,6 +232,11 @@ def handed_off_chats() -> list[tuple[str, float, set[str]]]:
     return [chat for chat in chats if not (own and chat[0] == own)]
 
 
+def newest_record(app: str) -> dict:
+    """The newest of the desktop app's records for the chat `app`. Raises Keep when none can be read."""
+    return max(app_record(app), key=lambda r: r.get("lastActivityAt") or 0)
+
+
 def chat_name(app: str) -> str:
     """The chat's app id and its title, for the log and the report."""
     try:
@@ -232,7 +268,7 @@ def read_transcript(path: Path, handed_off: float) -> tuple[float, set[str]]:
         with path.open(encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if not line.endswith("\n"):
-                    raise Keep("it is mid-turn: its transcript is being written")
+                    raise Keep("it is mid-turn: its transcript is being written", busy=True)
                 row = json.loads(line)
                 at = _when(row.get("timestamp"))
                 last = max(last, at or 0.0)
@@ -264,9 +300,9 @@ def read_transcript(path: Path, handed_off: float) -> tuple[float, set[str]]:
     except (OSError, ValueError, AttributeError, KeyError, TypeError) as exc:
         raise Keep(f"its transcript cannot be read: {exc}") from exc
     if calls:
-        raise Keep("it is mid-turn: a tool call is unanswered")
+        raise Keep("it is mid-turn: a tool call is unanswered", busy=True)
     if agents:
-        raise Keep("it is mid-turn: a background agent is running")
+        raise Keep("it is mid-turn: a background agent is running", busy=True)
     if not last:
         raise Keep("its transcript cannot be read: it holds no timed entry")
     return last, folders
@@ -360,12 +396,19 @@ def work(program: str, command: str, npm_names: set[str] = frozenset()) -> str:
     return ""
 
 
+def retired_record(writer: str) -> dict:
+    """What `read` recorded about the retired chat `writer`, {} for a chat no other chat took over. The record `close` keeps outlasts the newest entries."""
+    from lib import cmd_handoff  # here, because cmd_handoff imports this module
+    state = cmd_handoff.stored_state()
+    return state["retired"].get(writer) or state["closes"].get(writer) or {}
+
+
 def judge(writer: str) -> tuple[set[int], dict, set[str], str]:
     """(the chat's processes, the process table, its folders, its transcript id) when the retired chat `writer` can be ended, else raises Keep."""
     from lib import cmd_handoff  # here, because cmd_handoff imports this module
     if not enabled():
         raise Keep(f"{KEY} is off", final=True)
-    retired = cmd_handoff.stored_state()["retired"].get(writer)
+    retired = retired_record(writer)
     if not retired:
         raise Keep("no chat took it over", final=True)
     if retired["app"] == cmd_handoff.app_session():
@@ -373,12 +416,12 @@ def judge(writer: str) -> tuple[set[int], dict, set[str], str]:
     return judge_chat(retired["app"], retired["wrote"], {writer})
 
 
-def judge_chat(app: str, handed_off: float, names: set[str]) -> tuple[set[int], dict, set[str], str]:
-    """(the chat's processes, the process table, its folders, its transcript id) when the chat `app`, handed off at `handed_off`, can be ended, else raises
-    Keep. `names` are the other ids the owner queue may name the chat by."""
+def protections(app: str, handed_off: float, names: set[str]) -> tuple[dict, str, set[str]]:
+    """(the app record, the transcript id, the folders it worked in) when nothing about the chat `app`, handed off at `handed_off`, protects it, whether or not
+    a process of it runs, else raises Keep. `names` are the other ids the owner queue may name the chat by."""
     records = app_record(app)
     if any(r.get("isStarred") for r in records):
-        raise Keep("it is starred", final=True)
+        raise Keep("it is pinned")  # not final: the pin can go before the wait ends (#1669)
     record = max(records, key=lambda r: r.get("lastActivityAt") or 0)
     cli = record.get("cliSessionId") or ""
     if (names | {app, cli}) & {i["session"] for i in cmd_owner.open_items()}:
@@ -388,7 +431,14 @@ def judge_chat(app: str, handed_off: float, names: set[str]) -> tuple[set[int], 
         raise Keep("its transcript cannot be read: there is none")
     last, folders = read_transcript(path, handed_off)
     if time() - last < QUIET:
-        raise Keep("it was active in the last 2 minutes")
+        raise Keep("it was active in the last 2 minutes", busy=True)
+    return record, cli, folders
+
+
+def judge_chat(app: str, handed_off: float, names: set[str]) -> tuple[set[int], dict, set[str], str]:
+    """(the chat's processes, the process table, its folders, its transcript id) when the chat `app`, handed off at `handed_off`, can be ended, else raises
+    Keep. `names` are the other ids the owner queue may name the chat by."""
+    record, cli, folders = protections(app, handed_off, names)
     rows = table()
     roots = chat_processes(app, rows)
     run = commands()
@@ -397,8 +447,59 @@ def judge_chat(app: str, handed_off: float, names: set[str]) -> tuple[set[int], 
     for pid in sorted(tree(roots, rows) - roots):
         found = work(rows[pid][2], run.get(pid, ""), npm)
         if found:
-            raise Keep(f"{found} is running under it (process {pid})")
+            raise Keep(f"{found} is running under it (process {pid})", busy=True)
     return roots, rows, own | folders, cli
+
+
+def nested(app: str) -> str:
+    """The first chat the app's records show nested under the chat `app` and not archived, as its id and title, '' for none."""
+    for record in all_records():
+        parent = record.get("spawnedFrom")
+        if (isinstance(parent, dict) and parent.get("sessionId") == app and parent.get("sideSession") is True
+                and record.get("lineageDetached") is not True and record.get("isArchived") is not True):
+            return f'{record["sessionId"]} "{record.get("title", "")}"'
+    return ""
+
+
+def at_risk(folder: str, worktree: str) -> str:
+    """What an archive could lose, naming its folder, '' for nothing: uncommitted work in the handoff folder or the chat's worktree, and in that worktree
+    a local file git ignores or a commit no branch on origin holds.
+    shortcut: origin's branches as the last fetch left them, fetch first if a branch deleted on origin ever matters."""
+    from lib import cmd_handoff  # here, because cmd_handoff imports this module
+    if folder and cmd_handoff.uncommitted(Path(folder)):
+        return f"{folder} holds uncommitted git changes"
+    if not worktree or not Path(worktree).is_dir():
+        return ""
+    status = gitfiles.run(Path(worktree), "status", "--short", "--ignored", timeout=30)
+    ahead = gitfiles.run(Path(worktree), "rev-list", "--max-count=1", "HEAD", "--not", "--remotes=origin", timeout=30)
+    if status.returncode or ahead.returncode:
+        return f"git cannot read {worktree}"
+    if any(not line.startswith("!!") or placement.LOCAL_ONLY.search(line[3:]) for line in status.stdout.splitlines() if line.strip()):
+        return f"{worktree} holds uncommitted changes or an ignored local file"
+    if ahead.stdout.strip():
+        return f"{worktree} holds a commit that no branch on origin has"
+    return ""
+
+
+def judge_closed(writer: str, retired: dict) -> None:
+    """Return when the calls that archive the retired chat `writer` may be printed, else raise Keep. It ends no process: while one is left, it raises why."""
+    if consent() is not True:
+        raise Keep(f"{KEY} is not saved as true", final=True)
+    app, handed_off = retired["app"], retired["wrote"]
+    if newest_record(app).get("isArchived") is True:
+        raise Keep(ARCHIVED, final=True)
+    record, _, _ = protections(app, handed_off, {writer})
+    if not idle(app):
+        try:
+            judge_chat(app, handed_off, {writer})
+        except Keep as keep:
+            if str(keep) != NO_PROCESS:
+                raise
+        raise Keep("its process is still running", busy=True)
+    if child := nested(app):
+        raise Keep(f"{child} is still nested under it")
+    if why := at_risk(retired.get("folder", ""), record.get("worktreePath", "")):
+        raise Keep(why, final=True)
 
 
 def save_work(folders: set[str], session: str) -> list[str]:
@@ -529,8 +630,7 @@ def sweep(fix: bool) -> list[tuple[str, str]]:
 
 def check(writer: str) -> bool:
     """Judge the retired chat `writer` until it can be ended, a final reason keeps it or the wait runs out. True when it was ended."""
-    from lib import cmd_handoff
-    record = cmd_handoff.stored_state()["retired"].get(writer) or {}
+    record = retired_record(writer)
     app = record.get("app") or writer
     name = chat_name(app)
     deadline, said = monotonic() + WAIT, ""
@@ -553,4 +653,6 @@ def check(writer: str) -> bool:
 
 
 if __name__ == "__main__":
-    check(sys.argv[1])
+    with check_lock(sys.argv[1]) as free:
+        if free:
+            check(sys.argv[1])
