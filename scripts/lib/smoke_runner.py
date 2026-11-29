@@ -4,7 +4,12 @@
 OliverCode keeps this file at scripts/lib/smoke_runner.py. `olivercode bootstrap` copies it to a repo's scripts/smoke_runner.py and
 `olivercode sync-hooks` keeps that copy the same (#1610), so it imports the standard library only.
 
-    smoke_runner.py [REPO_ROOT]
+    smoke_runner.py [REPO_ROOT [FOLDER...]]
+
+Named FOLDERs (relative to REPO_ROOT) replace the default tests/ and skills/*/scripts/ folders; each module in them runs and is
+named by its folder path, so two modules of the same name in two folders keep their own log and timing. A run that finds no
+module, or a named folder with none, exits 1 and says where it looked. A module still running after HANG_SECONDS is named with its
+running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time (OLIVERCODE_VALIDATE_JOBS, default the
 machine's core count), largest file first so the slowest modules start first. -b buffers a module's output and this runner replays
@@ -27,11 +32,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 
 MAX_CHUNKS = 6
+HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
 HERE = Path(__file__).resolve().parent
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
 LISTER = ("import sys, unittest\n"
@@ -67,8 +73,7 @@ def load_timings(root: Path = ROOT) -> dict[str, float]:
 
 def save_timings(seconds: dict[str, float], root: Path = ROOT) -> None:
     path = timings_file(root)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+    try:  # the home is OliverCode's own folder, so a run never creates it: with none, the write fails and nothing is saved
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({k: round(v, 1) for k, v in sorted(seconds.items())}), encoding="utf-8")
         tmp.replace(path)
@@ -119,25 +124,33 @@ def jobs() -> int:
     return os.cpu_count() or 4
 
 
-def modules(root: Path) -> list[tuple[str, Path, str]]:
-    """(name, folder, module) for every test module, largest source first."""
-    found = [(p.stem, p.parent, p.stem) for p in sorted((root / "tests").glob("test_*.py"))]
-    found += [(f"{p.parent.parent.name}-{p.stem}", p.parent, p.stem) for p in sorted(root.glob("skills/*/scripts/test_*.py"))]
+def modules(root: Path, folders: list[Path] | None = None) -> list[tuple[str, Path, str]]:
+    """(name, folder, module) for every test module, largest source first: the named folders when there are any, else the defaults."""
+    if folders:
+        found = [("-".join([*Path(os.path.relpath(folder, root)).parts, p.stem]), folder, p.stem)
+                 for folder in folders for p in sorted(folder.glob("test_*.py"))]
+    else:
+        found = [(p.stem, p.parent, p.stem) for p in sorted((root / "tests").glob("test_*.py"))]
+        found += [(f"{p.parent.parent.name}-{p.stem}", p.parent, p.stem) for p in sorted(root.glob("skills/*/scripts/test_*.py"))]
     return sorted(found, key=lambda m: -(m[1] / f"{m[2]}.py").stat().st_size)
 
 
-def run(root: Path, out=sys.stdout) -> int:
-    mods = modules(root)
-    if not mods:
-        print("  Ran 0 tests across 0 modules, all passed", file=out)
-        return 0
+def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
+    mods = modules(root, folders)
+    empty = [f for f in folders or [] if not any(f.glob("test_*.py"))]
+    if empty or not mods:
+        where = empty or [root / "tests", root / "skills" / "*" / "scripts"]
+        print(f"  No test module found in {', '.join(str(p) for p in where)}", file=out)
+        return 1
     with tempfile.TemporaryDirectory(prefix="olivercode-smoke-") as tmp:
         log_dir = Path(tmp)
         units = plan(mods, load_timings(root), jobs())
+        started: dict[str, float] = {}
 
         def one(unit):
             name, module, folder, ids = unit
             began = time.monotonic()
+            started[name] = began
             with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
                 # No module sees this machine's global git settings, such as a global core.hooksPath (#1283).
                 code = subprocess.run([sys.executable, "-m", "unittest", "-b", *(ids or [module])], cwd=folder, stdout=log,
@@ -145,7 +158,18 @@ def run(root: Path, out=sys.stdout) -> int:
             return name, code, time.monotonic() - began
 
         with ThreadPoolExecutor(max_workers=jobs()) as pool:
-            results = list(pool.map(one, units))
+            futures = {pool.submit(one, unit): unit[0] for unit in units}
+            waiting, reported = set(futures), {}
+            while waiting:
+                _, waiting = wait(waiting, timeout=1.0)
+                now = time.monotonic()
+                for future in waiting:
+                    name = futures[future]
+                    ran_for = now - started.get(name, now)
+                    if ran_for >= HANG_SECONDS * (reported.get(name, 0) + 1):
+                        reported[name] = reported.get(name, 0) + 1
+                        print(f"  {name} has run for {ran_for:.0f}s and is still running", file=out, flush=True)
+            results = [f.result() for f in futures]
         if os.environ.get("OLIVERCODE_VALIDATE_TIMES"):
             print("  slowest units: " + ", ".join(f"{n} {t:.0f}s" for n, _, t in sorted(results, key=lambda r: -r[2])[:10]), file=out)
         ran = 0
@@ -169,7 +193,8 @@ def run(root: Path, out=sys.stdout) -> int:
 
 
 def main(argv: list[str]) -> int:
-    return run(Path(argv[0]) if argv else ROOT)
+    root = Path(argv[0]) if argv else ROOT
+    return run(root, folders=[root / a for a in argv[1:]] or None)
 
 
 if __name__ == "__main__":
