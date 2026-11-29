@@ -376,6 +376,14 @@ class LiveCheck(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertIn("hook entry Stop wip_save.py", proof)
 
+    def test_a_script_with_two_hook_entries_has_both_named(self):
+        c = self.commit("scripts/hooks/gh_watch.py", "x")
+        cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
+        reason, proof = cs.live_check([c], self.oc, self.oc, settings=self.settings)
+        self.assertIsNone(reason)
+        self.assertIn("hook entry PostToolUse gh_watch.py", proof)
+        self.assertIn("hook entry PostToolUseFailure gh_watch.py", proof)
+
     def test_a_job_story_needs_the_job_loaded_and_names_its_label(self):
         c = self.commit("scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\n'
                         'def schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n')

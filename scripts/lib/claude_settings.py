@@ -28,6 +28,7 @@ MANAGED = (
     ("SessionStart", "startup", "session_check.py"),
     ("PreToolUse", "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Monitor", "pretool_guard.py"),
     ("PostToolUse", "Bash", "gh_watch.py"),
+    ("PostToolUseFailure", "Bash", "gh_watch.py"),  # a refused gh call that exits with an error
     ("Stop", None, "early-stop-guard.py"),
     ("Stop", None, "wip_save.py"),
     ("UserPromptSubmit", None, "status_hint.py"),
@@ -250,9 +251,10 @@ def missing(settings_path: Path, hooks_dir: Path = HOOKS_DIR) -> list[str]:
         current = _read(settings_path)
     except (OSError, ValueError):
         current = {}
-    present = {h.get("command") for groups in (current.get("hooks") or {}).values()
+    present = {(event, h.get("command")) for event, groups in (current.get("hooks") or {}).items()
                for g in groups for h in g.get("hooks", []) if isinstance(h, dict)}
-    return [script for _, _, script in MANAGED if _command(script, hooks_dir) not in present]  # an old-form entry counts as missing, so install rewrites it
+    # an old-form entry counts as missing, so install rewrites it
+    return [script for event, _, script in MANAGED if (event, _command(script, hooks_dir)) not in present]
 
 
 def install(settings_path: Path, hooks_dir: Path = HOOKS_DIR) -> str:

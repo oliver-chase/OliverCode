@@ -185,15 +185,17 @@ def live_check(commits, oc, root, update=run_update, loaded=job_loaded, settings
     proof = [f"installed checkout {head} holds {', '.join(c[:10] for c in commits)}"]
     files = {f for c in commits for f in _git(oc, "diff-tree", "--no-commit-id", "--name-only", "-r", c).stdout.split()}
     settings = settings or Path.home() / ".claude" / "settings.json"
-    managed = {script: (event, matcher) for event, matcher, script in claude_settings.MANAGED}
-    changed = {Path(f).name for f in files if f.startswith("scripts/hooks/")} & set(managed)
+    managed = {script for _, _, script in claude_settings.MANAGED}
+    changed = {Path(f).name for f in files if f.startswith("scripts/hooks/")} & managed
     if "scripts/lib/claude_settings.py" in files:
-        changed = set(managed)
+        changed = managed
     if changed:
         lacking = set(claude_settings.missing(settings, Path(oc) / "scripts" / "hooks"))
         if changed & lacking:
             return f"the hook entry for {', '.join(sorted(changed & lacking))} is not in {settings}; run `olivercode install`", None
-        proof += [f"hook entry {managed[s][0]} {s} is in settings.json" for s in sorted(changed)]
+        # one script may have an entry on more than one event, and the proof names each
+        proof += [f"hook entry {event} {s} is in settings.json"
+                  for event, _, s in sorted(claude_settings.MANAGED, key=lambda m: m[2]) if s in changed]
     labels = set()
     for f in files:
         if Path(f).name.startswith("test_") or "/tests/" in f"/{f}":
