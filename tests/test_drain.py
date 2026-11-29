@@ -1159,6 +1159,7 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual(expected, self.base(lambda wt: queue.pop(0)))
             self.assertEqual([], queue)
             self.assertEqual(said, any("timed out twice" in str(c) for c in out.call_args_list))
+            self.assertFalse(any("runs again" in str(c) for c in out.call_args_list))  # that line is a story's (#1708)
 
     def test_the_brief_is_built_by_the_real_rules_without_a_missing_key(self):
         seen = {}
@@ -1201,7 +1202,7 @@ class TestRealIo(unittest.TestCase):
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
         story = issue(7, f"{body}\nSize: M\nFiles area: scripts/a.py, tests/test_a.py")  # an M story is read
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate", return_value=(True, "")), \
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
                 mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None):
             out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
         return sessions, out
@@ -2433,7 +2434,7 @@ class StaleCode(unittest.TestCase):
         reply = {"code": 0, "text": "done", "tokens": 1, "session_id": "s"}
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: sessions.append(k["model"]) or reply), \
                 mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
-                mock.patch.object(cmd_drain.agent_loop, "validate", return_value=(False, f"gate\n{GONE_LINE}")):
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, f"gate\n{GONE_LINE}")):
             with self.assertRaisesRegex(cmd_drain.CommandGone, "'queue' is not a valid command"):
                 quiet(io.build, issue(5), repo, "")
         self.assertEqual(1, len(sessions))
@@ -2482,7 +2483,7 @@ class NotTheStorysFailure(unittest.TestCase):
         models, calls, gates = [], [], iter("abcc")
         reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: models.append(k["model"]) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate", lambda cwd: (False, f"gate {next(gates)}\n{BROKEN}\n")), \
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n")), \
                 mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base):
             try:
                 out, _ = quiet(self.io.build, issue(5, "Size: S"), self.repo, "")
@@ -2500,6 +2501,47 @@ class NotTheStorysFailure(unittest.TestCase):
             out, models, calls = self.build(base)
             self.assertEqual((False, 4, 4), (out["done"], out["rounds"], len(calls)), base)
             self.assertNotEqual(models[0], models[-1], base)
+
+    def timed(self, results, base=""):
+        """Story 5's real build with its validations answering `results` in turn and the base check answering `base`.
+        Returns (outcome or error, prompts, base calls, rerun lines)."""
+        queue, prompts, calls = list(results), [], []
+        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda prompt, *a, **k: prompts.append(prompt) or reply), \
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", lambda cwd: queue.pop(0)), \
+                mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base), \
+                mock.patch("builtins.print") as printed:
+            try:
+                out = self.io.build(issue(5, "Size: S"), self.repo, "")
+            except cmd_drain.BaseFails as exc:
+                out = exc
+        self.assertEqual([], queue)
+        said = [str(c.args[0]) for c in printed.call_args_list if c.args and "runs again" in str(c.args[0])]
+        return out, prompts, calls, said
+
+    RERUN = "#5: validation ran out of time and runs again."
+
+    def test_a_timed_out_validation_that_passes_the_second_time_is_a_pass(self):  # #1708
+        out, prompts, calls, said = self.timed([(124, "slow"), (0, "ok")])
+        self.assertEqual((True, 1, [], [self.RERUN]), (out["done"], len(prompts), calls, said))
+
+    def test_two_timeouts_compare_the_second_output_with_the_base(self):  # #1708
+        out, prompts, calls, said = self.timed([(124, "first slow"), (124, "second slow")], base="second slow")
+        self.assertIsInstance(out, cmd_drain.BaseFails)
+        self.assertEqual(("second slow", 1, [True], [self.RERUN]), (str(out), len(prompts), calls, said))
+
+    def test_a_failure_after_a_timeout_is_what_the_base_check_and_the_fix_session_read(self):  # #1708
+        out, _, _, _ = self.timed([(124, "slow"), (1, BROKEN)], base=BROKEN)
+        self.assertEqual(BROKEN, str(out))
+        out, prompts, calls, said = self.timed([(124, "ran out"), (1, BROKEN), (0, "ok")])
+        self.assertEqual((True, 2, [True], [self.RERUN]), (out["done"], len(prompts), calls, said))
+        self.assertIn(BROKEN, prompts[1])
+        self.assertNotIn("ran out", prompts[1])
+
+    def test_any_other_failure_does_not_run_again(self):  # #1708
+        for code in (1, 2):
+            out, prompts, calls, said = self.timed([(code, BROKEN), (0, "ok")])  # one run for each of the two rounds
+            self.assertEqual((True, 2, [True], []), (out["done"], len(prompts), calls, said), code)
 
     def test_the_story_is_held_with_the_reason_and_is_neither_restarted_nor_blocked(self):
         io = FakeIo([issue(1), issue(2)], cap=1)
@@ -2660,7 +2702,7 @@ class NotTheStorysFailure(unittest.TestCase):
         sessions = []
         reply = {"code": 0, "text": "done", "tokens": 1, "session_id": "", "cost_usd": 0.25}
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: sessions.append(1) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate", return_value=(False, "own failure")), mock.patch.object(self.io, "base_failure", return_value=""):
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, "own failure")), mock.patch.object(self.io, "base_failure", return_value=""):
             out, _ = quiet(self.io.build, issue(5, "Size: S", size="S"), self.repo, "")
         self.assertEqual((True, 1), (out["capped"], len(sessions)))  # $11.80 is under $12.00, and one round takes it past
         self.assertIn("$12.05 (API-price equivalent, not billed) reached the backstop of $12.00", out["reason"])
