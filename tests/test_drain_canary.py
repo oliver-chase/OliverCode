@@ -71,7 +71,7 @@ with open(path + ".lock", "w") as lock:
     elif re.fullmatch(r"repos/[^/]+/[^/]+/issues/\\d+/comments", target):
         if method == "POST":
             now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            comments.append({{"body": fields["body"], "created_at": now, "html_url": "https://canary.invalid/c/%d" % len(comments)}})
+            comments.append({{"body": fields["body"], "author_association": "OWNER", "created_at": now, "html_url": "https://canary.invalid/c/%d" % len(comments)}})
             out = comments[-1]["html_url"] if flags["--jq"] == ".html_url" else json.dumps(comments[-1])
         elif flags["--jq"]:
             out = "\\n".join(json.dumps(c["body"]) for c in comments)
@@ -135,7 +135,7 @@ class World:
         git(self.checkout, "commit", "-q", "-m", "Seed the throwaway repo")
         git(self.checkout, "push", "-q", "-u", "origin", "main")
         git(self.checkout, "remote", "set-head", "origin", "main")
-        self.state.write_text(json.dumps({"issue": {"number": STORY, "title": "Add a.py", "body": BODY, "state": "open", "labels": [], "comments": []}}))
+        self.state.write_text(json.dumps({"issue": {"number": STORY, "title": "Add a.py", "body": BODY, "author_association": "OWNER", "state": "open", "labels": [], "comments": []}}))
         gh = self.root / "bin" / "gh"
         gh.parent.mkdir()
         gh.write_text(FAKE_GH.format(python=sys.executable, slug=SLUG))

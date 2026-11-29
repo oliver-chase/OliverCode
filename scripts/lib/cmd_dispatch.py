@@ -32,7 +32,7 @@ HEADLESS_RULES = """Builder rules:
 - Commit and stop. The runner validates the commit, lands it with `olivercode land`, logs the story and closes it, so you never validate, land, log or close
 - Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
-- Read an issue and its comments over REST with `gh api repos/OWNER/REPO/issues/N` and `.../issues/N/comments`, which spend no GraphQL points. `gh issue` and `gh project` spend the shared 5,000-point GraphQL hour
+- Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
 - {model}. When you wait for a result, end your turn and never poll
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Write the minimum only after that
 - Extend the function or file the story names, remove what the change makes dead, and add no module, command, file or config the story does not ask for
@@ -43,6 +43,31 @@ CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
 WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
+OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
+OUTSIDER = "its author is not an owner, member or collaborator of the repo"
+COMMENT_CHARS = 6000  # the most comment text a brief carries, apart from the code (#1627)
+
+
+def own_people(row: dict) -> bool:
+    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build (#1474, #1627)."""
+    return row.get("author_association") in OWN_PEOPLE
+
+
+def comment_section(comments: list[dict]) -> str:
+    """The comments of the repo's own people for a builder's brief, oldest first and without claim and release comments, or '' when there are none.
+    Past COMMENT_CHARS the oldest are dropped first, a newest one that is over it alone is cut, and the heading says what was left out (#1627)."""
+    bodies = [body for c in comments if own_people(c) and (body := (c.get("body") or "").strip()) and not body.startswith(("Claim\n- Session:", "Claim released\n"))]
+    if not bodies:
+        return ""
+    kept = list(bodies)
+    while len(kept) > 1 and sum(map(len, kept)) > COMMENT_CHARS:
+        kept.pop(0)
+    left = [f"the oldest {len(bodies) - len(kept)} left out"] if len(kept) < len(bodies) else []
+    if len(kept[-1]) > COMMENT_CHARS:  # only a newest comment that is alone can still be over
+        left.append(f"the newest cut to its first {COMMENT_CHARS:,} of {len(kept[-1]):,} characters")
+        kept = [kept[-1][:COMMENT_CHARS]]
+    note = f" ({' and '.join(left)}, for length)" if left else ""
+    return f"Comments on this story by the repo's own people, oldest first{note}:\n\n" + "\n\n---\n\n".join(kept) + "\n"
 
 
 def check_rule(body: str) -> str:
@@ -206,15 +231,20 @@ def read_story(runner, slug: str, n: int) -> tuple[dict, str]:
         return {}, "GitHub sent an unreadable reply"
     if "pull_request" in story:
         return {}, "it is a pull request"
-    comments = runner(["api", f"repos/{slug}/issues/{n}/comments", "--paginate", "--slurp"])
-    if comments.returncode != 0:
-        return {}, (comments.stderr or comments.stdout or "gh failed").strip()
+    story["comments"], why = read_comments(runner, slug, n)
+    return ({}, why) if why else (story, "")
+
+
+def read_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
+    """(comments, error) from every page of story n's comments over REST, oldest first."""
+    done = runner(["api", f"repos/{slug}/issues/{n}/comments", "--paginate", "--slurp"])
+    if done.returncode != 0:
+        return [], (done.stderr or done.stdout or "gh failed").strip()
     try:
-        pages = json.loads(comments.stdout or "[]")
+        pages = json.loads(done.stdout or "[]")
     except ValueError:
-        return {}, "GitHub sent unreadable comments"
-    story["comments"] = [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict)]
-    return story, ""
+        return [], "GitHub sent unreadable comments"
+    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict)], ""
 
 
 def _plan(repo) -> int:
@@ -254,6 +284,8 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
         return _refuse(f"story #{n} was not read: {why}")
     if story.get("state", "").upper() != "OPEN":
         return _refuse(f"story #{n} is closed.")
+    if not own_people(story):
+        return _refuse(f"story #{n} is not built: {OUTSIDER}.")
     if not intake.files_area(story.get("body") or ""):
         return _refuse(f"story #{n} names no files area, so it is not dispatched. Rewrite it with a `Files area:` line.")
     if wide := intake.folders(intake.files_area(story.get("body") or ""), repo):
@@ -283,7 +315,15 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
                 queued = run_lock.release(slug, pid)  # stories other threads queued meanwhile run next, in priority order
                 if not queued:
                     break
-                stories = [st for st, why in (read_story(runner, slug, q) for q in queued) if not why and st.get("state", "").upper() == "OPEN" and not _too_large(st)]
+                stories = []
+                for q in queued:
+                    st, why = read_story(runner, slug, q)
+                    if why:
+                        _refuse(f"story #{q} was not read: {why}")
+                    elif not own_people(st):
+                        _refuse(f"story #{q} is not built: {OUTSIDER}.")
+                    elif st.get("state", "").upper() == "OPEN" and not _too_large(st):
+                        stories.append(st)
                 for nxt in sorted(stories, key=open_issues.rank):
                     if not live_claim(runner, slug, nxt["number"], nxt, clock()):
                         _build(io, cmd_drain, nxt, nxt["number"], placement_config().worktrees / f"{repo.name}-{nxt['number']}")

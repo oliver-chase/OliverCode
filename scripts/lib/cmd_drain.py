@@ -109,7 +109,10 @@ def failing_line(tail: str) -> str:
 
 
 def skip_reason(issue: dict, repo: Path | None = None) -> str:
-    """Why drain does not start an open story now, or '' when it may. Only a Ready story with a board Size and a Files area is built (#1014)."""
+    """Why drain does not start an open story now, or '' when it may. Only a Ready story of the repo's own people (#1627) with a board Size and a
+    Files area is built (#1014)."""
+    if not cmd_dispatch.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
+        return cmd_dispatch.OUTSIDER
     if owner_gated(issue):
         return "it is owner-gated"
     needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
@@ -346,22 +349,30 @@ class Io:
             self.resumed[n] += cmd_land.HELD_NOTE.format(finding=finding)
         return path
 
+    def own_comments(self, n: int) -> tuple[list[dict], str]:
+        """(comments, error): story n's comments by the repo's own people, oldest first, from every page (#1627)."""
+        rows, why = cmd_dispatch.read_comments(self.gh, self.slug, n)
+        return [c for c in rows if cmd_dispatch.own_people(c)], why
+
     def held_finding(self, n: int) -> str:
         """The finding in story n's latest held comment, or '' when it has none (#1474). Only the repo's own people are read, since the text goes into a builder's brief.
         shortcut: a failed read counts as no finding, upgrade when a resumed build is seen to miss one."""
-        raw = self.gh(["api", f"repos/{self.slug}/issues/{n}/comments", "--paginate", "--jq", ".[] | {body, author_association} | @json"])
         finding = ""
-        for row in (json.loads(line) for line in (raw.stdout.splitlines() if raw.returncode == 0 else []) if line.strip()):
-            body = row.get("body") or ""
-            if body.startswith(HELD) and row.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
+        for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
+            if body.startswith(HELD):
                 finding = body.partition(FINDING)[2]
         return finding
 
     def build(self, issue: dict, worktree: Path, note: str) -> dict:
-        """One headless builder session on the story: the brief holds the code the story names, and the
-        model is the one the brief names (#1015)."""
+        """One headless builder session on the story: the brief holds the code the story names and the comments of the repo's own people, and the
+        model is the one the brief names (#1015). No builder starts when the comments cannot be read (#1627)."""
         n, size = issue["number"], intake.size_of(issue)
-        extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree)) if part)
+        comments, unread = self.own_comments(n)
+        if unread:
+            reason = f"no builder started, since the story's comments could not be read: {unread}"
+            print(f"#{n}: {reason}", flush=True)
+            return {"done": False, "fatal": True, "reason": reason}
+        extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree), cmd_dispatch.comment_section(comments)) if part)
         brief = cmd_dispatch.headless_brief(n, issue, self.agent, worktree, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding (#1474)
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
@@ -455,12 +466,7 @@ class Io:
         lead = next(((sha, subject) for sha, subject, files in rows if intake.overlaps(sorted(files), area) and re.search(r"\(#\d+\)", subject)), None)
         if lead is None or not issue.get("comments"):
             return None
-        done = self.gh(["api", f"repos/{self.slug}/issues/{n}/comments"])
-        try:
-            notes = json.loads(done.stdout) if done.returncode == 0 else []
-        except ValueError:
-            notes = []
-        refused = any(f"no commit for (#{n})" in str(note.get("body") or "") for note in notes if isinstance(note, dict))
+        refused = any(f"no commit for (#{n})" in str(note.get("body") or "") for note in self.own_comments(n)[0])
         return lead if refused else None
 
     def land(self, worktree: Path, n: int) -> tuple[bool, str]:
@@ -542,9 +548,8 @@ class Io:
 
     def parked_for(self, n: int) -> str:
         """The cause a Backlog story was parked for ('overlap' or 'size'), or '' when its latest comment about it is not a parking or none is (#1348)."""
-        raw = self.gh(["api", f"repos/{self.slug}/issues/{n}/comments", "--paginate", "--jq", ".[].body | @json"])
         cause = ""
-        for body in (json.loads(line) for line in (raw.stdout.splitlines() if raw.returncode == 0 else []) if line.strip()):
+        for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
             if body.startswith(IDLE) or REFUSED in body or RETURNED in body:  # a stop for rounds that changed nothing (#1531) or a refused landing (#1539) ends any earlier parking, so no drain returns the card to Ready
                 cause = ""
             elif m := PARKED.search(body):
