@@ -7,6 +7,11 @@ the closing sentence of the last assistant turn for future-intent language
 ("I'll implement X", "let me build Y") with no tool call and no question to the
 user, and asks the session to continue.
 
+It also holds the end of a turn once when an interactive chat is at 250,000 tokens of context or more
+and has written no handoff, with the line to write it and make the calls it prints (#1682).
+status_hint.py judges the size and gives the line. The next stop of that turn passes, and a headless
+session is never held.
+
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
 because of its own bug is worse than a missed catch.
 """
@@ -19,7 +24,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import status_hint  # noqa: E402
 
 PROMISE_RE = re.compile(
     r"\b(I'?ll|I will|let me|next,? I|now I'?ll)\b[^.]{0,60}"
@@ -244,6 +250,9 @@ def _block_reason(input_data: dict) -> str:
     transcript_path = input_data.get("transcript_path", "")
     if not _is_safe_path(transcript_path):
         return ""
+    held = status_hint.held_note(input_data)
+    if held:
+        return held
     turn = _last_assistant_turn(Path(transcript_path))
     if turn is None:
         return ""

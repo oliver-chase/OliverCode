@@ -12,11 +12,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_early_stop_guard` finds _support
+from _support import quiet  # noqa: E402
 
 GUARD = Path(__file__).resolve().parent.parent / "scripts" / "hooks" / "early-stop-guard.py"
 REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
                 "whichever session made the edit before I start.")
+sys.path.insert(0, str(GUARD.parent.parent))
+from lib import cmd_handoff  # noqa: E402
 
 
 def text(t):
@@ -37,6 +43,13 @@ def user(t):
     return {"type": "user", "message": {"role": "user", "content": t}}
 
 
+def sized(tokens, closing="Done."):
+    """A closing reply whose model call held `tokens` of context."""
+    entry = text(closing)
+    entry["message"]["usage"] = {"input_tokens": 10, "cache_read_input_tokens": tokens - 10}
+    return entry
+
+
 WRAP_UP = "mcp__ccd_turn__wrap_up"
 
 
@@ -46,14 +59,56 @@ class EarlyStopGuard(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def blocks(self, *entries, active=False):
+        return self.stop(*entries, active=active).get("decision") == "block"
+
+    def stop(self, *entries, active=False, headless=False):
         path = Path(self.tmp.name) / "t.jsonl"
         path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        env = {**os.environ, "TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
+               "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull, "OLIVERCODE_HEADLESS": "1" if headless else ""}
         out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True,
                              input=json.dumps({"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}),
-                             env={**os.environ, "TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
-                                  "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull})
+                             env=env)
         self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout or "{}").get("decision") == "block"
+        return json.loads(out.stdout or "{}")
+
+    def handoff(self, verb, session):
+        """Run `olivercode handoff write` or `read` as `session`, recording in the temporary home the guard reads."""
+        argv = [verb, "OliverCode"]
+        if verb == "write":
+            draft = Path(self.tmp.name) / "draft.md"
+            draft.write_text("Next steps: read the board.", encoding="utf-8")
+            argv.append(str(draft))
+        env = {"OLIVERCODE_HOME": self.tmp.name, "OLIVERCODE_HANDOFF_DIR": str(Path(self.tmp.name) / "handoffs"),
+               "CLAUDE_CODE_SESSION_ID": session, "CLAUDE_CODE_HOST_SESSION_ID": ""}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(0, quiet(cmd_handoff.command_handoff, argv)[0])
+
+    def test_a_turn_that_ends_past_250_000_tokens_with_no_handoff_is_held_once_with_the_line(self):
+        for closing in ("Done.", "Shall I go on?"):  # a finished turn and one that asks are both held
+            out = self.stop(user("x"), sized(250_000, closing))
+            self.assertEqual("block", out.get("decision"), closing)
+            self.assertIn("context is 250,000 tokens, past 250,000", out["reason"])
+            self.assertIn("run `olivercode handoff write PROJECT FILE` and make the calls it prints", out["reason"])
+            self.assertIn("The owner is never asked to start, type or approve a handoff.", out["reason"])
+        self.assertTrue(self.blocks(user("x"), tool("Bash", {"command": "ls"}), result(), sized(260_000)))
+        self.assertFalse(self.blocks(user("x"), sized(260_000), active=True))
+
+    def test_a_turn_that_ends_under_250_000_tokens_is_not_held(self):
+        self.assertFalse(self.blocks(user("x"), sized(249_999)))
+
+    def test_a_written_handoff_holds_no_turn_whether_or_not_it_was_read(self):
+        self.handoff("write", "sess-1")
+        self.assertFalse(self.blocks(user("x"), sized(300_000)))
+        self.handoff("read", "sess-2")
+        self.assertFalse(self.blocks(user("x"), sized(300_000)))
+
+    def test_another_chats_handoff_does_not_release_this_one(self):
+        self.handoff("write", "sess-2")
+        self.assertTrue(self.blocks(user("x"), sized(300_000)))
+
+    def test_a_headless_session_is_not_held(self):
+        self.assertEqual({}, self.stop(user("x"), sized(400_000), headless=True))
 
     def test_the_turn_that_asked_in_its_next_step_box_about_a_payment_is_not_blocked(self):
         self.assertFalse(self.blocks(user("start phase 2"),

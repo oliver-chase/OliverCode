@@ -5,9 +5,11 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status_hint` finds _support
+from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
 from lib import cmd_handoff, cmd_owner  # noqa: E402  (the hint's load puts scripts/ on the path)
@@ -251,84 +253,155 @@ class NewThread(unittest.TestCase):
 
 
 class LongThread(unittest.TestCase):
-    """#1319, #1556, #1673: a thread past 100,000 tokens of context is flagged, again at each 50,000 more, and never in a headless builder."""
+    """#1319, #1673, #1682: a chat is told to hand off at 200,000 tokens of context, again at each 50,000 more, and on each typed prompt past
+    250,000 until another chat reads its handoff. A headless builder gets nothing."""
 
     def setUp(self):
         self.tmp = temp_dir(self)
         self.transcript = self.tmp / "t.jsonl"
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "OLIVERCODE_HANDOFF_DIR": str(self.tmp / "handoffs")})
+        env.start()
+        self.addCleanup(env.stop)
+        for key in ("OLIVERCODE_HEADLESS", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"):  # restored with the patch
+            os.environ.pop(key, None)
 
-    def write(self, tokens):
+    def size(self, tokens):
         usage = {"input_tokens": 10, "cache_read_input_tokens": tokens - 10, "cache_creation_input_tokens": 0}
         self.transcript.write_text(json.dumps({"message": {"usage": {"input_tokens": 1}}}) + "\n"
                                    + json.dumps({"message": {"usage": usage}}) + "\n", encoding="utf-8")
 
-    def run_hook(self, session="s1", headless=False, prompt="fix the parser"):
+    def run_hook(self, prompt="fix the parser", session="s1", headless=False):
         script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-        env = dict(os.environ, OLIVERCODE_HOME=str(self.tmp))
-        env.pop("OLIVERCODE_HEADLESS", None)
-        if headless:
-            env["OLIVERCODE_HEADLESS"] = "1"
-        env.pop("OLIVERCODE_HANDOFF_DIR", None)
+        env = dict(os.environ, OLIVERCODE_HEADLESS="1") if headless else None
         data = {"prompt": prompt, "session_id": session, "cwd": str(self.tmp), "transcript_path": str(self.transcript)}
-        return subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env).stdout
+        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env)
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+        return done.stdout
 
-    def test_each_session_is_flagged_on_its_own(self):
-        self.write(105_000)
-        self.assertIn("olivercode handoff write", self.run_hook())
-        self.assertEqual("", self.run_hook())
-        self.assertIn("olivercode handoff write", self.run_hook(session="s2"))
+    def added(self, prompt="fix the parser", session="s1"):
+        out = json.loads(self.run_hook(prompt, session) or "{}")
+        self.assertNotIn("decision", out)
+        return out.get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    def test_the_line_repeats_with_the_size_at_each_further_50_000_tokens(self):
-        self.write(105_000)
-        self.assertIn("context is 105,000 tokens", self.run_hook())
-        for size in (155_000, 230_000):
-            self.write(size)
-            out = self.run_hook()
-            self.assertIn(f"context is {size:,} tokens", out)
-            self.assertIn("Hand off now, without asking the owner", out)
+    def handoff(self, verb, session):
+        argv = [verb, "OliverCode"]
+        if verb == "write":
+            draft = self.tmp / "draft.md"
+            draft.write_text("Next steps: read the board.", encoding="utf-8")
+            argv.append(str(draft))
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+            self.assertEqual(0, quiet(cmd_handoff.command_handoff, argv)[0])
 
-    def test_less_growth_than_that_adds_nothing(self):
-        self.write(105_000)
-        self.run_hook()
-        for size in (130_000, 154_999):  # measured from the last line, so small steps do not move the mark
-            self.write(size)
-            self.assertEqual("", self.run_hook(), size)
-        self.write(155_000)
-        self.assertIn("olivercode handoff write", self.run_hook())
-
-    def test_an_empty_marker_from_before_the_stored_size_counts_as_flagged_at_100_000(self):
-        (self.tmp / "long-thread-s1").touch()
-        self.write(149_000)
-        self.assertEqual("", self.run_hook())
-        self.write(150_000)
-        self.assertIn("context is 150,000 tokens", self.run_hook())
-
-    def test_a_refused_or_only_proposed_session_leaves_helpers_and_no_question(self):
-        self.write(105_000)
-        self.assertIn("If the app refuses to start the session or would only propose it, give large reads and builds to helpers, "
-                      "keep working and ask the owner nothing.", self.run_hook())
-
-    def test_the_line_says_handoff_write_gives_the_calls_that_start_the_next_thread(self):
-        self.write(105_000)
-        out = self.run_hook()
-        self.assertIn("`olivercode handoff write PROJECT FILE` and make the calls it prints, which start the next thread in the desktop app", out)
-        self.assertNotIn("Remote Control", out)
-
-    def test_a_short_thread_and_a_headless_builder_get_nothing(self):
-        self.write(95_000)
-        self.assertEqual("", self.run_hook())
-        self.write(400_000)
-        self.assertEqual("", self.run_hook(headless=True))
+    def test_a_chat_under_200_000_tokens_gets_no_line(self):
+        self.size(199_999)
+        self.assertEqual("", self.added())
         self.assertEqual([], list(self.tmp.glob("long-thread-*")))
 
-    def test_no_request_past_160k_with_no_handoff_is_blocked_or_told_to_ask_the_owner(self):
-        self.write(170_000)
-        first = json.loads(self.run_hook())
-        self.assertNotIn("decision", first)
-        note = first["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("The owner is never asked to start, type or approve a handoff.", note)
-        for prompt in ("fix the parser", "handoff", "ask: fix the parser"):
-            self.assertEqual("", self.run_hook(prompt=prompt), prompt)
+    def test_the_first_prompt_past_200_000_says_to_write_the_handoff_without_asking(self):
+        self.size(200_000)
+        out = self.added()
+        self.assertIn("context is 200,000 tokens, past 200,000", out)
+        self.assertIn("Hand off now, without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints, "
+                      "which start the next thread in the desktop app", out)
+        self.assertIn("If the app refuses to start the session or would only propose it, give large reads and builds to helpers, "
+                      "keep working and ask the owner nothing.", out)
+        self.assertIn("The owner is never asked to start, type or approve a handoff.", out)
+        self.assertNotIn("not written yet", out)
+        self.assertNotIn("Remote Control", out)
+
+    def test_each_session_is_flagged_on_its_own(self):
+        self.size(205_000)
+        self.assertIn("olivercode handoff write", self.added())
+        self.assertEqual("", self.added())
+        self.assertIn("olivercode handoff write", self.added(session="s2"))
+
+    def test_under_250_000_the_line_comes_again_only_after_50_000_more_tokens(self):
+        self.size(160_000)
+        self.added()
+        self.size(210_000)
+        self.assertIn("past 200,000", self.added())
+        self.size(249_999)
+        self.assertEqual("", self.added())
+        (self.tmp / "long-thread-s1").write_text("190000", encoding="utf-8")  # a mark from the old limit holds nothing back
+        self.assertIn("past 200,000", self.added())
+
+    def test_a_prompt_the_owner_did_not_type_repeats_only_after_50_000_more_tokens(self):
+        untyped = "<task-notification>done</task-notification>"
+        self.size(260_000)
+        first = self.added(untyped)
+        self.assertIn("olivercode handoff write", first)
+        self.assertNotIn("not written yet", first)
+        self.size(309_999)
+        self.assertEqual("", self.added(untyped))
+        self.size(310_000)
+        self.assertIn("context is 310,000 tokens", self.added(untyped))
+
+    def test_every_typed_prompt_past_250_000_is_reminded_to_write_and_none_is_blocked(self):
+        self.size(205_000)
+        self.added()
+        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
+        self.size(250_000)
+        for prompt in ("fix the parser", "fix the parser", "ask: fix the parser", "what is building?"):
+            out = self.added(prompt)
+            self.assertIn("context is 250,000 tokens, past 250,000", out, prompt)
+            self.assertIn("Hand off now, without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints", out)
+            self.assertIn("Tell the user in one line that the handoff is not written yet, asking them nothing.", out)
+
+    def test_a_written_handoff_stops_the_line_under_250_000_and_for_untyped_prompts(self):
+        self.handoff("write", "s1")
+        self.size(210_000)
+        self.assertEqual("", self.added())
+        self.size(400_000)
+        self.assertEqual("", self.added("<task-notification>done</task-notification>"))
+
+    def test_a_typed_prompt_is_told_the_next_chat_has_not_started_until_it_has(self):
+        self.handoff("write", "s1")
+        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
+        self.size(260_000)
+        for prompt in ("fix the parser", "what is building?"):
+            out = self.added(prompt)
+            self.assertIn("the next chat has not started", out, prompt)
+            self.assertIn("Follow the start step `olivercode handoff write` printed.", out)
+            self.assertIn("Tell the user in one line that the next chat has not started, asking them nothing.", out)
+            self.assertIn("A refused call is not made again on that turn", out)
+
+    def test_once_another_chat_reads_the_handoff_no_line_is_added(self):
+        self.handoff("write", "s1")
+        self.handoff("read", "s2")
+        for size in (210_000, 400_000):
+            self.size(size)
+            self.assertEqual("", self.added(), size)
+        self.assertEqual("block", json.loads(self.status_only())["decision"])
+
+    def status_only(self):
+        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
+        return self.run_hook("what is building?")
+
+    def test_a_chat_that_reads_its_own_handoff_back_has_none_written(self):
+        self.handoff("write", "s1")
+        self.handoff("read", "s1")
+        self.size(260_000)
+        self.assertIn("the handoff is not written yet", self.added())
+
+    def test_a_handoff_written_again_after_a_read_is_unread(self):
+        self.handoff("write", "s1")
+        self.handoff("read", "s2")
+        self.handoff("write", "s1")
+        self.size(260_000)
+        self.assertIn("the next chat has not started", self.added())
+
+    def test_the_written_state_outlives_twenty_later_handoffs(self):
+        self.handoff("write", "s1")
+        self.handoff("read", "s2")
+        for number in range(25):
+            self.handoff("write", f"w{number}")
+        self.assertIs(True, cmd_handoff.stored_state()["written"]["s1"])
+
+    def test_a_headless_builder_gets_nothing(self):
+        for size in (210_000, 400_000):
+            self.size(size)
+            self.assertEqual("", self.run_hook(headless=True))
+        self.assertEqual([], list(self.tmp.glob("long-thread-*")))
 
     def test_an_unreadable_transcript_counts_as_short(self):
         self.assertEqual(0, hint.context_tokens(self.tmp / "absent.jsonl"))

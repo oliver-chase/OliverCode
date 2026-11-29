@@ -12,10 +12,12 @@ records the next thread number and gives the calls that title and pin the sessio
 It sets up a session another session started (#1573): on its first prompt it gives the detach call, and in a repo with a backlog config also the repo's
 next thread number with the same title and pin calls.
 
-It also flags a long thread (#1319): when an interactive session's transcript shows over 100,000 tokens of context, the next prompt gets one line telling
-the session to write the handoff with `olivercode handoff write`, which prints the calls that start the next thread (#1321, #1488), and what to do when no
-new session can start. The line repeats at each further 50,000 tokens (#1673): a marker in the OliverCode home holds the size at the last line. A headless
-builder is never flagged. No prompt is blocked for its thread's length, and the owner is never asked to start or type a handoff (#1572).
+It also flags a long thread (#1319): when an interactive session's transcript shows 200,000 tokens of context and it has written no handoff, the next
+prompt gets one line telling the session to write the handoff with `olivercode handoff write`, which prints the calls that start the next thread (#1321,
+#1488), and what to do when no new session can start. The line repeats at each further 50,000 tokens (#1673): a marker in the OliverCode home holds the
+size at the last line. Past 250,000 each prompt the user types gets a line until another chat has read the handoff: to write it, or to start the next
+chat once it is written (#1682). early-stop-guard.py holds the end of a turn past 250,000 with no handoff written. A headless builder is never flagged.
+No prompt is blocked for its thread's length, and the owner is never asked to start or type a handoff (#1572).
 
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason. A marker in the OliverCode home keeps it to once per item, and a status-only prompt that would
@@ -38,7 +40,8 @@ import failure_log  # noqa: E402
 from lib import cmd_owner, cmd_status, gh_budget  # noqa: E402
 
 STALE_SECONDS = 3600  # a digest older than this is labeled with its age
-LONG_TOKENS = 100_000  # a thread past this re-reads more cached context per turn than the turn's work costs (#1319, #1556)
+LONG_TOKENS = 200_000  # a thread past this re-reads more cached context per turn than the turn's work costs, so the handoff starts (#1319, #1682)
+FORCE_TOKENS = 250_000  # past this every typed prompt gets a handoff line, and a turn that ends with no handoff written is held once (#1682)
 REPEAT_TOKENS = 50_000  # a flagged thread gets the line again each time its context grows this much more (#1673)
 TAIL_BYTES = 1_000_000  # the last model call's usage is near the end of the transcript
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
@@ -208,27 +211,57 @@ def new_thread_note(data: dict) -> str:
     return f"This is a new OliverCode chat, thread {number}. Make these calls before the turn's work:\n" + "\n".join(steps)
 
 
-def long_thread(data: dict) -> str:
-    """The line for an interactive thread past LONG_TOKENS, given again at each REPEAT_TOKENS of growth, or ''."""
+def chat_length(data: dict) -> tuple[str, int, bool | None]:
+    """(session id, context size, handoff state) of an interactive chat at LONG_TOKENS or more, else ('', 0, None). The state is None when the chat
+    wrote no handoff, else whether another chat read it."""
     session = interactive_session(data)
     transcript = str(data.get("transcript_path") or "")
     size = context_tokens(Path(transcript)) if session and transcript else 0
     if size < LONG_TOKENS:
-        return ""
-    marker = failure_log.home() / f"long-thread-{session}"
-    try:
-        last = int(marker.read_text(encoding="utf-8") or LONG_TOKENS)  # an empty marker predates the stored size (#1673)
-    except (FileNotFoundError, ValueError):
-        last = 0
-    # shortcut: after a compaction the next line waits for the old size plus REPEAT_TOKENS; reset the mark if compacted chats grow unflagged
-    if last and size - last < REPEAT_TOKENS:
-        return ""
-    marker.write_text(str(size), encoding="utf-8")
-    return (f"This thread's context is {size:,} tokens, past {LONG_TOKENS:,}, so each turn costs more than the work in it. Hand off now, "
+        return "", 0, None
+    from lib import cmd_handoff  # imported only for a long chat
+    return session, size, cmd_handoff.stored_state()["written"].get(session)
+
+
+def handoff_line(size: int, limit: int, tell: str = "Otherwise tell the owner in one line.") -> str:
+    """The line that has a chat with no handoff written write one now. `tell` says what the owner hears about it."""
+    return (f"This thread's context is {size:,} tokens, past {limit:,}, so each turn costs more than the work in it. Hand off now, "
             "without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints, which start the next thread "
             "in the desktop app. Start no other session. If the app refuses to start the session or would only propose it, give large reads "
-            "and builds to helpers, keep working and ask the owner nothing. Otherwise tell the owner in one line. "
+            f"and builds to helpers, keep working and ask the owner nothing. {tell} "
             "The owner is never asked to start, type or approve a handoff.")
+
+
+def long_thread(data: dict) -> str:
+    """The line a prompt in a long interactive chat gets, or ''. With no handoff written it is given at LONG_TOKENS and again at each REPEAT_TOKENS
+    of growth. A prompt the user typed past FORCE_TOKENS always gets one, until another chat has read the handoff."""
+    session, size, read = chat_length(data)
+    forced = size >= FORCE_TOKENS and from_owner(str(data.get("prompt") or ""))
+    if not session or read or (read is False and not forced):
+        return ""
+    if read is False:
+        from lib import cmd_handoff
+        return (f"This thread's context is {size:,} tokens, past {FORCE_TOKENS:,}, and the next chat has not started: no other chat has read this "
+                "thread's handoff. Follow the start step `olivercode handoff write` printed. Tell the user in one line that the next chat has not "
+                f"started, asking them nothing. {cmd_handoff.FINAL} The owner is never asked to start, type or approve a handoff.")
+    marker = failure_log.home() / f"long-thread-{session}"
+    try:
+        last = int(marker.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        last = 0
+    # shortcut: after a compaction the next line under FORCE_TOKENS waits for the old size plus REPEAT_TOKENS; reset the mark if compacted chats grow unflagged
+    if not forced and last >= LONG_TOKENS and size - last < REPEAT_TOKENS:  # a mark under LONG_TOKENS predates this limit
+        return ""
+    marker.write_text(str(size), encoding="utf-8")
+    if forced:
+        return handoff_line(size, FORCE_TOKENS, "Tell the user in one line that the handoff is not written yet, asking them nothing.")
+    return handoff_line(size, LONG_TOKENS)
+
+
+def held_note(data: dict) -> str:
+    """The line the Stop hook holds a turn with: an interactive chat at FORCE_TOKENS or more that wrote no handoff, or ''."""
+    session, size, read = chat_length(data)
+    return handoff_line(size, FORCE_TOKENS) if session and size >= FORCE_TOKENS and read is None else ""
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
@@ -292,13 +325,14 @@ def main() -> int:
     # A status-only prompt over a stale digest goes through to the session instead of being answered from old figures (#1329).
     # So does one with a handed-back story to name, since a block adds no line to the chat (#1532).
     status_only = is_status_only(prompt) and not age_note(cmd_status.digest_path())
-    if status_only and not handed_back(data):
+    length = long_thread(data)  # read before the block, which adds no line to the chat, so a prompt due one goes through (#1682)
+    if status_only and not length and not handed_back(data):
         # The block ends the turn, so the context beside it is never read; it keeps the #991 output shape for a status-only prompt.
         print(json.dumps({"decision": "block", "reason": block_reason(cmd_status.digest_path()),
                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context(prompt)}}))
         return 0
     # stop_note comes last: it sees a chat new_thread_note just numbered, and marks nothing shown if an earlier part fails.
-    text = "\n".join(part for part in (context(prompt), new_thread_note(data), long_thread(data), stop_note(data)) if part)
+    text = "\n".join(part for part in (context(prompt), new_thread_note(data), length, stop_note(data)) if part)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     return 0
