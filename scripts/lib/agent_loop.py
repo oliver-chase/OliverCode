@@ -14,15 +14,24 @@ import os
 import re
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from lib import failure_log, gitfiles, model, run_scope, usage_sessions, validated
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
-USAGE_LIMIT = re.compile(r"usage limit|\d+-hour limit|weekly limit|limit reached", re.I)  # what the CLI says when the account's allowance is spent (#1299)
+# what the CLI says when the account's allowance is spent (#1299, #1677). A limit is named by its kind, so a full context never matches.
+# shortcut: a wording Claude Code adds later is missed, add it here when a drain runs past it
+USAGE_LIMIT = re.compile(r"(?:usage|session|weekly|\d+-hour|opus|sonnet) limit"
+                         r"|^[ \t]*(?:You['’]ve (?:hit|reached) your|You['’]re out of (?:usage credits|extra usage)|Your org is out of usage)", re.I | re.M)
 USAGE_LIMIT_REASON = "Claude usage limit reached"
+RESET_EPOCH = re.compile(r"\|[ \t]*(\d{10})\b")
+# 'resets 3pm (Europe/London)' or 'resets Oct 6 at 1:30pm (America/New_York)'. shortcut: a reset with no zone is unreadable, upgrade when the CLI prints one
+RESET_AT = re.compile(r"\bresets(?:\s+at)?\s+(?:(?P<month>[a-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})(?:,?\s+(?P<year>\d{4}))?(?:,|\s+at)?\s+)?"
+                      r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?\s*(?P<half>[ap]m)?\s*\((?P<zone>[^()\n]+)\)", re.I)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 RESUMABLE = ("max_turns", "timeout")  # stops that leave a healthy session worth one more round (#877)
 CONTINUE = "Your session stopped before you finished ({why}). Continue from where you left off, commit by explicit path and stop."
 TAIL_LINES = 60
@@ -305,11 +314,50 @@ def story_say(say, session: str):
     return lambda text: say("\n".join(f"{time.strftime('%H:%M:%S')} #{story[1]} {line}" for line in text.splitlines()))
 
 
+def reset_time(said: str, now: float | None = None) -> int | None:
+    """The epoch seconds a usage-limit message names as its reset, or None when it names none that can be read (#1677): an epoch after `|`, else the
+    next moment after `now` that matches the time, or the date and time, after `resets`, in the zone in brackets."""
+    if epoch := RESET_EPOCH.search(said):
+        return int(epoch[1])
+    if not (found := RESET_AT.search(said)):
+        return None
+    hour, minute = int(found["hour"]), int(found["minute"] or 0)
+    if found["half"]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if found["half"].lower() == "pm" else 0)
+    elif found["minute"] is None:  # a bare number is no time
+        return None
+    try:
+        today = datetime.fromtimestamp(time.time() if now is None else now, ZoneInfo(found["zone"].strip()))
+        at = today.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if not found["month"]:
+            return int((at if at > today else at + timedelta(days=1)).timestamp())
+        month = MONTHS.index(found["month"].lower()) + 1
+        for year in [int(found["year"])] if found["year"] else [today.year, today.year + 1]:
+            at = at.replace(year=year, month=month, day=int(found["day"]))
+            if found["year"] or at > today:
+                break
+        return int(at.timestamp())
+    except (KeyError, ValueError, OSError):  # an unknown zone raises KeyError, and a date no calendar holds ValueError
+        return None
+
+
+def usage_limit(reply: dict) -> dict:
+    """{'usage_limit': True} for a failed reply that names a usage limit, with 'reset' in epoch seconds when it names one that can be read, else {} (#1299, #1677)."""
+    said = f"{reply.get('text') or ''}\n{reply.get('stderr') or ''}"
+    if not reply.get("code") or not USAGE_LIMIT.search(said):
+        return {}
+    reset = reset_time(said)
+    return {"usage_limit": True, **({} if reset is None else {"reset": reset})}
+
+
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
            max_turns: int = READER_TURNS, attempts: int = 2, brief: str = REVIEW_BRIEF) -> dict:
     """One fresh headless reader on the diff, the story and the test output (#891). Only a PASS verdict that the reply never takes back passes (#1015, #1477).
     A cut diff doubles the first attempt's turns (#1550). A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row (#1489).
+    A reply that fails on a usage limit gets no second attempt, and its 'none' verdict adds what `usage_limit` reads from it (#1677).
     `brief` swaps the question: bug intake asks about a failure, not a diff (#1371).
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse (#1549).
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
@@ -324,6 +372,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     diff = cut_diff(full)
     prompt = brief.format(task=task, diff=diff, tail=tail)
     failure, turns = "", max_turns * 2 if len(diff) > DIFF_LIMIT else max_turns  # only a cut diff is longer than the limit, and its reader has files to open
+    limit: dict = {}
     for attempt in range(1, attempts + 1):
         began = time.time()
         try:
@@ -344,8 +393,10 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             turns *= 2
         log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True)
         tell(f"Review: no verdict on attempt {attempt}. {failure}")
+        if limit := usage_limit(reply):  # a second attempt would hit the same limit (#1677)
+            break
     log_review(session, "none", failure)
-    return {"verdict": "none", "text": failure}
+    return {"verdict": "none", "text": failure, **limit}
 
 
 LOG_CAP = 262144  # bytes a log grows to before it rolls (#1429)
@@ -530,7 +581,8 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
              run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle' (#1531), or when a round left no commit and no changed file (#1582), and 'capped' when the story's spend reached BACKSTOP (#1513). A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first (#975, #1548), and a reader that gave
-    no verdict twice adds 'reader_failed' with the cause (#1489). Either way nothing is pushed.
+    no verdict twice adds 'reader_failed' with the cause (#1489). Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
+    with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read (#1299, #1677).
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records (#1026).
     `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader (#1551)."""
@@ -576,8 +628,8 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
             log_round(session, n, model_name, reply, start_size(reply["session_id"]) if n == 1 and not resumed else None, why=why)
             summary = reply["text"]
             tell(f"Round {n}: {summary.strip()[:300]}")
-            if reply["code"] != 0 and USAGE_LIMIT.search(f"{reply['text']}\n{reply.get('stderr') or ''}"):  # a restart would hit the same limit (#1299)
-                return {"done": False, "usage_limit": True, "reason": f"{USAGE_LIMIT_REASON}: {exit_reason(reply, n, resumed)}",
+            if limit := usage_limit(reply):  # a restart would hit the same limit (#1299)
+                return {"done": False, **limit, "reason": f"{USAGE_LIMIT_REASON}: {exit_reason(reply, n, resumed)}",
                         "rounds": n, "tokens": tokens, "summary": summary}
             if reply["code"] != 0 and reply.get("stop") in RESUMABLE and not resumed and claude_session:
                 tell(f"Round {n}: claude stopped on {reply['stop']}. Resuming the same session once.")
@@ -616,6 +668,10 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
                 return {"done": False, "refused": refused, "reason": refused, "rounds": n, "tokens": tokens, "summary": summary}
             verdict = review(task, cwd, session, tail, run=run, say=say, model_name=reader_for(model_name),
                              max_turns=READER_TURNS, attempts=2)
+            if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none (#1677)
+                return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
+                        "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in {cwd}: {verdict['text']}",
+                        "rounds": n, "tokens": tokens, "summary": summary}
             if verdict["verdict"] == "none":  # the reader failed twice, so nothing lands, and its failure is no finding (#1015, #1489)
                 return {"done": False, "reader_failed": verdict["text"], "reason": f"The reader failed, so nothing is pushed: {verdict['text']}",
                         "rounds": n, "tokens": tokens, "summary": summary}

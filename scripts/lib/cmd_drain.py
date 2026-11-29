@@ -152,6 +152,12 @@ def past_end(io, state: dict, say=print) -> bool:
     return "end" in state and io.now() >= state["end"]
 
 
+def limit_stop(state: dict) -> str:
+    """The notification's sentence for a drain that stopped at a usage limit, with the reset when one was read. It promises no restart (#1677)."""
+    resets = f", which resets {local_config.local_time(state['reset'], '%b %-d at %-I:%M %p %Z')}" if "reset" in state else ""
+    return f"Drain stopped at the Claude usage limit{resets}."
+
+
 def is_epic(issue: dict) -> bool:
     names = [str(l.get("name", "") if isinstance(l, dict) else l).lower() for l in issue.get("labels") or []]
     return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
@@ -819,6 +825,10 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if restart and past_end(io, state):  # the work stays in the worktree, where a later run's builder finds it (#1650)
             io.comment(n, f"Drain stopped: the end time was reached, so the builder was not restarted. Last reason: {note}")
             return False, tokens
+        if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either (#1677)
+            state["limited"].append(n)
+            io.comment(n, f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}")
+            return False, tokens
         state["sessions"] += 1
         state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
@@ -835,8 +845,10 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             return False, tokens
         if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder (#1299)
             state.setdefault("limited", []).append(n)
+            if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it (#1677)
+                state["reset"] = max(out["reset"], state.get("reset", 0))
             io.comment(n, f"Drain stopped: {out['reason']}")
-            notify("Paused at the Claude usage limit. Picks up when it resets.")
+            notify(limit_stop(state))
             return False, tokens
         if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session (#1012)
             io.comment(n, f"Drain blocked: {out['reason']}")
@@ -1306,6 +1318,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
     holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
+    The run-end row of a run that met a usage limit holds `usage_limit`, and `reset` in epoch seconds when one was read (#1677).
     `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
     the run's own end-time file, which its drains and their restarts carry (#1652)."""
     if (options := parse_args(argv)) is None:
@@ -1368,8 +1381,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again (#1650)
                 why = f"{why} {END_REACHED}".lstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
+            limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
-                                **({"reason": why} if why else {}), **({"skipped": left} if left else {}))
+                                **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit)
             try:
                 from lib import cmd_status
                 cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends (#1313)
@@ -1380,7 +1394,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
                 print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
             landed, retry = len(state["closed"]), len(state["blocked"]) + len(state.get("base", ()))
-            notify(f"Done: {landed} {'story' if landed == 1 else 'stories'} landed. {retry} will try again.{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
+            count = f"{landed} {'story' if landed == 1 else 'stories'} landed."
+            ended = f"{limit_stop(state)} {count}" if state.get("limited") else f"Done: {count} {retry} will try again."
+            notify(f"{ended}{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
         if code == 130:
             run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here (#1615)
         for sig, handler in previous.items():  # put back after stop_all, so a second hangup cannot end the process while it works
