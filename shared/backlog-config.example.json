@@ -5,6 +5,8 @@
   "projectOwner": "your-github-org-or-user",
   "projectNumber": 1,
   "projectId": "PVT_...",
+  "_validationBudgetSeconds": "Optional. Seconds one of this repo's validations may take. When each of its newest 3 counted drain validations runs past it, a drain's end says so in one line (#1640). Left out, the budget is 300.",
+  "validationBudgetSeconds": 300,
   "fields": {
     "status": {
       "id": "...",

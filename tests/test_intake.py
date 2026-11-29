@@ -357,5 +357,102 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("Priority: P2.", intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
 
 
+class TestSlowValidation(unittest.TestCase):
+    """A repo whose newest 3 counted drain validations each run past its budget gets one line at a drain's end, and nothing is filed or read (#1640)."""
+
+    def setUp(self):
+        home = temp_dir(self)
+        self.settings = home / "local.json"
+        self.settings.write_text('{"engineBranch": "staging"}')
+        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
+                                         "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.home = home
+        self.root = temp_dir(self) / "r"  # the run log names the repo by its folder's name
+        self.root.mkdir()
+        self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
+        self.timings = {"tests/test_a.py": 12.34, "tests/test_b.py": 40.0}
+        q = mock.patch.object(intake.smoke_runner, "load_timings", side_effect=lambda root: self.timings)
+        q.start()
+        self.addCleanup(q.stop)
+
+    @staticmethod
+    def drain(n, seconds, repo="r"):
+        """A drain build's validating row and its landing row, whose seconds are the validation's."""
+        return [{"story": f"story-{n}", "repo": repo, "stage": "validating"},
+                {"story": f"story-{n}", "repo": repo, "stage": "landing", "seconds": seconds}]
+
+    @staticmethod
+    def reader(n, slug="o/r"):
+        return {"story": f"story-{n}-review", "slug": slug, "round": 1}
+
+    def slow(self, rows, cfg=None):
+        with mock.patch.object(intake, "backlog_config", return_value=cfg or self.cfg):
+            return intake.slow_validation(self.root, rows)
+
+    def test_three_over_budget_gives_the_shortest_time_the_budget_and_the_slowest_part(self):  # over budget
+        rows = self.drain(1, 400) + self.drain(2, 350) + self.drain(3, 500)
+        self.assertEqual({"repo": "r", "shortest": 350, "budget": 300, "slowest": "tests/test_b.py at 40.0s"}, self.slow(rows))
+
+    def test_bugs_prints_one_line_files_nothing_and_starts_no_model_session(self):  # over budget
+        with open(self.home / "run-log.jsonl", "w", encoding="utf-8") as fh:
+            fh.write("\n".join(json.dumps(r) for r in self.drain(1, 400) + self.drain(2, 350) + self.drain(3, 500)) + "\n")
+        said, gh, read = [], mock.Mock(), mock.Mock()
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), \
+                mock.patch.object(intake, "backlog_config", return_value=self.cfg), \
+                mock.patch.object(intake, "has_backlog_config", return_value=True), \
+                mock.patch.object(intake, "ci_candidate", return_value=None), \
+                mock.patch.object(intake, "file_story") as filed:
+            self.assertEqual(0, intake.bugs(self.root, gh=gh, read=read, say=said.append))
+        self.assertEqual(1, len(said))
+        for part in ("r validation is slow", "at least 350s", "300s budget", "The slowest part is tests/test_b.py at 40.0s."):
+            self.assertIn(part, said[0])
+        gh.assert_not_called()
+        read.assert_not_called()
+        filed.assert_not_called()
+
+    def test_within_budget_or_under_three_counted_times_says_nothing(self):  # within budget
+        self.assertIsNone(self.slow(self.drain(1, 400) + self.drain(2, 200) + self.drain(3, 500)))  # one of the 3 is within budget
+        self.assertIsNone(self.slow(self.drain(1, 400) + self.drain(2, 400)))  # fewer than 3 exist
+        self.assertIsNone(self.slow([]))
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), \
+                mock.patch.object(intake, "backlog_config", return_value=self.cfg), \
+                mock.patch.object(intake, "has_backlog_config", return_value=True), \
+                mock.patch.object(intake, "ci_candidate", return_value=None):
+            with open(self.home / "run-log.jsonl", "w", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(r) for r in self.drain(1, 400) + self.drain(2, 400)) + "\n")
+            said = []
+            intake.bugs(self.root, gh=mock.Mock(), read=mock.Mock(), say=said.append)
+        self.assertEqual([], said)
+
+    def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count
+        self.assertEqual([400], intake.counted_validations(self.drain(1, 400), "r", "o/r"))
+        with_reader = [self.drain(1, 0)[0], self.reader(1), self.drain(1, 0)[1]]
+        self.assertEqual([], intake.counted_validations(with_reader, "r", "o/r"))
+        other_slug = [self.drain(1, 0)[0], self.reader(1, slug="o/other"), self.drain(1, 400)[1]]
+        self.assertEqual([400], intake.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
+        crossed = [{"story": "story-1", "repo": "r", "stage": "validating"}, {"story": "story-2", "repo": "r", "stage": "validating"},
+                   {"story": "story-2", "repo": "r", "stage": "landing", "seconds": 401}, {"story": "story-1", "repo": "r", "stage": "landing", "seconds": 400}]
+        self.assertEqual([401], intake.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
+        chat = [{"story": "story-3", "repo": "r", "stage": "validating", "runner": "thread"}, {"story": "story-3", "repo": "r", "stage": "landing", "seconds": 900, "runner": "thread"}]
+        self.assertEqual([], intake.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
+        self.assertEqual([], intake.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
+
+    def test_the_slowest_part_is_named_or_not_recorded(self):  # the slowest part
+        rows = self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400)
+        self.assertEqual("tests/test_b.py at 40.0s", self.slow(rows)["slowest"])
+        self.timings = {}
+        self.assertEqual("not recorded", self.slow(rows)["slowest"])
+
+    def test_a_set_budget_is_the_budget_and_300_without_one(self):  # a set budget
+        rows = self.drain(1, 100) + self.drain(2, 100) + self.drain(3, 100)
+        self.assertEqual(60, self.slow(rows, cfg={**self.cfg, "validationBudgetSeconds": 60})["budget"])
+        self.assertIsNone(self.slow(rows))  # 100s is within the 300s default
+        self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400))["budget"])
+        self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400),
+                                        cfg={**self.cfg, "validationBudgetSeconds": "fast"})["budget"])
+
+
 if __name__ == "__main__":
     unittest.main()
