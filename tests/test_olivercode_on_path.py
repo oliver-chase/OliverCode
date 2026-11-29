@@ -126,6 +126,34 @@ class TestHealth(PathCase):
         line = self.lines(self.health())[0]
         self.assertTrue(line.lstrip().startswith("[FAIL]") and "not on the PATH" in line and "olivercode install" in line, line)
 
+    def test_the_persons_own_path_line_passes_from_the_daily_job(self):
+        own = (
+            (".zshrc", 'export PATH="$HOME/.local/bin:$PATH"'),
+            (".zprofile", "PATH=$PATH:~/.local/bin"),
+            (".zshenv", "path+=(${HOME}/.local/bin)"),
+            (".profile", f'[ -d "$HOME/.local/bin" ] && PATH="{self.home}/.local/bin/:$PATH"'),
+        )
+        with mock.patch.dict(os.environ, {"PATH": f"{self.link.parent}:{BASE_PATH}"}):
+            self.install()  # from a shell that finds the folder, so install writes no block
+        for name, line in own:
+            with self.subTest(name=name, line=line):
+                startup = self.home / name
+                startup.write_text(line + "\n")
+                out = self.lines(self.health())[0]
+                startup.unlink()
+                self.assertTrue(out.lstrip().startswith("[OK]"), out)
+
+    def test_a_line_that_does_not_add_the_folder_fails(self):
+        self.install()
+        for f in queue_shim.profile_files():
+            f.unlink()
+        for line in ('# export PATH="$HOME/.local/bin:$PATH"', 'export MANPATH="$HOME/.local/bin:$MANPATH"',
+                     'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin", queue_shim.BLOCK):
+            with self.subTest(line=line):
+                (self.home / ".zshenv").write_text(line + "\n")
+                out = self.lines(self.health())[0]
+                self.assertTrue(out.lstrip().startswith("[FAIL]") and "olivercode install" in out, out)
+
     def test_a_path_on_another_checkout_than_the_link_fails(self):
         main, staging = self.home / "main", self.home / "staging"
         for checkout in (main, staging):
