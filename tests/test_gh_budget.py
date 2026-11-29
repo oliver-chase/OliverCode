@@ -162,6 +162,93 @@ class TestWriteFigures(Isolated):
         self.assertIn("GitHub's rate limit was hit", gh_budget.refusal("rest"))
 
 
+class TestRecordedWrites(Isolated):
+    """#1692: a write that must be sent is recorded and never refused, and the next write that can be refused counts it."""
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def seed(self, stamps):
+        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
+
+    def replay(self, *commands, lane=""):
+        for argv in commands:
+            gh_budget.enqueue(["gh", *argv], cwd=str(self.home), lane=lane)
+        sent = []
+        gh_budget.replay(run=lambda a, c: sent.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+        return sent
+
+    def test_a_replayed_write_records_one_write_and_a_queued_read_records_none(self):
+        reads = (["issue", "list"], ["api", "repos/o/r/issues/1"], ["api", "graphql", "-f", "query={viewer{login}}"])
+        self.assertEqual(3, len(self.replay(*reads)))
+        self.assertEqual([], self.stamps())
+        for argv in (["issue", "close", "1"], ["api", "-X", "POST", "repos/o/r/issues/1/comments", "-f", "body=a GET <<EOF\n$(x)"],
+                     ["api", "graphql", "-f", "query=mutation{x}"]):
+            with self.subTest(argv=argv):
+                self.seed([])
+                self.replay(argv)
+                (stamp,) = self.stamps()
+                self.assertIsInstance(stamp, float)  # no lane, so it is outside the drain's share
+
+    def test_a_replayed_write_that_was_queued_by_the_drain_counts_in_its_share(self):
+        self.replay(["issue", "close", "1"], lane="drain")
+        (stamp,) = self.stamps()
+        self.assertIsInstance(stamp, int)
+
+    def test_nothing_is_recorded_while_the_queue_waits(self):
+        gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
+        self.assertEqual([], self.replay(["issue", "close", "1"]))
+        self.assertEqual([], self.stamps())
+
+    def test_at_the_cap_or_the_share_a_recorded_or_replayed_write_is_sent_and_recorded(self):
+        for name, seeded, lane in (("cap", [time.time() - 10] * 250, ""), ("share", [int(time.time()) - 10] * 150, "drain")):
+            with self.subTest(name):
+                self.seed(seeded)
+                self.assertTrue(gh_budget.reserve_write(lane=lane))
+                gh_budget.record_write(lane)
+                self.assertEqual(1, len(self.replay(["issue", "close", "1"], lane=lane)))
+                self.assertEqual(len(seeded) + 2, len(self.stamps()))
+
+    def check_first_fit(self, now, free_at, lane=""):
+        """A write is refused until `free_at`, which the refusal names, and passes then."""
+        before = self.stamps()
+        why = gh_budget.reserve_write(now=now, lane=lane)
+        self.assertIn(f"after about {time.strftime('%H:%M', time.localtime(free_at))}", why)
+        self.assertTrue(gh_budget.reserve_write(now=free_at - 1, lane=lane))
+        self.assertEqual(before, self.stamps())
+        self.assertEqual("", gh_budget.reserve_write(now=free_at, lane=lane))
+        return why
+
+    def test_over_the_cap_the_time_named_is_the_first_at_which_the_write_fits(self):
+        now = float(int(time.time()))
+        stamps = [now - 3500 + 13 * i for i in range(260)]  # 11 must leave before one more is under 250
+        self.seed(stamps[::-1])  # the order they were recorded in does not matter
+        self.assertIn("made 260 GitHub writes", self.check_first_fit(now, stamps[10] + 3600))
+
+    def test_over_the_share_the_time_named_is_the_first_at_which_the_write_fits(self):
+        now = float(int(time.time()))
+        stamps = [int(now) - 3500 + 20 * i for i in range(160)]
+        self.seed(stamps)
+        self.assertIn("The drain has made 160", self.check_first_fit(now, stamps[10] + 3600, lane="drain"))
+        self.seed(stamps)
+        self.assertEqual("", gh_budget.reserve_write(now=now))  # the share holds the drain only
+
+    def test_over_both_the_cap_and_the_share_the_later_time_is_named(self):
+        now = float(int(time.time()))
+        others = [now - 3590 + i for i in range(100)]  # the oldest writes, so the cap has room long before the share
+        drain = [int(now) - 3000 + 10 * i for i in range(160)]
+        self.seed(others + drain)
+        self.assertIn("The drain has made 160", self.check_first_fit(now, drain[10] + 3600, lane="drain"))
+
+    def test_a_full_minute_that_clears_after_the_hour_is_the_time_named(self):
+        now = float(int(time.time()))
+        self.seed([now - 3599] + [now - 1000] * 219 + [now - 30] * 30)  # the hour has room in a second, the minute in 30
+        why = gh_budget.reserve_write(now=now)
+        self.assertIn("in the last minute", why)
+        self.assertIn("Try again in 30 seconds", why)
+
+
 class TestCallCap(Isolated):
     def test_calls_up_to_the_cap_pass_and_the_next_names_the_seconds_to_wait(self):
         with mock.patch.object(gh_budget, "CALLS_PER_MINUTE", 2):

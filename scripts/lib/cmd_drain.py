@@ -94,6 +94,11 @@ class BaseFails(NotTheStorys):
     key, cause = "base", "the base branch fails validation with the same failing line"
 
 
+def drain_env() -> dict:
+    """The environment of a process the runner starts that writes to GitHub: it names the drain's lane (#1692)."""
+    return {**os.environ, gh_budget.LANE_ENV: "drain"}
+
+
 def stop_if_gone(tail: str) -> None:
     """Raise CommandGone with the line of a failed validation's tail that says a command is gone (#1480)."""
     if line := next((line.strip() for line in tail.splitlines() if GONE in line), ""):
@@ -195,6 +200,13 @@ class Io:
     def gh(self, args: list[str]):
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
         return (self.runner or cmd_dispatch.gh)(args)
+
+    def write(self, args: list[str]):
+        """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
+        story wrong (#1692). While REST is held nothing is sent, so nothing is recorded. A claim or release comment reserves its own write instead."""
+        if not gh_budget.refusal("rest"):
+            gh_budget.record_write("drain")
+        return self.gh(args)
 
     def branch(self) -> str:
         """The repo's default branch, which every ancestry and count check reads (#877)."""
@@ -316,7 +328,7 @@ class Io:
         if not named or any(p not in tracked and p not in made for p in named):
             return False
         line = "Files area: " + ", ".join(named)
-        done = self.gh(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", f"body={body.rstrip()}\n\n{line}\n"])
+        done = self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", f"body={body.rstrip()}\n\n{line}\n"])
         if done.returncode != 0:
             return False
         issue["body"] = f"{body.rstrip()}\n\n{line}\n"
@@ -520,7 +532,7 @@ class Io:
 
     def land(self, worktree: Path, n: int) -> tuple[bool, str]:
         agent_loop.log_stage(f"story-{n}", self.repo.name, "landing")
-        out = subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "land", str(worktree), str(n)], capture_output=True, text=True)
+        out = subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "land", str(worktree), str(n)], capture_output=True, text=True, env=drain_env())
         if pending := next((line for line in out.stdout.splitlines() if line.startswith(cmd_land.PENDING)), ""):  # land queued the owner line (#1566)
             print(pending, flush=True)
             notify(f"#{n} landed. A step after landing is still pending.")
@@ -553,9 +565,9 @@ class Io:
         Returns True when it was posted or queued."""
         self.said[n] = body
         post = ["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"]
-        done = self.gh(post)
+        done = self.write(post)
         if done.returncode and (gh_budget.refusal("rest") or gh_budget.is_limit(done.stderr)):
-            gh_budget.enqueue(["gh", *post], cwd=str(self.repo))
+            gh_budget.enqueue(["gh", *post], cwd=str(self.repo), lane="drain")
             return True
         return not done.returncode
 
@@ -570,12 +582,12 @@ class Io:
         scripts = OC_ROOT / "skills" / "backlog" / "scripts"
         logged = subprocess.run([sys.executable, str(scripts / "log_action.py"), "--config", str(config), "--story", str(n), "--agent", self.agent,
                                  "--role", "builder", "--commit", sha, "--files", str(len(files)), "--result", f"landed from {worktree.name}"],
-                                capture_output=True, text=True, cwd=self.repo)
+                                capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if logged.returncode != 0:
             return False, (logged.stdout + logged.stderr).strip()[-500:]
         evidence = f"Landed by {self.agent} from {worktree.name} on branch story/{n}.\n\nRun output:\n{why or 'pushed'}"
         done = subprocess.run([sys.executable, str(scripts / "complete_story.py"), "--story", str(n), "--config", str(config), "--evidence", evidence],
-                              capture_output=True, text=True, cwd=self.repo)
+                              capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if done.returncode == 0:
             agent_loop.log_stage(f"story-{n}", self.repo.name, stage, reason=why if stage == "closed" else "")
             return True, ""
@@ -626,7 +638,7 @@ class Io:
         except ValueError:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
-            self.gh(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
+            self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
         cfg = backlog_config(self.repo)
         status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split (#1328) and a refused landing for a fix (#1539), not a rebuild
         cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status}}]}]))

@@ -1684,6 +1684,89 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual([(["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=Drain blocked: validation failed."], str(self.repo))], sent)
 
 
+class RunnerWrites(unittest.TestCase):
+    """#1692: the runner's comments and edits count in the drain's share and are never refused, and the processes it starts are told the lane."""
+
+    def setUp(self):
+        self.home, self.repo = temp_dir(self), temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sent = []
+        self.io = cmd_drain.Io(self.repo, "o/r", runner=self.gh)
+
+    def gh(self, args):
+        self.sent.append(args)
+        return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def keep_open(self):
+        with mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
+            self.io.keep_open(7)
+
+    def add_files_area(self):
+        with mock.patch.object(cmd_drain.gitfiles, "tracked_files", return_value=["a.py"]), \
+                mock.patch.object(cmd_drain.model, "run_cli", return_value={"code": 0, "text": "Files area: a.py"}):
+            self.assertTrue(self.io.add_files_area({**OWN, "number": 7, "title": "t", "body": "As the owner"}))
+
+    def test_a_comment_a_reopen_and_a_body_edit_each_record_one_write_of_the_drains_share(self):
+        for name, act, writes in (("comment", lambda: self.io.comment(7, "x"), 1), ("reopen", self.keep_open, 1), ("body edit and its comment", self.add_files_area, 2)):
+            with self.subTest(name):
+                (self.home / "gh-writes.json").unlink(missing_ok=True)
+                del self.sent[:]
+                act()
+                self.assertEqual(writes, sum("-X" in args for args in self.sent))
+                self.assertEqual([int] * writes, [type(t) for t in self.stamps()])
+
+    def test_a_claim_and_a_release_comment_each_record_one_write(self):
+        self.io.claim(7)
+        self.assertEqual(1, len(self.stamps()))
+        self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
+        self.assertEqual(2, len(self.stamps()))
+        self.assertTrue(self.io.release(7))
+        self.assertEqual((3, 3), (len(self.stamps()), len(self.sent)))
+
+    def test_at_the_share_or_the_cap_the_runners_writes_are_sent_and_recorded(self):
+        for name, seeded in (("share", [int(time.time()) - 120] * 150), ("cap", [time.time() - 120] * 250)):
+            with self.subTest(name):
+                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                del self.sent[:]
+                self.assertTrue(self.io.comment(7, "x"))
+                self.keep_open()
+                self.assertEqual(2, sum("-X" in args for args in self.sent))
+                self.assertEqual(len(seeded) + 2, len(self.stamps()))
+
+    def test_a_queued_comment_records_nothing_until_the_replay_sends_it_in_the_drains_share(self):
+        cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
+        io = cmd_drain.Io(self.repo, "o/r")  # the real gh, which refuses a held call without sending it
+        with mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
+            self.assertTrue(io.comment(7, "x"))
+        run.assert_not_called()
+        self.assertEqual([], self.stamps())
+        cmd_drain.gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
+        self.assertEqual([int], [type(t) for t in self.stamps()])
+
+    def test_the_landing_the_log_entry_and_the_close_are_told_their_writes_are_the_drains(self):
+        scratch_repo(self.repo, branch="main")
+        git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        lanes, real_run = {}, subprocess.run
+
+        def started(args, **kwargs):
+            if args[0] != sys.executable:
+                return real_run(args, **kwargs)
+            lanes[Path(args[1]).name] = kwargs.get("env", {}).get("OLIVERCODE_GH_LANE")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(cmd_drain.subprocess, "run", started):
+            self.io.land(self.repo, 7)
+            self.assertEqual((True, ""), self.io.close_by_script(self.repo, 7, "pushed"))
+        self.assertEqual(dict.fromkeys(("olivercode", "log_action.py", "complete_story.py"), "drain"), lanes)
+
+
 class Held(FakeIo):
     """A FakeIo whose builders wait on a gate, so a stop finds every story still in flight (#1076)."""
     def __init__(self, *args, **kwargs):
