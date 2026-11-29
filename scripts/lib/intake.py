@@ -377,7 +377,7 @@ def epic_state(slug: str, epic: int, gh=gh_api) -> str:
     """'open' when the epic is open, 'gone' when GitHub reports it closed or deleted, else 'unreadable' (a hold or a failed read) (#1567)."""
     done = gh([f"repos/{slug}/issues/{epic}"])
     if done.returncode:
-        return "gone" if "HTTP 404" in str(done.stderr or "") else "unreadable"
+        return "gone" if any(code in str(done.stderr or "") for code in ("HTTP 404", "HTTP 410")) else "unreadable"
     try:
         state = json.loads(done.stdout).get("state")
     except (ValueError, AttributeError):

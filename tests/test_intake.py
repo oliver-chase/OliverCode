@@ -225,6 +225,7 @@ class TestBugIntake(unittest.TestCase):
         self.run_bugs("")
         self.stop("Close refused: no commit")
         for reply in (mock.Mock(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)"),
+                      mock.Mock(returncode=1, stdout="", stderr="gh: This issue was deleted (HTTP 410)"),
                       mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")):
             said = []
             self.assertEqual(0, self.run_bugs("BUG\n" + BODY, gh=self.epic_gh(reply), say=said.append))
