@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_owner, cmd_status, local_config  # noqa: E402
@@ -674,6 +675,8 @@ class TestUsageReport(unittest.TestCase):
         self.home = temp_dir(self)
         self.projects = temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+        self.oc = scratch_repo(temp_dir(self) / "OliverCode")  # a checkout with no origin/main, so no release can be told (#1624)
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", self.oc))
 
     def write(self, name: str, rows: list[dict]):
         path = self.home / name
@@ -745,11 +748,13 @@ class TestUsageReport(unittest.TestCase):
         self.two_folders()
         before = (self.home / "run-log.jsonl").read_bytes()
         text = self.report()[1]
-        current, versions = text.split("Current period")[1].split("Previous period")[0], text.split("Versions,")[1].split("All Claude Code")[0]
-        for part in (current, versions):
-            self.assertEqual(1, part.count("widgets:"))
-            self.assertIn("Stories landed: 2.", part)
-            self.assertIn("Tokens: input 45, output 80", part)
+        current, releases = text.split("Current period")[1].split("Previous period")[0], text.split("Releases,")[1].split("All Claude Code")[0]
+        self.assertEqual(1, current.count("widgets:"))
+        self.assertIn("Stories landed: 2.", current)
+        self.assertIn("Tokens: input 45, output 80", current)
+        self.assertEqual(1, releases.count("widgets:"))
+        self.assertIn("Stories landed: 3.", releases)  # every kept row counts, the 1 Nov story too
+        self.assertIn("Tokens: input 65, output 120", releases)
         self.assertNotIn("oc-drain", text)
         self.assertEqual(before, (self.home / "run-log.jsonl").read_bytes())
 
@@ -779,15 +784,6 @@ class TestUsageReport(unittest.TestCase):
 
     def test_each_commit_the_rows_name_prints_the_same_figures(self):
         self.full()
-        versions = self.report()[1].split("Versions,")[1].split("All Claude Code sessions")[0]
-        old, new = versions.split("Commit aaaaaaaa")[1].split("Commit bbbbbbbb")
-        for part in (old, new):
-            for want in ("Stories landed: 1.", "Sessions per story:", "Median minutes:", "Tokens: input 20", "Reported cost: $1.00", "Stops by reason:",
-                         "Commit gate blocks by gate: unknown, because the failure log names no commit."):
-                self.assertIn(want, part)
-        self.assertIn("weakened-test 1", new)
-        self.assertNotIn("cccccccc", versions)
-
     def test_all_sessions_count_each_message_once_beside_the_runner_and_print_no_text_or_name(self):
         self.full()
         self.transcript("old", ("a", "2026-11-01T00:00:00Z", 999))
@@ -808,7 +804,7 @@ class TestUsageReport(unittest.TestCase):
         self.assertEqual(0, code)
         for want in ("Run log: kept from 2026-11-20.", "The run log covers this period from 2026-11-20 only.",
                      "Run-log figures: unknown. The run log starts on 2026-11-20.", "Reported cost: unknown, no session reports one.",
-                     "Commit gate blocks by gate: unknown, because no failure log is kept.", "unknown, because no row in these periods names a commit.",
+                     "Commit gate blocks by gate: unknown, because no failure log is kept.", "Release unknown:", "unknown, because this checkout has no origin/main.",
                      "Previous period, all sessions: unknown. The transcript history starts on 2026-11-19.",
                      "Previous period, runner: unknown. The run log starts on 2026-11-20."):
             self.assertIn(want, text)
@@ -885,9 +881,16 @@ class TestUsageReport(unittest.TestCase):
             return {str(p): (p.stat().st_mode, p.stat().st_mtime_ns, p.stat().st_size) for root in (self.home, self.projects) for p in [root, *root.rglob("*")]}
 
         before = snapshot()
-        refuse = AssertionError("the report reached outside this process")
-        with mock.patch("subprocess.Popen", side_effect=refuse), mock.patch("socket.socket", side_effect=refuse):
+        real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
+
+        def only_this_checkout(args, *more, **kw):  # the releases read this checkout's git and nothing else (#1624)
+            if list(args[:3]) != ["git", "-C", str(self.oc)]:
+                raise refuse
+            return real(args, *more, **kw)
+
+        with mock.patch("subprocess.Popen", side_effect=only_this_checkout) as popen, mock.patch("socket.socket", side_effect=refuse):
             self.assertEqual(0, self.report()[0])
+        self.assertTrue(popen.called)
         self.assertEqual(before, snapshot())
 
     def test_days_is_a_positive_number_and_defaults_to_seven(self):
@@ -897,6 +900,135 @@ class TestUsageReport(unittest.TestCase):
             for bad in (["--days", "0"], ["--days", "x"], ["--days"], ["--root", "."]):
                 self.assertEqual(1, cmd_status.command_status(["usage", *bad]))
         self.assertEqual([mock.call(7), mock.call(30)], report.call_args_list)
+
+
+class TestUsageReleases(unittest.TestCase):
+    """`status usage` releases (#1624): the commits on origin/main between its archive/main tags, read from this checkout's git, with each release's daily checks."""
+
+    def setUp(self):
+        self.home, self.projects = temp_dir(self), temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+        self.oc = scratch_repo(temp_dir(self) / "OliverCode")
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", self.oc))
+        # origin/main holds c1..c4; the archive tags sit on c1 and c3, so release 0 is c2 and c3 and the head release is c4
+        self.c1 = self.commit("2026-11-01T12:00:00Z")
+        git(self.oc, "tag", "archive/main-2026-11-05", self.c1)
+        self.c2 = self.commit("2026-11-10T12:00:00Z")
+        self.c3 = self.commit("2026-11-15T12:00:00Z")
+        git(self.oc, "tag", "archive/main-2026-11-15", self.c3)
+        self.c4 = self.commit("2026-11-20T12:00:00Z")
+        git(self.oc, "update-ref", "refs/remotes/origin/main", self.c4)
+        git(self.oc, "checkout", "-q", "-b", "side", self.c3)
+        self.local = self.commit("2026-11-16T12:00:00Z")  # in this checkout, not on origin/main
+
+    def commit(self, when: str) -> str:
+        subprocess.run(["git", "-C", str(self.oc), "commit", "-q", "--allow-empty", "-m", when],
+                       env=git_env(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when), check=True)
+        return git(self.oc, "rev-parse", "HEAD").stdout.strip()
+
+    def rows(self, rows: list[dict]):
+        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def runs(self):
+        """The rows of story-1 (built at c2, landed at c4), story-2 (c2, landed at c2), a stop at the local commit, two rows no release can tell, and two daily checks at c2."""
+        def story(n: str, commit: str, stage: str, at: str, **extra):
+            return {"story": n, "repo": "widgets", "stage": stage, "commit": commit, "at": at, **extra}
+        session = {"story": "story-1", "repo": "widgets", "round": 1, "input": 10, "output": 20, "cache_read": 0, "cache_write": 0, "cost_usd": 0.5,
+                   "commit": self.c2, "at": "2026-11-11T11:00:00Z"}
+        return [story("story-1", self.c2, "claimed", "2026-11-11T10:00:00Z"), session, story("story-1", self.c4, "landed", "2026-11-21T10:00:00Z"),
+                story("story-2", self.c2, "claimed", "2026-11-12T10:00:00Z"), story("story-2", self.c2, "landed", "2026-11-13T10:00:00Z"),
+                story("story-3", self.local, "stopped", "2026-11-16T12:00:00Z", reason="Landing refused: weakened-test"),
+                story("story-4", "", "stopped", "2026-11-17T12:00:00Z", reason="Drain blocked: a reason"),
+                story("story-5", self.c1, "stopped", "2026-11-18T12:00:00Z", reason="Drain blocked: an old reason"),
+                {"check": "daily", "commit": self.c2, "at": "2026-11-12T12:00:00Z", "suite_exit": 0, "tests": 40, "health_failures": [], "health_warnings": ["w"]},
+                {"check": "daily", "commit": self.c2, "at": "2026-11-13T12:00:00Z", "suite_exit": 1, "tests": 38, "health_failures": ["x", "y"], "health_warnings": []}]
+
+    def report(self):
+        out = []
+        code = cmd_status.usage_report(7, now=NOW.timestamp(), out=out.append, projects=self.projects)
+        return code, "\n".join(out)
+
+    def blocks(self, text: str) -> dict[str, str]:
+        """Each block under Releases, by its heading line, with the lines it holds."""
+        found, key = {}, None
+        for line in text.split("Releases,")[1].split("All Claude Code")[0].splitlines()[1:]:
+            if line.startswith("  ") and not line.startswith("    "):
+                key = line.strip()
+                found[key] = []
+            elif key:
+                found[key].append(line)
+        return {k: "\n".join(v) for k, v in found.items()}
+
+    def test_each_release_prints_one_block_with_its_closing_commit_and_date(self):
+        self.rows(self.runs())
+        code, text = self.report()
+        self.assertEqual(0, code)
+        blocks = self.blocks(text)
+        self.assertEqual(["Release closing at %s on 2026-11-15, rows from 2026-11-12:" % self.c3[:8],
+                          "Release closing at %s on 2026-11-20 (origin/main head, still open), rows from 2026-11-11:" % self.c4[:8],
+                          "Not yet on main, rows from 2026-11-16:", "Release unknown:"], list(blocks))
+        self.assertNotIn(self.c2[:8], text)  # the commits themselves print in no block
+
+    def test_a_story_built_across_two_releases_counts_all_in_the_release_of_its_landing(self):
+        self.rows(self.runs())
+        blocks = self.blocks(self.report()[1])
+        head = blocks[f"Release closing at {self.c4[:8]} on 2026-11-20 (origin/main head, still open), rows from 2026-11-11:"]
+        earlier = blocks[f"Release closing at {self.c3[:8]} on 2026-11-15, rows from 2026-11-12:"]
+        self.assertIn("Stories landed: 1.", head)
+        self.assertIn("Tokens: input 10, output 20", head)  # the session built at c2 counts in the head release
+        self.assertIn("Stories landed: 1.", earlier)
+        self.assertIn("Tokens: unknown, no session usage is recorded.", earlier)
+
+    def test_commits_this_checkout_holds_and_origin_main_does_not_print_together_as_not_yet_on_main(self):
+        self.rows(self.runs())
+        blocks = self.blocks(self.report()[1])
+        self.assertIn("weakened-test 1", blocks["Not yet on main, rows from 2026-11-16:"])
+        self.assertNotIn("weakened-test", blocks["Release closing at %s on 2026-11-15, rows from 2026-11-12:" % self.c3[:8]])
+
+    def test_a_row_no_release_can_tell_prints_as_release_unknown(self):
+        self.rows(self.runs())
+        unknown = self.blocks(self.report()[1])["Release unknown:"]
+        self.assertIn("Stops by reason: a reason 1, an old reason 1.", unknown)
+        self.assertIn("Daily checks: none recorded.", unknown)
+
+    def test_a_release_with_daily_checks_shows_how_many_ran_and_the_latest_figures(self):
+        self.rows(self.runs())
+        blocks = self.blocks(self.report()[1])
+        earlier = blocks[f"Release closing at {self.c3[:8]} on 2026-11-15, rows from 2026-11-12:"]
+        self.assertIn("Daily checks: 2 run, 1 with a failing suite. Latest: 38 tests, 2 health failures, 0 warnings.", earlier)
+        head = blocks[f"Release closing at {self.c4[:8]} on 2026-11-20 (origin/main head, still open), rows from 2026-11-11:"]
+        self.assertIn("Daily checks: none recorded.", head)
+
+    def test_daily_checks_are_left_out_of_every_other_reader_of_the_run_log(self):
+        self.rows(self.runs())
+        self.assertTrue(all("check" not in r for r in cmd_status.kept_rows()))
+        digest = cmd_status.build_digest("board", [], cmd_status.kept_rows(), NOW)
+        self.assertNotIn("Daily", digest)
+
+    def test_a_checkout_with_no_origin_main_reads_every_release_unknown(self):
+        self.rows(self.runs())
+        git(self.oc, "update-ref", "-d", "refs/remotes/origin/main")
+        code, text = self.report()
+        self.assertEqual(0, code)
+        blocks = self.blocks(text)
+        self.assertEqual(["Release unknown:"], list(blocks))
+        self.assertIn("    unknown, because this checkout has no origin/main.", text)
+        self.assertNotIn("Release closing at", text)
+
+    def test_the_releases_read_only_this_checkouts_git_and_change_no_file(self):
+        self.rows(self.runs())
+        before = {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")}
+        real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
+
+        def only_this_checkout(args, *more, **kw):
+            if list(args[:3]) != ["git", "-C", str(self.oc)]:
+                raise refuse
+            return real(args, *more, **kw)
+
+        with mock.patch("subprocess.Popen", side_effect=only_this_checkout) as popen, mock.patch("socket.socket", side_effect=refuse):
+            self.assertEqual(0, self.report()[0])
+        self.assertTrue(popen.called)
+        self.assertEqual(before, {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")})
 
 
 if __name__ == "__main__":
