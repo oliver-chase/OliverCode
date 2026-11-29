@@ -1,5 +1,5 @@
 """Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533) and a timed-out headless run (#1553),
-or all of them inside each of several windows for `status usage` (#1608)."""
+or all of them inside each of several windows for `status usage` (#1608). For a window's split it prices chat replies from RATES and times each session (#1661)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,33 @@ def transcript(cli_id: str, projects: Path | None = None) -> Path | None:
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 
 
+RATES_DATE = "2026-11-29"  # when RATES was last checked. Check it against the published prices, since it goes stale when they change
+# US dollars per million tokens: (input, output, cache read). Taken from Claude Code's changelog and, except Fable's, matched to the costs the CLI reported,
+# as was the 1 hour cache write multiple. No reported cost has covered the 5 minute one.
+RATES = {"claude-fable-5-2": (8, 40, 0.20), "claude-opus-5-5": (4, 20, 0.20), "claude-sonnet-5-5": (2, 10, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
+LONG_RATES = {"claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05))}  # model -> (prompt tokens, the rates of a call with a longer prompt)
+WRITE_5M, WRITE_1H = 1.25, 2  # a cache write costs this many times the input rate, by how long the cache keeps it
+IDLE_SECONDS = 600  # a longer gap between two replies is waiting, not work: no foreground command runs longer
+
+
+def price(message: dict) -> float | None:
+    """The API-price dollars of one reply's usage, its input, output, cache reads and cache writes each priced apart, or None when RATES holds no rate for it."""
+    usage, model = message["usage"], message.get("model")
+    used = {key: int(usage.get(field) or 0) for key, field in TOKENS.items()}
+    rates = RATES.get(model)
+    if not rates or usage.get("speed") not in (None, "standard"):
+        return None
+    longer = LONG_RATES.get(model)
+    if longer and used["input"] + used["cache_read"] + used["cache_write"] > longer[0]:
+        rates = longer[1]
+    into, out, read = rates
+    hour = int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0)  # a write that names no time is the 5 minute default
+    writes = (used["cache_write"] - hour) * WRITE_5M + hour * WRITE_1H
+    return (used["input"] * into + used["output"] * out + used["cache_read"] * read + writes * into) / 1_000_000
+
+
 def messages(path: Path):
-    """(time in epoch seconds, message) for each assistant line of a transcript that records usage, read a line at a time. Raises OSError."""
+    """(time in epoch seconds, message, the folder it ran in) for each assistant line of a transcript that records usage, read a line at a time. Raises OSError."""
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if '"usage"' not in line:  # most lines hold none, and parsing them all would take most of a report's time
@@ -32,10 +57,11 @@ def messages(path: Path):
                 at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
                 message = row["message"]
                 found = row.get("type") == "assistant" and isinstance(message["usage"], dict)
+                cwd = str(row.get("cwd") or "")
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if found:
-                yield at, message
+                yield at, message, cwd
 
 
 def _add(total: dict, message: dict) -> None:
@@ -49,7 +75,7 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
     lines pass a window's edge is not summed again. Pass one SEEN set to count each id once across several files."""
     total, seen, model = dict.fromkeys(TOKENS, 0), set() if seen is None else seen, ""
     try:
-        for at, message in messages(path):
+        for at, message, _ in messages(path):
             if message.get("id"):
                 if message["id"] in seen:
                     continue
@@ -63,6 +89,22 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
     return {**total, "model": model}
 
 
+def _recent(projects: Path, oldest: float, times: list, failed: list):
+    """Each transcript under PROJECTS last written at OLDEST or later. An older one only adds its write time to TIMES, and a file or folder that cannot be read
+    adds its error to FAILED."""
+    for folder, _, names in os.walk(projects, onerror=failed.append) if projects.exists() else []:
+        for path in (Path(folder) / name for name in names if name.endswith(".jsonl")):
+            try:
+                changed = path.stat().st_mtime
+            except OSError as err:
+                failed.append(err)
+                continue
+            if changed < oldest:
+                times.append(changed)
+            else:
+                yield path
+
+
 def usage_in(windows: list[tuple[float, float]], projects: Path | None = None) -> tuple[list[dict], float | None, int]:
     """Every transcript on this computer summed inside each (start, end) window, start included and end not: the four token counts, each message id once across
     all files, since a resumed session copies earlier messages into its own. Also the earliest time the transcripts cover, None
@@ -70,24 +112,66 @@ def usage_in(windows: list[tuple[float, float]], projects: Path | None = None) -
     projects = projects or claude_dir() / "projects"
     totals = [dict.fromkeys(TOKENS, 0) for _ in windows]
     seen, times, failed = set(), [], []
-    oldest = min(start for start, _ in windows)
-    for folder, _, names in os.walk(projects, onerror=failed.append) if projects.exists() else []:
-        for path in (Path(folder) / name for name in names if name.endswith(".jsonl")):
-            try:
-                changed = path.stat().st_mtime
-                if changed < oldest:
-                    times.append(changed)
+    for path in _recent(projects, min(start for start, _ in windows), times, failed):
+        try:
+            for at, message, _ in messages(path):
+                times.append(at)
+                total = next((t for t, (start, end) in zip(totals, windows) if start <= at < end), None)
+                if total is None or (message.get("id") and message["id"] in seen):
                     continue
-                for at, message in messages(path):
-                    times.append(at)
-                    total = next((t for t, (start, end) in zip(totals, windows) if start <= at < end), None)
-                    if total is None or (message.get("id") and message["id"] in seen):
-                        continue
-                    seen.add(message.get("id"))
-                    _add(total, message)
-            except OSError as err:
-                failed.append(err)
+                seen.add(message.get("id"))
+                _add(total, message)
+        except OSError as err:
+            failed.append(err)
     return totals, min(times, default=None), len(failed)
+
+
+def _session(path: Path) -> str:
+    """The session a transcript belongs to: its own name, or for a subagent the folder that holds `subagents`."""
+    return path.parts[path.parts.index("subagents") - 1] if "subagents" in path.parts else path.stem
+
+
+def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, projects: Path | None = None) -> tuple[list[dict], set, float | None, int]:
+    """For each (start, end) window, {"chats": {repo: {"time": [], "tokens": [], "dollars": []}}, "seconds": {session: seconds}}. A chat is every session not in
+    LOGGED, its subagents included. Each of its replies counts under REPO_OF(its folder), and one in no repo is left out; a reply with no rate adds None to
+    dollars. A LOGGED session gives its seconds only, since the run log holds its tokens and cost. Seconds are the gaps between a transcript's replies up to
+    IDLE_SECONDS. A message counts once, under a LOGGED session when one holds it. Also the sessions with a transcript written since the first window began, then
+    the time and failures
+    that usage_in returns."""
+    projects = projects or claude_dir() / "projects"
+    found = [{"chats": {}, "seconds": {}} for _ in windows]
+    owner, times, failed = {}, [], []
+    recent = list(_recent(projects, min(start for start, _ in windows), times, failed))
+    for path in sorted(recent, key=lambda p: (_session(p) not in logged, str(p))):
+        session, last = _session(path), None
+        try:
+            for at, message, cwd in messages(path):
+                times.append(at)
+                mid = message.get("id")
+                first = not mid or mid not in owner
+                if not first and owner[mid] != path:  # a copy another transcript already counted
+                    continue
+                owner[mid] = path
+                at_window = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                gap = at - last[0] if last and last[1] == at_window and 0 <= at - last[0] <= IDLE_SECONDS else 0
+                last = at, at_window
+                if at_window is None:
+                    continue
+                if session in logged:
+                    seconds = found[at_window]["seconds"]
+                    seconds[session] = seconds.get(session, 0) + gap
+                    continue
+                used = sum(int(message["usage"].get(field) or 0) for field in TOKENS.values())
+                repo = repo_of(cwd)
+                if repo and used:  # a reply with no token is one the CLI wrote itself
+                    part = found[at_window]["chats"].setdefault(repo, {"time": [], "tokens": [], "dollars": []})
+                    part["time"].append(gap)
+                    if first:
+                        part["tokens"].append(used)
+                        part["dollars"].append(price(message))
+        except OSError as err:
+            failed.append(err)
+    return found, {_session(path) for path in recent}, min(times, default=None), len(failed)
 
 
 def runner(row: dict) -> str:
