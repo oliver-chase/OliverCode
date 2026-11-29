@@ -638,6 +638,13 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(("opus", "labeled design"), agent_loop.route("M", [{"name": "design"}]))
         self.assertEqual(("haiku", "size S with no risky path or P0 priority"), agent_loop.route("S"))
 
+    def test_a_security_label_takes_at_least_the_middle_model_and_design_still_takes_the_largest(self):  # #1641
+        for size in ("XS", "S"):
+            with self.subTest(size=size):
+                self.assertEqual(("sonnet", "labeled security"), agent_loop.route(size, [{"name": "security"}], ["docs/RULES.md"], "P2"))
+        self.assertEqual(("opus", "labeled design"), agent_loop.route("S", [{"name": "security"}, {"name": "design"}]))
+        self.assertEqual("haiku", agent_loop.route("S", [{"name": "program"}], ["docs/RULES.md"], "P2")[0])
+
     def test_the_run_log_records_the_rule_that_chose_the_builder(self):
         run = Scripted(reply("built"), reply("PASS"))
         self.loop(run, [(True, "")], model_name="sonnet", why="priority P0")

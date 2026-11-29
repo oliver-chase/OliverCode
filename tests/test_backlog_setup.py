@@ -360,13 +360,13 @@ class TestExistingBoard(SetupCase):
         self.assertNotEqual("other-owner", written["repoOwner"])
         self.assertNotEqual("PVT_x", written["projectId"])
 
-    def test_apply_creates_the_owner_action_and_program_labels_once(self):
+    def test_apply_creates_the_owner_action_program_and_security_labels_once(self):
         self.write_inherited_config()
         self.run_setup(apply=False)
-        self.assertIn("create the labels owner-action and program", self.text)
+        self.assertIn("create the labels owner-action and program and security", self.text)
         self.assertEqual({}, self.fake.labels)
         self.run_setup(apply=True)
-        self.assertEqual({"owner-action", "program"}, set(self.fake.labels))
+        self.assertEqual({"owner-action", "program", "security"}, set(self.fake.labels))
         self.run_setup(apply=True)
         self.assertNotIn("create the label", self.text)
 

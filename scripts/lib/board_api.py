@@ -66,9 +66,11 @@ class Api:
         return data["data"]
 
 
-# The labels the backlog skill and the audit's done check read: an issue only the owner can do, and one a fleet program tracks elsewhere (#687).
+# The labels the backlog skill, the audit's done check and the model route read: an issue only the owner can do, one a fleet program tracks
+# elsewhere (#687), and a security fix (#1641).
 LABELS = (("owner-action", "D93F0B", "Only the owner can do this: an account sign-in, a device, a purchase or a decision"),
-          ("program", "5319E7", "Tracked by a fleet program on its own epic, outside this repo's audit"))
+          ("program", "5319E7", "Tracked by a fleet program on its own epic, outside this repo's audit"),
+          ("security", "B60205", "Fixes a security fault, so it builds on at least Sonnet"))
 
 
 def missing_labels(api: Api, slug: str) -> list[tuple[str, str, str]]:
