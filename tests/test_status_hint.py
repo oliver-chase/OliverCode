@@ -110,7 +110,9 @@ class NewThread(unittest.TestCase):
         (self.home / cmd_handoff.THREAD_NUMBERS).write_text('{"OliverCode": 8}', encoding="utf-8")
         (self.home / cmd_handoff.THREAD_SESSIONS).write_text(
             json.dumps({"sessions": {"A": {"OliverCode": 8}}, "pinned": {"OliverCode": "A"}, "apps": {"A": "app-A"}}), encoding="utf-8")
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        self.settings = self.tmp / "local.json"
+        self.settings.write_text('{"engineBranch": "staging"}', encoding="utf-8")  # a maintainer's install; a test of a user's rewrites it
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
@@ -152,6 +154,13 @@ class NewThread(unittest.TestCase):
         with mock.patch.object(hint, "OC_ROOT", worktree), mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": "app-B"}):
             out = hint.new_thread_note({"prompt": "fix the parser", "session_id": "B", "cwd": str(main)})
         self.assertIn("call set_pinned for app-B with pinned=true", out)
+
+    def test_a_users_chat_that_only_mentions_olivercode_keeps_its_title(self):
+        self.settings.write_text("{}", encoding="utf-8")  # #1699: no engineBranch
+        self.assertEqual("", self.run_hook())
+        self.assertNotIn("B", self.state()["sessions"])
+        self.assertEqual(8, self.last_number())
+        self.assertIn("call set_pinned for app-C with pinned=true", self.run_hook(session="C", cwd=REPO_ROOT))
 
     def test_a_chat_about_something_else_is_left_alone(self):
         self.assertEqual("", self.run_hook("fix the parser"))

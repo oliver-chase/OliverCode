@@ -6,8 +6,9 @@ status-digest.md (cmd_status.digest_path). A message that is only a status quest
 turn runs and the message never enters the thread. A mixed message goes through with the lines added as context. Every other prompt, a prompt that
 starts with "ask:", and every message from another session or a notification, gets no status lines. The hook fails open on its own error.
 
-It numbers a new OliverCode chat (#1488): on the first prompt of an interactive session that starts in a checkout of the OliverCode repo or names OliverCode, it
-records the next thread number and gives the calls that title and pin the session. A `handoff read` prompt is left to that command, which numbers its thread.
+It numbers a new OliverCode chat (#1488): on the first prompt of an interactive session that starts in a checkout of the OliverCode repo, or that names OliverCode
+when the settings name an engineBranch (#1699), it records the next thread number and gives the calls that title and pin the session. A `handoff read` prompt is
+left to that command, which numbers its thread.
 
 It sets up a session another session started (#1573): on its first prompt it gives the detach call, and in a repo with a backlog config also the repo's
 next thread number with the same title and pin calls.
@@ -205,9 +206,10 @@ def new_thread_note(data: dict) -> str:
     folder = str(data.get("cwd") or "")
     if started:
         return started_note(folder, session)
-    if not (NAMES_OC_RE.search(prompt) or in_olivercode(folder)):
+    from lib import cmd_handoff, local_config  # imported only for a new chat, not on every prompt
+    named = NAMES_OC_RE.search(prompt) and local_config.setting("engineBranch")  # a user's mention renames nothing (#1699)
+    if not (named or in_olivercode(folder)):
         return ""
-    from lib import cmd_handoff  # imported only for a new chat, not on every prompt
     number, steps = cmd_handoff.claim_thread("OliverCode", session)
     if not steps:
         return ""
