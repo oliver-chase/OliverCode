@@ -17,6 +17,8 @@ A story body has these parts, in this order:
 
 Name the role for the person who gets the outcome. The owner is `the owner`. Write each scenario so a second agent can QA the story from the criteria alone.
 
+A story that fixes a security fault carries the `security` label, so it builds on at least Sonnet.
+
 An epic body uses the same parts with `Work type: Epic`, no `Epic:` line, and a `**Stories, in order**` list of its stories.
 
 ## Worked example: a story

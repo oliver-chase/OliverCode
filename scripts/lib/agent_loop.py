@@ -222,11 +222,13 @@ def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
 
 
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
-    """(model, reason) a story starts on (#890, #1026). Only a story labeled design takes the largest. M and L take the middle. XS and S take the
+    """(model, reason) a story starts on (#890, #1026). Only a story labeled design takes the largest. A story labeled security, M and L take the middle. XS and S take the
     smallest unless their Files area touches landing, claims, gates or hooks, or their priority is P0, which take the middle. The reason names the rule."""
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
     if "design" in names:
         return LADDER[-1], "labeled design"
+    if "security" in names:
+        return LADDER[1], "labeled security"
     if size not in ("XS", "S"):
         return LADDER[1], f"size {size}"
     if risky := risky_paths(files):
