@@ -9,6 +9,7 @@ With --fix the daily run of a maintainer's install (one whose settings name an e
 Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
 It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
+Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 """
 
 from __future__ import annotations
@@ -29,14 +30,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, newer_python
-from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_state, run_scope
+from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
 from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
-REPORT_ONLY = {"blocker", "handoff", "memory"}  # problem steps the report names and no owner queue line asks about
+REPORT_ONLY = {"blocker", "handoff", "memory", "repair"}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 
 
 @dataclass
@@ -624,7 +625,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}

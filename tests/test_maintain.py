@@ -12,7 +12,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import failure_log, health_checks, hygiene, maintain, run_scope, smoke_runner
+from lib import failure_log, health_checks, hygiene, intake, local_config, maintain, open_issues, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 class TestRetiredJobs(Base):
@@ -436,6 +436,7 @@ class TestDailyRow(unittest.TestCase):
                       mock.patch.object(maintain.placement, "config"),
                       mock.patch.object(health_checks, "_sysctl_text", lambda: ""),
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
+                      mock.patch.object(maintain.repo_repair, "check", return_value=[]),
                       mock.patch("lib.cmd_health.command_health", health)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -463,6 +464,133 @@ class TestDailyRow(unittest.TestCase):
         self.settings.write_text("{}")
         maintain.run(True)
         self.assertEqual([], self.rows())
+
+
+class TestRepoRepair(Base):
+    """Daily maintenance brings each adopted repo level with its remote and files one repair story for its setup gaps (#1643).
+    The remote and its work clone live outside repoRoot, so only the adopted clone is scanned."""
+
+    GAP = [("validation", "it has no validation command", "olivercode bootstrap mine")]
+
+    def setUp(self):
+        super().setUp()
+        patches = {
+            "gaps": mock.patch.object(health_checks, "_file_gaps", return_value=[]),
+            "epic": mock.patch.object(intake, "epic_of", return_value=("owner/mine", 900, "open")),
+            "opened": mock.patch.object(open_issues, "fetch", return_value=[]),
+            "file": mock.patch.object(intake, "file_story", return_value=42),
+            "private": mock.patch.object(local_config, "private_repos", return_value={}),
+            "device": mock.patch.object(placement, "belongs_to_other_device", return_value=False),
+            "backlog": mock.patch.object(intake, "has_backlog_config", return_value=True),
+            "archived": mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}),
+        }
+        for name, patch in patches.items():
+            setattr(self, name, patch.start())
+            self.addCleanup(patch.stop)
+        self.mine = self.clone()
+
+    def clone(self):
+        remote = temp_dir(self)
+        origin = remote / "origin.git"
+        scratch_repo(origin, bare=True, branch="main")
+        self.work = remote / "work"
+        scratch_repo(self.work, branch="main")
+        git(self.work, "remote", "add", "origin", str(origin))
+        (self.work / "QUALITY_BASELINE.md").write_text("standards\n")
+        git(self.work, "add", "."); git(self.work, "commit", "-q", "-m", "one"); git(self.work, "push", "-q", "origin", "main")
+        mine = self.root / "mine"
+        git(self.root, "clone", "-q", str(origin), str(mine))
+        return mine
+
+    def push_one_more(self):
+        (self.work / "a.txt").write_text("b")
+        git(self.work, "add", "."); git(self.work, "commit", "-q", "-m", "two"); git(self.work, "push", "-q", "origin", "main")
+
+    def head(self, repo):
+        return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    def test_a_clean_checkout_behind_its_remote_is_fast_forwarded_with_fix(self):
+        self.push_one_more()
+        problems = repo_repair.check(self.cfg, True)
+        self.assertEqual(git(self.mine, "rev-parse", "origin/main").stdout.strip(), self.head(self.mine))
+        self.assertEqual([("repair", True, True)], [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("fast-forwarded 1 commit(s) to origin/main", problems[0].text)
+
+    def test_check_only_names_the_lag_and_moves_nothing(self):
+        self.push_one_more()
+        before = self.head(self.mine)
+        problems = repo_repair.check(self.cfg, False)
+        self.assertEqual(before, self.head(self.mine))
+        self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("1 commit(s) behind origin/main and clean", problems[0].text)
+
+    def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
+        self.push_one_more()
+        (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")
+        before = self.head(self.mine)
+        problems = repo_repair.check(self.cfg, True)
+        self.assertEqual(before, self.head(self.mine))
+        self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("and edited, so it was not updated", problems[0].text)
+
+    def test_a_checkout_off_its_default_branch_is_left_as_it_is_and_the_report_says_why(self):
+        self.push_one_more()
+        git(self.mine, "checkout", "-q", "-b", "topic")
+        before = self.head(self.mine)
+        problems = repo_repair.check(self.cfg, True)
+        self.assertEqual(before, self.head(self.mine))
+        self.assertIn("and off main, so it was not updated", problems[0].text)
+
+    def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_backlog_story_and_no_second_while_it_is_open(self):
+        self.gaps.return_value = self.GAP
+        problems = repo_repair.check(self.cfg, True)
+        self.file.assert_called_once()
+        self.assertEqual("Repair the setup of mine", self.file.call_args.args[2])
+        self.assertEqual("Backlog", self.file.call_args.kwargs["status"])
+        self.assertIn("Epic: #900", self.file.call_args.args[3])
+        self.assertIn("filed repair story #42 in Backlog", problems[0].text)
+        self.assertTrue(problems[0].fixed)
+        self.opened.return_value = [{"number": 42, "title": "Repair the setup of mine"}]
+        again = repo_repair.check(self.cfg, True)
+        self.file.assert_called_once()
+        self.assertIn("a repair story is already open", again[0].text)
+
+    def test_a_check_only_run_names_the_story_it_would_file_and_files_none(self):
+        self.gaps.return_value = self.GAP
+        problems = repo_repair.check(self.cfg, False)
+        self.file.assert_not_called()
+        self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("would be filed in Backlog (run with --fix)", problems[0].text)
+
+    def test_a_repo_with_a_gap_and_no_open_epic_files_nothing_and_names_the_config_key(self):
+        self.gaps.return_value = self.GAP
+        self.epic.return_value = ("owner/mine", 900, "gone")
+        problems = repo_repair.check(self.cfg, True)
+        self.file.assert_not_called()
+        self.assertIn("no open errorEpic", problems[0].text)
+        self.assertIn("errorEpic", problems[0].text)
+
+    def test_a_repo_left_unrepaired_is_tried_again_on_the_next_run_and_queues_no_owner_line(self):
+        from lib import cmd_owner
+        self.gaps.return_value = self.GAP
+        self.epic.return_value = ("owner/mine", 900, "gone")
+        self.push_one_more()
+        for _ in range(2):
+            problems = repo_repair.check(self.cfg, True)
+            quiet(maintain.report, problems, True)
+        self.assertEqual(2, self.epic.call_count)
+        self.assertEqual([], [i for i in cmd_owner.items() if i["status"] == "open"])
+
+    def test_an_archived_repo_or_one_of_another_device_is_skipped_and_one_without_a_baseline_is_not_adopted(self):
+        self.push_one_more()
+        before = self.head(self.mine)
+        for name, value in (("skipped", True), ("other", False)):
+            with self.subTest(name=name), mock.patch.object(repo_state, "skipped", return_value=value), \
+                    mock.patch.object(placement, "belongs_to_other_device", return_value=name == "other"):
+                self.assertEqual([], repo_repair.check(self.cfg, True))
+        (self.mine / "QUALITY_BASELINE.md").unlink()
+        self.assertEqual([], repo_repair.check(self.cfg, True))
+        self.assertEqual(before, self.head(self.mine))
 
 
 class TestFailureGaps(unittest.TestCase):
