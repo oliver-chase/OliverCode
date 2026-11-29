@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
+LEGACY = "mcp__ccd_session_mgmt__archive_session"
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -353,6 +354,33 @@ class TestSettingsMerge(unittest.TestCase):
             claude_settings.install(path)
         self.assertEqual(claude_settings.missing_allow(path), [])
         self.assertEqual(json.loads(path.read_text())["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
+
+    def test_a_new_install_pre_approves_no_archive_and_health_asks_for_none(self):
+        """#1703: an archive waits for the owner's yes, so install adds no rule for it and health does not ask for one."""
+        self.assertNotIn(LEGACY, claude_settings.ALLOW)
+        merged = claude_settings.merge({"permissions": {"allow": ["Bash(ls)"]}})
+        self.assertNotIn(LEGACY, merged["permissions"]["allow"])
+        path = temp_dir(self, "olivercode-settings-") / "settings.json"
+        path.write_text(json.dumps({}))
+        claude_settings.install(path)
+        self.assertNotIn(LEGACY, json.loads(path.read_text())["permissions"]["allow"])
+        self.assertNotIn(LEGACY, claude_settings.missing_allow(path))
+
+    def test_an_earlier_install_keeps_the_archive_rule_and_every_other_rule(self):
+        """#1703: install leaves a rule an earlier install wrote, and still adds the rules it is owed."""
+        owner = {"permissions": {"allow": ["Bash(ls)", LEGACY]}, "model": "opus"}
+        merged = claude_settings.merge(owner)
+        self.assertEqual(merged["permissions"]["allow"], ["Bash(ls)", LEGACY, *claude_settings.ALLOW])
+        self.assertEqual(merged["model"], "opus")
+
+    def test_uninstall_removes_the_archive_rule_and_keeps_the_owners_rules(self):
+        """#1703: uninstall still takes the archive rule out of settings that hold it, as it did before."""
+        tmp = temp_dir(self, "olivercode-settings-")
+        path = tmp / "settings.json"
+        path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)", LEGACY]}}))
+        claude_settings.install(path, Path("/oc/scripts/hooks"))
+        self.assertEqual(claude_settings.remove(path), "removed")
+        self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Bash(ls)"]}})
 
     def test_show_allow_names_each_rule_with_what_it_permits(self):
         path = temp_dir(self, "olivercode-settings-") / "settings.json"
