@@ -28,7 +28,7 @@ bash "$OC/scripts/qa/rehearse-install.sh"
 
 If it fails, stop and report the fork as broken. Everything below assumes a sound checkout.
 
-After install, point the user to "How work runs" in README.md and do not restate it. Then run `olivercode guide` and show the user its output, which says in plain sentences what each command, gate, job and skill does.
+After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store `auditMode` with `python3 "$OC/skills/audit/scripts/audit_mode.py" set full|gated`. Store any other by editing its key in `$OC/olivercode.local.json` in the form `docs/SETUP.md` ("Folder structure") gives, and keep every other key.
 
 ## The two decisions only a human can make
 
