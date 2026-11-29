@@ -22,14 +22,14 @@ A generated report or cache is ignored and never tracked. Downstream repos inher
 
 Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec.
 
-1. **Measure the gap.** Count what exists, run what runs and read the live code
+1. **Measure the gap.** Count what exists, run what runs and read the live code and what calls it
 2. **Write the spec** as a story in the repo's board before any code: the failure it prevents, what is in scope and out, and the watch-out
 3. **Rank by the cost of being wrong.** Silent data loss first, then a bypassable security boundary, then a loud and recoverable failure, then cost, then ergonomics
 4. **Build one spec at a time, test first.** Write the failing test, implement, then remove the guard to confirm the test goes red and restore it
 5. **Update the documents** the change affects, and read the diff for stale references
 6. **Validate** with the repo's own command and read its exit code. A failing run never counts as completion. Before the commit, run `olivercode commit-check FILE_OR_TEXT` on the draft message: it lists every blocking finding of the commit-msg gate and every voice warning at once
 7. **Commit and push** with a message that gives the why
-8. **Simplify.** Merge duplicated helpers and delete dead code the change made redundant. Never remove functionality to reduce size
+8. **Simplify.** Ship the simplest change that does the job. Tests and documents count as code, text a model loads stays short, every new part has something that uses it, and nothing meant to be shared holds a personal value. Merge duplicated helpers and delete dead code the change made redundant. Never remove functionality to reduce size
 
 QA runs when the owner asks for it, as a separate pass by a separate reader that verifies by running. For a rendered artifact (an HTML page, a UI, a chart), a linter confirms only that the file is well formed, so render it and look at the screenshot and the console.
 
@@ -59,7 +59,7 @@ A step only the owner can take (a sign-up, a payment, a key, a one-time code) is
 
 These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md` and a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`. Every behavior change updates or adds tests, and every story has at least one negative-path assertion.
 
-Managed files stay byte-identical across repos where `shared/project-bootstrap-manifest.json` marks them strict (`QUALITY_BASELINE.md`, the hooks, the template's structure check and `duplication_check.py`). A change is made first in OliverCode and then synced.
+Managed files stay byte-identical across repos where `shared/project-bootstrap-manifest.json` marks them strict. A change is made first in OliverCode and then synced.
 
 ## File locations
 
