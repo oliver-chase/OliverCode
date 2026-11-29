@@ -1,12 +1,18 @@
-"""Promote rehearses the update a main user runs before it moves main, and tags main's old head first (#1389)."""
+"""Promote rehearses the update a main user runs before it moves main, and tags main's old head first (#1389). That update
+finishes cleanly, removes what the release dropped and names what it no longer syncs (#1595)."""
 
+import json
+import os
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from _support import git, temp_dir
+from _support import git, quiet, temp_dir
 import test_land
+from lib import cmd_fleet, cmd_install
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 setUpModule = test_land.setUpModule  # unittest runs setUpModule only for the module that defines the class, so this file borrows test_land's template
@@ -52,6 +58,91 @@ class TestPromoteUpgrade(test_land.TestPromote):
         ran = subprocess.run(["bash", str(REPO_ROOT / "scripts/qa/rehearse-upgrade.sh"), str(clone), "HEAD"], capture_output=True, text=True, timeout=600)
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertIn("Upgrade rehearsal passed", ran.stdout)
+
+
+class SandboxHome(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self, resolve=True)
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home)}))
+        os.environ.pop("OLIVERCODE_FLEET_REGISTRY", None)
+
+
+class TestOldUpdateFinishes(SandboxHome):
+    def test_the_last_command_mains_update_runs_exits_0_with_no_unknown_command_error(self):
+        ran = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "conform"], capture_output=True, text=True)
+        self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
+        self.assertNotIn("is not a valid command", ran.stdout)
+
+
+class TestRemovedShim(SandboxHome):
+    def shim(self, script):
+        path = self.home / ".local" / "bin" / "validate-queue"
+        path.parent.mkdir(parents=True)
+        path.write_text(f'#!/bin/sh\nexec python3 {script} "$@"\n')
+        return path
+
+    def test_the_leftover_shim_goes_and_each_removed_command_is_named_once_with_its_replacement(self):
+        shim = self.shim(self.home / "gone" / "validate_queue.py")
+        out = quiet(cmd_install._remove_old_shim)[1]
+        self.assertFalse(shim.exists())
+        for name in ("conform", "fleet-sync", "gated", "init-fleet", "queue", "run"):
+            self.assertEqual(1, out.count(f"olivercode {name}: {cmd_install.REMOVED_COMMANDS[name]}"), out)
+        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
+
+    def test_the_file_the_shim_replaced_comes_back(self):
+        shim = self.shim(self.home / "gone" / "validate_queue.py")
+        shim.with_name("validate-queue.pre-olivercode").write_text("mine\n")
+        quiet(cmd_install._remove_old_shim)
+        self.assertEqual("mine\n", shim.read_text())
+
+    def test_a_dead_shim_set_aside_earlier_is_removed_and_never_restored(self):
+        shim = self.shim(self.home / "gone" / "validate_queue.py")
+        dead = shim.with_name("validate-queue.pre-olivercode")
+        dead.write_text(shim.read_text().replace("/gone/", "/moved/"))
+        out = quiet(cmd_install._remove_old_shim)[1]
+        self.assertEqual([], list(shim.parent.iterdir()))
+        self.assertNotIn("is back", out)
+        self.assertEqual(1, out.count("olivercode queue: "), out)
+        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
+
+    def test_the_users_file_comes_back_from_behind_a_newer_dead_shim(self):
+        shim = self.shim(self.home / "gone" / "validate_queue.py")
+        shim.with_name("validate-queue.pre-olivercode").write_text("mine\n")
+        shim.with_name("validate-queue.pre-olivercode.2").write_text(shim.read_text().replace("/gone/", "/moved/"))
+        quiet(cmd_install._remove_old_shim)
+        self.assertEqual("mine\n", shim.read_text())
+        self.assertEqual([shim], list(shim.parent.iterdir()))
+
+    def test_a_shim_that_still_runs_and_a_file_of_the_users_stay(self):
+        script = self.home / "validate_queue.py"
+        script.write_text("")
+        shim = self.shim(script)
+        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
+        self.assertTrue(shim.exists())
+        shim.write_text("#!/bin/sh\necho mine\n")
+        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
+        self.assertTrue(shim.exists())
+
+
+class TestFleetRegistryRepos(SandboxHome):
+    def test_a_registry_repo_is_synced_when_private_and_named_as_no_longer_synced_otherwise(self):
+        root = self.home / "repos"
+        for name in ("listed", "kept"):
+            git(self.home, "init", "-q", str(root / name))
+        registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({"profiles": {"listed": {}, "kept": {}, "never-cloned": {}}}))
+        with mock.patch.object(cmd_fleet, "_private_repos", return_value={"kept": root / "kept"}):
+            out = quiet(cmd_fleet._name_unsynced, root / "OliverCode")[1]
+        self.assertIn("[NOT SYNCED] listed:", out)
+        self.assertNotIn("kept:", out)
+        self.assertNotIn("never-cloned", out)
+
+    def test_an_unreadable_registry_is_named_and_never_stops_the_sync(self):
+        registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
+        registry.parent.mkdir(parents=True)
+        registry.write_text("not json")
+        self.assertIn(f"[NOT SYNCED] {registry} could not be read", quiet(cmd_fleet._name_unsynced, self.home / "OliverCode")[1])
 
 
 for _name in [n for n in dir(test_land.TestPromote) if n.startswith("test_")]:

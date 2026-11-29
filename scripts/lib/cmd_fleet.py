@@ -13,7 +13,7 @@ from lib import gitfiles, repo_gates, repo_profiles, update_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag
 from lib.gitfiles import commit_after, commit_changes
-from lib.local_config import OC_ROOT
+from lib.local_config import OC_ROOT, load_local
 from lib.local_config import private_repos as _private_repos
 
 
@@ -162,6 +162,35 @@ def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: s
         return False
 
 
+def _name_unsynced(oc_root: Path) -> None:
+    """Name each cloned repo in an older release's fleet registry that sync-hooks does not reach, so none goes stale unseen (#1595).
+
+    The registry is the first of these that exists, in the order that release read them."""
+    private = _private_repos().values()
+    candidates = [Path(os.environ.get("OLIVERCODE_FLEET_REGISTRY") or load_local().get("fleetRegistry")
+                       or "~/.olivercode/fleet/repo-profiles.json").expanduser(),
+                  *(root / "olivercode" / "repo-profiles.json" for root in private),
+                  oc_root / "shared" / "repo-profiles.local.json"]
+    registry = next((path for path in candidates if path.is_file()), None)
+    if registry is None:
+        return
+    reached = {root.resolve() for root in [oc_root, *private]}
+    found = False
+    try:
+        moved = load_local().get("repoPaths") or {}
+        for name, profile in json.loads(registry.read_text(encoding="utf-8"))["profiles"].items():
+            path = oc_root.parent / Path(moved.get(name) or profile.get("path") or name).expanduser()
+            if name.lower() != "olivercode" and (path / ".git").exists() and path.resolve() not in reached:
+                print(f"  [NOT SYNCED] {name}: the hooks in {path} are no longer synced")
+                found = True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"  [NOT SYNCED] {registry} could not be read ({exc!r}), so the repos it lists are no longer synced and are not named")
+        return
+    if found:
+        print(f"  {registry} lists them, and this release syncs only the privateRepos in olivercode.local.json. "
+              "They keep the hooks they have. List a repo there only if it is private, since it gets the private hooks.")
+
+
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo (OliverCode itself is not walked).
 
@@ -187,6 +216,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         else:
             print(f"  [SKIP] {name}: no .git at {root}")
             skipped += 1
+    _name_unsynced(oc_root)
 
     print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
