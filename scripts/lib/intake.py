@@ -347,8 +347,8 @@ def story_text(rest: str, candidate: dict, epic: int) -> tuple[str, str]:
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
 
 
-def file_story(slug: str, root: Path, title: str, body: str, gh) -> int | None:
-    """Create the issue over REST and queue its card for Ready. Returns its number, or None when it was not created."""
+def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready") -> int | None:
+    """Create the issue over REST and set its card's status (Ready unless told otherwise). Returns its number, or None when it was not created."""
     done = gh(["-X", "POST", f"repos/{slug}/issues", "-f", f"title={title}", "-f", f"body={body}"])
     try:
         n = int(json.loads(done.stdout)["number"]) if done.returncode == 0 else None
@@ -357,7 +357,7 @@ def file_story(slug: str, root: Path, title: str, body: str, gh) -> int | None:
     if n:
         from lib import cmd_dispatch  # local import: cmd_dispatch loads the modules that import this one
         cfg = backlog_config(root)
-        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": "Ready"}}]}]))
+        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status}}]}]))
     return n
 
 
