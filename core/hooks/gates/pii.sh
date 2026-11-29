@@ -20,8 +20,14 @@ PII_PATTERNS=(
   '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'  # Email addresses (any domain)
 )
 
+# One shared search names the files to read. Removing a placeholder below can join its neighbours into a match,
+# so the search also takes each placeholder: the address pattern covers all but the fixture home folders.
+PII_SEARCH=(-e '/(Users|home)/(example|someone|me|x)([/"'\'' ]|$)')
+for pattern in "${PII_PATTERNS[@]}"; do PII_SEARCH+=(-e "$pattern"); done
+PII_CANDIDATES="$(search_snapshot -E "${PII_SEARCH[@]}")"
+
 for pattern in "${PII_PATTERNS[@]}"; do
-  if [ -n "$TEXT_FILES" ]; then
+  if [ -n "$PII_CANDIDATES" ]; then
     while IFS= read -r file; do
       case "$file" in
         *.env.example|.gitignore|docs/PII-GATE.json|.githooks/*) continue ;;
@@ -41,7 +47,7 @@ for pattern in "${PII_PATTERNS[@]}"; do
         echo "  BLOCKED: $file contains PII matching pattern: $pattern"
         VIOLATIONS=$((VIOLATIONS + 1))
       fi
-    done <<< "$TEXT_FILES"
+    done <<< "$PII_CANDIDATES"
   fi
 done
 

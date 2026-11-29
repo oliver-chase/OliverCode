@@ -41,12 +41,37 @@ staged_content() {
 # TEXT_FILES is STAGED_FILES minus every binary file, so a gate that reads content never runs sed or grep
 # over a PNG, a font or a PDF. One `git grep -I` over the index lists the text files with git's own test
 # (a NUL in the first 8000 bytes, or a binary attribute), and the staged list is cut to those. A gate that
-# reads only names or sizes keeps using STAGED_FILES, so a staged binary still counts there.
+# reads only names or sizes keeps using STAGED_FILES, so a staged binary still counts there. `git grep` lists no
+# link, and the commit records a link's target as its content, so each staged link is added.
 TEXT_FILES=""
 if [ -n "$STAGED_FILES" ]; then
-  TEXT_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null \
-    | grep -Fxf - <(printf '%s\n' "$STAGED_FILES") || true)
+  TEXT_FILES=$({
+    git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null || true
+    while IFS= read -r file; do [ ! -L "$OC_SNAPSHOT/$file" ] || printf '%s\n' "$file"; done <<< "$STAGED_FILES"
+  } | grep -Fxf - <(printf '%s\n' "$STAGED_FILES") || true)
 fi
+# search_snapshot GREP_ARGS... prints the text files a gate has to read one by one: each one where one search
+# over the snapshot matches GREP_ARGS, and each one with no plain copy there. A failed search prints them all.
+search_snapshot() {
+  local file found="" unplain="" plain=()
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    if [ -f "$OC_SNAPSHOT/$file" ] && [ ! -L "$OC_SNAPSHOT/$file" ]; then
+      plain+=("./$file")   # grep reads a bare `-` as standard input
+    else
+      unplain="$unplain$file"$'\n'
+    fi
+  done <<< "$TEXT_FILES"
+  if [ ${#plain[@]} -gt 0 ]; then
+    # xargs returns one status for no match and for an error, so sh fails only on a grep status above 1.
+    if ! found=$(cd "$OC_SNAPSHOT" && printf '%s\0' "${plain[@]}" | xargs -0 sh -c 'grep "$@"; [ $? -le 1 ]' sh -l "$@" --); then
+      printf '%s\n' "$TEXT_FILES"
+      return
+    fi
+  fi
+  printf '%s' "$unplain"
+  [ -z "$found" ] || printf '%s\n' "$found" | sed 's|^\./||'
+}
 # gate_list FILE KEY prints each string in the JSON array KEY of FILE as HEAD holds it.
 gate_list() {
   # It reads the config from HEAD, because a commit that edits the config would otherwise exempt itself.

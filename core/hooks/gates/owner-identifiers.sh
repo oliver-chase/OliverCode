@@ -92,6 +92,7 @@ for number, line in enumerate(sys.stdin, 1):
   ID_LOCAL="$(gate_list docs/IDENTIFIER-GATE.json localData)"
   ID_HITS=0
   command -v python3 >/dev/null 2>&1 || { echo "  BLOCKED: python3 is needed to check owner identifiers."; exit 1; }
+  ID_CANDIDATES="$(search_snapshot -iwE -f "$ID_RE")"
   while IFS= read -r id_file; do
     [ -n "$id_file" ] || continue
     case "$id_file" in
@@ -107,7 +108,7 @@ for number, line in enumerate(sys.stdin, 1):
       done <<< "$id_found"
       ID_HITS=$((ID_HITS + 1))
     fi
-  done <<< "$TEXT_FILES"
+  done <<< "$ID_CANDIDATES"
   if [ "$ID_HITS" -gt 0 ]; then
     echo "  BLOCKED: $ID_HITS file(s) contain an identifier derived from git authors, the remote owner or config."
     echo "  Replace it with a placeholder such as my-shop, or list the file under \"localData\" in docs/IDENTIFIER-GATE.json with a reason."

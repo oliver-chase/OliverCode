@@ -2,18 +2,11 @@
 echo "[pre-commit] Gate {{N}}/{{TOTAL}}: Secret scan..."
 
 {{SECRET_PATTERNS}}
-# One combined grep per file rules out every file that matches no pattern, and only the rest reach the
-# per-pattern loop below. A file matches the union exactly when it matches at least one pattern, so the
-# verdict is unchanged. grep -c reads to the end, so a large file never closes the pipe early.
-SECRET_CANDIDATES=""
-if [ -n "$TEXT_FILES" ]; then
-  SECRET_GREP_ARGS=()
-  for pattern in "${SECRET_PATTERNS[@]}"; do SECRET_GREP_ARGS+=(-e "$pattern"); done
-  while IFS= read -r file; do
-    count=$(staged_content "$file" 2>/dev/null | grep -cE "${SECRET_GREP_ARGS[@]}" || true)
-    if [ "${count:-0}" -gt 0 ]; then SECRET_CANDIDATES="${SECRET_CANDIDATES}${file}"$'\n'; fi
-  done <<< "$TEXT_FILES"
-fi
+# One shared search for any pattern rules out every file that matches none, and only the rest reach the
+# per-pattern loop below. A file matches the union exactly when it matches at least one pattern.
+SECRET_GREP_ARGS=()
+for pattern in "${SECRET_PATTERNS[@]}"; do SECRET_GREP_ARGS+=(-e "$pattern"); done
+SECRET_CANDIDATES="$(search_snapshot -E "${SECRET_GREP_ARGS[@]}")"
 if [ -n "$SECRET_CANDIDATES" ]; then
   secret_tmp=$(mktemp)
   while IFS= read -r file; do
