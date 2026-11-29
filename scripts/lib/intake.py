@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, failure_log, open_issues
+from lib import agent_loop, failure_log, open_issues, smoke_runner
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
 from lib import gitfiles
 
@@ -403,6 +403,67 @@ def destination(where: Path, root: Path, gh=gh_api) -> tuple[str, int] | None:
     return (found[0], found[1]) if found and found[2] == "open" else None
 
 
+def run_rows() -> list[dict]:
+    """The run log's JSON object rows, oldest first. A half-written line is skipped."""
+    rows = []
+    for l in agent_loop.run_log_lines():
+        if l.startswith("{"):
+            try:
+                rows.append(json.loads(l))
+            except ValueError:
+                pass  # a half-written last line
+    return rows
+
+
+VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds (#1640)
+SLOW_RUNS = 3  # the newest counted drain validations that must each run past the budget before a repo is reported slow
+
+
+def counted_validations(rows: list[dict], name: str, slug: str) -> list[int]:
+    """The seconds of each drain validation the run log counts for repo NAME (slug owner/name), oldest first. A story's validating row runs to its
+    landing row, whose `seconds` is that validation. A reader of the story, or a landing of another story of the repo, between the two leaves it out.
+    A chat build's rows carry a runner and are never counted (#1533)."""
+    waiting: dict[str, bool] = {}  # story -> True once a reader or another landing sits between its validating row and now
+    counted = []
+    for row in rows:
+        if "runner" in row:
+            continue
+        story = str(row.get("story") or "")
+        if row.get("repo") == name:
+            if row.get("stage") == "validating":
+                waiting[story] = False
+            elif row.get("stage") == "landing":
+                if story in waiting and not waiting.pop(story):
+                    counted.append(int(row.get("seconds") or 0))
+                for other in waiting:
+                    waiting[other] = True
+        elif story.endswith("-review") or "review" in row:  # a reader's cost row or its verdict, matched by story and slug (#1489)
+            base = story.removesuffix("-review")
+            if base in waiting and row.get("slug", slug) == slug:
+                waiting[base] = True
+    return counted
+
+
+def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
+    """{"repo", "shortest", "budget", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None. The budget is the
+    repo's validationBudgetSeconds, else 300. `slowest` names the slowest test module from the test runner's saved timings, or says it is not recorded.
+    It reads the run log and the repo's files, and it files nothing and makes no model call (#1640)."""
+    try:
+        cfg = backlog_config(root)
+    except (OSError, ValueError):
+        return None
+    budget = cfg.get("validationBudgetSeconds")
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+        budget = VALIDATION_BUDGET
+    slug = f"{cfg.get('repoOwner')}/{cfg.get('repoName')}"
+    newest = counted_validations(run_rows() if rows is None else rows, root.name, slug)[-SLOW_RUNS:]
+    if len(newest) < SLOW_RUNS or min(newest) <= budget:
+        return None
+    slowest = max(smoke_runner.load_timings(root).items(), key=lambda item: item[1], default=None)
+    return {"repo": root.name, "shortest": min(newest), "budget": budget,
+            "slowest": f"{slowest[0]} at {slowest[1]:.1f}s" if slowest else "not recorded"}
+
+
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
     """Read the new candidates (a drain stop, red CI on staging, a hook crash) with a fresh reader and file a story for each bug or regression. Returns how many stories were filed.
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
@@ -420,6 +481,10 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         return 0
     cfg = backlog_config(root)
     slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    rows = run_rows()
+    if slow := slow_validation(root, rows):  # said at the drain's end and files nothing (#1640)
+        say(f"{slow['repo']} validation is slow: its last {SLOW_RUNS} counted runs took at least {slow['shortest']}s against a {slow['budget']}s budget. "
+            f"The slowest part is {slow['slowest']}.")
     branch = agent_loop.default_branch(root)
     gh = gh or gh_api
     opened = open_issues.fetch(slug)
@@ -460,13 +525,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
         if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
             new += file_entry(sig, entry)
-    rows = []
-    for l in agent_loop.run_log_lines():
-        if l.startswith("{"):
-            try:
-                rows.append(json.loads(l))
-            except ValueError:
-                pass  # a half-written last line
     ci = ci_candidate(slug, gh, branch)
     reads = 0
     for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else [])]:
