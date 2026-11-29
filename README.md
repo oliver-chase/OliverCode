@@ -9,7 +9,7 @@ What the harness covers today:
 - `olivercode dispatch`: Claude Code headless on a board story, with the repo's own validation between rounds
 - `olivercode drain` and `olivercode land`: a repo's open stories worked in priority order, each rebased, validated and pushed to main
 - Shared instructions, voice and design standards, and skills that install into `~/.claude`
-- Commit and push gates that refuse unsafe or incomplete work, with a health check that the gates still run in OliverCode and each private repo
+- Commit and push gates that refuse unsafe or incomplete work, with a health check that the gates still run in OliverCode and each adopted repo
 - Machine health and placement checks, plus scheduled jobs that report on boards with no model call
 - A GitHub budget that every session shares
 - A decision ledger that keeps the owner's exact words for each decision
