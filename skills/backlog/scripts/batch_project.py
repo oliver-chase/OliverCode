@@ -98,15 +98,19 @@ def request(runner, query, write=True):
 
 
 def discovery(cfg, issues, runner):
-    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{projectItems(first:50){{nodes{{id project{{id}}}}}}}}"
+    """Return each issue's card ID in this project (None when it has none) and the numbers whose card is archived."""
+    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{projectItems(first:50){{nodes{{id isArchived project{{id}}}}}}}}"
                        for n, issue in enumerate(issues))
     query = f"query{{repository(owner:\"{cfg['repoOwner']}\",name:\"{cfg['repoName']}\"){{{aliases}}}}}"
     data = request(runner, query, write=False)["data"]["repository"]
-    found = {}
+    found, archived = {}, set()
     for n, issue in enumerate(issues):
         nodes = data[f"i{n}"]["projectItems"]["nodes"]
-        found[issue["number"]] = next((node["id"] for node in nodes if node["project"]["id"] == cfg["projectId"]), None)
-    return found
+        node = next((node for node in nodes if node["project"]["id"] == cfg["projectId"]), None)
+        found[issue["number"]] = node["id"] if node else None
+        if node and node["isArchived"]:
+            archived.add(issue["number"])
+    return found, archived
 
 
 def mutation_add(project, numbers):
@@ -128,8 +132,26 @@ def mutation_updates(cfg, updates):
 PERMANENT = re.compile(r"Could not resolve to an? (Issue|PullRequest)|NOT_FOUND|The item is archived and cannot be updated")
 
 
-def drain(cfg, issues, runner):
-    item_ids = discovery(cfg, issues, runner)
+def unsent(issues, sent, dropped):
+    """What is still owed: each issue's fields GitHub has not accepted, leaving out the issues already dropped."""
+    rest = []
+    for issue in issues:
+        if issue["number"] in dropped:
+            continue
+        fields = {field: value for field, value in issue["fields"].items() if (issue["number"], field) not in sent}
+        if fields:
+            rest.append({"number": issue["number"], "fields": fields})
+    return rest
+
+
+def drain(cfg, issues, runner, sent, dropped):
+    """Send the issues' fields and return how many issues it sent. An archived card goes into dropped before any write,
+    and each (number, field) GitHub accepts goes into sent so a later send leaves it out."""
+    item_ids, archived = discovery(cfg, issues, runner)
+    for issue in issues:
+        if issue["number"] in archived:
+            dropped[issue["number"]] = f"#{issue['number']}: its card is archived, so it cannot be changed"
+    issues = [issue for issue in issues if issue["number"] not in archived]
     missing = [issue for issue in issues if not item_ids[issue["number"]]]
     if missing:
         # A new issue's node ID is exposed by the discovery query only indirectly. Query aliases again for IDs.
@@ -140,11 +162,14 @@ def drain(cfg, issues, runner):
         added = request(runner, mutation_add(cfg["projectId"], content))["data"]
         for n, issue in enumerate(missing):
             item_ids[issue["number"]] = added[f"a{n}"]["item"]["id"]
-    updates = [(item_ids[issue["number"]], field, value) for issue in issues
-               for field, value in issue["fields"].items()]
-    for start in range(0, len(updates), CHUNK):
-        request(runner, mutation_updates(cfg, updates[start:start + CHUNK]))
-    return len(issues), len(updates)
+    pending = [(issue["number"], item_ids[issue["number"]], field, value) for issue in issues
+               for field, value in issue["fields"].items() if (issue["number"], field) not in sent]
+    for start in range(0, len(pending), CHUNK):
+        chunk = pending[start:start + CHUNK]
+        # shortcut: a refused update may apply some of its fields, which the fallback then resends; upgrade once GitHub reports per-field results
+        request(runner, mutation_updates(cfg, [(item, field, value) for _, item, field, value in chunk]))
+        sent.update((number, field) for number, _, field, _ in chunk)
+    return len(issues)
 
 
 def run_gh(args):
@@ -161,52 +186,56 @@ def merge_issues(issues):
 
 def send(cfg, runner, err=sys.stderr):
     """Send this project's queued jobs and rewrite the queue without the ones GitHub accepted or that can never succeed.
-    Returns (count, updates, dropped), or the error that keeps the work queued for a later run."""
+    Returns ((count, updates) or the error that keeps the work queued for a later run, dropped lines)."""
     def take(queue):
         matching = [item for item in queue if item["cfg"]["projectId"] == cfg["projectId"]]
         other = [item for item in queue if item not in matching]
         merged = merge_issues([issue for item in matching for issue in item["issues"]])
+        sent, dropped = set(), {}  # sent holds the (number, field) pairs GitHub accepted; dropped maps a number to its line
+
+        def keep(issues):
+            rest = unsent(issues, sent, dropped)
+            return other + ([{"cfg": cfg, "issues": rest}] if rest else [])
+
         try:
-            result = drain(cfg, merged, runner)
+            count = drain(cfg, merged, runner, sent, dropped)
         except (RuntimeError, KeyError, TypeError) as exc:
             # A rate limit or hold keeps the work for a later run.
             if isinstance(exc, Held) or (isinstance(exc, RuntimeError) and gh_budget.is_limit(str(exc))):
-                return (exc, queue)
+                return ((exc, list(dropped.values())), keep(merged))
+            print(f"batch_project: grouped send failed: {' '.join(str(exc).split())}; applying each issue alone", file=err)
             # Apply each issue alone. Only a failure that would repeat on every run, a number that is no issue or a
             # field the config no longer has, leaves the queue; any other error keeps the issue for the next run.
-            count = updates = 0
-            dropped, kept = [], []
+            count, kept = 0, []
             for i, issue in enumerate(merged):
                 try:
-                    c, u = drain(cfg, [issue], runner)
+                    count += drain(cfg, [issue], runner, sent, dropped)
                 except (KeyError, TypeError) as one:
-                    dropped.append(f"#{issue['number']}: the config has no {one}")
-                    continue
+                    dropped[issue["number"]] = f"#{issue['number']}: the config has no {one}"
                 except RuntimeError as one:
                     if isinstance(one, Held) or gh_budget.is_limit(str(one)):
-                        return (one, other + [{"cfg": cfg, "issues": kept + merged[i:]}])
+                        return ((one, list(dropped.values())), keep(kept + merged[i:]))
                     if PERMANENT.search(str(one)):
-                        dropped.append(f"#{issue['number']}: {' '.join(str(one).split())}")
+                        dropped[issue["number"]] = f"#{issue['number']}: {' '.join(str(one).split())}"
                     else:
                         kept.append(issue)
                         print(f"batch_project: kept #{issue['number']} queued after: {one}", file=err)
-                    continue
-                count, updates = count + c, updates + u
-            return ((count, updates, dropped), other + ([{"cfg": cfg, "issues": kept}] if kept else []))
-        return ((*result, []), other)
+            return ((count, len(sent)), list(dropped.values())), keep(kept)
+        return ((count, len(sent)), list(dropped.values())), other
     return with_queue(take)
 
 
 def report(result, out, err):
-    """Print what a send did and return its exit code."""
-    if isinstance(result, RuntimeError):
-        print(f"batch_project: {result}; rate-limited work stays queued", file=err)
-        return 1
-    count, updates, dropped = result
-    board_mirror.invalidate()  # the board changed, so the shared item list is stale
-    print(f"batch_project: applied {updates} field update(s) across {count} queued issue(s)", file=out)
+    """Print what a send did, its dropped lines, and return its exit code."""
+    outcome, dropped = result
     for line in dropped:
         print(f"batch_project: dropped {line}; it cannot succeed, so it left the queue", file=err)
+    if isinstance(outcome, RuntimeError):
+        print(f"batch_project: {outcome}; rate-limited work stays queued", file=err)
+        return 1
+    count, updates = outcome
+    board_mirror.invalidate()  # the board changed, so the shared item list is stale
+    print(f"batch_project: applied {updates} field update(s) across {count} queued issue(s)", file=out)
     return 1 if dropped else 0
 
 
