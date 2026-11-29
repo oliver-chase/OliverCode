@@ -37,8 +37,20 @@ HEADLESS_RULES = """Builder rules:
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Write the minimum only after that
 - Extend the function or file the story names, remove what the change makes dead, and add no module, command, file or config the story does not ask for
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
-- Report the branch and the commits
+{check}- Report the branch and the commits
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
+CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
+WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
+WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
+TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
+
+
+def check_rule(body: str) -> str:
+    """The builder's rule for the story's Check before landing: whole validation is the runner's, a targeted check is the builder's. '' when the story names none."""
+    m = CHECK_SECTION.search(body or "")
+    if not m:
+        return ""
+    return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
 
 
 def headless_brief(n: int, story: dict, agent: str, worktree=None, extras: str = "", note: str = "") -> str:
@@ -51,7 +63,7 @@ def headless_brief(n: int, story: dict, agent: str, worktree=None, extras: str =
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(n=n, model=model, agent=agent)}\n"
+    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(n=n, model=model, agent=agent, check=check_rule(body))}\n"
     if note:
         text += f"\nAn earlier builder stopped here: {note}\nContinue from the work already in this worktree.\n"
     return text

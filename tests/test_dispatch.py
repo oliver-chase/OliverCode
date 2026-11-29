@@ -348,6 +348,18 @@ class TestBriefRules(unittest.TestCase):
         self.assertIn("already exists here, is in the standard library", brief)
         self.assertIn("`shortcut: <limit>, <when to upgrade>`", brief)
 
+    def test_a_check_naming_the_whole_validation_leaves_it_to_the_runner(self):
+        story = dict(STORY, body="Do the fixture thing.\n\n**Check before landing**\n- `bash scripts/validate.sh`\n\n**Next**\nmore")
+        brief = cmd_dispatch.headless_brief(77, story, "dispatch")
+        self.assertIn("runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", brief)
+        self.assertNotIn("Before you commit, run the Check before landing command", brief)
+
+    def test_a_targeted_check_is_still_run_by_the_builder(self):
+        story = dict(STORY, body="Do the fixture thing.\n\n**Check before landing**\n- `python3 -m unittest tests.test_dispatch -q`")
+        brief = cmd_dispatch.headless_brief(77, story, "dispatch")
+        self.assertIn("Before you commit, run the Check before landing command the story names", brief)
+        self.assertNotIn("skip it", brief)
+
 
 if __name__ == "__main__":
     unittest.main()
