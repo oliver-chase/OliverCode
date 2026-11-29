@@ -21,6 +21,7 @@ from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private
 
 from lib import claude_settings as _claude_settings
 from lib import cmd_guide, failure_log, placement, repo_state
+from lib.health_checks import role_line
 from lib import queue_shim as _queue_shim
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -617,6 +618,7 @@ def command_install(oc_root: Path) -> int:
     # The local file holds only the keys this version reads, each repo once, and repo paths that exist (#1295).
     for line in _converge_local_config():
         print(f"  {line}")
+    print(f"  [INFO] {role_line()}")
     _remove_city_shortcut(claude_dir)
     expected = {k: oc_root / rel for k, rel in RULE_LINKS.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})

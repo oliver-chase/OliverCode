@@ -20,7 +20,7 @@ from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS_FILE
 from lib import repo_gates, repo_profiles
-from lib.local_config import OC_ROOT, design_file
+from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
@@ -418,6 +418,13 @@ def _check_commits_behind(oc_root: Path) -> tuple[int, int, int]:
 SUITE_STALE_DAYS = 2
 
 
+def role_line() -> str:
+    """The line install and health print: a maintainer's settings name an engineBranch, and any other install is a user's (#1596)."""
+    if branch := setting("engineBranch"):
+        return f"This install is a maintainer: engineBranch is {branch}, so maintain tests OliverCode and files its faults"
+    return "This install is a user: no engineBranch is set, so maintain neither tests OliverCode nor files its faults"
+
+
 def suite_record_path() -> Path:
     """Where the daily job writes the clean-clone suite's record (maintain.check_suite)."""
     return failure_log.home() / "clean-clone-suite.json"
@@ -431,7 +438,10 @@ def _head_commit(root: Path) -> str:
 def _check_clean_clone_suite(record: Path | None = None, now: float | None = None, head: str | None = None) -> tuple[int, int, int]:
     """The clean-clone suite must have passed on a commit within two days (#977). A failed record names its failing modules, and a
     stale one means the daily job has not run. A machine with no record yet is skipped, since the job has not run there. A record
-    for a commit other than this checkout's says nothing about the installed version, so it is named and not counted (#1283)."""
+    for a commit other than this checkout's says nothing about the installed version, so it is named and not counted (#1283).
+    A user's install runs no suite, so it is asked for no result (#1596)."""
+    if not setting("engineBranch"):
+        return 0, 0, 0
     print("\nClean-clone suite:")
     path = record or suite_record_path()
     if not path.is_file():

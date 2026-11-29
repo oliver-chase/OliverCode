@@ -1,5 +1,5 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and bug intake. Only bug intake files a story, and only for a fault in OliverCode's own code. Standard library only."""
+repeated-blocker report and bug intake. Only bug intake files a story. Standard library only."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from lib import agent_loop, failure_log, open_issues
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
 from lib import gitfiles
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -240,10 +240,12 @@ def render(found: dict) -> str:
 
 # Bug intake (#1371): a failure OliverCode's own code caused becomes one story, once a fresh reader has checked it. The failure log is no source, since its gate blocks are the
 # gates working; the hook-crash rows are the one exception. Every signature is read once and kept in bug-seen.json with the reader's verdict.
+# A fault in OliverCode's own code is the maintainer's: an install whose settings name no engineBranch neither reads nor files one (#1596).
 DAILY_CAP = 3
 MAX_READS = 3
 LOG_LINES = 40  # the end of a failing CI job's log, which is where the failure is (#1483)
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
+OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
 BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it against this checkout with Read, Grep and Glob, and change nothing. Open the files the failure "
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
              "already covers it), or NOT A BUG. A feature, cleanup, refactor or new gate is NOT A BUG. For BUG or REGRESSION write the story after the first line: a line `Title: <short title>`, "
@@ -275,13 +277,19 @@ def read_seen() -> dict:
 
 def run_candidates(rows: list[dict], repo: str = "") -> list[dict]:
     """Stopped rows of the run log that a crash, a fatal stop or a refused close wrote, for REPO's drain when it is named. A failed test, a cap, a held review, a policy stop and the usage limit never match."""
-    return [{"sig": signature("drain", r["reason"]), "at": r.get("at", ""), "branch": "", "text": f"A drain stopped story {r.get('story')}: {r['reason']}"}
+    return [{"sig": signature("drain", r["reason"]), "at": r.get("at", ""), "branch": "", "own": bool(OWN_CRASH.match(r["reason"])),
+             "text": f"A drain stopped story {r.get('story')}: {r['reason']}"}
             for r in rows if (not repo or r.get("repo") == repo) and r.get("stage") == "stopped" and CRASH.match(str(r.get("reason") or ""))]
 
 
 def hook_candidates(repo: str = "") -> list[dict]:
-    return [{"sig": signature("hook", reason), "at": when, "branch": "", "text": f"A guard raised and failed open: {reason}"}
+    return [{"sig": signature("hook", reason), "at": when, "branch": "", "own": True, "text": f"A guard raised and failed open: {reason}"}
             for when, where, gate, reason in failure_log.entries() if gate == "hook-crash" and (not repo or where == repo)]
+
+
+def engine_checkout(path: Path) -> bool:
+    """True for the checkout OliverCode runs from, with or without an origin, and for any other checkout of its repository."""
+    return Path(path).resolve() == OC_ROOT or agent_loop.is_engine_repo(path)
 
 
 def api_json(gh, path: str) -> dict:
@@ -396,8 +404,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     """Read the new candidates (a drain stop, red CI on staging, a hook crash) with a fresh reader and file a story for each bug or regression. Returns how many stories were filed.
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
     A bug is held when the daily cap is spent, its repo names no errorEpic, or its errorEpic is closed or deleted. The last two are said once per repo,
-    with the key and the file (#1511, #1567). An epic that cannot be read is held and not said (#1567)."""
+    with the key and the file (#1511, #1567). An epic that cannot be read is held and not said (#1567).
+    On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
+    places in OliverCode's code is filed nowhere (#1596)."""
     from check_story_format import check_body  # noqa: PLC0415
+    maintainer = bool(setting("engineBranch"))
+    if not maintainer and engine_checkout(root):
+        return 0
     if not has_backlog_config(root):
         say(f"Bug intake files nothing for {root.name}: it has no docs/backlog-config.json.")
         return 0
@@ -419,6 +432,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         where = Path(entry.get("repo") or root)
         if not has_backlog_config(where):
             return False  # a held bug whose repo was deleted or moved waits and never stops the run (#1511)
+        if not maintainer and engine_checkout(where):
+            return False  # held from before this install was a user's, so it waits (#1596)
         found = epic_of(where, root, gh)
         if not found or found[2] != "open":  # held: a closed or deleted epic is said once per repo, an unreadable one is held silently (#1567)
             gone = bool(found) and found[2] == "gone"
@@ -454,6 +469,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         entry = seen.get(c["sig"])
         if c["at"] < data["created"]:
             continue  # written before bug-seen.json was made, so it is never read
+        if c.get("own") and not maintainer:
+            continue
         if entry:
             if entry.get("story") and entry["story"] not in open_numbers and c["at"] > entry.get("at", ""):
                 gh(["-X", "PATCH", f"repos/{slug}/issues/{entry['story']}", "-f", "state=open"])
@@ -477,6 +494,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
         elif answer != "not a bug":
             where = OC_ROOT if own_code(root, rest) else root
+            if where == OC_ROOT and not maintainer:
+                continue  # the verdict stays recorded, so it is not read again, and no story is written for it
             dest = destination(where, root, gh)
             entry["repo"] = str(where)
             entry["title"], entry["body"] = story_text(rest, c, dest[1] if dest else 0)  # #0 until the repo names an errorEpic

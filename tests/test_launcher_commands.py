@@ -146,7 +146,9 @@ class TestInstall(HomeCase):
         (claude_dir / "CLAUDE.md").symlink_to(fork / "CLAUDE.md")
         cmd_install.command_install(self.root)
         self.assertEqual((claude_dir / "CLAUDE.md.pre-olivercode").resolve(), (fork / "CLAUDE.md").resolve())
-        self.assertIn("[ALREADY] ~/.claude/CLAUDE.md", quiet(cmd_install.command_install, self.root)[1])
+        again = quiet(cmd_install.command_install, self.root)[1]
+        self.assertIn("[ALREADY] ~/.claude/CLAUDE.md", again)
+        self.assertEqual(1, again.count("This install is a "))  # #1596
         self.assertEqual(len(self._all_backups()), 1)
 
     def test_installs_the_claude_code_hooks_and_keeps_the_owners_settings(self):
