@@ -10,6 +10,8 @@ another project's handoffs and a folder that merely holds the word are left alon
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
 When `read` runs in another desktop-app thread, the writing thread is recorded as retired and its archive line names its app session id, for the owner to agree to (#1612).
 With closeHandedOffChats on, a step that turns its Remote Control off comes first, and `read` starts the check in session_reap that ends its process (#1613).
+`read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
+Once the check ends the old thread, it saves that thread's replies after the handoff for the next thread to read (#1668).
 """
 
 from __future__ import annotations
@@ -197,14 +199,32 @@ def command_errors(text: str) -> list[str]:
     return errors
 
 
-def drain_repo(text: str) -> str | None:
-    """The repo of the first plain `olivercode drain REPO` in `text` that resolves, or None. A handoff that names no drain gets no watch line (#1434),
-    and neither does a heads down line, since that run starts and follows its own drains (#1652)."""
+def _repos(text: str, heads_down: bool) -> list[str]:
+    """The repos that resolve in the drain commands of `text`, once each in order: those of heads down lines when `heads_down`, else of plain drains."""
+    found = []
     for _number, name, _tail, words in commands(text):
         options = cmd_drain.parse_args(words) if name == "drain" else None
-        if options and options["repos"] and "hours" not in options and cmd_drain.resolve_repo(options["repos"][0]) is not None:
-            return options["repos"][0]
-    return None
+        if not options or ("hours" in options) != heads_down:
+            continue
+        found += [repo for repo in options["repos"] if repo not in found and cmd_drain.resolve_repo(repo) is not None]
+    return found
+
+
+def drain_repos(text: str) -> list[str]:
+    """The repos of the plain `olivercode drain REPO` commands in `text`. A handoff that names no drain gets no watch line (#1434), and a heads down
+    line is no plain drain, since that run starts and follows its own drains (#1652)."""
+    return _repos(text, heads_down=False)
+
+
+def headsdown_repos(text: str) -> list[str]:
+    """The repos of the `olivercode drain REPO... --hours H` lines in `text`, each a heads down run's repo (#1668)."""
+    return _repos(text, heads_down=True)
+
+
+def drain_repo(text: str) -> str | None:
+    """The repo of the first plain `olivercode drain REPO` in `text` that resolves, or None (#1434)."""
+    repos = drain_repos(text)
+    return repos[0] if repos else None
 
 
 def read_prompt(project: str, folder: Path) -> str:
@@ -216,8 +236,11 @@ def read_prompt(project: str, folder: Path) -> str:
 def next_thread_steps(project: str, folder: Path) -> list[str]:
     """The calls the writing thread makes to start the next one in the desktop app, with its name and the pin, and when to make none of them."""
     number, old, old_app = reserve_thread(project, session(), app_session())
+    saving = session_reap.enabled()
     background = (f"This is the next {project} thread. The last one wrote a handoff with the goal, decisions, constraints and next steps. "
                   "Read it with the command in the prompt before any other work.")
+    if saving:  # told before the file exists, since the old thread saves it only once its check ends (#1668)
+        background += f" The last thread's replies after its handoff are saved to {session_reap.replies_path(project)} once it ends."
     steps = ['Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. If they did not, or the app refuses '
              "the start or would only propose it, keep working in this thread: propose no card, ask the owner nothing and skip every step below.",
              f'Start: call start_session with initiation "user_asked", title "{project} {number}", model sonnet, background "{background}" '
@@ -226,9 +249,12 @@ def next_thread_steps(project: str, folder: Path) -> list[str]:
              "Pin: call set_pinned for the new session with pinned=true.",
              unpin_step(session(), app_session(), "once the new session has started, "),
              unpin_step(old, old_app) if old and old != session() else ""]
+    save = (f", so the check saves that reply to {session_reap.replies_path(project)}" if saving else "")
     return [step for step in steps if step] + [
-        "Background: after any land or validation this thread waits on has ended, stop the background commands it runs.",
-        "Watch: once the new session starts, stop any `olivercode watch` this thread runs in the background, so only the new one watches the drain."]
+        "Background: after any land or validation this thread waits on has ended, stop the background commands it runs, except a drain or a heads down run, "
+        "which keeps running. Let any helper or validation still running finish, and reply with its result" + save + ".",
+        "Watch: once the new session starts, stop any `olivercode watch` this thread runs in the background, and with it every watch, monitor, timer and "
+        "scheduled wake-up it started, so only the new one watches the drain. A watch that waits on a helper, a land or a validation stops only after that work ends."]
 
 
 def write(project: str, draft: Path, folder: Path) -> int:
@@ -260,16 +286,16 @@ def uncommitted(folder: Path) -> bool:
     return bool(gitfiles.run(folder, "status", "--porcelain", timeout=30).stdout.strip())
 
 
-def retire(writer: str, writer_app: str, folder: Path, wrote: float) -> list[str]:
-    """Record the writing thread, whose handoff was last written at `wrote`, as retired, start the check that ends its process and return the lines that
-    offer its archive. Nothing is recorded and no line is returned when the reader
+def retire(writer: str, writer_app: str, folder: Path, wrote: float, project: str) -> list[str]:
+    """Record the writing thread, whose handoff for `project` was last written at `wrote`, as retired, start the check that ends its process and return
+    the lines that offer its archive. Nothing is recorded and no line is returned when the reader
     is that thread, no app session is known, or an open owner-queue item names it. The owner is asked, so a refusal is final for that thread."""
     if not writer or not writer_app or writer == session() or writer_app == app_session():
         return []
     if {writer, writer_app} & {i["session"] for i in cmd_owner.open_items()}:
         return []
     with thread_state() as state:
-        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "wrote": wrote}
+        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "wrote": wrote, "project": project}
     session_reap.start(writer)
     if uncommitted(folder):
         return [f"Not archived: {folder} holds uncommitted git changes, so the old thread stays open."]
@@ -293,11 +319,18 @@ def read(project: str, folder: Path) -> int:
     for path in found:  # a second one is stale, so it goes too and one handoff is never left behind
         path.unlink()
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
-    archive = retire(writer, writer_app, folder, wrote)
+    archive = retire(writer, writer_app, folder, wrote, project)
     print("\n".join([DETACH_STEP, *(steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']), *archive]))
-    repo = drain_repo(text)
-    if repo:
-        print(f"Watch: run `olivercode watch {repo} --until-exit` in the background, so this thread wakes only when the drain ends. Never use Monitor for it.")
+    heads = headsdown_repos(text)
+    for repo in drain_repos(text):
+        if repo not in heads:
+            print(f"Watch: run `olivercode watch {repo} --until-exit` in the background, so this thread wakes only when the drain ends. Never use Monitor for it.")
+    for repo in heads:  # the run's own process restarts its drains, so the watch never uses --until-exit (#1668)
+        print(f"Watch: run `olivercode watch {repo}` in the background. The heads down run restarts its own drains, so no chat starts one for it, "
+              "and the run and its drains keep running.")
+    replies = session_reap.replies_path(project)
+    if replies.is_file() and replies.stat().st_mtime > wrote:  # saved by the old thread after its handoff (#1668)
+        print(f"Replies: {replies} holds what the last {project} thread said after its handoff. Read it before continuing.")
     return 0
 
 

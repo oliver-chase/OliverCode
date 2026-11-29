@@ -371,6 +371,79 @@ class Handoff(unittest.TestCase):
         _, out = self.run_cmd("read", "Pattern")
         self.assertIn('with "Pattern 1"', out)
 
+    def lines_with(self, out, prefix):
+        return [line for line in out.splitlines() if line.startswith(prefix)]
+
+    def test_a_live_helper_or_validation_never_holds_the_next_start_back(self):
+        quiet_start = self.lines_with(self.write_draft("s1"), "Start:")
+        with mock.patch.object(session_reap, "_ps", side_effect=AssertionError("write reads no process")), \
+                mock.patch("time.sleep", side_effect=AssertionError("write never waits")):
+            busy_start = self.lines_with(self.write_draft("s1"), "Start:")
+        self.assertEqual(1, len(quiet_start))
+        self.assertEqual(quiet_start, busy_start)
+
+    def test_each_drain_repo_the_handoff_names_gets_a_watch(self):
+        self.put("OliverCode-handoff-2026-11-26.md", "Run `olivercode drain Alpha` then `olivercode drain Beta --parallel 2`.")
+        with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/r")):
+            _, out = self.run_cmd("read", "OliverCode")
+        watches = self.lines_with(out, "Watch:")
+        self.assertEqual(2, len(watches))
+        self.assertIn("olivercode watch Alpha --until-exit` in the background", watches[0])
+        self.assertIn("olivercode watch Beta --until-exit` in the background", watches[1])
+
+    def test_a_heads_down_run_gets_a_watch_without_until_exit_and_no_other_watch_for_its_repos(self):
+        self.put("OliverCode-handoff-2026-11-26.md", 'Run `olivercode drain Alpha Beta --hours 2 --cap 5 --goal "ship it"` and then `olivercode drain Alpha`.')
+        with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/r")):
+            _, out = self.run_cmd("read", "OliverCode")
+        watches = self.lines_with(out, "Watch:")
+        self.assertEqual(2, len(watches))
+        self.assertTrue(watches[0].startswith("Watch: run `olivercode watch Alpha` in the background."), watches[0])
+        self.assertTrue(watches[1].startswith("Watch: run `olivercode watch Beta` in the background."), watches[1])
+        self.assertNotIn("--until-exit", out)
+        self.assertIn("The heads down run restarts its own drains, so no chat starts one for it", out)
+        self.assertIn("and the run and its drains keep running.", out)
+
+    def test_the_old_thread_lets_go_of_every_watch_monitor_and_timer_and_lets_its_work_finish(self):
+        lines = self.write_draft().splitlines()
+        background = self.lines_with("\n".join(lines), "Background:")[0]
+        watch = self.lines_with("\n".join(lines), "Watch:")[0]
+        for words in ("except a drain or a heads down run, which keeps running", "Let any helper or validation still running finish, and reply with its result"):
+            self.assertIn(words, background)
+        for words in ("every watch, monitor, timer and scheduled wake-up it started", "A watch that waits on a helper, a land or a validation stops only after that work ends."):
+            self.assertIn(words, watch)
+
+    def test_the_new_thread_is_told_the_replies_file_before_it_is_saved(self):
+        out = self.write_draft("s1")
+        replies = session_reap.replies_path("OliverCode")
+        self.assertIn(str(replies), self.lines_with(out, "Start:")[0])
+        self.assertIn(f"so the check saves that reply to {replies}", out)
+
+    def test_with_close_handed_off_chats_off_no_replies_file_is_named(self):
+        off = self.tmp / "local.json"
+        off.write_text('{"closeHandedOffChats": false}', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(off)}):
+            out = self.write_draft("s1")
+        self.assertNotIn("handoff-replies", out)
+        self.assertNotIn("the check saves", out)
+
+    def test_the_replies_file_is_named_by_read_only_once_saved_after_its_handoff(self):
+        self.write_draft("s1")
+        handoff_time = max(p.stat().st_mtime for p in self.folder.iterdir())
+        replies = session_reap.replies_path("OliverCode")
+        replies.parent.mkdir(parents=True, exist_ok=True)
+        replies.write_text("older thread's replies", encoding="utf-8")
+        os.utime(replies, (handoff_time - 60, handoff_time - 60))
+        self.assertNotIn("Replies:", self.read_as("s2"))
+        self.write_draft("s1")
+        handoff_time = max(p.stat().st_mtime for p in self.folder.iterdir())
+        os.utime(replies, (handoff_time + 60, handoff_time + 60))
+        self.assertIn(f"Replies: {replies} holds what the last OliverCode thread said after its handoff.", self.read_as("s3"))
+
+    def test_the_retired_record_names_the_project(self):
+        self.write_draft()
+        self.read_as("s2")
+        self.assertEqual("OliverCode", self.state()["retired"]["s1"]["project"])
+
     def test_a_bad_call_prints_the_usage(self):
         self.assertEqual(1, self.run_cmd("write", "OliverCode")[0])
 
