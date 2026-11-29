@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,9 @@ import audit_mode
 
 class AuditModeTest(unittest.TestCase):
     def setUp(self):
-        self.file = Path(tempfile.mkdtemp()) / "olivercode.local.json"
+        folder = Path(tempfile.mkdtemp(prefix="olivercode-audit-mode-"))
+        self.addCleanup(shutil.rmtree, folder, True)  # the folder is removed when the test ends (#1616)
+        self.file = folder / "olivercode.local.json"
         self.old = os.environ.get("OLIVERCODE_LOCAL_CONFIG")
         os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(self.file)
 

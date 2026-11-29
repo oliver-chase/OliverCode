@@ -17,7 +17,7 @@ it only for a failing module: several tests exercise paths that print "[FAIL]" o
 read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
 $OLIVERCODE_HOME/validate-timings-REPO.json, one file per repository, or its test count when none are recorded) is split into up to
 MAX_CHUNKS processes by test id, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
-modules, which is where to look when the smoke gate slows down.
+modules, which is where to look when the smoke gate slows down. Each module's TMPDIR, TMP and TEMP name one folder inside the run's own temp folder, which is removed when the run ends, so a test that leaves a temp folder leaves nothing behind (#1616).
 Every full validation includes tests/test_drain_canary.py, the end-to-end drain test, because it is one of the tests/test_*.py modules (#1273).
 """
 
@@ -144,6 +144,8 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="olivercode-smoke-") as tmp:
         log_dir = Path(tmp)
+        scratch = log_dir / "scratch"  # every module's temp files land here, so the run's removal takes them too (#1616)
+        scratch.mkdir()
         units = plan(mods, load_timings(root), jobs())
         started: dict[str, float] = {}
 
@@ -153,8 +155,9 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
             started[name] = began
             with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
                 # No module sees this machine's global git settings, such as a global core.hooksPath (#1283).
+                env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)}
                 code = subprocess.run([sys.executable, "-m", "unittest", "-b", *(ids or [module])], cwd=folder, stdout=log,
-                                      stderr=subprocess.STDOUT, env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}).returncode
+                                      stderr=subprocess.STDOUT, env=env).returncode
             return name, code, time.monotonic() - began
 
         with ThreadPoolExecutor(max_workers=jobs()) as pool:
