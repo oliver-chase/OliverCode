@@ -97,6 +97,11 @@ class StorySize(unittest.TestCase):
         [(part, _)] = area("tests/test_a.py and Makefile", removes)
         self.assertEqual("Removes tests: story also changes Makefile", part)
 
+    def test_a_dot_path_keeps_its_dot_and_the_punctuation_around_it_is_dropped(self):  # #1680
+        text = "Files area: `.env.example`, [.github/workflows/ci.yml], (.env)."
+        self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"], sf.files_of(text))
+        self.assertEqual({".env.example", ".github/workflows/ci.yml"}, sf.paths_of("Files area: `.env.example`, [.github/workflows/ci.yml]."))
+
     def test_a_line_count_target_in_a_scenario_is_refused_and_a_quoted_one_is_not(self):
         def given(text):
             return sf.check_body(body("story-good.body").replace("Then no message is sent", text))
