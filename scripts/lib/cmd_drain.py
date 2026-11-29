@@ -324,15 +324,22 @@ class Io:
     def add_files_area(self, issue: dict) -> bool:
         """Give a Ready story with no Files area one, once, just before it builds (#1316). One call to the smallest model reads the story and the repo's
         tracked files and names the files it changes. Every named file must be tracked or on a Creates line, else the story stays unchanged.
-        On success the story's body gets a `Files area:` line, a comment names the files, and `issue['body']` is updated for this run."""
+        On success the story's body gets a `Files area:` line, a comment names the files, and `issue['body']` is updated for this run.
+        The call's run-log row is `story-N-files`, so it counts as drain overhead and never as a build of the story (#1660)."""
         body, n = issue.get("body") or "", issue["number"]
         tracked = gitfiles.tracked_files(self.repo)
         prompt = (f"Story #{n}: {issue.get('title', '')}\n\n{body}\n\nThe repo's tracked files:\n" + "\n".join(tracked) +
                   "\n\nName the files this story changes. Reply with one line only, `Files area: ` then the paths, comma-separated. Name files, never folders. Reply `Files area:` with none when you cannot tell.")  # shortcut: the whole file list goes in the prompt, so a repo too large for it finds none; split by folder when one does
+        key, smallest, began = f"story-{n}-files", agent_loop.LADDER[0], time.time()
+        agent_loop.STORY_SLUG[key] = self.slug
         try:
-            ran = model.run_cli(prompt, str(self.repo), allowed_tools="", max_turns=1, timeout=120, model=agent_loop.LADDER[0])
+            ran = model.run_cli(prompt, str(self.repo), allowed_tools="", max_turns=1, timeout=120, model=smallest)
+        except model.ModelTimeout as exc:
+            agent_loop.log_round(key, 1, smallest, agent_loop.timed_out(exc, began))
+            return False
         except model.ModelError:
             return False
+        agent_loop.log_round(key, 1, smallest, ran)
         named = intake.files_area(ran["text"]) if ran["code"] == 0 else []
         made = set(intake.creates(body))
         if not named or any(p not in tracked and p not in made for p in named):

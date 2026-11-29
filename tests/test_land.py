@@ -487,6 +487,11 @@ class TestLandChatTelemetry(Base):
         self.chat("2", t, t + 50)
         self.assertEqual((10110, 101001), (self.counted("1"), self.counted("2")))
 
+    def test_a_headless_round_of_the_same_session_covers_no_span(self):  # #1660
+        cmd_land.agent_loop.log_round("story-8", 1, "m", {"session_id": "sess"}, kind="build")
+        self.chat("9", int(time.time()) - 60, int(time.time()) + 10)
+        self.assertEqual(17, self.counted("9"))
+
     def test_a_later_story_counts_from_the_earlier_landing_even_when_its_branch_is_newer(self):
         t = 1_800_000_000
         self.say("sess.jsonl", ("a", t + 5, 1), ("between", t + 35, 10), ("b", t + 45, 100))

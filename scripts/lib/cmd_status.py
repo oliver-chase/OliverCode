@@ -498,7 +498,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else idle_text(open_now))
-    if log and log[-1].get("stop", "") not in CLEAN_STOPS:
+    if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no dispatch resumes an overhead call (#1660)
         story = str(log[-1].get("story", ""))
         resume = "" if holders.get(slug) else f" Resume it with `olivercode dispatch {story.rsplit('-', 1)[-1]}`."
         warnings.append(f"Warning: the last run on {story} stopped with {log[-1].get('stop')}.{resume}")

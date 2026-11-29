@@ -443,6 +443,25 @@ class DrainCase(unittest.TestCase):
         with mock.patch.object(cmd_drain.model, "run_cli", side_effect=cmd_drain.model.ModelError("no")):
             self.assertFalse(io.add_files_area({**OWN, "number": 8, "body": ""}))
 
+    def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
+        repo = temp_dir(self)
+        git(repo, "init", "-q")
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        mock.patch.dict(agent_loop.STORY_SLUG).start()
+        mock.patch.dict(agent_loop.SPEND).start()
+        self.addCleanup(mock.patch.stopall)
+        io = cmd_drain.Io(repo, "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, "", ""))
+        answered = {"code": 1, "text": "", "session_id": "f1", "stop": "max_turns", "cost_usd": 0.1, "usage": {"input": 5}}
+        for ran in (answered, cmd_drain.model.ModelTimeout("too slow", "f2"), cmd_drain.model.ModelError("never started")):
+            with mock.patch.object(cmd_drain.model, "run_cli", side_effect=[ran]):
+                self.assertFalse(io.add_files_area({**OWN, "number": 7, "body": ""}))
+        rows = [json.loads(line) for line in agent_loop.run_log_lines()]
+        self.assertEqual([("story-7-files", "overhead", "f1", "o/r"), ("story-7-files", "overhead", "f2", "o/r")],
+                         [tuple(r[k] for k in ("story", "kind", "session", "slug")) for r in rows])
+        self.assertEqual((5, 0.1), (rows[0]["input"], rows[0]["cost_usd"]))
+        self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
+        self.assertEqual([], cmd_status.building_block(0, {}, rows, True, 0)[1])  # a stopped overhead call names no story to resume
+
     def test_a_blocked_story_waits_and_names_its_blocker(self):
         io = FakeIo([issue(1), issue(2)], cap=1)
         io.deps = {1: [9]}

@@ -363,6 +363,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     No reader starts when the run log's last verdict for this story on a diff of the same hash is a PASS, and the log records the reuse (#1549).
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
     run, tell = run or model.run_cli, story_say(say, session)
+    kind = "read" if brief == REVIEW_BRIEF else "overhead"  # any other question is the drain's own, not a read of the story's commit (#1660)
     full = branch_diff(cwd, cut=False) if "{diff}" in brief else ""
     # the uncut diff is hashed, so a change past the cut is read again, with the repo, since two repos reuse a story number (#1481)
     key = hashlib.sha256(f"{STORY_SLUG.get(session, '')}\n{full}".encode()).hexdigest() if full else ""
@@ -385,14 +386,14 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
             text = (reply.get("text") or "").strip()
             if reply.get("code", 0) == 0 and text:
                 verdict = "pass" if verdict_line(text, "pass")[0] and not TAKEN_BACK.search(text) else "findings"
-                log_round(f"{session}-review", attempt, model_name, reply)
+                log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
                 log_review(session, verdict, text, **({"diff": key} if key else {}))
                 tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))
                 return {"verdict": verdict, "text": text}
             failure = exit_reason(reply, attempt, unit="attempt") if reply.get("code", 0) != 0 else "The reader replied with nothing."
         if reply.get("stop") == "max_turns":
             turns *= 2
-        log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True)
+        log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True, kind=kind)
         tell(f"Review: no verdict on attempt {attempt}. {failure}")
         if limit := usage_limit(reply):  # a second attempt would hit the same limit (#1677)
             break
@@ -513,18 +514,22 @@ def timed_out(exc: model.ModelTimeout, began: float) -> dict:
     a resumed session's other runs out. 'usage_unknown' marks a run whose transcript gives no assistant message to sum."""
     path = usage_sessions.transcript(exc.session_id)
     used = usage_sessions.usage_between(path, began, time.time()) if path else {}
-    return {"stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model")}
+    return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model")}
 
 
-def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: int | None = None, why: str = "", reader_failed: bool = False) -> None:
-    """Append one JSON line for a round to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time, and on a session's first round the tokens it started with (#878, #987).
+def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: int | None = None, why: str = "", reader_failed: bool = False,
+              kind: str = "overhead") -> None:
+    """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time, and on a session's first round the tokens it started with (#878, #987).
+    `kind` is 'build', 'read', or 'overhead' for every other call, and `session` is the call's Claude Code session id, left out when none is known, as on an older row (#1660).
     A log that cannot be written never stops a loop."""
     usage = reply.get("usage") or {}
-    row = {"story": story, "round": n, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
+    row = {"story": story, "round": n, "kind": kind, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
            "cache_read": usage.get("cache_read", 0), "cache_write": usage.get("cache_write", 0), "cost_usd": reply.get("cost_usd"),
            "stop": reply.get("stop", ""), "stderr_tail": reply.get("stderr", ""), "resumed": bool(reply.get("resumed")),
            "settings": reply.get("settings", ""),  # which setup ran, so the two start sizes can be compared (#911)
            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # when the row was written, so a stall shows as no newer row (#987)
+    if reply.get("session_id"):
+        row["session"] = reply["session_id"]
     if STORY_SIZE.get(story):
         row["size"] = STORY_SIZE[story]
     owner = story.removesuffix("-review")
@@ -614,7 +619,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
             try:
                 reply = run(prompt, cwd, max_turns=max_turns, session=session, system=SYSTEM, model=model_name, resume=claude_session)
             except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed once (#877)
-                log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumed}, why=why)
+                log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumed}, why=why, kind="build")
                 if resumed or not exc.session_id:
                     return {"done": False, "reason": f"{exc} It was resumed once and ran past the limit again." if resumed else str(exc),
                             "rounds": n, "tokens": tokens, "summary": summary}
@@ -626,7 +631,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
             reply = {**reply, "resumed": resumed}
             tokens += reply["tokens"]
             claude_session = reply["session_id"] or claude_session
-            log_round(session, n, model_name, reply, start_size(reply["session_id"]) if n == 1 and not resumed else None, why=why)
+            log_round(session, n, model_name, reply, start_size(reply["session_id"]) if n == 1 and not resumed else None, why=why, kind="build")
             summary = reply["text"]
             tell(f"Round {n}: {summary.strip()[:300]}")
             if limit := usage_limit(reply):  # a restart would hit the same limit (#1299)
