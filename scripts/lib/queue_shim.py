@@ -6,6 +6,7 @@ and health checks it.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 FIX = "run `olivercode install`"
@@ -71,6 +72,13 @@ def _strip_block(text: str) -> str:
     return text[:start] + text[end + len(BLOCK_END):].lstrip("\n")
 
 
+def _has_own_line(path: Path) -> bool:
+    """True when a line outside the OliverCode block puts ~/.local/bin on PATH (#1606).
+    shortcut: reads one-line PATH assignments, so a folder added by a sourced file or through a variable is missed; read more forms when a user reports one."""
+    folder = rf"(?:\$HOME|\$\{{HOME\}}|~|{re.escape(str(Path.home()))})/\.local/bin/?(?=[\"':\s;)]|$)"
+    return bool(re.search(rf"^[^#\n]*\b(?:PATH|path)\+?=[^#;\n]*{folder}", _strip_block(_read(path) or ""), re.M))
+
+
 def _points_at_olivercode(path: Path) -> bool:
     """True for a symlink whose target is some checkout's scripts/olivercode, live or gone."""
     return path.is_symlink() and os.readlink(path).endswith("/scripts/olivercode")
@@ -131,12 +139,13 @@ def uninstall_launcher(oc_root: Path) -> list[str]:
 
 def launcher_problem(oc_root: Path) -> str | None:
     """Why `olivercode` would not run from a new shell, or None. Needs the link to this checkout, and ~/.local/bin on the
-    PATH either now or through the profile block in a zsh and a bash startup file."""
+    PATH now, through the person's own line in any zsh or bash startup file, or through the profile block in one of each."""
     path = launcher_path()
     if not path.is_symlink() or Path(os.readlink(path)) != launcher_target(oc_root):
         return f"`olivercode` is not linked to this checkout at {path}, so a new shell will not find it. {FIX.capitalize()}"
     if not _local_bin_on_path():
         zsh, *bash = profile_files()
-        if not (_has_block(zsh) and any(_has_block(f) for f in bash)):
+        startup = [zsh, *(Path.home() / n for n in (".zprofile", ".zshrc", ".zlogin")), *bash]
+        if not (any(map(_has_own_line, startup)) or (_has_block(zsh) and any(map(_has_block, bash)))):
             return f"{path.parent} is not on the PATH of a new shell, so `olivercode` is not found. {FIX.capitalize()}"
     return None
