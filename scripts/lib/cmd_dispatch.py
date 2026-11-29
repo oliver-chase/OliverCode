@@ -43,14 +43,9 @@ CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
 WHOLE_RULE = "- The Check before landing command runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it and run only the tests of the files you changed\n"
 TARGETED_RULE = "- Before you commit, run the Check before landing command the story names\n"
-OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 OUTSIDER = "its author is not an owner, member or collaborator of the repo"
 COMMENT_CHARS = 6000  # the most comment text a brief carries, apart from the code (#1627)
-
-
-def own_people(row: dict) -> bool:
-    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build (#1474, #1627)."""
-    return row.get("author_association") in OWN_PEOPLE
+own_people = log_action.own_people  # one author rule for what a build reads and what holds a claim (#1629)
 
 
 def comment_section(comments: list[dict]) -> str:
@@ -182,7 +177,7 @@ def _refuse(why: str) -> int:
 
 def _claimant(story: dict, now: float) -> str:
     """'claimed by NAME at TIME' for a live claim, else ''; the same rule `log_action --check-claim` applies."""
-    lines = "\n".join(json.dumps({"body": c.get("body", "")}) for c in story.get("comments") or [])
+    lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
     reply = subprocess.CompletedProcess([], 0, lines, "")
     status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
     return "" if status == "free" else status

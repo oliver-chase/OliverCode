@@ -17,6 +17,8 @@ sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from lib import cmd_dispatch, cmd_owner, gh_budget, local_config
 import log_action  # noqa: E402
 
+OWN = {"author_association": "OWNER"}
+
 
 def together(*jobs):
     """Run each job in its own thread and wait for all of them."""
@@ -101,7 +103,7 @@ class ClaimRace(unittest.TestCase):
                 if "-f" in args:
                     comments.append(args[2].removeprefix("body="))
                     return subprocess.CompletedProcess([], 0, "https://example.invalid/c\n", "")
-                return subprocess.CompletedProcess([], 0, "".join(json.dumps({"body": b}) + "\n" for b in comments), "")
+                return subprocess.CompletedProcess([], 0, "".join(json.dumps({"body": b, **OWN}) + "\n" for b in comments), "")
 
         codes = {}
 
@@ -120,11 +122,55 @@ class ClaimRace(unittest.TestCase):
         now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
 
         def status(*bodies):
-            text = "".join(json.dumps({"body": b}) + "\n" for b in bodies)
+            text = "".join(json.dumps({"body": b, **OWN}) + "\n" for b in bodies)
             return log_action.claim_status("o/r", 9, lambda _a: subprocess.CompletedProcess([], 0, text, ""), now)
         self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))
         self.assertTrue(status(new, refresh).startswith("claimed by b"))
         self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))
+
+
+class ClaimAuthors(SharedState):
+    """#1629: only the repo's own people hold or free a claim, in dispatch and in the drain."""
+    NOW = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc).timestamp()
+
+    def row(self, body, who="OWNER"):
+        return {"body": body, "author_association": who}
+
+    def claim(self, who="OWNER", name="b1"):
+        return self.row(log_action.build_claim(name, datetime.fromtimestamp(self.NOW, timezone.utc)), who)
+
+    def holders(self, *pages):
+        """(what dispatch reads, what the drain reads) for a story whose comments fill these pages."""
+        from lib import cmd_drain
+
+        def runner(args):
+            shown = list(pages) if "--paginate" in args else list(pages[:1])
+            return subprocess.CompletedProcess(args, 0, json.dumps(shown), "")
+        rows = [row for page in pages for row in page]
+        with mock.patch.object(cmd_drain.time, "time", return_value=self.NOW):
+            drained = cmd_drain.Io(self.home, "o/r", "agent-x", runner=runner).claimed({"number": 5, "comments": len(rows)})
+        return cmd_dispatch.live_claim(runner, "o/r", 5, {"comments": rows}, self.NOW), drained
+
+    def test_an_own_people_claim_is_held_by_its_session(self):
+        for who in log_action.OWN_PEOPLE:
+            with self.subTest(who=who):
+                for holder in self.holders([self.claim(who)]):
+                    self.assertTrue(holder.startswith("claimed by b1 at "), holder)
+
+    def test_an_outside_claim_leaves_the_story_free(self):
+        for who in ("NONE", "CONTRIBUTOR", None):
+            with self.subTest(who=who):
+                self.assertEqual(("", ""), self.holders([self.claim(who)]))
+
+    def test_an_outside_release_or_commit_leaves_the_claim(self):
+        for later in ("Claim released\n- Session: b1", log_action.build_comment("x", "builder", "abc1234", 1, "ok")):
+            with self.subTest(later=later):
+                for holder in self.holders([self.claim(), self.row(later, "NONE")]):
+                    self.assertTrue(holder.startswith("claimed by b1 at "), holder)
+
+    def test_a_claim_past_the_first_page_is_read(self):
+        for holder in self.holders([self.row("hello")] * 30, [self.claim()]):
+            self.assertTrue(holder.startswith("claimed by b1 at "), holder)
 
 
 class RemoteBranches(unittest.TestCase):

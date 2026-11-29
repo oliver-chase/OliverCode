@@ -27,6 +27,7 @@ from lib import agent_loop  # noqa: E402
 
 ROLES = ("builder", "claim")
 CLAIM_HOURS = 2
+OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
@@ -66,6 +67,11 @@ def commit_names_story(commit, story, root=None):
     return None
 
 
+def own_people(row):
+    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build, or hold or free a claim (#1474, #1627, #1629)."""
+    return row.get("author_association") in OWN_PEOPLE
+
+
 def build_comment(agent, role, commit, files, result):
     """The comment text. One fact per line, so the story reads as a log."""
     return "\n".join([
@@ -97,14 +103,18 @@ def _expired(claimed_at, now):
 
 def claim_status(repo, story, runner=gh_api, now=None):
     """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment, else 'free'
-    (no claim, a stale claim or a claim followed by a commit). Reads comments over REST. Raises RuntimeError."""
+    (no claim, a stale claim or a claim followed by a commit). Only comments by the repo's own people count (#1629).
+    Reads comments over REST. Raises RuntimeError."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body}"])
+    done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body, author_association}"])
     if done.returncode != 0:
         raise RuntimeError((done.stderr or "gh api failed").strip())
     claim = None
     for line in done.stdout.splitlines():
-        body = json.loads(line)["body"] if line.strip() else ""
+        row = json.loads(line) if line.strip() else {}
+        if not own_people(row):
+            continue
+        body = row["body"]
         m = re.match(r"Claim\n- Session: (.+)\n- Time: (\S+)$", body)
         if m:
             if claim is None or claim[0] == m.group(1) or _expired(claim[1], _parse_time(m.group(2)) or now):
