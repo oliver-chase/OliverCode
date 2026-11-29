@@ -277,7 +277,17 @@ def missing_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
     if not (real_home() and install_linked(oc_root)):
         return []
     return [f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`"
-            for job in install_jobs() if not launchd.loaded(job.module.LABEL)]
+            for job in install_jobs() if not launchd.is_removed(job.module.LABEL) and not launchd.loaded(job.module.LABEL)]
+
+
+def removed_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
+    """One line per job the user removed with its unschedule command, with the command that turns it back on. A removed job is not a
+    failure, so health and the session start print this line and nothing else for it (#1609)."""
+    from lib.cmd_install import install_jobs, real_home
+    if not (real_home() and install_linked(oc_root)):
+        return []
+    return [f"The {job.name} is off, because you removed it. `olivercode {job.command} --schedule` turns it back on"
+            for job in install_jobs() if launchd.is_removed(job.module.LABEL)]
 
 
 def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
@@ -287,13 +297,16 @@ def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
     folder = agents or launchd.agents_dir()
     jobs = sorted(folder.glob("com.olivercode.*.plist"))
     missing = missing_job_lines()
-    if not jobs and not missing:
+    removed = removed_job_lines()
+    if not jobs and not missing and not removed:
         return 0, 0, 0
     gone = []
     for plist_file in jobs:
         args = launchd.job_arguments(plist_file)
         gone += [(plist_file.stem, a) for a in args[:2] if isinstance(a, str) and not Path(a).exists()]
     print("\nScheduled jobs:")
+    for line in removed:
+        print(f"  [INFO] {line}")
     if not gone and not missing:
         print("  [OK] every OliverCode scheduled job runs a file that exists")
         return 1, 0, 0

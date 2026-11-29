@@ -251,6 +251,9 @@ def _schedule_jobs() -> None:
     if not real_home():
         return
     for job in install_jobs():
+        if launchd.is_removed(job.module.LABEL):  # the user ran its unschedule command, so install leaves it off (#1609)
+            print(f"  [JOB] {job.name} is off, because you removed it. Turn it back on with `olivercode {job.command} --schedule`")
+            continue
         # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
         own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
         state = ("is running this install" if own else "loaded" if job.module.schedule(True) == 0
