@@ -7,7 +7,9 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
@@ -998,6 +1000,51 @@ class TestRunFolders(Base):
         self.assertEqual([], maintain.check_run_folders(True, str(self.tmp)))
         self.assertTrue(all(p.exists() for p in kept))
 
+    def test_a_run_keeps_claude_codes_temp_files_in_its_folder_and_removes_them_with_it(self):
+        write = ("import os, pathlib; folder = pathlib.Path(os.environ['CLAUDE_CODE_TMPDIR']); (folder / 'claude-1' / 'scratchpad').mkdir(parents=True); "
+                 "(folder / 'claude-1' / 'scratchpad' / 'note').write_text('x'); print(folder, os.environ['TMPDIR'])")
+        with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.dict(os.environ, {"CLAUDE_CODE_TMPDIR": "/elsewhere"}):
+            done = run_scope.run([sys.executable, "-c", write], stdout=subprocess.PIPE, text=True)
+        folder, tmpdir = done.stdout.split()
+        self.assertEqual((0, tmpdir, str(self.tmp)), (done.returncode, folder, os.path.dirname(folder)))
+        self.assertEqual([], list(self.tmp.iterdir()))
+
+    def test_the_user_temp_folder_is_the_systems_and_never_a_runs_own(self):
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "darwin"):
+            with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "/var/folders/x/T/\n", "")) as asked:
+                self.assertEqual("/var/folders/x/T", run_scope.user_temp())
+            self.assertEqual(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], asked.call_args.args[0])
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "linux"):
+            self.assertEqual(run_scope.BASE, run_scope.user_temp())
+
+    def test_health_reads_both_folders_and_gives_each_its_own_line(self):
+        user = temp_dir(self)
+        for n in range(3):
+            (user / f"shop-{n}").write_text("x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2), mock.patch.object(run_scope, "BASE", str(self.tmp)), \
+                mock.patch.object(run_scope, "user_temp", return_value=str(user)):
+            self.assertEqual((1, 0, 1), health_checks._check_temp_folder())
+        [ok, warned] = [l for l in out.getvalue().splitlines() if " entries " in l]
+        self.assertIn(f"[OK] temp folder {self.tmp} holds 0 entries", ok)
+        self.assertIn(f"[WARN] temp folder {user} holds 3 entries and 0.0 GB; most common prefixes: shop (3)", warned)
+
+    def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
+        from lib import cmd_owner
+        (self.tmp / "one").write_text("x")
+
+        def health():
+            print("  [WARN] gh is signed out")
+            health_checks._check_temp_folder(str(self.tmp))
+            return 0
+
+        with mock.patch.object(run_scope, "TEMP_ENTRIES", 0), mock.patch("lib.cmd_health.command_health", health):
+            problems = maintain.check_health()
+        code, out = quiet(maintain.report, problems, True)
+        self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))
+        self.assertIn(f"[REPORTED] temp: temp folder {self.tmp} holds 1 entries", (self.home / "maintenance.log").read_text())
+        self.assertEqual(([], []), (cmd_owner.open_items(), failure_log.entries()))
+
     def test_a_run_folder_is_named_for_its_runner_and_a_run_removes_its_own(self):
         with mock.patch.object(run_scope, "BASE", str(self.tmp)):
             run = run_scope._Run()
@@ -1027,6 +1074,187 @@ class TestRunFolders(Base):
         (self.tmp / "big").write_bytes(b"x" * 10)
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
             self.assertEqual((0, 0, 1), health_checks._check_temp_folder(str(self.tmp)))
+
+
+class TestTempSweep(Base):
+    """The daily run removes this user's old test leftovers and old run folders with no process number, and nothing else (#1638). Each test sweeps
+    only folders it built. A faked clock makes what it just made 4 days old, and a fake holder check stands in for lsof unless the test starts a holder."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = temp_dir(self, resolve=True)
+        self.later = time.time() + 4 * 86400
+        self.clock = mock.patch.object(maintain, "time", mock.Mock(time=lambda: self.later))
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
+        patch = mock.patch.object(run_scope, "held", return_value=set())
+        self.held = patch.start()
+        self.addCleanup(patch.stop)
+
+    def folder(self, name, parent=None):
+        path = (parent or self.tmp) / name
+        path.mkdir()
+        (path / "file").write_text("x")
+        return path
+
+    def young(self, path):
+        os.utime(path, (self.later - 86400,) * 2, follow_symlinks=False)
+
+    def names(self, folder=None):
+        return sorted(p.name for p in (folder or self.tmp).iterdir())
+
+    def test_an_old_leftover_folder_or_file_is_removed_and_counted(self):
+        self.folder("olivercode-test-home-ab_9cd0e")
+        (self.tmp / "olivercode-gates-12345678").write_text("x")
+        [problem] = maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual([], self.names())
+        self.assertEqual((True, "2 old test leftover(s) removed: olivercode-gates-12345678, olivercode-test-home-ab_9cd0e"), (problem.fixed, problem.text))
+        self.assertEqual("2 old test leftover(s): olivercode-gates-12345678, olivercode-test-home-ab_9cd0e", problem.removed)
+        self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
+
+    def test_an_old_run_folder_with_no_process_number_is_removed_and_counted(self):
+        self.folder("oc-run-ab_9cd0e")
+        [problem] = maintain.sweep_bare_run_folders(True, [str(self.tmp)])
+        self.assertEqual([], self.names())
+        self.assertEqual((True, "1 old run folder(s) with no process number removed: oc-run-ab_9cd0e"), (problem.fixed, problem.text))
+
+    def test_young_entries_stay_and_so_does_a_folder_with_one_young_part(self):
+        self.young(self.folder("olivercode-test-aaaaaaaa"))
+        deep = self.folder("inner", self.folder("olivercode-test-bbbbbbbb"))
+        self.young(deep / "file")
+        self.young(self.folder("oc-run-cccccccc") / "file")
+        self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
+        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
+        self.assertEqual(["oc-run-cccccccc", "olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb"], self.names())
+
+    def test_an_entry_just_made_with_an_old_modification_time_stays(self):
+        self.clock.stop()
+        path = self.folder("olivercode-test-aaaaaaaa")
+        for part in (path / "file", path):
+            os.utime(part, (1, 1))
+        self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
+        self.assertTrue(path.exists())
+        self.clock.start()
+
+    def test_any_other_name_stays(self):
+        names = ["olivercode-abcdefgh", "olivercode-test-abcdefg", "olivercode-test-abcdefghi", "olivercode-test-ABCDEFGH", "olivercode-test-abcdefgh.log",
+                 "my-olivercode-test-abcdefgh", "oc-run-abcdefg", "oc-run-abcdefghi", "oc-run-123-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
+        for name in names:
+            self.folder(name)
+        (self.tmp / "oc-run-filefile").write_text("x")  # a file, not a run folder
+        self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
+        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
+        self.assertEqual(sorted([*names, "oc-run-filefile"]), self.names())
+
+    def test_another_users_entry_stays(self):
+        self.folder("olivercode-test-aaaaaaaa")
+        with mock.patch.object(maintain.os, "getuid", return_value=os.getuid() + 1):
+            self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
+        self.assertEqual(["olivercode-test-aaaaaaaa"], self.names())
+
+    def test_a_link_stays_and_no_link_is_followed(self):
+        outside = temp_dir(self, resolve=True)
+        kept = self.folder("olivercode-test-outside1", outside)
+        (self.tmp / "olivercode-test-linklink").symlink_to(kept)
+        (self.tmp / "oc-run-linklink").symlink_to(kept)
+        (self.folder("olivercode-test-aaaaaaaa") / "way-out").symlink_to(outside)
+        maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
+        self.assertEqual(["oc-run-linklink", "olivercode-test-linklink"], self.names())
+        self.assertEqual(["file"], self.names(kept))
+
+    def test_a_held_entry_stays(self):
+        busy, free = self.folder("olivercode-test-busybusy"), self.folder("olivercode-test-freefree")
+        self.held.side_effect = lambda paths: {p for p in paths if p == busy}
+        [problem] = maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual("1 old test leftover(s) removed: olivercode-test-freefree", problem.text)
+        self.assertTrue(busy.exists())
+        self.assertFalse(free.exists())
+
+    def test_each_entry_is_judged_again_just_before_its_removal(self):
+        first, held_late, changed = (self.folder(f"olivercode-test-{c * 8}") for c in "abc")
+
+        def holders(paths):
+            if paths == [held_late]:
+                return {held_late}
+            if paths == [changed]:
+                self.young(changed / "file")
+            return set()
+
+        self.held.side_effect = holders
+        [problem] = maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual("1 old test leftover(s) removed: olivercode-test-aaaaaaaa", problem.text)
+        self.assertEqual([False, True, True], [p.exists() for p in (first, held_late, changed)])
+
+    def test_a_failed_holder_check_removes_nothing_and_the_report_says_why(self):
+        self.folder("olivercode-test-aaaaaaaa")
+        self.folder("oc-run-bbbbbbbb")
+        self.held.side_effect = OSError("lsof exited 1")
+        for fix in (True, False):
+            problems = [*maintain.sweep_test_leftovers(fix, [str(self.tmp)]), *maintain.sweep_bare_run_folders(fix, [str(self.tmp)])]
+            self.assertEqual("1 old test leftover(s) kept, because the check for processes that hold an entry failed: lsof exited 1", problems[0].text)
+            self.assertEqual([False, False], [p.fixed for p in problems])
+        self.assertEqual(["oc-run-bbbbbbbb", "olivercode-test-aaaaaaaa"], self.names())
+        self.assertIn("failed: lsof exited 1", quiet(maintain.report, problems, False)[1])
+
+    def test_a_holder_check_that_fails_part_way_reports_what_went_and_why_the_rest_stayed(self):
+        self.folder("olivercode-test-aaaaaaaa")
+        self.folder("olivercode-test-bbbbbbbb")
+        self.held.side_effect = [set(), set(), OSError("lsof exited 1")]
+        problems = maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual([True, False], [p.fixed for p in problems])
+        self.assertIn("1 old test leftover(s) kept, because", problems[1].text)
+        self.assertEqual(["olivercode-test-bbbbbbbb"], self.names())
+
+    def test_an_entry_that_cannot_be_removed_is_named(self):
+        self.folder("olivercode-test-aaaaaaaa")
+        with mock.patch.object(run_scope, "remove"):
+            [problem] = maintain.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertEqual((False, "1 old test leftover(s) could not be removed: olivercode-test-aaaaaaaa", ""), (problem.fixed, problem.text, problem.removed))
+
+    def test_check_only_names_the_count_and_removes_nothing(self):
+        self.folder("olivercode-test-aaaaaaaa")
+        self.folder("olivercode-test-bbbbbbbb")
+        [problem] = maintain.sweep_test_leftovers(False, [str(self.tmp)])
+        self.assertEqual((True, False, "2 old test leftover(s): olivercode-test-aaaaaaaa, olivercode-test-bbbbbbbb"), (problem.fixable, problem.fixed, problem.text))
+        self.assertEqual(2, len(self.names()))
+
+    def test_only_the_real_daily_run_sweeps_the_user_temp_folder_and_the_run_folder_base(self):
+        user = temp_dir(self, resolve=True)
+        self.folder("olivercode-test-useruser", user)
+        self.folder("olivercode-test-basebase")
+        self.folder("oc-run-basebase")
+        self.folder("oc-run-useruser", user)
+        with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.object(run_scope, "user_temp", return_value=str(user)):
+            self.assertEqual([], maintain.check_state(True, self.home, {"stateLogBytes": 0}))
+            self.assertEqual(2, len(self.names()))
+            with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
+                problems = maintain.check_state(True, limits={"stateLogBytes": 0})
+        self.assertEqual(["temp sweep", "temp sweep"], [p.step for p in problems])
+        self.assertEqual([], self.names())
+        self.assertEqual(["oc-run-useruser"], self.names(user))
+
+
+class TestHolders(unittest.TestCase):
+    """The holder check names an entry a process holds open or works in, with links resolved, and raises when it cannot list processes (#1638)."""
+
+    def test_an_open_file_and_a_working_folder_are_held_through_a_link_and_a_free_entry_is_not(self):
+        tmp = temp_dir(self, resolve=True)
+        for name in ("opened", "working", "free"):
+            (tmp / name).mkdir()
+        (tmp / "way").symlink_to(tmp)
+        # as `lsof -Fn` prints them: a process line, then each descriptor with its name. One name goes through the link, one only shares a prefix
+        listing = f"p7\nfcwd\nn{tmp}/way/working\nf3\nn{tmp}/opened/file\nf4\nn{tmp}/free-too\n"
+        asked = [tmp / "way" / "opened", tmp / "working", tmp / "way" / "free"]
+        with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing, "")):
+            self.assertEqual(set(asked[:2]), run_scope.held(asked))
+
+    def test_a_listing_that_fails_is_empty_or_runs_too_long_raises(self):
+        for outcome in (subprocess.CompletedProcess([], 1, "n/tmp/x\n", "denied"), subprocess.CompletedProcess([], 0, "", ""),
+                        subprocess.TimeoutExpired("lsof", 60), FileNotFoundError("lsof")):
+            with self.subTest(outcome=outcome), mock.patch.object(run_scope.subprocess, "run", side_effect=[outcome]):
+                with self.assertRaises(OSError):
+                    run_scope.held([Path("/tmp/x")])
 
 
 class TestHealthStep(Base):

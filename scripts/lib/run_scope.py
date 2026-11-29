@@ -1,11 +1,11 @@
 """One temp folder for each build and validation, removed with every process the run started (#1615).
 
-`popen` and `run` start a command in its own session with TMPDIR, TMP and TEMP naming a new folder. When the command ends, passes its time limit or the
+`popen` and `run` start a command in its own session with TMPDIR, TMP, TEMP and CLAUDE_CODE_TMPDIR naming a new folder. When the command ends, passes its time limit or the
 runner is stopped, every process the run still holds is ended and the folder is removed. A run's processes are the ones in its session, the ones whose
 environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
 A folder is named for the runner's pid, so a folder a runner left behind when it was killed names a process that is gone, and `leftovers` finds it (#1617).
 shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
-there ignores TMPDIR. A folder made before the pid was in its name has no owner, so it is never swept.
+there ignores TMPDIR. A folder made before the pid was in its name has no owner, so `leftovers` never lists it and maintain removes it by age (#1638).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 from collections import Counter
@@ -24,11 +25,12 @@ from time import monotonic, sleep  # bound here, so a test that fakes the landin
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
 RUN_PREFIX = "oc-run-"
-VARS = ("TMPDIR", "TMP", "TEMP")
+VARS = ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")  # the last holds Claude Code's own temp files, scratchpads included (#1638)
 GRACE = 3.0  # seconds a process gets to end after each signal
 DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
 TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
 TEMP_BYTES = 5 * 1024 ** 3
+HOLDER_SECONDS = 60  # the limit on listing what processes hold
 
 _active: set[_Run] = set()
 _starting = threading.Lock()  # held while a run starts, so stop_all finds each run with its process or not at all
@@ -135,6 +137,40 @@ def leftovers(base: str | None = None) -> list[Path]:
 def remove(path: Path) -> None:
     """Remove a leftover run folder the way a run removes its own."""
     _remove(str(path))
+
+
+def user_temp() -> str:
+    """The temp folder the system gives this user: on macOS the one `getconf` names, else BASE. TMPDIR is not read, since inside a run it names the
+    run folder (#1638)."""
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError):
+            named = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip()
+            if named:
+                return os.path.normpath(named)
+    return BASE
+
+
+def held(paths: list[Path]) -> set[Path]:
+    """The ones of `paths` that a process holds open or works in, itself or anything under it, compared with links resolved (#1638). Raises OSError
+    when the processes cannot be listed, so a caller removes nothing.
+    shortcut: lsof run by this user lists this user's processes only, a privileged listing is the upgrade if another account holds these files."""
+    lsof = shutil.which("lsof") or "/usr/sbin/lsof"  # by full path too: the daily job's PATH has no /usr/sbin
+    try:
+        ran = subprocess.run([lsof, "-nPw", "-Fn"], capture_output=True, text=True, errors="replace", timeout=HOLDER_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"{lsof} ran past {HOLDER_SECONDS} seconds") from exc
+    names = {line[1:] for line in ran.stdout.splitlines() if line.startswith("n/")}
+    if ran.returncode or not names:
+        raise OSError(f"{lsof} exited {ran.returncode} and listed {len(names)} paths {ran.stderr.strip()[:200]}".rstrip())
+    wanted: dict[str, list[Path]] = {}
+    for path in paths:
+        wanted.setdefault(os.path.realpath(path), []).append(path)
+    found = set()
+    for name in names:
+        real = Path(os.path.realpath(name))
+        for part in (real, *real.parents):
+            found.update(wanted.get(str(part), ()))
+    return found
 
 
 def temp_folder(base: str | None = None) -> tuple[int, int, list[tuple[str, int]]]:
