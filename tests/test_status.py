@@ -1417,6 +1417,18 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertIn("(email left out)", text)
         self.assertNotIn("|", text)
 
+    def test_speed_and_cost_splits_each_repo_and_the_total_beside_the_earlier_period(self):  # #1661
+        cost = self.part(self.report(self.record(held_seconds=3600, awake=True)), "Speed and cost")
+        a, rest = cost.split("### o/a")[1].split("### o/b")
+        total = rest.split("### Total")[1]
+        for part in (a, rest.split("### Total")[0], total):
+            now, before = part.split("The same length of time before it")
+            for name in cmd_status.PARTS.values():
+                self.assertIn(f"- {name}: time ", now)
+                self.assertIn(f"- {name}: time unknown, tokens unknown, dollars unknown.", before)
+        self.assertIn("- Keep-awake: time unknown, tokens unknown, dollars unknown.", a)
+        self.assertIn("- Keep-awake: time 60 minutes, tokens unknown, dollars unknown.", total.split("The same length")[0])
+
     def test_the_board_read_marks_why_each_story_is_held_and_leaves_epics_out(self):
         issues = [{"number": 1, "body": "Work type: Epic", "labels": [{"name": "epic"}]},
                   {"number": 2, "body": "", "labels": [{"name": "owner-action"}], "author_association": "OWNER"},
@@ -1427,6 +1439,103 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
         with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
+
+
+class TestWindowSplit(unittest.TestCase):  # #1661
+    START = datetime(2026, 11, 22, 10, tzinfo=timezone.utc).timestamp()
+    REPOS = [{"slug": "o/a", "name": "a"}, {"slug": "o/b", "name": "b"}]
+
+    def setUp(self):
+        self.projects = temp_dir(self)
+        (self.projects / "p").mkdir()
+        self.transcript("history", -600)  # the transcripts reach back past the window
+
+    def at(self, minute: int) -> str:
+        return f"{datetime.fromtimestamp(self.START + minute * 60, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+    def transcript(self, session: str, *minutes, cwd="/x/a", model="claude-sonnet-5-5"):
+        path = self.projects / "p" / f"{session}.jsonl"
+        path.write_text("\n".join(
+            json.dumps({"type": "assistant", "cwd": cwd, "timestamp": self.at(m),
+                        "message": {"id": f"{session}-{m}", "model": model, "usage": {"input_tokens": 1_000_000}}}) for m in minutes), encoding="utf-8")
+        os.utime(path, (self.START + 3600, self.START + 3600))
+
+    def call(self, kind: str | None, session: str | None, minute: int = 10, slug: str = "o/a", **extra) -> dict:
+        row = {"story": "story-5", "round": 1, "slug": slug, "input": 500, "output": 0, "cost_usd": 2.0, "at": self.at(minute), **extra}
+        return {**row, **({"kind": kind} if kind else {}), **({"session": session} if session else {})}
+
+    def log(self, *rows) -> list[dict]:
+        """A log whose first row and first session id are older than the window."""
+        return [self.call("build", "older", -300), *rows]
+
+    def split(self, rows, record=None) -> dict:
+        return cmd_status.window_split([(self.START, self.START + 3600)], self.REPOS, rows, record, self.projects)[0]
+
+    def lines(self, split: dict, slug: str = "") -> str:
+        return "\n".join(cmd_status.split_lines(split["repos"][slug] if slug else split["total"], split["chats"]))
+
+    def test_each_repo_and_the_total_show_each_part_and_a_logged_session_is_no_chat(self):
+        for session, cwd in (("build", "/x/a"), ("read", "/x/a"), ("over", "/x/a")):
+            self.transcript(session, 1, 4, cwd=cwd)
+        self.transcript("chat", 20, 25, cwd="/x/_worktrees/a-7")
+        self.transcript("chat-b", 30, cwd="/x/b/scripts")
+        split = self.split(self.log(self.call("build", "build"), self.call("read", "read"), self.call("overhead", "over"),
+                                    self.call("build", "other", slug="o/b")))
+        a = self.lines(split, "o/a")
+        self.assertIn("- Chats with subagents: time 5 minutes, tokens 2.0 million tokens, dollars $4.00 estimated at the rates of 2026-11-29.", a)
+        for name in ("Builders", "Readers", "Drain overhead"):
+            self.assertIn(f"- {name}: time 3 minutes, tokens 500 tokens, dollars $2.00.", a)
+        self.assertIn("- All parts: time 14 minutes, tokens 2.0 million tokens (partial), dollars $10.00 (partial).", a)
+        b = self.lines(split, "o/b")
+        self.assertIn("- Builders: time unknown, tokens 500 tokens, dollars $2.00.", b)  # its transcript is gone
+        self.assertIn("- Readers: time unknown, tokens unknown, dollars unknown.", b)
+        total = self.lines(split)
+        self.assertIn("- Chats with subagents: time 5 minutes, tokens 3.0 million tokens, dollars $6.00 estimated", total)
+        self.assertIn("- Builders: time 3 minutes (partial), tokens 1,000 tokens, dollars $4.00.", total)
+        self.assertIn("- Readers: time 3 minutes (partial), tokens 500 tokens (partial), dollars $2.00 (partial).", total)
+        self.assertNotRegex(total + a + b, r"\$0\.00|tokens 0 ")
+
+    def test_a_model_with_no_rate_and_a_missing_chat_transcript_read_unknown_and_partial(self):
+        self.transcript("chat", 20, model="mystery")
+        split = self.split(self.log())
+        self.assertIn("tokens 1.0 million tokens, dollars unknown.", self.lines(split, "o/a").split("\n")[0])
+        gone = {"story": "story-9", "repo": "a", "runner": "thread", "session": "gone", "round": 1, "at": self.at(30)}
+        self.transcript("priced", 40)
+        chats = self.lines(self.split(self.log(gone)), "o/a")
+        self.assertIn("tokens 2.0 million tokens (partial), dollars $2.00 (partial) estimated", chats.split("\n")[0])
+        self.assertIn("All parts: time under a minute (partial)", chats)
+
+    def test_chats_are_unknown_before_session_ids_were_logged_or_beside_a_call_with_none(self):
+        self.transcript("chat", 20)
+        for rows, why in (([self.call("build", "late", 30)], "records session ids only from"), ([], "records no session id"),
+                          (self.log(self.call("build", None)), "recorded tokens with no session id")):
+            split = self.split(rows)
+            self.assertIn(why, self.lines(split))
+            self.assertIn("- Chats with subagents: time unknown, tokens unknown, dollars unknown.", self.lines(split))
+
+    def test_a_row_with_no_kind_or_no_cost_and_a_log_that_starts_late_are_never_zero(self):
+        old = self.lines(self.split(self.log(self.call(None, "x"))), "o/a")
+        self.assertIn("- Builders: time unknown, tokens unknown, dollars unknown.", old)
+        timed_out = self.call("build", "x", usage_unknown=True, input=0, cost_usd=None)
+        mixed = self.lines(self.split(self.log(timed_out, self.call("build", "y"))), "o/a")
+        self.assertIn("- Builders: time unknown, tokens 500 tokens (partial), dollars $2.00 (partial).", mixed)
+        late = self.lines(self.split([self.call("build", "y", 30)]), "o/a")
+        self.assertIn("- Builders: time unknown, tokens 500 tokens (partial), dollars $2.00 (partial).", late)
+
+    def test_the_time_of_all_parts_leaves_out_the_held_time_that_overlaps_the_work(self):
+        self.transcript("build", 1, 4)
+        run = {"start": self.START, "ended": self.START + 3600, "held_seconds": 3600}
+        lines = self.lines(self.split(self.log(self.call("build", "build")), run))
+        self.assertIn("- Keep-awake: time 60 minutes,", lines)
+        self.assertIn("- All parts: time 3 minutes (partial),", lines)
+
+    def test_keep_awake_is_what_the_run_record_states_and_unknown_with_none(self):
+        run = {"start": self.START, "ended": self.START + 3600}
+        for record, want in ((None, "time unknown, tokens unknown, dollars unknown"), ({**run, "held_seconds": None}, "time unknown, tokens unknown"),
+                             ({**run, "held_seconds": 0}, "time none held, tokens unknown, dollars unknown"),
+                             ({**run, "held_seconds": 600, "held_tokens": 40, "held_cost_usd": 0.001}, "time 10 minutes, tokens 40 tokens, dollars under $0.01"),
+                             ({**run, "ended": self.START + 1800, "held_seconds": 1800}, "time 30 minutes (partial)")):
+            self.assertIn(f"- Keep-awake: {want}", self.lines(self.split(self.log(), record)))
 
 
 if __name__ == "__main__":
