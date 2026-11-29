@@ -6,6 +6,7 @@ from disk, moves .git out of a synced folder, and clears numbered sync-conflict 
 that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
 With --fix the daily run of a maintainer's install (one whose settings name an engineBranch) also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`, and one run-log row keeps them with each health failure and warning.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
+Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from lib import gitfiles
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
+REPORT_ONLY = {"blocker", "handoff"}  # problem steps the report names and no owner queue line asks about
 
 
 @dataclass
@@ -359,6 +361,12 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
     return found
 
 
+def check_handed_off(fix: bool) -> list[Problem]:
+    """Each handed-off chat still running is ended by --fix once its work is saved, and each chat named or kept is listed with why (#1636)."""
+    from lib import session_reap
+    return [Problem("handoff", text, fixable=state != "kept", fixed=state == "ended") for state, text in session_reap.sweep(fix)]
+
+
 def check_job_python(agents: Path | None = None) -> list[Problem]:
     """The installed daily job must run a python3 at the minimum; the plist names the one it runs."""
     plist_file = (agents or launchd.agents_dir()) / f"{LABEL}.plist"
@@ -572,7 +580,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(), *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
@@ -600,7 +608,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step == "blocker":  # a repeat gate block is reported only; no owner decision settles it (#1569)
+        elif p.step in REPORT_ONLY:  # a repeat gate block (#1569), and a handed-off chat kept or still running (#1636), no owner decision settles
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"

@@ -15,7 +15,8 @@ class Base(unittest.TestCase):
         self.home = temp_dir(self)
         self.root = temp_dir(self)
         self.claude = temp_dir(self)
-        for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}),
+        for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log"),
+                                              "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions")}),
                   mock.patch.object(maintain, "claude_dir", return_value=self.claude)):
             p.start(); self.addCleanup(p.stop)
         self.cfg = placement.Config(root=self.root, worktrees=self.root / "_worktrees", archive=self.root / "_archive", watch=[], allow=[])

@@ -4,7 +4,9 @@
 minutes, saves its uncommitted work, then ends its process and the commands under it. It never archives the chat and writes no transcript, app record or
 worktree. A chat that is starred, named by an open owner item, typed in after the handoff, mid-turn, running a land, validation or drain, or that cannot be
 read keeps running. session-reap.log in the OliverCode home names each chat that is kept or ended, and why. closeHandedOffChats false turns it off.
-shortcut: a chat that stays busy past the hour is left running, the follow-on story to #1613 closes older chats.
+`sweep` is the daily pass of `maintain --fix` (#1636): it judges every handed-off chat once, the retired ones and the older ones whose last handoff write
+another chat read, and ends the ones it can. An older chat no one read, or one with no process, is not named.
+shortcut: a chat that stays busy past the hour waits for the next daily `maintain --fix`, which ends it once it is quiet.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import re
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from time import monotonic, sleep, time
@@ -34,6 +37,11 @@ VALIDATORS = {"validate.sh", "run-tests.sh", "validate_gates.py", "smoke_runner.
 RUNNERS = {"unittest", "pytest", "py.test", "jest", "jest.js", "vitest", "vitest.mjs", "mocha", "playwright", "rspec", "phpunit", "ctest", "tox", "xcodebuild"}
 PACKAGE_TOOLS = {"npm", "npm-cli.js", "pnpm", "pnpm.cjs", "yarn", "yarn.js"}
 CHECK_NAMES = re.compile(r"(test|validate|check)(:.*)?")
+NO_PROCESS = "no process of it is running"
+HANDOFF_WRITE = re.compile(r"\bhandoff\s+write\b")  # the command of `olivercode handoff write`
+HANDOFF_READ = re.compile(r"\bhandoff\s+read\b")
+WRITTEN = re.compile(r"^Handoff written: (.+?)\. It is the only ", re.M)  # the first line `write` prints on success
+READ = re.compile(r"^Handoff read and deleted: (.+?)\. No copy is kept", re.M)  # the line `read` prints after the handoff
 
 
 class Keep(Exception):
@@ -89,11 +97,126 @@ def app_record(app: str) -> list[dict]:
     return found
 
 
+def all_records() -> list[dict]:
+    """Every readable desktop-app record that names a session. A record that cannot be read names no chat to end."""
+    found = []
+    for path in schedules.sessions_dir().glob("*/*/local_*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("sessionId"):
+            found.append(data)
+    return found
+
+
 def _when(value) -> float | None:
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except (AttributeError, ValueError):
         return None
+
+
+def _text(content) -> str:
+    """The text of a tool result's content, which is a string or a list of text blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return ""
+
+
+def handoff_events(path: Path) -> tuple[list[tuple[float, str]], list[tuple[float, str]]]:
+    """(each handoff file the transcript wrote with its time, each one it read with its time). Only a Bash result of `handoff write` or `handoff read` that
+    printed the success line counts. A line with no 'andoff' is never parsed, and a line that is not JSON is skipped. A file that cannot be read has none."""
+    commands: dict[str, str] = {}
+    writes, reads = [], []
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if "andoff" not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                    content = (row.get("message") or {}).get("content")
+                    at = _when(row.get("timestamp"))
+                except (ValueError, AttributeError):
+                    continue
+                if not isinstance(content, list) or at is None:
+                    continue
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "tool_use":
+                        given = block.get("input")
+                        commands[block.get("id")] = str(given.get("command", "")) if isinstance(given, dict) else ""
+                    elif block.get("type") == "tool_result":
+                        command, text = commands.get(block.get("tool_use_id"), ""), _text(block.get("content"))
+                        if HANDOFF_WRITE.search(command) and (found := WRITTEN.search(text)):
+                            writes.append((at, Path(found.group(1)).name))
+                        elif HANDOFF_READ.search(command) and (found := READ.search(text)):
+                            reads.append((at, found.group(1)))
+    except OSError:
+        return [], []
+    return writes, reads
+
+
+def older_chats(skip: set[str]) -> list[tuple[str, float, set[str]]]:
+    """(app, the time of its last handoff write, the ids that name it) for each chat not in `skip` whose last write another chat read. A newer write of the
+    same project replaces that file, so no read of it counts, and the first read after the write decides: a chat that read its own handoff is not one.
+    A chat whose transcript is gone has no write to read and reads nothing, so it keeps running."""
+    scanned = []  # (app, cli, writes, reads) for each chat with a transcript
+    for record in all_records():
+        app, cli = record["sessionId"], record.get("cliSessionId") or ""
+        path = usage_sessions.transcript(cli)
+        if path is not None:
+            writes, reads = handoff_events(path)
+            scanned.append((app, cli, writes, reads))
+    every_write = [(at, name) for _, _, writes, _ in scanned for at, name in writes]
+    found = []
+    for app, cli, writes, _ in scanned:
+        if not writes or app in skip:
+            continue
+        at, name = max(writes)
+        project = name.split("-handoff-")[0]
+        if any(later > at and other.split("-handoff-")[0] == project for later, other in every_write):
+            continue
+        reads_after = sorted((when, reader) for reader, _, _, reads in scanned for when, read in reads if read == name and when > at)
+        if not reads_after or reads_after[0][1] == app:
+            continue
+        found.append((app, at, {app, cli}))
+    return found
+
+
+def handed_off_chats() -> list[tuple[str, float, set[str]]]:
+    """(app, handed off at, the ids that name it) for each chat the daily sweep judges: each retired chat, then each older chat `older_chats` finds. The
+    chat that runs this check is never one."""
+    from lib import cmd_handoff
+    retired = cmd_handoff.stored_state()["retired"]
+    chats = [(rec["app"], rec.get("wrote", 0.0), {writer}) for writer, rec in retired.items()
+             if isinstance(rec, dict) and rec.get("app")]
+    chats += older_chats({app for app, _, _ in chats})
+    own = cmd_handoff.app_session()
+    return [chat for chat in chats if not (own and chat[0] == own)]
+
+
+def chat_name(app: str) -> str:
+    """The chat's app id and its title, for the log and the report."""
+    try:
+        return f'{app} "{app_record(app)[0].get("title", "")}"'
+    except Keep:
+        return app
+
+
+def idle(app: str) -> bool:
+    """True when no process of the chat `app` runs, so the daily sweep has nothing to end and names nothing."""
+    try:
+        chat_processes(app, table())
+    except Keep as keep:
+        return str(keep) == NO_PROCESS
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return False
 
 
 def read_transcript(path: Path, handed_off: float) -> tuple[float, set[str]]:
@@ -187,7 +310,7 @@ def chat_processes(app: str, rows: dict) -> set[int]:
     if not found:
         if unread:
             raise Keep(f"its process cannot be read: process {unread[0]} shows no environment")
-        raise Keep("no process of it is running", final=True)
+        raise Keep(NO_PROCESS, final=True)
     return found
 
 
@@ -244,20 +367,25 @@ def judge(writer: str) -> tuple[set[int], dict, set[str], str]:
     retired = cmd_handoff.stored_state()["retired"].get(writer)
     if not retired:
         raise Keep("no chat took it over", final=True)
-    app = retired["app"]
-    if app == cmd_handoff.app_session():
+    if retired["app"] == cmd_handoff.app_session():
         raise Keep("it is the chat that read the handoff", final=True)
+    return judge_chat(retired["app"], retired["wrote"], {writer})
+
+
+def judge_chat(app: str, handed_off: float, names: set[str]) -> tuple[set[int], dict, set[str], str]:
+    """(the chat's processes, the process table, its folders, its transcript id) when the chat `app`, handed off at `handed_off`, can be ended, else raises
+    Keep. `names` are the other ids the owner queue may name the chat by."""
     records = app_record(app)
     if any(r.get("isStarred") for r in records):
         raise Keep("it is starred", final=True)
     record = max(records, key=lambda r: r.get("lastActivityAt") or 0)
     cli = record.get("cliSessionId") or ""
-    if {writer, app, cli} & {i["session"] for i in cmd_owner.open_items()}:
+    if (names | {app, cli}) & {i["session"] for i in cmd_owner.open_items()}:
         raise Keep("an open owner item names it", final=True)
     path = usage_sessions.transcript(cli)
     if path is None:
         raise Keep("its transcript cannot be read: there is none")
-    last, folders = read_transcript(path, retired["wrote"])
+    last, folders = read_transcript(path, handed_off)
     if time() - last < QUIET:
         raise Keep("it was active in the last 2 minutes")
     rows = table()
@@ -301,24 +429,53 @@ def stop(roots: set[int], rows: dict) -> list[int]:
     return sorted(live)
 
 
+def end(judged: Callable[[], tuple], name: str) -> list[int]:
+    """Save the chat's work, judge it again since the save took time, end its processes and log it. Returns the processes still running."""
+    _, _, folders, cli = judged()
+    saved = save_work(folders, cli)
+    roots, rows, _, _ = judged()
+    left = stop(roots, rows)
+    log(f"ended {name}: process {', '.join(map(str, sorted(roots)))} and the commands under it, {len(saved)} work snapshot(s) saved first"
+        + (f". Still running: {', '.join(map(str, left))}" if left else ""))
+    return left
+
+
+def sweep(fix: bool) -> list[tuple[str, str]]:
+    """Judge each handed-off chat once, for the daily `maintain`: (state, text) for each chat it names. With `fix` a chat that can be judged is ended, else
+    it is only said to be ended. States: ended, stuck (still running after the stop), would, kept (with why). Nothing runs when the setting is off (#1636)."""
+    if not enabled():
+        return []
+    found = []
+    for app, handed_off, names in handed_off_chats():
+        if idle(app):
+            continue
+        name = chat_name(app)
+        try:
+            if not fix:
+                judge_chat(app, handed_off, names)
+                found.append(("would", f"{name} would be ended (run with --fix)"))
+                continue
+            left = end(lambda: judge_chat(app, handed_off, names), name)
+            found.append(("stuck", f"{name} is still running: process {', '.join(map(str, left))}") if left else ("ended", f"ended {name}"))
+        except Keep as keep:
+            found.append(("kept", f"kept {name}: {keep}"))
+        except Exception as exc:  # whatever fails, a chat that cannot be judged keeps running
+            found.append(("kept", f"kept {name}: it cannot be judged: {type(exc).__name__}: {exc}"))
+    for state, text in found:
+        if state == "kept":
+            log(text)
+    return found
+
+
 def check(writer: str) -> bool:
     """Judge the retired chat `writer` until it can be ended, a final reason keeps it or the wait runs out. True when it was ended."""
     from lib import cmd_handoff
     app = (cmd_handoff.stored_state()["retired"].get(writer) or {}).get("app") or writer
-    try:
-        name = f'{app} "{app_record(app)[0].get("title", "")}"'
-    except Keep:
-        name = app
+    name = chat_name(app)
     deadline, said = monotonic() + WAIT, ""
     while True:
         try:
-            _, _, folders, cli = judge(writer)
-            saved = save_work(folders, cli)
-            roots, rows, _, _ = judge(writer)  # again, since the save took time
-            left = stop(roots, rows)
-            log(f"ended {name}: process {', '.join(map(str, sorted(roots)))} and the commands under it, {len(saved)} work snapshot(s) saved first"
-                + (f". Still running: {', '.join(map(str, left))}" if left else ""))
-            return not left
+            return not end(lambda: judge(writer), name)
         except Keep as keep:
             why, final = str(keep), keep.final
         except Exception as exc:  # whatever fails, a chat that cannot be judged keeps running
