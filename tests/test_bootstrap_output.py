@@ -68,6 +68,29 @@ class BootstrapOutput(unittest.TestCase):
                               capture_output=True, text=True)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
 
+    def validate(self):
+        return subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env, capture_output=True, text=True)
+
+    def test_the_shipped_docs_check_names_a_doc_the_readme_misses_and_validation_passes(self):
+        (self.repo / "README.md").write_text("# shop\n")
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("docs/repo-structure-contract.md is not linked from README.md", done.stdout)
+        self.assertIn("add a row to its Documentation table", done.stdout)
+        self.assertIn("docs check: fix the lines above", done.stdout)
+
+    def test_the_shipped_docs_check_passes_a_repo_with_no_readme(self):
+        self.assertFalse((self.repo / "README.md").exists())
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("docs check passed.", done.stdout)
+
+    def test_the_docs_check_step_is_skipped_without_the_docs_check_file(self):
+        (self.repo / "scripts" / "docs_check.py").unlink()
+        done = self.validate()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertNotIn("=== validate: docs check ===", done.stdout)
+
     def test_validate_sh_fails_when_the_repo_check_fails(self):
         (self.repo / "package.json").write_text(
             json.dumps({"scripts": {"validate": "exit 1"}}))
