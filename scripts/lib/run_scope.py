@@ -23,6 +23,8 @@ from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
 
+from lib.cli import MIN_PYTHON, python_version
+
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
 RUN_PREFIX = "oc-run-"
 VARS = ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")  # the last holds Claude Code's own temp files, scratchpads included (#1638)
@@ -255,10 +257,24 @@ def _signals_unwind():
             signal.signal(sig, signal.SIG_DFL)
 
 
+def _current_python(env: dict, folder: str) -> dict:
+    """The env with a folder of the run's first on PATH, holding a python3 that links to the runner's interpreter, when the python3 first on PATH is older
+    than MIN_PYTHON and the runner is not. Every other PATH entry keeps its order, and the folder goes with the run folder (#1711)."""
+    path = env.get("PATH", "")
+    first = shutil.which("python3", path=path) if path else None
+    if not first or (python_version(first) or (0, 0)) >= MIN_PYTHON or sys.version_info[:2] < MIN_PYTHON:
+        return env
+    link = os.path.join(folder, "bin")
+    os.makedirs(link)
+    os.symlink(sys.executable, os.path.join(link, "python3"))
+    return {**env, "PATH": os.pathsep.join([link, path])}
+
+
 @contextlib.contextmanager
 def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, **kw):
     """subprocess.Popen inside a run folder of its own. `timed_out` on the process is True once the run passed `timeout` seconds and was stopped.
-    After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run."""
+    After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run.
+    An older python3 first on PATH is replaced by the runner's interpreter for the run (#1711)."""
     with _signals_unwind():
         run_ = None
         try:
@@ -267,7 +283,7 @@ def popen(argv: list[str], timeout: float | None = None, env: dict | None = None
                     raise SystemExit("The runner is stopping, so no new run starts.")
                 run_ = _Run()
                 _active.add(run_)
-                env = {**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}
+                env = _current_python({**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}, run_.folder)
                 proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
                 proc.timed_out = False
                 run_.proc = proc

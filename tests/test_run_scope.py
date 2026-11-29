@@ -262,6 +262,50 @@ class TestStoppedRun(Base):
         self.stopped()
 
 
+INNER = ('python3 -c "import os, sys; print(os.path.realpath(sys.executable))" > "$SEEN"\n'
+         'printf "%s\\n" "$PATH" "$TMPDIR" >> "$SEEN"\n')
+
+
+class TestCurrentPython(Base):
+    """A run's python3 is a current one even when an older python3 comes first on PATH (#1711)."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = temp_dir(self)
+        (self.old / "python3").write_text("#!/bin/sh\necho 3 9\n")  # an old python3 that answers the version query and runs nothing else
+        (self.old / "python3").chmod(0o755)
+        self.extra = temp_dir(self)
+        (self.repo / "scripts" / "inner.sh").write_text(INNER)
+        self.script("bash scripts/inner.sh\n")
+
+    def start(self, *front):
+        """Run the script with `front` first on PATH, and return that PATH with the lines the script saw."""
+        path = os.pathsep.join([*map(str, front), os.environ["PATH"]])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            run_scope.run(["bash", "scripts/validate.sh"], cwd=self.repo, stdout=subprocess.DEVNULL)
+        return path, self.seen.read_text().splitlines()
+
+    def test_a_script_that_starts_another_script_gets_the_runners_python3(self):
+        path, (exe, run_path, tmp) = self.start(self.old, self.extra)
+        self.assertEqual(os.path.realpath(sys.executable), exe)
+        first, *rest = run_path.split(os.pathsep)
+        self.assertEqual(path.split(os.pathsep), rest)  # every other entry keeps its order
+        self.assertEqual(tmp, os.path.dirname(first))
+        self.assertFalse(os.path.exists(tmp))  # the added folder went with the run folder
+        self.assertFalse(os.path.exists(first))
+
+    def test_a_current_python3_first_on_path_leaves_the_path_unchanged(self):
+        good = temp_dir(self)
+        os.symlink(sys.executable, good / "python3")
+        path, (_, run_path, _) = self.start(good)
+        self.assertEqual(path, run_path)
+
+    def test_a_runner_below_the_minimum_leaves_the_path_unchanged(self):
+        with mock.patch.object(run_scope, "MIN_PYTHON", (99, 0)):
+            path, (_, run_path, _) = self.start(self.old)
+        self.assertEqual(path, run_path)
+
+
 class TestLongPaths(Base):
     def test_a_socket_under_the_run_folder_stays_within_the_limit_even_in_a_run_inside_a_run(self):
         bind = ("import os, socket, tempfile; path = os.path.join(tempfile.mkdtemp(prefix='olivercode-test-'), 'server.sock'); "
