@@ -313,6 +313,38 @@ class TestBugIntake(unittest.TestCase):
         self.assertNotIn("line 1\n", cand["text"])
         self.assertEqual("staging", cand["branch"])
 
+    def test_an_outside_issue_title_is_left_out_of_the_readers_question(self):  # #1630
+        self.run_bugs("")
+        self.stop("Close refused: no commit")
+        opened = [{"number": n, "title": f"title of {who}", "author_association": who} for n, who in enumerate(("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"), 20)]
+        self.run_bugs("NOT A BUG\nx", opened=opened)
+        task = self.prompts[0][0]
+        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.assertIn(f"title of {who}", task)
+        for who in ("CONTRIBUTOR", "NONE"):
+            self.assertNotIn(f"title of {who}", task)
+
+    def test_a_filed_story_that_is_open_counts_as_open_whoever_wrote_it(self):  # #1630
+        reason = "Close refused: no commit"
+        entry = {"verdict": "bug", "story": 30, "at": "2998-01-01T00:00:00Z"}
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
+        self.stop(reason)
+        self.run_bugs("", opened=[{"number": 30, "title": "t", "author_association": "NONE"}])
+        self.assertEqual([], self.calls)
+
+    def test_a_pull_request_run_is_skipped_and_the_older_runs_are_judged(self):  # #1630
+        def failed(rows, runs):
+            listed = [{"id": n, "event": event, "conclusion": result} for n, (event, result) in enumerate(rows)]
+            gh = lambda args: mock.Mock(returncode=0, stdout=json.dumps({"workflow_runs": listed}))
+            return intake.failed_ci_run("o/r", gh, runs=runs).get("id")
+        for event in ("pull_request", "pull_request_target"):
+            with self.subTest(event=event):
+                self.assertIsNone(failed([(event, "failure"), ("push", "success")], 1))  # bug intake
+                self.assertEqual(1, failed([(event, "success"), ("push", "failure")], 1))
+                self.assertIsNone(failed([(event, "failure"), ("push", "failure"), ("push", "success")], 2))  # the drain
+                self.assertEqual(1, failed([(event, "failure"), ("push", "failure"), ("push", "failure")], 2))
+                self.assertIsNone(failed([(event, "failure")], 1))
+
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
         from check_story_format import check_body
         for reply in (BODY, BODY.replace("Fit: reuses.\n\n", "")):

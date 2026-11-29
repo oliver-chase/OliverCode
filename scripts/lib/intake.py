@@ -302,8 +302,11 @@ def api_json(gh, path: str) -> dict:
 
 
 def failed_ci_run(slug: str, gh, branch: str = "staging", runs: int = 1) -> dict:
-    """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}. A failed read is {} too."""
-    found = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page={runs}").get("workflow_runs") or []
+    """The newest completed CI run on the branch when the newest `runs` of them all failed, else {}. A failed read is {} too.
+    A pull request's run is skipped, since an outsider can start one under the same branch name (#1630).
+    shortcut: only the 20 newest runs are read, so 20 newer pull request runs read as not failed, page further when that is seen."""
+    listed = api_json(gh, f"repos/{slug}/actions/runs?branch={branch}&status=completed&per_page=20").get("workflow_runs") or []
+    found = [r for r in listed if r.get("event") not in ("pull_request", "pull_request_target")][:runs]
     return found[0] if len(found) >= runs and all(r.get("conclusion") == "failure" for r in found) else {}
 
 
@@ -408,6 +411,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
     places in OliverCode's code is filed nowhere (#1596)."""
     from check_story_format import check_body  # noqa: PLC0415
+    from log_action import own_people  # noqa: PLC0415
     maintainer = bool(setting("engineBranch"))
     if not maintainer and engine_checkout(root):
         return 0
@@ -480,7 +484,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         if reads >= MAX_READS:
             break
         reads += 1
-        titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened)
+        titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader (#1630)
         reply = read(f"The failure:\n{c['text']}\n\nOliverCode's own code is at {OC_ROOT}.\n\nThe open stories:\n{titles}\n", root, "bug-intake", "", brief=BUG_BRIEF, say=say)
         if reply["verdict"] == "none":
             continue  # no answer, so nothing is recorded and the next run reads it again

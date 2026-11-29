@@ -186,7 +186,7 @@ class DrainCase(unittest.TestCase):
             io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, ""))
             with mock.patch.object(io, "branch", return_value="staging"):
                 self.assertEqual(expected, io.ci_failure())
-            self.assertEqual([["api", "repos/o/r/actions/runs?branch=staging&status=completed&per_page=2"]], calls)
+            self.assertEqual([["api", "repos/o/r/actions/runs?branch=staging&status=completed&per_page=20"]], calls)
 
     def test_every_priority_builds_again_once_the_base_passes_after_a_landing(self):  # #1431
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)

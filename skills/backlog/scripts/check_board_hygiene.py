@@ -24,7 +24,7 @@ import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import gh_budget  # noqa: E402
 import complete_story as cs  # noqa: E402
-from log_action import gh_api  # noqa: E402
+from log_action import gh_api, own_people  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
 ITEM_LIMIT = 2000
@@ -173,9 +173,14 @@ def closed_as_not_planned(repo, number, runner):
     return result.stdout.strip() == "not_planned"
 
 
+def own_comments(pages):
+    """The comments the repo's own people wrote, from the pages of a slurped read. Nobody else's close mark or builder entry counts (#1630)."""
+    return [c for page in pages for c in page if own_people(c)]
+
+
 def check_close_gate(items, config, finished="Complete", runner=gh_api):
-    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment
-    holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
+    """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
+    own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
     or the web has none, and skipped the QA, live and hook or job checks (#836). An issue closed as not planned is a
     duplicate whose findings moved to a surviving story, so it is skipped (#1074). A null or absent key switches the
     dimension off, and a failed read exits so a cut-short read can never pass as clean."""
@@ -199,7 +204,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             data, _ = cs.fetch(own, number, runner)
         except (RuntimeError, ValueError) as exc:
             sys.exit(f"cannot read #{number} to check how it closed: {exc}")
-        if not cs.closed_by_script(data):
+        if not cs.closed_by_script(own_comments(data)):
             problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed without complete_story.py. "
                             f"Fix: reopen #{number} and run complete_story.py --story {number} --config CONFIG --evidence TEXT")
     return problems
@@ -215,7 +220,7 @@ def is_foreign(item, config):
 
 
 def open_issue_comments(items, config, runner=run_gh):
-    """Comments for the open items still in a waiting lane, the only ones built_not_moved reads.
+    """The own people's comments for the open items still in a waiting lane, the only ones built_not_moved reads.
     Each read is one REST call, so the shared GraphQL budget stays untouched. A card of another repo
     is skipped: its number belongs to that repo, so the lookup here would be a 404."""
     repo = f"{config['repoOwner']}/{config['repoName']}"
@@ -225,7 +230,7 @@ def open_issue_comments(items, config, runner=run_gh):
         if i.get("status") not in WAITING_STATUSES or not number or is_foreign(i, config):
             continue
         pages = json.loads(runner(["api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments"]) or "[]")
-        out[number] = [{"body": b} for b in cs.flatten(pages)]
+        out[number] = own_comments(pages)
     return out
 
 
