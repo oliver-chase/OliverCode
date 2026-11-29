@@ -18,6 +18,12 @@ if [[ -f scripts/check-structure-contract.mjs ]] && command -v node >/dev/null 2
   node scripts/check-structure-contract.mjs
 fi
 
+# The docs check names a document the README does not link, with the fix. It reports and never fails validation: bootstrap adds a file to docs/ that an existing README does not link.
+if [[ -f scripts/docs_check.py ]]; then
+  echo "=== validate: docs check ==="
+  python3 scripts/docs_check.py || echo "docs check: fix the lines above"
+fi
+
 # The repo's own tests. This mirrors the detector in OliverCode's scripts/lib/repo_profiles.py (validation_commands): the first npm script named validate, check or test,
 # else pytest, go test, cargo test or make test, whichever the repo has.
 run_check() { echo "=== validate: $* ==="; "$@"; }
