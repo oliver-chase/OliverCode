@@ -7,6 +7,7 @@ that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc 
 With --fix the daily run of a maintainer's install (one whose settings name an engineBranch) also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`, and one run-log row keeps them with each health failure and warning.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
 Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
+It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 """
 
@@ -431,14 +432,16 @@ def check_queues(fix: bool) -> list[Problem]:
 
 
 def check_outsiders(fix: bool) -> list[Problem]:
-    """Queues each issue or pull request by an author outside `allowedAuthors` for the owner once."""
+    """Queues each issue or pull request by an author outside `allowedAuthors` for the owner once. Each warning of `outsiders.warn` is a
+    fixable problem, so the report lists it and queues no owner line (#1634)."""
     from lib import cmd_sweep, outsiders
     try:
         cfgs = [json.loads(p.read_text()) for _, p in cmd_sweep.boards()] if fix else []
-        outsiders.check([(c["repoName"], f"{c['repoOwner']}/{c['repoName']}") for c in cfgs])
+        found = [(c["repoName"], f"{c['repoOwner']}/{c['repoName']}") for c in cfgs]
+        outsiders.check(found)
+        return [Problem("outsiders", line, fixable=True) for line in outsiders.warn(found)]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False)]
-    return []
 
 
 def suite_record(code: int, out: str) -> dict:
