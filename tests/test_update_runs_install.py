@@ -17,6 +17,9 @@ class UpdateRunsInstall(unittest.TestCase):
         patcher = mock.patch("lib.update_state.rewritten", return_value=False)  # never realign the real checkout
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch("lib.update_state.detached", return_value=False)  # a branch checkout pulls, never moves to the tag (#1611)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_update(self, codes):
         """codes: the exit code for pull, install and sync-hooks, in order. The clean-checkout check is

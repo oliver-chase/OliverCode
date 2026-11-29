@@ -36,6 +36,32 @@ def _free_branch(root: Path) -> str:
     return name
 
 
+def detached(root: Path) -> bool:
+    """True when HEAD names no branch, as a steady copy on the stable tag does. Such a checkout moves to the tag, not a pull (#1611)."""
+    return gitfiles.run(root, "symbolic-ref", "-q", "HEAD").returncode != 0
+
+
+def stable_commit(root: Path) -> str | None:
+    """The commit the fetched stable tag names, or None when origin has no stable tag (#1611)."""
+    out = gitfiles.run(root, "rev-parse", "--verify", "--quiet", "refs/tags/stable^{commit}")
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def version_label(root: Path, rev: str) -> str:
+    """`v2.0.0 (abc1234)`: the VERSION file at REV, with the short commit, so an update names the versions it moved between (#1611)."""
+    version = gitfiles.run(root, "show", f"{rev}:VERSION").stdout.strip()
+    return f"v{version} ({rev[:7]})" if version else rev[:7]
+
+
+def move_to_stable(root: Path) -> tuple[str, str] | None:
+    """Check out the stable tag's commit and return (old HEAD, new HEAD), or None when git refused (#1611).
+    `checkout` leaves a tracked edit alone, so the caller has already refused a dirty checkout."""
+    old = gitfiles.run(root, "rev-parse", "HEAD").stdout.strip()
+    if gitfiles.run(root, "checkout", "--quiet", "--detach", "refs/tags/stable").returncode != 0:
+        return None
+    return old, gitfiles.run(root, "rev-parse", "HEAD").stdout.strip()
+
+
 def upstream(root: Path) -> str:
     """The branch this checkout tracks, or origin/main when none is set (#1032)."""
     out = gitfiles.run(root, "rev-parse", "--abbrev-ref", "@{u}")
@@ -76,8 +102,18 @@ def realign(root: Path) -> tuple[str, str] | None:
     return backup, target
 
 
+def _untracked_clash(root: Path, incoming: set[str], q: str) -> tuple[str, str] | None:
+    """The refusal when the release adds a path this checkout already holds untracked, with the stash that moves it aside."""
+    blocked = sorted(incoming & _lines(gitfiles.run(root, "ls-files", "--others", "--exclude-standard")))
+    if not blocked:
+        return None
+    paths = " ".join(shlex.quote(p) for p in blocked)
+    return (f"the release adds {', '.join(blocked)}, which this checkout already holds as an untracked file",
+            f"git -C {q} stash push --include-untracked -m 'before olivercode update' -- {paths}")
+
+
 def problem(root: Path) -> tuple[str, str] | None:
-    """(what is wrong, the one command that fixes it), or None when the checkout can fast-forward."""
+    """(what is wrong, the one command that fixes it), or None when the checkout can fast-forward or move to the stable tag."""
     q = shlex.quote(str(root))
     if _git_path(root, "rebase-merge").exists() or _git_path(root, "rebase-apply").exists():
         return ("a rebase is in progress", f"git -C {q} rebase --abort")
@@ -86,6 +122,12 @@ def problem(root: Path) -> tuple[str, str] | None:
     if gitfiles.run(root, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         return ("the checkout has uncommitted changes to tracked files",
                 f"git -C {q} stash push -m 'before olivercode update'")
+    if detached(root):  # a steady copy on the stable tag moves to the tag, which origin moves by hand (#1611)
+        if gitfiles.run(root, "fetch", "--quiet", "--tags", "--force").returncode != 0:
+            return ("could not fetch from origin", f"git -C {q} fetch --tags --force")
+        if stable_commit(root) is None:
+            return ("origin has no stable tag to move this checkout to", f"git -C {q} switch main")
+        return _untracked_clash(root, _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "refs/tags/stable")), q)
     if gitfiles.run(root, "rev-parse", "--abbrev-ref", "@{u}").returncode != 0:
         return ("this branch has no upstream to pull from", f"git -C {q} branch --set-upstream-to=origin/main")
     if gitfiles.run(root, "fetch", "--quiet").returncode != 0:
@@ -97,10 +139,5 @@ def problem(root: Path) -> tuple[str, str] | None:
         return (f"{len(held)} commit(s) on this checkout are not on origin{more}: {'; '.join(held)}. The fix keeps them on a local branch, "
                 "needs no write access to origin, and leaves the checkout level with origin/main", ahead_fix(root))
     incoming = _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "@{u}")) if behind else set()
-    blocked = sorted(incoming & _lines(gitfiles.run(root, "ls-files", "--others", "--exclude-standard")))
-    if blocked:
-        paths = " ".join(shlex.quote(p) for p in blocked)
-        return (f"the release adds {', '.join(blocked)}, which this checkout already holds as an untracked file",
-                f"git -C {q} stash push --include-untracked -m 'before olivercode update' -- {paths}")
-    return None
+    return _untracked_clash(root, incoming, q)
 

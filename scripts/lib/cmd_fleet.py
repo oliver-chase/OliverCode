@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -310,7 +311,8 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
     """
     root = oc_root or OC_ROOT
     stuck = update_state.problem(root)
-    if not stuck and update_state.rewritten(root):  # origin replaced commits this checkout holds (#1032)
+    detached = update_state.detached(root)  # a steady copy on the stable tag has no branch to rewrite or pull (#1611)
+    if not stuck and not detached and update_state.rewritten(root):  # origin replaced commits this checkout holds (#1032)
         saved = update_state.realign(root)
         if not saved:
             print("olivercode update changed nothing: could not save the old main to a backup branch and realign.")
@@ -321,9 +323,22 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
         print(f"olivercode update changed nothing: {what}.")
         print(f"Fix: {fix}")
         return 1
-    pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
-    if pull_code != 0:
-        return pull_code
+    if detached:
+        moved = update_state.move_to_stable(root)
+        if not moved:
+            print("olivercode update changed nothing: git could not check out the stable tag.")
+            print(f"Fix: git -C {shlex.quote(str(root))} checkout --detach refs/tags/stable")
+            return 1
+        old, new = moved
+        if old == new:
+            print(f"olivercode update: this checkout is already on stable {update_state.version_label(root, new)}.")
+        else:
+            print(f"olivercode update: the stable tag moved from {update_state.version_label(root, old)} "
+                  f"to {update_state.version_label(root, new)}.")
+    else:
+        pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
+        if pull_code != 0:
+            return pull_code
     launcher = [sys.executable, str(root / "scripts" / "olivercode")]
     install_code = subprocess.run([*launcher, "install"]).returncode
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
