@@ -2,7 +2,7 @@
 
 Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work: it re-points
 a dangling activation link, prunes a worktree whose folder is gone, deletes merged local branches, downloads git files that iCloud evicted
-from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut. A problem that is not safe to change on its own (hooks
+from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut, and the run folders a crashed run left in the temp folder are removed (#1617). A problem that is not safe to change on its own (hooks
 that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
 With --fix the daily run of a maintainer's install (one whose settings name an engineBranch) also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`, and one run-log row keeps them with each health failure and warning.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, newer_python
-from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_state
+from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_state, run_scope
 from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
@@ -462,6 +462,7 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
 
 
 STATE_STEP = "state"
+RUN_STEP = "run folders"
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", "work-map-state.json", "city.html", "city-github.json")  # written by removed jobs under names that differ from theirs
 UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-due.json", "disabled-launchagents", "drain-*.out", "first-context.jsonl", "first-run.json",
@@ -544,12 +545,28 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     return found
 
 
+def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
+    """A run folder whose runner is gone was left by a crash, and no process holds it. With --fix each is removed and counted. A folder whose
+    runner is alive is never touched, and nothing else in the temp folder is (#1617)."""
+    dead = run_scope.leftovers(base)
+    if not dead:
+        return []
+    if not fix:
+        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run: {_names(dead)}", fixable=True)]
+    for path in dead:
+        run_scope.remove(path)
+    left = [p for p in dead if os.path.lexists(p)]
+    if not left:
+        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {_names(dead)}", fixable=True, fixed=True)]
+    return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {_names(left)}", fixable=True)]
+
+
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(), *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(), *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
