@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # ─── Upgrade Rehearsal ────────────────────────────────────────────────────
-# Rehearses the update a main user runs: installs OliverCode from origin/main in a sandbox HOME, moves that
-# install's origin to REF (staging's head), then runs `olivercode update`, `health` and `sync-hooks` there. Every
-# hook command in the sandbox's settings.json must still name a file that exists, and every launchd job the
-# install scheduled must name a command the launcher still has. Nothing outside the sandbox is touched.
+# Rehearses the update a main user runs: installs OliverCode from origin/main in a sandbox HOME with one repo in
+# the fleet registry, moves that install's origin to REF (staging's head), then runs `olivercode update`, `health`
+# and `sync-hooks` there. The update must print no unknown-command error, name each removed command once and name
+# the registry repo. Every hook command in the sandbox's settings.json and every file in ~/.local/bin must still
+# name a file that exists, and every launchd job the install scheduled must name a command the launcher still has.
+# Nothing outside the sandbox is touched.
 #
 # Usage: bash scripts/qa/rehearse-upgrade.sh REPO REF   (REPO is a clone with origin/main fetched; REF is a commit that descends from it)
 # Exit codes: 0 = the update works, 1 = a step failed (its name and output are printed).
 set -u
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE OLIVERCODE_HOME OLIVERCODE_LOCAL_CONFIG OLIVERCODE_FLEET_REGISTRY
 [ $# -eq 2 ] || { echo "Usage: rehearse-upgrade.sh REPO REF" >&2; exit 1; }
 REPO="$(cd "$1" && pwd)"; REF="$2"
 ROOT="$(mktemp -d)"; H="$ROOT/home"; OC="$ROOT/OliverCode"; UP="$ROOT/up.git"
@@ -27,6 +29,7 @@ step() { # $1 = name, rest = command run in the sandbox install with the sandbox
   out="$(cd "$OC" && HOME="$H" "$@" 2>&1)" || fail "$name" "$out"
 }
 oc() { python3 scripts/olivercode "$@"; }
+commands() { cd "$OC" && python3 -c 'import sys; sys.path.insert(0, "scripts"); from lib import cli; print("\n".join(sorted({r.split()[1] for r, _ in cli.COMMANDS})))'; }
 
 REAL_ORIGIN="$(git -C "$REPO" remote get-url origin 2>/dev/null)"
 git init -q --bare "$UP" || fail "make the sandbox origin" ""
@@ -34,8 +37,19 @@ out="$(git -C "$UP" fetch -q "$REPO" refs/remotes/origin/main:refs/heads/main 2>
 git -C "$UP" symbolic-ref HEAD refs/heads/main
 out="$(git clone -q "$UP" "$OC" 2>&1)" || fail "clone main into the sandbox" "$out"
 step "install from main" oc install
+OLD_COMMANDS="$(commands)" || fail "list main's commands" "$OLD_COMMANDS"
+git init -q "$ROOT/rehearsal-repo" && mkdir -p "$H/.olivercode/fleet" || fail "make the registry repo" ""
+printf '{"profiles": {"rehearsal-repo": {"path": "%s"}}}\n' "$ROOT/rehearsal-repo" > "$H/.olivercode/fleet/repo-profiles.json"
+step "sync-hooks from main" oc sync-hooks
 out="$(git -C "$UP" fetch -q "$REPO" "$REF:refs/heads/main" 2>&1)" || fail "put staging's head in the sandbox origin" "$out"
-step "olivercode update" oc update
+UPDATED="$(cd "$OC" && HOME="$H" oc update 2>&1)" || fail "olivercode update" "$UPDATED"
+case "$UPDATED" in *"is not a valid command"*) fail "olivercode update printed an unknown-command error" "$UPDATED" ;; esac
+case "$UPDATED" in *rehearsal-repo*) ;; *) fail "olivercode update neither synced nor named the registry repo" "$UPDATED" ;; esac
+NEW_COMMANDS="$(commands)" || fail "list staging's commands" "$NEW_COMMANDS"
+for name in $(comm -23 <(printf '%s\n' "$OLD_COMMANDS") <(printf '%s\n' "$NEW_COMMANDS")); do
+  times="$(printf '%s\n' "$UPDATED" | grep -c "olivercode $name: ")"
+  [ "$times" = 1 ] || fail "olivercode update named the removed command $name $times times, not once with its replacement" "$UPDATED"
+done
 # update has pulled; the install now has the identity of a real clone, which health reads.
 [ -n "$REAL_ORIGIN" ] && git -C "$OC" remote set-url origin "$REAL_ORIGIN"
 step "olivercode health" oc health
@@ -54,6 +68,13 @@ for event, groups in (json.loads(settings.read_text()).get("hooks", {}) if setti
             for token in shlex.split(hook.get("command", "")):
                 if token.startswith("/") and not Path(token).exists():
                     bad.append(f"{event} hook names {token}, which does not exist")
+for entry in sorted((home / ".local" / "bin").glob("*")):
+    if not entry.exists():
+        bad.append(f"{entry} is a link to a file that does not exist")
+    elif not entry.is_symlink():
+        for token in shlex.split(entry.read_text(errors="ignore"), comments=True):
+            if token.startswith(str(Path.cwd())) and not Path(token).exists():
+                bad.append(f"{entry} runs {token}, which does not exist")
 launcher_commands = {row.split()[1] for row, _ in cli.COMMANDS}
 for plist in sorted((home / "Library" / "LaunchAgents").glob("*.plist")):
     args = plistlib.loads(plist.read_bytes()).get("ProgramArguments", [])
@@ -63,4 +84,4 @@ print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
 )" || fail "settings.json hooks and launchd jobs" "$out"
-echo "Upgrade rehearsal passed: update, health and sync-hooks exit 0, every hook file exists and every scheduled job's command is still there."
+echo "Upgrade rehearsal passed: update, health and sync-hooks exit 0, removed commands and the registry repo are named, every hook and command file exists and every scheduled job's command is still there."

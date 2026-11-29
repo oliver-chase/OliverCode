@@ -223,6 +223,48 @@ def _schedule_jobs() -> None:
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page"))
 
 
+# Each launcher command an older release had, with what replaces it.
+REMOVED_COMMANDS = {
+    "conform": "`olivercode health` checks this machine and the hooks of your private repos",
+    "fleet-sync": "nothing pulls or pushes your repos for you, so run git pull and git push in each",
+    "gated": "put the check in front of the command in your own job, as `CHECK && COMMAND`",
+    "init-fleet": "name your private repos under privateRepos in olivercode.local.json",
+    "queue": "validation runs directly and maxBuilders in olivercode.local.json limits the load. "
+             "A validate.sh that still looks for validate-queue says so and runs without it",
+    "run": "`olivercode dispatch N` or `olivercode drain REPO` builds a story",
+}
+
+
+def _dead_shim(path: Path) -> bool:
+    """True for a validate-queue file an older release wrote, once the script it runs is gone."""
+    try:
+        words = [] if path.is_symlink() else shlex.split(path.read_text(encoding="utf-8"), comments=True)
+    except (OSError, ValueError):
+        return False
+    return len(words) == 4 and words[:2] == ["exec", "python3"] and words[2].endswith("/validate_queue.py") and not Path(words[2]).exists()
+
+
+def _remove_old_shim() -> None:
+    """Remove an older release's dead validate-queue file and each dead one it had set aside, put back the newest file set aside
+    that is not one, and name each removed command with its replacement. No dead file is left, so a later install is silent (#1595)."""
+    shim = Path.home() / ".local" / "bin" / "validate-queue"
+    if not _dead_shim(shim):
+        return
+    shim.unlink()
+    kept = []
+    for backup in _backups(shim):
+        if _dead_shim(backup):  # a moved checkout's reinstall set its own earlier shim aside
+            backup.unlink()
+        else:
+            kept.append(backup)
+    if kept:
+        kept[-1].rename(shim)
+    print("  [REMOVED] ~/.local/bin/validate-queue" + (", and the file it had replaced is back" if kept else ""))
+    print("  Commands this release removed, and what replaces each:")
+    for name, replacement in REMOVED_COMMANDS.items():
+        print(f"    olivercode {name}: {replacement}")
+
+
 def close_fleet_sync_items() -> list[int]:
     """Mark each open owner item the removed fleet-sync command queued as done, with the reason. Returns the ids it closed."""
     from lib import cmd_owner
@@ -230,7 +272,7 @@ def close_fleet_sync_items() -> list[int]:
     for item_id in closed:
         cmd_owner.close(item_id, "fleet-sync was removed, so nothing brings this repo level any more")
     if closed:
-        print(f"  [QUEUE] closed {len(closed)} owner item(s) from the removed fleet-sync command")
+        print(f"  [QUEUE] closed {len(closed)} owner item(s) that a removed command had queued")
     return closed
 
 
@@ -588,6 +630,7 @@ def command_install(oc_root: Path) -> int:
     except OSError as exc:
         print(f"  [FAIL] `olivercode` could not be put on the PATH ({exc}); run `olivercode install` again once it is fixed")
         broken_settings = True
+    _remove_old_shim()
 
     # The Claude Code hooks are what hold the rules in every session, so install owns
     # them like the links above; claude_settings leaves the operator's own keys alone.

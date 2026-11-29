@@ -73,6 +73,11 @@ def main() -> int:
     cmd = sys.argv[1]
     argv = sys.argv[2:]
 
+    if cmd == "conform" and not argv:
+        # An older release's `update` ends by running this in the code it just pulled, so it exits 0 (#1595).
+        # shortcut: only that bare call is answered, delete it once no install predates this release.
+        print("Nothing to check here: this release removed this step. `olivercode health` checks this machine.")
+        return 0
     if cmd == "discover":
         roots: list[Path] = []
         rest = argv
