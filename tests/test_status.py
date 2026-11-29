@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status` finds _support
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -1097,6 +1098,155 @@ class TestUsageReleases(unittest.TestCase):
             self.assertEqual(0, self.report()[0])
         self.assertTrue(popen.called)
         self.assertEqual(before, {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")})
+
+
+class TestRunReport(unittest.TestCase):  # #1662
+    START = datetime(2026, 11, 22, 10, tzinfo=timezone.utc).timestamp()
+
+    def record(self, **extra) -> dict:
+        repos = [{"slug": f"o/{n}", "name": n, "path": f"/x/{n}", "why": "", "landed": 0} for n in ("a", "b")]
+        return {"start": self.START, "ended": self.START + 3600, "why": "Every repo is done.", "goal": "", "release": "", "cap": 100.0, "spent": 2.5,
+                "partial": False, "cap_reached": False, "repos": repos, **extra}
+
+    def log(self) -> list[dict]:
+        a = {"repo": "a"}
+        return [
+            {**stage("story-1", "claimed", "09:10", **a)}, {**stage("story-1", "landed", "09:20", **a)},  # before the run
+            {**stage("story-5", "claimed", "10:01", **a)}, {**stage("story-5", "building", "10:01", **a)},
+            {"story": "story-5", "round": 1, "slug": "o/a", "cost_usd": 2.5, "input": 10, "output": 20, "cache_read": 70, "cache_write": 0, "at": "2026-11-22T10:05:00Z"},
+            stage("story-5", "validating", "10:06", 300, **a), stage("story-5", "landed", "10:09", 60, **a),
+            stage("story-7", "claimed", "10:10", **a), {**stage("story-7", "stopped", "10:20", **a), "reason": "failed validation"},
+            {**stage("story-8", "landed", "10:25", **a), "runner": "thread"},  # a chat build is not the run's work
+            {**stage("run-a", "run-end", "10:30", **a), "slug": "o/a", "skipped": {"9": "it is owner-gated", "12": "it needs Status Ready (it is Backlog)"}},
+            {**stage("story-5", "landed", "10:40", repo="b"), "slug": "o/b"}]
+
+    def boards(self) -> dict:
+        def card(n, title, held="", blocked=()):
+            return {"number": n, "title": title, "body": "", "labels": [], "held": held, "blocked_by": list(blocked)}
+        return {"o/a": ([card(7, "Seven"), card(9, "Nine", "it is owner-gated"), card(10, "Ten", "it is blocked by open #9", [9]), card(11, "Eleven"),
+                         card(12, "Twelve")], ""),
+                "o/b": ([], "")}
+
+    def report(self, record=None, log=None, boards=None, queued=None, changes=None) -> str:
+        return cmd_status.build_report(record or self.record(), self.log() if log is None else log, boards or self.boards(),
+                                       [] if queued is None else queued, [] if changes is None else changes)
+
+    def part(self, text: str, heading: str) -> str:
+        return text.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_the_five_parts_come_in_order_with_a_section_for_each_repo_and_a_total(self):
+        text = self.report()
+        order = [text.index(f"\n## {h}\n") for h in ("What we did", "Where we need you", "What is still open", "Speed and cost", "What changed on the computer")]
+        self.assertEqual(order, sorted(order))
+        for heading in ("What we did", "What is still open", "Speed and cost"):
+            part = self.part(text, heading)
+            self.assertIn("### o/a", part)
+            self.assertIn("### o/b", part)
+        self.assertIn("In all: 2 landed or closed and 1 stopped.", text)
+        self.assertIn("In all: 5 open.", text)
+        self.assertIn("### Total\nThis run:\n- Stories landed: 2.", text)
+
+    def test_what_we_did_lists_the_runs_landings_and_what_the_record_holds_with_old_and_new_values(self):
+        record = self.record()
+        record["repos"][0].update(rewrites=[{"story": 3, "what": "new scenarios", "checked": True}], epics_closed=[{"story": 4}],
+                                  changes=[{"story": 6, "field": "Priority", "old": "P2", "new": "P1", "checked": True}, {"story": 6, "field": "Size", "new": "S"}])
+        did = self.part(self.report(record), "What we did")
+        a = did.split("### o/b")[0]
+        for line in ("- Landed #5.", "- Stopped #7: failed validation.", "- Rewrote #3: new scenarios.", "- Closed epic #4 (unverified).",
+                     "- Changed Priority on #6 from P2 to P1.", "- Changed Size on #6 from unknown to S (unverified)."):
+            self.assertIn(line, a)
+        self.assertNotIn("#1.", a)
+        self.assertNotIn("#8", a)
+        self.assertNotIn("Rewrote", did.split("### o/b")[1])
+
+    def test_a_count_the_run_log_does_not_bear_out_is_unverified_and_so_is_the_goal(self):
+        record = self.record(goal="clear the P1s")
+        record["repos"][1]["landed"] = 4
+        text = self.report(record)
+        self.assertIn("The run record counts 4 landed and the run log names 1, so the count is unverified.", text)
+        self.assertIn("Goal: clear the P1s. Whether the run met it is unverified.", text)
+
+    def test_where_we_need_you_gives_what_waits_and_a_recommendation_or_says_unknown(self):
+        queued = [{"id": 3, "step": "Pick a plan", "story": 7, "key": "policy-stop:o/a#7"},
+                  {"id": 4, "step": "Sign in", "after": "publishes the page", "tab": "https://example.test/in", "recommend": "Use the team account"}]
+        need = self.part(self.report(self.record(release="a patch release"), queued=queued), "Where we need you")
+        self.assertIn("- Question 3: Pick a plan. Waits on it: story #7 in o/a. Recommendation: unknown.", need)
+        self.assertIn("Waits on it: publishes the page. Recommendation: Use the team account (unverified).", need)
+        self.assertIn("- o/a#9 Nine: the run skipped it as owner-gated. Waits on it: #10. Recommendation: unknown.", need)
+        self.assertIn("A release was allowed at the start: a patch release.", need)
+        self.assertIn("Recommendation: unknown.", need.split("A release")[1])
+        self.assertNotIn("#12", need)
+        self.assertIn("Queued questions: unknown", self.part(cmd_status.build_report(self.record(), [], self.boards(), None, []), "Where we need you"))
+
+    def test_still_open_lists_each_board_story_with_why_and_says_when_a_board_is_unread(self):
+        boards = {**self.boards(), "o/b": (None, "the board could not be read over REST")}
+        still = self.part(self.report(boards=boards, queued=[{"id": 1, "step": "x", "story": 11, "key": "policy-stop:o/a#11"}]), "What is still open")
+        for line in ("- #7 Seven: the run stopped it: failed validation.", "- #9 Nine: it is owner-gated.", "- #10 Ten: it is blocked by open #9.",
+                     "- #11 Eleven: it waits on your answer.", "- #12 Twelve: the run skipped it: it needs Status Ready (it is Backlog).",
+                     "unknown, because they were not read from the board: the board could not be read over REST.", "so the total is unknown"):
+            self.assertIn(line, still)
+        self.assertIn("- #7 Seven: unknown, no record says why.", self.part(self.report(log=[]), "What is still open"))
+
+    def test_speed_and_cost_shows_what_is_measured_and_reads_unknown_for_the_rest(self):
+        cost = self.part(self.report(), "Speed and cost")
+        self.assertIn("The run took 60 minutes.", cost)
+        self.assertIn("Recorded spend: $2.50 (API-price equivalent, not billed), with a cap of $100.00.", cost)
+        a, b = cost.split("### o/a")[1].split("### o/b")
+        now, before = a.split("The same length of time before it")
+        self.assertIn("Tokens: input 10, output 20, cache read 70", now)
+        self.assertIn("building 5.0", now)
+        self.assertIn("Stories landed: 1 since 2026-11-22.", before)
+        self.assertIn("Tokens: unknown, no session usage is recorded.", before)
+        self.assertIn("Tokens: unknown", b.split("### Total")[0])
+        none = self.part(self.report(self.record(spent=0.0, partial=True), log=[stage("story-5", "landed", "10:09", repo="a")]), "Speed and cost")
+        self.assertIn("Recorded spend: unknown", none)
+        self.assertIn("Figures: unknown. The run log starts on 2026-11-22.", none)
+        self.assertIn("the run log could not be read", cmd_status.build_report(self.record(), None, self.boards(), [], []))
+
+    def test_a_reached_cap_is_said_with_the_cap_and_the_spend_marked_partial(self):
+        cost = self.part(self.report(self.record(spent=105.0, partial=True, cap_reached=True)), "Speed and cost")
+        self.assertIn("The run reached its spending cap of $100.00. Recorded spend: $105.00, partial since a cost is unknown", cost)
+
+    def test_computer_changes_are_only_what_a_record_states(self):
+        self.assertIn("- No record states a change.\nOnly a change that a record states is listed.", self.report())
+        changed = self.part(self.report(self.record(computer=["The computer was kept awake"]), changes=["tidy: removed 2 merged and clean worktree(s)"]),
+                            "What changed on the computer")
+        self.assertIn("- The computer was kept awake.", changed)
+        self.assertIn("unverified:\n- tidy: removed 2 merged and clean worktree(s).", changed)
+        self.assertIn("A change no record states is not here.", changed)
+
+    def test_the_maintenance_log_gives_only_the_fixes_made_during_the_run(self):
+        home = temp_dir(self)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            self.assertEqual([], cmd_status.maintenance_changes(self.START, self.START + 3600))
+            (home / "maintenance.log").write_text(
+                "OliverCode maintain 2026-11-22T06:30:00Z (fixing)\n  [FIXED] links: old\n"
+                "OliverCode maintain 2026-11-22T10:30:00Z (fixing)\n  [FIXED] handoff: chat ended\n  [REPORTED] handoff: chat kept\n  [NOT FIXED] state: a lock\n")
+            self.assertEqual(["handoff: chat ended"], cmd_status.maintenance_changes(self.START, self.START + 3600))
+
+    def test_it_is_narrow_and_holds_no_secret_or_email_address(self):
+        address = "someone" + chr(64) + "example.com"
+        secret = "gh" + "p_" + "a1" * 18
+        boards = self.boards()
+        boards["o/a"][0][0]["title"] = f"Mail {address} today"
+        boards["o/a"][0][1]["title"] = "x" * 50 + " " + secret
+        record = self.record(goal="password: hunter2", release=f"ask {address}")
+        text = self.report(record, boards=boards, queued=[{"id": 1, "step": f"Use {secret}", "after": "token=abc123"}], changes=[f"links: {address}"])
+        for leaked in (address, secret, secret[:12], "hunter2", "abc123"):
+            self.assertNotIn(leaked, text)
+        self.assertIn("(email left out)", text)
+        self.assertNotIn("|", text)
+
+    def test_the_board_read_marks_why_each_story_is_held_and_leaves_epics_out(self):
+        issues = [{"number": 1, "body": "Work type: Epic", "labels": [{"name": "epic"}]},
+                  {"number": 2, "body": "", "labels": [{"name": "owner-action"}], "author_association": "OWNER"},
+                  {"number": 3, "body": "Blocked by: #2", "labels": [], "author_association": "OWNER", "status": "Ready", "size": "S"}]
+        repo = {"slug": "o/a", "path": "/x/a"}
+        with mock.patch.object(cmd_drain.Io, "list_open", return_value=issues), mock.patch.object(cmd_drain, "skip_reason", side_effect=["it is owner-gated", ""]):
+            found, why = cmd_status.board_open(repo)
+        self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
+        with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):
+            self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
 
 
 if __name__ == "__main__":

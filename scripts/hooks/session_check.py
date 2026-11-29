@@ -12,6 +12,8 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
 - a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
 
+The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
+
 In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
 count, the last story landed and the digest to read before acting (#985).
 
@@ -101,6 +103,22 @@ def run_notes(cwd: Path) -> list[str]:
     building = ", ".join(f"#{n}" for n in rec.get("building") or [])
     return [f"A run is active in {root.name}, {'building ' + building if building else 'building nothing yet'}. "
             "Start no builder here. A request that changes files is filed as a story and joins the queue."]
+
+
+def run_report() -> tuple[str, list[str]]:
+    """(an ended heads down run's report that no chat has shown, the line that tells the session so), or ('', []) and in a headless builder (#1662)."""
+    if headless():
+        return "", []
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from lib import cmd_status
+        text = cmd_status.claim_report()
+        if not text:
+            return "", []
+        return text, [f"A heads down run ended, and the user was shown its report, which is saved at {cmd_status.report_path()}."]
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        print(f"session_check: run report failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return "", []
 
 
 def placement_notes() -> list[str]:
@@ -207,19 +225,20 @@ def main() -> int:
         data = {}
     cwd = Path(data.get("cwd") or ".")
     found = notes(cwd, Path.home() / ".claude", str(data.get("session_id") or ""))
-    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd)
+    report, told = run_report()
+    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd) + told
     if parts:
-        print(json.dumps(payload(parts, found)))
+        print(json.dumps(payload(parts, found, report)))
     return 0
 
 
-def payload(parts: list[str], found: list[str]) -> dict:
+def payload(parts: list[str], found: list[str], report: str = "") -> dict:
     """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a
-    system message, since context alone reaches only the model (#1285, #1597)."""
+    system message, since context alone reaches only the model (#1285, #1597). A run's report goes to the user alone, so it costs no context (#1662)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
     shown = [n for n in found if "`olivercode update`" in n or " --schedule`" in n]
-    if shown:
-        out["systemMessage"] = "\n".join(shown)
+    if shown or report:
+        out["systemMessage"] = "\n".join(shown + ([report] if report else []))
     return out
 
 

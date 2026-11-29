@@ -4,7 +4,8 @@
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
 landing or after the run returned a story to Ready. A repo whose drain made neither, or that another run holds, is done. The run ends when every repo is
 done, or after the work in progress once its time or its spending cap is reached or `stop` is called. It promotes and releases nothing. The record sits in
-`headsdown/run.json` in the OliverCode home. No model call.
+`headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo to `headsdown/report.md` and prints its path (#1662).
+No model call.
 """
 
 from __future__ import annotations
@@ -78,6 +79,7 @@ class Io:
     sleep = staticmethod(time.sleep)
     now = staticmethod(time.time)
     runner_alive = staticmethod(cmd_status.runner_alive)
+    open_stories = staticmethod(cmd_status.board_open)
 
     def returned(self, repo: dict) -> list[int]:
         """The stories this run returned to Ready in the repo since its drain started.
@@ -240,6 +242,11 @@ def run(io=None) -> int:
     record["ended"] = io.now()
     write(record)
     print(f"Heads down run ended. {record['why']}")
+    try:
+        print(f"Report written to {cmd_status.write_report(record, opened=io.open_stories)}")
+    except Exception as exc:  # noqa: BLE001 -- the run has ended, so a report bug is said in its log
+        print(f"The report was not written: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
