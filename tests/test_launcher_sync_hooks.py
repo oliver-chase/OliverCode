@@ -16,6 +16,20 @@ from _fleet_case import ScratchHome
 from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, quiet
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
+VALIDATE_HEAD = (b"#!/usr/bin/env bash\nset -euo pipefail\n\nREPO_ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)\"\ncd \"$REPO_ROOT\"\n\n")
+VALIDATE_TAIL = b"# bash runs the hook whether or not its executable bit survived a copy.\nif [[ -f .githooks/pre-commit ]]; then\n  bash .githooks/pre-commit\nfi\n"
+# The block an older release wrote into validate.sh (#1315), byte for byte.
+QUEUE_BLOCK = (b"# managed:validate-queue block\n"
+               b"if [[ -z \"${VALIDATE_QUEUE_SLOT:-}\" ]]; then\n"
+               b"  if [[ -x \"$VALIDATE_QUEUE_BIN\" ]]; then\n"
+               b"    VALIDATE_QUEUE_SLOT=none\n"
+               b"  else\n"
+               b"    echo \"running unqueued\" >&2\n"
+               b"  fi\n"
+               b"fi\n"
+               b"\n")
+VALIDATE_WITHOUT_BLOCK = VALIDATE_HEAD + VALIDATE_TAIL
+VALIDATE_WITH_BLOCK = VALIDATE_HEAD + QUEUE_BLOCK + VALIDATE_TAIL
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, gitfiles, local_config  # noqa: E402  (load_script put scripts/ on the path)
 
@@ -75,6 +89,27 @@ class TestCommandSyncHooks(ScratchHome):
         self.assertEqual(code, 0)
         self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), first)
 
+    def test_the_queue_block_is_removed_and_nothing_else_in_validate_sh_changes(self):
+        repo = scratch_repo(self.fleet / "alpha")
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
+        (repo / "scripts" / "validate.sh").chmod(0o755)
+        code, out = self.sync({"alpha": repo})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
+        self.assertTrue(os.access(repo / "scripts" / "validate.sh", os.X_OK))
+        self.assertNotIn(b"queue", (repo / "scripts" / "validate.sh").read_bytes())
+
+    def test_a_validate_sh_with_no_block_is_left_as_it_is(self):
+        repo = scratch_repo(self.fleet / "alpha")
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK)
+        self.sync({"alpha": repo})
+        self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
+
+    def test_a_block_with_no_closing_fi_is_left_alone(self):
+        self.assertIsNone(cmd_fleet._without_queue_block(b"# managed:validate-queue block\nif x; then\n  echo\n"))
+
 
 class TestSyncHooksCommit(ScratchHome):
     """`sync-hooks --commit`: the hook files sync wrote are committed by path, and only those."""
@@ -116,6 +151,30 @@ class TestSyncHooksCommit(ScratchHome):
         self.assertTrue(message.startswith("Sync the managed hook files from OliverCode (acme/widgets#7)\n"))
         self.assertIn("\nNo test: managed hook files copied from OliverCode\n", message)
         self.assertEqual("Size: XS", message.strip().splitlines()[-1])
+
+    def test_the_queue_block_removal_is_committed_by_path(self):
+        repo = self.repo()
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
+        git(repo, "add", "scripts/validate.sh")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add validate")
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        self.assertIn("scripts/validate.sh", git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
+        self.assertEqual(VALIDATE_WITHOUT_BLOCK, git(repo, "show", "HEAD:scripts/validate.sh").stdout.encode())
+        self.assertEqual("", git(repo, "status", "--porcelain").stdout.strip())
+
+    def test_an_uncommitted_validate_sh_without_the_block_is_not_committed(self):
+        repo = self.repo()
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK)
+        git(repo, "add", "scripts/validate.sh")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add validate")
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK + b"echo the owner's own edit\n")
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        self.assertNotIn("scripts/validate.sh", git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
+        self.assertIn(" M scripts/validate.sh", git(repo, "status", "--porcelain").stdout)
 
     def test_a_commit_without_a_story_asks_for_one(self):
         repo = self.repo()
