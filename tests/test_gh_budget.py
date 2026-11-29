@@ -194,7 +194,8 @@ class TestHooks(Isolated):
         self.assertTrue(gh_budget.refusal())
 
     def test_each_limit_wording_holds_the_other_agents(self):
-        for text in ("You have exceeded a secondary rate limit.", "abuse detection mechanism triggered", "graphql_rate_limit"):
+        for text in ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "HTTP 429: abuse detection mechanism triggered",
+                     "GraphQL: graphql_rate_limit"):
             with self.subTest(text=text):
                 self.hook(WATCH, {"tool_input": {"command": "gh issue close 5"}, "tool_response": {"stderr": text}})
                 self.assertTrue(gh_budget.refusal())
@@ -237,6 +238,128 @@ class TestHooks(Isolated):
         self.assertIsNone(self.hook(GUARD, close))
 
 
+
+
+class TestOnlyARealRefusalHolds(Isolated):
+    """#1683: a hold starts from an error gh or its API reports, never from printed or quoted text."""
+
+    OWN = "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
+    GRAPHQL = "GraphQL: API rate limit already exceeded for user ID 1."
+    SECONDARY = "gh: You have exceeded a secondary rate limit. (HTTP 403)"
+    BODY = ('{"message":"API rate limit exceeded for user ID 1.",'
+            '"documentation_url":"https://docs.github.com/rest/rate-limit","status":"403"}')
+    SAMPLES = (OWN, GRAPHQL, "HTTP 429: secondary rate limit", BODY,
+               f'   146\t    "tool_response": {{"stderr": "{OWN}"}}', "    {'code': 1, 'err': 'HTTP 403: API rate limit exceeded'},")
+
+    def watch(self, command, output, failed=False, cwd=""):
+        """(whether REST is held, whether GraphQL is held) after the hook reads one finished call."""
+        gh_budget.clear()
+        payload = {"tool_input": {"command": command}, "cwd": cwd or str(self.home)}
+        if failed:
+            payload.update(hook_event_name="PostToolUseFailure", error=f"Exit code 1\n{output}")
+        else:
+            payload["tool_response"] = {"stdout": output, "stderr": ""}
+        self.hook(WATCH, payload)
+        return bool(gh_budget.blocked_until("rest")), bool(gh_budget.blocked_until("graphql"))
+
+    def test_a_command_that_only_reads_and_prints_starts_no_hold(self):
+        commands = ("cat saved.log", "cd x && sed -n 1,20p saved.log | grep -n limit | head -5; wc -l saved.log",
+                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done",
+                    "cat tests/test_gh_budget.py", "cat -n tests/test_archived.py")
+        for command in commands:
+            for failed in (False, True):
+                with self.subTest(command=command, failed=failed):
+                    self.assertEqual((False, False), self.watch(command, "\n".join(self.SAMPLES), failed))
+
+    def test_printing_either_test_file_starts_no_hold(self):
+        for name in ("tests/test_gh_budget.py", "tests/test_archived.py"):
+            text = (REPO_ROOT / name).read_text(encoding="utf-8")
+            for command in (f"cat {name}", f"python3 show.py {name}", f"cat {name} && gh issue list"):
+                with self.subTest(command=command):
+                    self.assertEqual((False, False), self.watch(command, text, cwd=str(REPO_ROOT)))
+
+    def test_a_successful_gh_read_that_quotes_the_words_inside_a_line_starts_no_hold(self):
+        output = (f"title:\t[Bug] {self.OWN}\nSeen today: {self.GRAPHQL}\nThe log said HTTP 403: API rate limit exceeded\n"
+                  '{"title":"secondary rate limit","body":"gh: rate limit exceeded"}')
+        for command in ("gh issue view 5", "gh api repos/o/r/issues/5", "gh issue view 5 --comments | head -40"):
+            with self.subTest(command=command):
+                self.assertEqual((False, False), self.watch(command, output))
+
+    def test_words_a_script_quotes_inside_a_line_start_no_hold(self):
+        output = "\n".join((f'raise RuntimeError("failed: {self.GRAPHQL}")', f"    note: {self.OWN}", f"# seen: {self.GRAPHQL}",
+                            f"+Seen: {self.GRAPHQL}", f"expected 'x: {self.OWN}'", "the secondary rate limit is documented",
+                            "scripts/a.py:3: HTTP status 403 means rate limit exceeded"))
+        self.assertEqual((False, False), self.watch("python3 show.py", output))
+
+    def test_each_refusal_line_holds_the_resource_it_names(self):
+        for line, command, held in ((self.OWN, "gh api repos/o/r/issues", (True, False)), (self.OWN, "gh issue list", (False, True)),
+                                    (self.GRAPHQL, "gh issue list", (False, True)),
+                                    ("HTTP 403: API rate limit exceeded (https://api.github.com/graphql)", "gh issue list", (False, True)),
+                                    ("HTTP 429: You have exceeded a secondary rate limit.", "gh issue list", (True, True)),
+                                    (self.BODY, "gh api repos/o/r/issues", (True, False)),
+                                    (self.BODY + self.OWN, "gh api repos/o/r/issues", (True, False)),
+                                    ("}" + self.OWN, "gh api repos/o/r/issues", (True, False)),
+                                    ('{"errors":[{"type":"RATE_LIMIT","code":"graphql_rate_limit"}]}', "gh api graphql -f query=x", (False, True))):
+            for failed in (False, True):
+                with self.subTest(line=line, command=command, failed=failed):
+                    self.assertEqual(held, self.watch(command, f"some output\n{line}", failed))
+
+    def test_a_script_refusal_holds_alone_or_after_the_words_of_the_action(self):
+        for line in (self.GRAPHQL, f"gh project field-list failed: {self.GRAPHQL}", f"batch_project: {self.GRAPHQL}; work stays queued",
+                     f"complete_story: #5: status write failed ({self.GRAPHQL}); already done: nothing",
+                     f"log_action: the comment on o/r#5 was not posted: {self.GRAPHQL}",
+                     'gh api graphql -f query={ node(id: "PVTSSF_x") { ... on ProjectV2SingleSelectField { options { id name } } } }'
+                     f" failed: {self.GRAPHQL}"):
+            for failed in (False, True):
+                with self.subTest(line=line, failed=failed):
+                    self.assertEqual((False, True), self.watch("python3 sync.py", line, failed))
+        self.assertEqual((False, True), self.watch("gh pr create --fill 2>&1 | tail -1", f"pull request create failed: {self.GRAPHQL}"))
+
+    def test_one_command_that_prints_a_file_and_calls_gh(self):
+        (self.home / "x").mkdir()
+        (self.home / "x" / "saved.log").write_text("\n".join((self.SECONDARY, self.GRAPHQL, self.OWN)) + "\n")
+        printed = (self.home / "x" / "saved.log").read_text()
+        for command, cwd in (("cat x/saved.log && gh api repos/o/r/issues", self.home),
+                             ("cd x && cat saved.log; gh api repos/o/r/issues", self.home),
+                             ("cd x && cat saved.log; gh api repos/o/r/issues", self.home / "x")):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertEqual((False, False), self.watch(command, printed + "[]", cwd=str(cwd)))
+                # gh's line repeats one the file holds, and the file's other lines name other resources
+                for failed in (False, True):
+                    self.assertEqual((True, False), self.watch(command, printed + self.OWN, failed, str(cwd)))
+
+    def test_a_file_named_through_home_a_variable_or_a_loop_is_still_found(self):
+        (self.home / "saved.log").write_text(self.OWN + "\n")
+        self.hook_env = {"HOME": str(self.home), "SAVED_DIR": str(self.home)}
+        for command in ("cat ~/saved.log && gh issue list", 'cat "$SAVED_DIR/saved.log" && gh issue list',
+                        "cd $SAVED_DIR && cat saved.log && gh issue list", "for f in ~/saved.log; do cat $f; done; gh issue list"):
+            with self.subTest(command=command):
+                self.assertEqual((False, False), self.watch(command, self.OWN, cwd=str(REPO_ROOT)))
+
+    def test_a_file_a_step_names_without_printing_the_line_never_hides_the_refusal(self):
+        (self.home / "saved.log").write_text("\n".join(("first", self.OWN, *map(str, range(20)))) + "\n")
+        for read in ("wc -l saved.log", "ls saved.log", "test -f saved.log", "git log saved.log", "head -1 saved.log",
+                     "head -n 1 saved.log", "tail -3 saved.log", "tail -n +3 saved.log", "sed -n 1p saved.log",
+                     "sed -n '3,$p' saved.log", "grep -c limit saved.log", "grep -q limit saved.log",
+                     "cat saved.log > copy.log"):
+            with self.subTest(read=read):
+                self.assertEqual((True, False), self.watch(f"{read} && gh api repos/o/r/issues", self.OWN, failed=True))
+        for read in ("head -2 saved.log", "head -n -3 saved.log", "tail -n +2 saved.log", "sed -n 1,5p saved.log",
+                     "grep limit saved.log", "cat saved.log 2>/dev/null"):
+            with self.subTest(read=read):
+                self.assertEqual((False, False), self.watch(f"{read} && gh api repos/o/r/issues", self.OWN))
+
+    def test_a_failed_call_is_costed_too(self):
+        (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 4000, "reset": 0, "rest": 4900}))
+        gh_budget.note_before("f1", fetch=lambda: {"remaining": 4000, "reset": 0, "rest": 4900})
+        self.hook_env = {"OLIVERCODE_GH_PROBE": "0"}
+        self.hook(WATCH, {"tool_input": {"command": "gh issue view 9"}, "tool_use_id": "f1", "error": "Exit code 1\nnot found"})
+        self.assertIn("gh issue view 9", (self.home / gh_budget.COST_LOG).read_text())
+
+    def test_a_gh_read_in_a_one_line_loop_is_refused_during_a_hold(self):
+        gh_budget.note_limit()
+        out = self.hook(GUARD, {"tool_input": {"command": "for n in 1 2; do gh issue view $n; done"}})
+        self.assertEqual("deny", out["permissionDecision"])
 
 
 class TestCostLog(Isolated):
@@ -610,7 +733,7 @@ class TestResourceHold(Isolated):
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/783"}}))
 
     def test_a_secondary_limit_holds_both(self):
-        self.hook(WATCH, {"tool_input": {"command": "gh api repos/o/r/issues"}, "tool_response": {"stderr": "You have exceeded a secondary rate limit."}})
+        self.hook(WATCH, {"tool_input": {"command": "gh api repos/o/r/issues"}, "tool_response": {"stderr": "gh: You have exceeded a secondary rate limit. (HTTP 403)"}})
         self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}}))
         self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
 

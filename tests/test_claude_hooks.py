@@ -307,10 +307,10 @@ class TestSettingsMerge(unittest.TestCase):
         merged = claude_settings.merge(self.OWNER, Path("/oc/scripts/hooks"))
         self.assertEqual((merged["model"], merged["permissions"]["deny"]), ("opus", self.OWNER["permissions"]["deny"]))
         self.assertEqual(merged["permissions"]["allow"], list(claude_settings.ALLOW))
-        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
-        self.assertIn("~/mine.sh", commands)
-        for _, _, script in claude_settings.MANAGED:
-            self.assertEqual(sum(script in c for c in commands), 1, script)
+        entries = [(event, h["command"]) for event, groups in merged["hooks"].items() for g in groups for h in g["hooks"]]
+        self.assertIn("~/mine.sh", [c for _, c in entries])
+        for event, _, script in claude_settings.MANAGED:
+            self.assertEqual(sum(e == event and script in c for e, c in entries), 1, (event, script))
 
     def test_allow_entries_keep_the_owners_and_health_names_a_missing_one(self):
         owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.ALLOW[0]]}}
@@ -517,6 +517,17 @@ class TestSettingsRemove(unittest.TestCase):
         script.unlink()
         gone = run()
         self.assertEqual((0, "", ""), (gone.returncode, gone.stdout, gone.stderr))
+
+    def test_install_runs_the_gh_watch_for_failed_shell_calls_too(self):
+        hooks_dir = Path("/oc/scripts/hooks")
+        claude_settings.install(self.path, hooks_dir)
+        settings = json.loads(self.path.read_text())
+        (group,) = settings["hooks"]["PostToolUseFailure"]
+        self.assertEqual("Bash", group["matcher"])
+        self.assertEqual([claude_settings._command("gh_watch.py", hooks_dir)], [h["command"] for h in group["hooks"]])
+        del settings["hooks"]["PostToolUseFailure"]
+        self.path.write_text(json.dumps(settings))
+        self.assertEqual(["gh_watch.py"], claude_settings.missing(self.path, hooks_dir))
 
     def test_an_old_form_entry_is_recognised_and_replaced_not_duplicated(self):
         hooks = Path("/oc/scripts/hooks")
