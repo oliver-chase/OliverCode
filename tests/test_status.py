@@ -8,12 +8,12 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status` finds _support
-from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_owner, cmd_status, local_config  # noqa: E402
@@ -176,6 +176,7 @@ class TestDigest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}))  # the rises read the kept rows under it (#1691)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -222,6 +223,16 @@ class TestDigest(unittest.TestCase):
         landed = body.split("## Landed, the last five\n")[1].split("\n\n")[0].splitlines()
         self.assertEqual(["- #7 Done 7 (2026-11-17)", "- #6 Done 6 (2026-11-16)", "- #5 Done 5 (2026-11-15)", "- #4 Done 4 (2026-11-14)", "- #3 Done 3 (2026-11-13)"], landed)
         self.assertIn("## Waits on the owner\n- #4 Approve the push", body)
+
+    def test_long_rise_lines_take_no_open_story_out_of_the_status_answer(self):  # #1691
+        hint = load_script("scripts/hooks/status_hint.py")
+        opened = [{"number": n, "title": "An open story " * 5, "body": "Priority: P1.", "labels": []} for n in range(cmd_status.OPEN_SHOWN)]
+        rises = [f"rise {n} " + "x" * 230 for n in range(3)]
+        plain, risen = (cmd_status.build_digest("o/r: 10 open.", [], [], NOW, opened, rises=r) for r in (None, rises))
+        self.assertEqual(hint.open_part(plain), hint.open_part(risen))
+        self.assertIn(cmd_status.open_lines(opened)[-1], hint.open_part(risen))
+        for line in rises:
+            self.assertIn(f"- {line}\n", risen)
 
     def test_the_session_lines_are_three_and_name_the_open_count_the_last_landing_and_the_digest(self):
         log = [stage("story-4", "claimed", "08:00"), stage("story-4", "landed", "08:10", 600), stage("story-5", "claimed", "09:00"), stage("story-5", "landed", "09:20", 1200)]
@@ -969,6 +980,175 @@ class TestUsageReport(unittest.TestCase):
             for bad in (["--days", "0"], ["--days", "x"], ["--days"], ["--root", "."]):
                 self.assertEqual(1, cmd_status.command_status(["usage", *bad]))
         self.assertEqual([mock.call(7), mock.call(30)], report.call_args_list)
+
+
+class TestRises(unittest.TestCase):  # #1691
+    """Stories of one size, and clean test runs, compared with the ones before them, from a temporary OliverCode home."""
+
+    START = datetime(2026, 11, 20, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", scratch_repo(temp_dir(self) / "OliverCode")))
+
+    def story(self, n: int, size: str = "S", build: int = 240, check: int = 120, land: int = 60, tokens: int = 1000, again: bool = False,
+              unknown: bool = False, reader: bool = False) -> list[dict]:
+        """Story N, landed N hours after START."""
+        def row(name: str, minute: int, seconds: int = 0, **extra):
+            at = self.START + timedelta(hours=n, minutes=minute - 10)
+            return {"story": f"story-{n}", "repo": "r", "slug": "o/r", "stage": name, "at": f"{at:%Y-%m-%dT%H:%M:%SZ}", "seconds": seconds, **extra}
+
+        session = {"story": f"story-{n}", "round": 1, "input": 0 if unknown else tokens, "at": row("building", 1)["at"], **({"usage_unknown": True} if unknown else {})}
+        retry = [row("validating", 3, build), row("building", 4, check)] if again else []
+        review = [{"story": f"story-{n}-review", "slug": "o/r", "review": "pass", "at": row("building", 6)["at"]}] if reader else []
+        return [row("claimed", 0, size=size), row("building", 0), session, *retry, row("validating", 5, build), *review, row("landing", 7, check),
+                row("landed", 10, land)]
+
+    def keep(self, stories: list[list[dict]], name: str = "run-log.jsonl"):
+        path = self.home / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for rows in stories for r in rows), encoding="utf-8")
+
+    def changed(self, first: int = 30, total: int = 45, **new) -> list[list[dict]]:
+        """TOTAL stories, those from number FIRST on built with NEW."""
+        return [self.story(n, **(new if n >= first else {})) for n in range(total)]
+
+    def rises(self) -> list[str]:
+        return cmd_status.confirmed_rises(cmd_status.kept_rows())[0]
+
+    def report(self, **kw) -> str:
+        out = []
+        cmd_status.usage_report(kw.pop("days", 7), now=(self.START + timedelta(hours=48)).timestamp(), out=out.append, projects=self.home / "none", **kw)
+        return "\n".join(out)
+
+    def digest(self) -> str:
+        target = self.home / "digest.md"
+        cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
+                          target=target, opened=lambda slug: [], waiting=lambda: [])
+        return target.read_text(encoding="utf-8")
+
+    def test_a_confirmed_rise_is_named_near_the_top_with_both_medians_the_count_and_the_times_whatever_the_period(self):
+        self.keep(self.changed(build=360))
+        line = ("r, S stories, building minutes rose: median 6.0 minutes for the newest 15 against 4.0 minutes for the 30 before them, 15 of the 15 above the "
+                "earlier median. The 15 landed from 2026-11-21 01:00 EST to 2026-11-21 15:00 EST.")
+        for kw in ({}, {"days": 1}, {"hours": 1}):
+            text = self.report(**kw)
+            self.assertIn(f"from all kept rows:\n  {line}\n", text)
+            self.assertLess(text.index(line), text.index("Current period"))
+        self.assertEqual([line], self.rises())
+
+    def test_tokens_per_story_and_landing_minutes_are_compared(self):
+        self.keep(self.changed(tokens=2000, land=125))
+        found = "\n".join(self.rises())
+        self.assertIn("tokens per story rose: median 2,000 tokens for the newest 15 against 1,000 tokens", found)
+        self.assertIn("landing minutes rose: median 2.1 minutes for the newest 15 against 1.0 minutes", found)
+
+    def test_a_stage_that_grows_under_a_minute_or_under_a_quarter_is_not_named(self):
+        self.keep(self.changed(land=110, build=290))  # landing grows 50 seconds, building 50 seconds on 240
+        self.assertEqual([], self.rises())
+        self.keep(self.changed(build=299))
+        self.assertEqual([], self.rises())
+        self.keep(self.changed(build=300))
+        self.assertEqual(1, len(self.rises()))
+
+    def test_a_fall_in_first_time_passes_is_named_with_both_shares(self):
+        self.keep([self.story(n, again=n >= 39) for n in range(45)])
+        self.assertIn("r, S stories, first-time passes fell: 60% of the newest 15 against 100% of the 30 before them, 6 of the 15 did not pass first time. "
+                      "The 15 landed from ", "\n".join(self.rises()))
+        self.keep([self.story(n, again=n >= 43) for n in range(45)])  # a 13-point fall
+        self.assertEqual([], self.rises())
+
+    def test_slower_clean_test_runs_of_any_size_are_named_and_an_overlapped_run_is_left_out(self):
+        def mixed(**new):
+            return [self.story(n, size=("XS", "S", "M")[n % 3], **(new if n >= 30 else {})) for n in range(45)]
+
+        self.keep(mixed(check=155))
+        self.assertEqual(["r, test run rose: median 155 seconds for the newest 15 against 120 seconds for the 30 before them, 15 of the 15 above the earlier "
+                          "median. The 15 landed from 2026-11-21 00:57 EST to 2026-11-21 14:57 EST."], self.rises())
+        self.keep(mixed(check=149))  # 29 seconds above
+        self.assertEqual([], self.rises())
+        self.keep(mixed(check=155, reader=True))
+        self.assertEqual([], self.rises())
+
+    def test_a_few_far_slower_stories_name_no_rise(self):
+        self.keep([self.story(n, **({"build": 3000, "check": 2000, "tokens": 90000} if n >= 41 else {})) for n in range(45)])
+        self.assertEqual([], self.rises())
+
+    def test_larger_recent_stories_name_no_rise_since_each_size_holds_its_own_figures(self):
+        self.keep([self.story(n, **({"size": "M", "build": 900, "tokens": 9000} if n >= 30 else {})) for n in range(45)])
+        self.assertEqual([], self.rises())
+
+    def test_stories_a_log_roll_moved_into_backups_are_counted_by_the_report_and_the_digest(self):
+        stories = self.changed(build=360)
+        self.keep(stories[:20], "backups/run-log.jsonl.1")
+        self.keep(stories[20:30], "run-log.jsonl.1")
+        self.keep(stories[30:])
+        self.assertIn("building minutes rose", self.report())
+        self.assertIn("building minutes rose", self.digest())
+
+    def test_too_few_stories_read_unknown_with_the_number_held_and_needed(self):
+        self.keep(self.changed(total=29, first=14, build=900))
+        text = self.report()
+        self.assertIn("  None.\n  r, S stories: unknown for building minutes (29 held), validating minutes (29 held), landing minutes (29 held), "
+                      "tokens per story (29 held), first-time passes (29 held). Each needs 30.\n  r: unknown for test run (29 held). It needs 30.", text)
+
+    def test_a_story_with_unknown_usage_is_left_out_of_the_token_figures(self):
+        self.keep([self.story(n, unknown=n == 3) for n in range(30)])
+        self.assertIn("r, S stories: unknown for tokens per story (29 held). Each needs 30.", self.report())
+        self.assertIsNone(cmd_status.usage_stories(cmd_status.tag_repos(self.story(1, unknown=True)))[0]["tokens"])
+
+    def test_chat_builds_are_not_compared(self):
+        chat = [[{**r, "runner": "thread"} for r in rows] for rows in self.changed(build=360)]
+        self.keep(chat)
+        self.assertEqual(([], []), cmd_status.confirmed_rises(cmd_status.kept_rows()))
+
+    def test_the_rank_score_corrects_for_ties_and_is_zero_when_every_value_ties(self):
+        self.assertAlmostEqual(1.964, cmd_status.rank_score([4, 5, 6], [1, 2, 3]), places=3)
+        self.assertAlmostEqual(4 / 3, cmd_status.rank_score([2, 2], [1, 1, 2]))  # ranks 1.5 and 4: U 5, mean 3, variance 2.25
+        self.assertEqual(0.0, cmd_status.rank_score([1, 1], [1, 1]))
+
+    def test_each_period_shows_each_sizes_landed_stage_minutes_tokens_and_first_time_share(self):
+        self.keep([self.story(n, size="XS" if n % 2 else "M", again=n == 25) for n in range(48)])
+        text = self.report(days=1)
+        current, previous = text.split("Current period")[1].split("Previous period")
+        for part in (current, previous.split("Releases")[0]):
+            for size in ("XS", "M"):
+                self.assertRegex(part, rf"    {size} stories: 1[12] landed\. Median minutes: building 4\.0, validating 2\.0, landing 1\.0\. "
+                                       r"Median tokens per story: 1,000 tokens, over 1[12]\. Passed first time: (100|9\d)% of 1[12]\.")
+
+    def test_hours_compares_the_last_hours_with_the_hours_before_and_shows_each_start_and_end(self):
+        self.keep([self.story(n) for n in range(44, 49)])
+        text = self.report(hours=2)
+        self.assertIn("Usage: the last 2 hours beside the 2 hours before.", text)
+        self.assertIn("Current period, 2026-11-21 17:00 EST to 2026-11-21 19:00 EST:", text)
+        self.assertIn("Previous period, 2026-11-21 15:00 EST to 2026-11-21 17:00 EST:", text)
+        current, previous = text.split("Current period,")[1].split("Previous period,")
+        self.assertIn("Stories landed: 3.", current)
+        self.assertIn("Stories landed: 2.", previous)
+
+    def test_hours_is_a_whole_number_from_one_and_never_given_with_days(self):
+        with mock.patch.object(cmd_status, "usage_report", return_value=0) as report, mock.patch("builtins.print") as said:
+            self.assertEqual(0, cmd_status.command_status(["usage", "--hours", "2"]))
+            for bad in (["--hours", "0"], ["--hours", "1.5"], ["--hours", "-1"], ["--hours"], ["--hours", "2", "--days", "1"], ["--days", "1", "--hours", "2"]):
+                self.assertEqual(1, cmd_status.command_status(["usage", *bad]), bad)
+                said.assert_called_with(cmd_status.USAGE)
+        self.assertEqual([mock.call(7, hours=2)], report.call_args_list)
+
+    def test_the_digest_holds_the_three_highest_scoring_rises_and_the_command(self):
+        self.keep([self.story(n, **({"build": 360, "check": 240, "tokens": 2000} if n >= 30 else {}), again=n >= 39) for n in range(45)])
+        found = self.rises()
+        self.assertGreater(len(found), 3)
+        section = self.digest().split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
+        self.assertEqual([f"- {line}" for line in found[:3]] + ["Figures: `olivercode status usage`."], section)
+        self.assertNotIn("first-time", "".join(section))  # its score is the lowest
+
+    def test_the_digest_says_nothing_about_rises_when_none_is_confirmed_or_the_rows_cannot_be_read(self):
+        self.keep(self.changed())
+        self.assertNotIn("rise", self.digest().lower())
+        (self.home / "run-log.jsonl.1").mkdir()
+        self.assertNotIn("rise", self.digest().lower())
+        self.assertIn("from all kept rows:\n  unknown, because the run log could not be read (", self.report())
 
 
 class TestUsageReleases(unittest.TestCase):

@@ -547,6 +547,10 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual([], intake.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
         self.assertEqual([], intake.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
 
+    def test_a_timed_count_gives_each_runs_seconds_with_its_landing_time(self):  # #1691
+        rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
+        self.assertEqual([(400, "2026-11-29T10:00:00Z")], intake.counted_validations(rows, "r", "o/r", timed=True))
+
     def test_the_slowest_part_is_named_or_not_recorded(self):  # the slowest part
         rows = self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400)
         self.assertEqual("tests/test_b.py at 40.0s", self.slow(rows)["slowest"])
