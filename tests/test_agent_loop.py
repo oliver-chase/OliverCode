@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittes
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_status, intake, model, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -86,6 +86,80 @@ class TestValidateOnce(unittest.TestCase):
             with self.subTest(mode=mode), mock.patch.object(agent_loop, "validate", return_value=(False, "bad")) as check:
                 agent_loop.run_loop("do it", self.repo, "s1", run=Scripted(reply("built"), model.ModelError("stop")), say=lambda *_: None, review_mode=mode)
             check.assert_called_once_with(str(self.repo))
+
+
+class TestValidationRow(unittest.TestCase):
+    """#1702: each validation the runner starts leaves one row in the run log."""
+
+    OUTPUT = ("  Test processes at once: 3, set by available memory\n  Test processes at once: 6, set by the core count\n"
+              "  Test processes at once: 5, set by the core count\n  Ran 41 tests across 2 modules, all passed\n")
+
+    def setUp(self):
+        self.repo, self.home = temp_dir(self), temp_dir(self)
+        scratch_repo(self.repo, branch="story/17")
+        git(self.repo, "remote", "add", "origin", "https://github.com/Owner/Widgets.git")
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop.validated, "record"),
+                        mock.patch.object(agent_loop.os, "getloadavg", return_value=(2.456, 9.0, 9.0))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def validate(self, output=OUTPUT, code=0, raises=None):
+        ran = agent_loop.subprocess.CompletedProcess([], code, output, None)
+        with mock.patch.object(agent_loop.run_scope, "run", return_value=ran, side_effect=raises):
+            return agent_loop.validate_code(self.repo)
+
+    def rows(self):
+        return [json.loads(line) for line in agent_loop.run_log_lines()]
+
+    def test_a_passing_story_run_adds_one_row_with_every_figure(self):
+        self.validate()
+        [row] = self.rows()
+        self.assertRegex(row.pop("at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        row.pop("commit")
+        self.assertIsInstance(row.pop("seconds"), int)
+        self.assertEqual({"check": "validation", "story": "story-17", "slug": "owner/widgets", "exit": 0, "load": 2.46, "tests": 41,
+                          "processes": 3, "processes_most": 6, "processes_set_by": "available memory"}, row)
+
+    def test_a_failed_run_adds_its_failing_line_cut_to_300_characters_and_skips_quoted_runner_lines(self):
+        quoted = "--- test_smoke_runner ---\n  Test processes at once: 99, set by the core count\n  Ran 1 tests across 1 modules, all passed\n"
+        self.validate(self.OUTPUT.replace("  Ran 41", quoted + "  Ran 41") + "FAIL " + "x" * 400 + "\n", code=1)
+        [row] = self.rows()
+        self.assertEqual((1, "FAIL " + "x" * 295, 6, 41), (row["exit"], row["failing_line"], row["processes_most"], row["tests"]))
+
+    def test_a_folder_on_no_story_branch_names_no_story(self):
+        git(self.repo, "checkout", "-q", "-b", "feature/17")
+        self.validate()
+        self.assertNotIn("story", self.rows()[0])
+
+    def test_a_figure_that_cannot_be_read_is_left_out(self):
+        stopped = agent_loop.subprocess.TimeoutExpired("x", 1, output="started\n")
+        with mock.patch.object(agent_loop.os, "getloadavg", side_effect=OSError):
+            self.validate("  Ran 0 tests across 1 modules, 1 failed: test_x\n")
+            self.validate(raises=stopped)
+        for row in self.rows():
+            self.assertFalse({"load", "tests", "processes", "processes_most", "processes_set_by"} & set(row), row)
+        self.assertEqual(agent_loop.TIMED_OUT, self.rows()[1]["exit"])
+
+    def test_status_intake_the_next_model_and_spend_read_the_same_with_the_rows(self):
+        agent_loop.log_stage("story-17", "widgets", "validating")
+        agent_loop.log_round("story-17", agent_loop.RESTART_ROUND, "sonnet", {"cost_usd": 1.5})
+        agent_loop.log_stage("story-17", "widgets", "landing")
+
+        def read():
+            return (cmd_status.run_log(), cmd_status.kept_rows(), intake.counted_validations(intake.run_rows(), "widgets", "owner/widgets"),
+                    agent_loop.restart_model("story-17", "sonnet"), agent_loop.logged_spend("story-17", "owner/widgets"))
+
+        before = read()
+        self.validate(code=1)
+        self.assertEqual(4, len(self.rows()))
+        self.assertEqual(before, read())  # the status digest reads cmd_status.run_log too
+
+    def test_a_run_log_that_cannot_be_written_leaves_the_result_unchanged(self):
+        (self.home / "run-log.jsonl").mkdir()
+        code, tail = self.validate("done\n", code=3)
+        self.assertEqual((3, "done"), (code, tail))
 
 
 class TestValidationCommand(unittest.TestCase):
