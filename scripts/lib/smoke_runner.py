@@ -11,10 +11,13 @@ named by its folder path, so two modules of the same name in two folders keep th
 module, or a named folder with none, exits 1 and says where it looked. A module still running after HANG_SECONDS is named with its
 running time, and again every HANG_SECONDS; it is left running.
 
-Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time (OLIVERCODE_VALIDATE_JOBS, default the
-machine's core count), largest file first so the slowest modules start first. -b buffers a module's output and this runner replays
-it only for a failing module: several tests exercise paths that print "[FAIL]" or "Error:" by design, and unbuffered, a green run
-read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
+Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
+modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the smaller of the core count and the available memory in
+whole GB, never under 2 on more than one core, and a memory read that fails leaves the core count. Each process is a locked file in
+$OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1.
+
+-b buffers a module's output and this runner replays it only for a failing module: several tests exercise paths that print "[FAIL]"
+or "Error:" by design, and unbuffered, a green run read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
 $OLIVERCODE_HOME/validate-timings-REPO.json, one file per repository, or its test count when none are recorded) is split into up to
 MAX_CHUNKS processes by test id, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
 modules, which is where to look when the smoke gate slows down. Each module's TMPDIR, TMP and TEMP name one folder inside the run's own temp folder, which is removed when the run ends, so a test that leaves a temp folder leaves nothing behind (#1616).
@@ -24,6 +27,8 @@ Every full validation includes tests/test_drain_canary.py, the end-to-end drain 
 from __future__ import annotations
 
 import ast
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -47,6 +52,10 @@ LISTER = ("import sys, unittest\n"
           "print('\\n'.join(walk(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]))))\n")
 
 
+def home() -> Path:
+    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode")
+
+
 def timings_file(root: Path = ROOT) -> Path:
     """One file for each repository: every worktree of a repo shares it, and two repos never do."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}  # a git hook sets these for its own repo
@@ -55,7 +64,7 @@ def timings_file(root: Path = ROOT) -> Path:
     common = Path(done.stdout.strip()) if done.returncode == 0 else root.resolve()
     repo = common.parent if common.name == ".git" else common
     name = f"validate-timings-{repo.name}-{hashlib.sha256(os.fsencode(repo)).hexdigest()[:8]}.json"
-    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / name
+    return home() / name
 
 
 def load_timings(root: Path = ROOT) -> dict[str, float]:
@@ -114,14 +123,106 @@ def plan(mods: list[tuple[str, Path, str]], timings: dict[str, float], workers: 
     return [u[1:] for u in sorted(units, key=lambda u: -u[0])]
 
 
-def jobs() -> int:
+def asked() -> int:
+    """The number OLIVERCODE_VALIDATE_JOBS holds when it is 1 or more, else 0."""
     try:
-        n = int(os.environ.get("OLIVERCODE_VALIDATE_JOBS", ""))
-        if n >= 1:
-            return n
+        return max(0, int(os.environ.get("OLIVERCODE_VALIDATE_JOBS", "")))
     except ValueError:
-        pass
-    return os.cpu_count() or 4
+        return 0
+
+
+def available_gb() -> int | None:
+    """Whole GB of memory available to new processes, or None when it cannot be read."""
+    try:
+        if sys.platform == "darwin":
+            done = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level", "hw.memsize"], capture_output=True, text=True,
+                                  check=True, timeout=10)
+            percent, total = (int(v) for v in done.stdout.split())
+            return total * percent // 100 // 2**30
+        found = re.search(r"^MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text(encoding="utf-8"), re.M)
+        return int(found.group(1)) // 2**20 if found else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def jobs(others: int = 0) -> int:
+    """Test processes a run starts: OLIVERCODE_VALIDATE_JOBS, else what `others`, the processes running validations hold, leave of
+    the cores and the available memory in GB, at least 1. With no others, at least 2 on more than one core."""
+    if asked():
+        return asked()
+    cores = os.cpu_count() or 4
+    memory = available_gb()
+    # shortcut: 1 GB per test process is an unmeasured starting figure, measure it when a validation still overloads a computer
+    bound = cores if memory is None else min(cores, memory)
+    return max(1, bound - others) if others else max(bound, min(2, cores))
+
+
+@contextlib.contextmanager
+def claiming():
+    """The slot folder, while no other runner can count or take a slot. OSError when there is no OliverCode home to write."""
+    folder = home() / "validate-slots"
+    folder.mkdir(exist_ok=True)  # never its parents: a run creates no home
+    with open(folder / "claim.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+
+
+def lock_slot(path: Path):
+    """The open, locked slot file, or None when a live runner holds it. The lock goes with its process, killed or not."""
+    handle = open(path, "a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
+
+
+def held(folder: Path) -> int:
+    count = 0
+    for path in folder.glob("slot-*"):
+        handle = lock_slot(path)
+        if handle:
+            handle.close()
+        else:
+            count += 1
+    return count
+
+
+def bounded() -> bool:
+    """True when memory or another validation would now give a runner fewer than one process per core."""
+    if asked():
+        return False
+    try:
+        with claiming() as folder:
+            others = held(folder)
+    except OSError:
+        others = 0
+    return jobs(others) < (os.cpu_count() or 4)
+
+
+@contextlib.contextmanager
+def share():
+    """Yield (test processes to start, processes other runners hold) and hold a slot for each of this run's until the block ends.
+    With no OliverCode home to write, nothing is shared."""
+    mine, others, count = [], 0, 0
+    try:
+        try:
+            with claiming() as folder:
+                others = held(folder)
+                count = jobs(others)
+                number = 0
+                while len(mine) < count:
+                    handle = lock_slot(folder / f"slot-{number}")
+                    if handle:
+                        mine.append(handle)
+                    number += 1
+        except OSError:
+            pass
+        yield count or jobs(others), others
+    finally:
+        for handle in mine:
+            handle.close()
 
 
 def modules(root: Path, folders: list[Path] | None = None) -> list[tuple[str, Path, str]]:
@@ -142,11 +243,14 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
         where = empty or [root / "tests", root / "skills" / "*" / "scripts"]
         print(f"  No test module found in {', '.join(str(p) for p in where)}", file=out)
         return 1
-    with tempfile.TemporaryDirectory(prefix="olivercode-smoke-") as tmp:
+    with share() as (count, others), tempfile.TemporaryDirectory(prefix="olivercode-smoke-") as tmp:
+        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "what other validations leave" if others
+               else "available memory" if count < (os.cpu_count() or 4) else "the core count")
+        print(f"  Test processes at once: {count}, set by {why}", file=out, flush=True)
         log_dir = Path(tmp)
         scratch = log_dir / "scratch"  # every module's temp files land here, so the run's removal takes them too (#1616)
         scratch.mkdir()
-        units = plan(mods, load_timings(root), jobs())
+        units = plan(mods, load_timings(root), count)
         started: dict[str, float] = {}
 
         def one(unit):
@@ -160,7 +264,7 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
                                       stderr=subprocess.STDOUT, env=env).returncode
             return name, code, time.monotonic() - began
 
-        with ThreadPoolExecutor(max_workers=jobs()) as pool:
+        with ThreadPoolExecutor(max_workers=count) as pool:
             futures = {pool.submit(one, unit): unit[0] for unit in units}
             waiting, reported = set(futures), {}
             while waiting:

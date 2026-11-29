@@ -476,7 +476,7 @@ RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", 
 UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-due.json", "disabled-launchagents", "drain-*.out", "first-context.jsonl", "first-run.json",
                 "fleet-staging", "fleet-sync.out", "groom-state.json*", "handoff-starts.json", "hookspath-watch.log", "inbox", "lesson-flags", "limits.json",
                 "manager-edits.jsonl", "manager.json*", "migrations.json", "owner-decisions.jsonl*", "owner-morning.md", "owner-prompts.json", "owner-report.md", "pending-starts*",
-                "retired-sessions.json", "retro.json", "structure-lessons.jsonl", "trace-checks.json", "trace.jsonl", "usage-profile.json", "validate-slots")  # names no code reads or writes (#1429)
+                "retired-sessions.json", "retro.json", "structure-lessons.jsonl", "trace-checks.json", "trace.jsonl", "usage-profile.json")  # names no code reads or writes (#1429)
 PREFIX = "com.olivercode."
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 

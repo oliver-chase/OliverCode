@@ -11,8 +11,9 @@ replayed in the order the gates were given, so the log reads as if they had run 
 failing gate's exit code (any failing gate fails the run), and 0 when every gate passes.
 
 The budget is OLIVERCODE_VALIDATE_TIMEOUT seconds. Unset, it is BASE_BUDGET seconds scaled by how loaded the machine is (the
-one-minute load average over the core count, at least 1 and at most MAX_SCALE). BASE_BUDGET comes from measured runs with headroom
-(the measurements are on #776). A run past its budget stops every gate still running with its whole process group, and fails
+one-minute load average over the core count, at least 1 and at most MAX_SCALE), and by MAX_SCALE whatever the load when memory or
+another validation would give the test runner fewer processes than cores (smoke_runner.bounded). BASE_BUDGET comes from measured
+runs with headroom (the measurements are on #776). A run past its budget stops every gate still running with its whole process group, and fails
 with exit 124 and a line that names each such gate, its elapsed seconds and the load, so the builder reruns that one gate.
 No GNU `timeout` is involved.
 """
@@ -55,6 +56,9 @@ def default_timeout() -> float:
     explicit = _number("OLIVERCODE_VALIDATE_TIMEOUT", 0)
     if explicit:
         return explicit
+    import smoke_runner  # beside this file; imported here because `lib.validate_gates` importers have no scripts/lib on their path
+    if smoke_runner.bounded():  # the runner has not started, so how few processes it will take is unknown
+        return BASE_BUDGET * MAX_SCALE
     return BASE_BUDGET * min(MAX_SCALE, max(1.0, _load() / (os.cpu_count() or 1)))
 
 

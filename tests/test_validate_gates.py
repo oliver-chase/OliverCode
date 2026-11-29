@@ -5,8 +5,10 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `python3 -m unittest tests.test_validate_gates` finds _support
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -18,6 +20,19 @@ def run(gates, **kw):
     out, err = io.StringIO(), io.StringIO()
     code = validate_gates.run_gates(gates, out=out, err=err, **kw)
     return code, out.getvalue(), err.getvalue()
+
+
+def fake_machine(case, memory, cores=8):
+    """CORES cores, MEMORY GB available, load 1, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the test's own.
+    Returns the memory reading's mock."""
+    env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
+                                       "OLIVERCODE_VALIDATE_TIMEOUT": ""})
+    patches = [env, mock.patch("os.cpu_count", return_value=cores), mock.patch("os.getloadavg", return_value=(1.0, 0, 0)),
+               mock.patch.object(smoke_runner, "available_gb", return_value=memory)]
+    mocks = [p.start() for p in patches]
+    for p in patches:
+        case.addCleanup(p.stop)
+    return mocks[-1]
 
 
 class ParallelGates(unittest.TestCase):
@@ -51,6 +66,7 @@ class ParallelGates(unittest.TestCase):
         self.assertNotIn("again", err)
 
     def test_the_timeout_comes_from_the_environment_and_scales_with_load(self):
+        fake_machine(self, memory=64)
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
             self.assertEqual(123, validate_gates.default_timeout())
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
@@ -59,6 +75,19 @@ class ParallelGates(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
                 mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
             self.assertEqual(validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE, validate_gates.default_timeout())
+
+    def test_a_run_that_memory_or_another_validation_can_bound_gets_the_largest_budget(self):
+        memory = fake_machine(self, memory=3)
+        largest = validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE
+        self.assertEqual(largest, validate_gates.default_timeout())
+        memory.return_value = 64
+        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
+        with smoke_runner.share():
+            self.assertEqual(largest, validate_gates.default_timeout())
+        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
+        memory.return_value = 3
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "8"}):
+            self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
 
     def test_each_gate_prints_a_line_when_it_starts_and_when_it_finishes_and_its_output_still_replays(self):
         code, out, err = run([("one", "echo one-out"), ("two", "echo two-out; exit 4")], timeout=20)
@@ -202,10 +231,121 @@ class SmokeRunner(unittest.TestCase):
                 self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
 
     def test_parallelism_comes_from_the_core_count_and_can_be_overridden(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": ""}), mock.patch("os.cpu_count", return_value=12):
-            self.assertEqual(12, smoke_runner.jobs())
+        fake_machine(self, memory=64, cores=12)
+        self.assertEqual(12, smoke_runner.jobs())
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "3"}):
             self.assertEqual(3, smoke_runner.jobs())
+
+
+class JobsFollowMemoryAndSharing(unittest.TestCase):
+    """#1639: one runner starts no more test processes than the cores, the available memory and the other runners leave."""
+
+    def run_two_modules(self):
+        """Run a two module repo and return (what the run printed, the pool sizes it used)."""
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        for name in ("test_a", "test_b"):
+            (root / "tests" / f"{name}.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
+        out = io.StringIO()
+        with mock.patch.object(smoke_runner, "ThreadPoolExecutor", wraps=smoke_runner.ThreadPoolExecutor) as pool:
+            self.assertEqual(0, smoke_runner.run(root, out))
+        return out.getvalue(), [c.kwargs["max_workers"] for c in pool.call_args_list]
+
+    def test_little_memory_sets_the_number_which_is_read_once_and_said(self):
+        memory = fake_machine(self, memory=3)
+        out, sizes = self.run_two_modules()
+        self.assertIn("Test processes at once: 3, set by available memory", out)
+        self.assertEqual([3], sizes)
+        self.assertEqual(1, memory.call_count)
+
+    def test_plenty_of_memory_runs_one_process_per_core(self):
+        memory = fake_machine(self, memory=8)
+        out, sizes = self.run_two_modules()
+        self.assertIn("Test processes at once: 8, set by the core count", out)
+        self.assertEqual([8], sizes)
+        memory.return_value = 64
+        self.assertEqual(8, smoke_runner.jobs())
+
+    def test_almost_no_memory_still_runs_two_and_one_on_a_single_core(self):
+        memory = fake_machine(self, memory=1)
+        self.assertEqual(2, smoke_runner.jobs())
+        memory.return_value = 0
+        self.assertEqual(2, smoke_runner.jobs())
+        with mock.patch("os.cpu_count", return_value=1):
+            self.assertEqual(1, smoke_runner.jobs())
+
+    def test_the_users_number_is_used_whatever_the_memory_and_whatever_else_runs(self):
+        fake_machine(self, memory=1)
+        with smoke_runner.share(), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "11"}):
+            out, sizes = self.run_two_modules()
+        self.assertIn("Test processes at once: 11, set by OLIVERCODE_VALIDATE_JOBS", out)
+        self.assertEqual([11], sizes)
+
+    def test_memory_that_cannot_be_read_runs_one_process_per_core(self):
+        fake_machine(self, memory=None)
+        self.assertEqual(8, smoke_runner.jobs())
+
+    def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
+        done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
+        with mock.patch.object(smoke_runner.sys, "platform", "darwin"), \
+                mock.patch.object(smoke_runner.subprocess, "run", return_value=done) as call:
+            self.assertEqual(3, smoke_runner.available_gb())
+            self.assertEqual(["kern.memorystatus_level", "hw.memsize"], call.call_args.args[0][-2:])
+            call.side_effect = subprocess.CalledProcessError(1, "sysctl")
+            self.assertIsNone(smoke_runner.available_gb())
+        meminfo = f"MemTotal: 9999999 kB\nMemAvailable:    {3 * 2**20 + 5} kB\n"
+        with mock.patch.object(smoke_runner.sys, "platform", "linux"), \
+                mock.patch.object(smoke_runner.Path, "read_text", return_value=meminfo) as read:
+            self.assertEqual(3, smoke_runner.available_gb())
+            read.return_value = "MemTotal: 9999999 kB\n"
+            self.assertIsNone(smoke_runner.available_gb())
+            read.side_effect = FileNotFoundError
+            self.assertIsNone(smoke_runner.available_gb())
+
+    def test_a_runner_takes_only_what_the_running_ones_leave_and_at_least_one(self):
+        memory = fake_machine(self, memory=64)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "5"}):
+            first = smoke_runner.share()
+            first.__enter__()
+        self.addCleanup(first.__exit__, None, None, None)
+        out, sizes = self.run_two_modules()
+        self.assertIn("Test processes at once: 3, set by what other validations leave", out)
+        self.assertEqual([3], sizes)
+        memory.return_value = 6
+        with smoke_runner.share() as second:
+            self.assertEqual((1, 5), second)
+            with smoke_runner.share() as nested:  # every slot is taken, and it still starts at once
+                self.assertEqual((1, 6), nested)
+        memory.return_value = None
+        with smoke_runner.share() as unread:
+            self.assertEqual((3, 5), unread)
+
+    def test_a_runner_that_ended_or_was_killed_holds_nothing(self):
+        fake_machine(self, memory=64)
+        with smoke_runner.share() as ended:
+            self.assertEqual((8, 0), ended)
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import smoke_runner\n"
+                "with smoke_runner.share():\n    print('held', flush=True)\n    time.sleep(60)\n")
+        runner = subprocess.Popen([sys.executable, "-c", code, str(REPO_ROOT / "scripts" / "lib")], stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "OLIVERCODE_VALIDATE_JOBS": "5"})
+        self.addCleanup(runner.stdout.close)
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        self.assertEqual("held\n", runner.stdout.readline())
+        with smoke_runner.share() as beside:
+            self.assertEqual((3, 5), beside)
+        runner.kill()
+        runner.wait()
+        with smoke_runner.share() as after:
+            self.assertEqual((8, 0), after)
+
+    def test_with_no_home_nothing_is_shared_and_none_is_created(self):
+        fake_machine(self, memory=64)
+        absent = temp_dir(self) / "absent"
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(absent)}), smoke_runner.share() as first, smoke_runner.share() as second:
+            self.assertEqual([(8, 0), (8, 0)], [first, second])
+            self.assertFalse(smoke_runner.bounded())
+        self.assertFalse(absent.exists())
 
 
 if __name__ == "__main__":
