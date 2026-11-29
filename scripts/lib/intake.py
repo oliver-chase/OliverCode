@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -180,10 +181,25 @@ def related_to(body, stories):
     return sorted(n for n, s in stories.items() if overlaps(mine, files_area(s.get("body") or "")))
 
 
-def tracked(root):
-    """Every file and folder path on main, or None when git cannot read main."""
+def landing(root):
+    """(branch, ref, note): the branch stories land on (default_branch, #1293), the ref the Files area check reads for it and a note when
+    that copy may be old. One fetch of the branch runs first, so a file origin gained since the last fetch is seen. The ref is origin's copy,
+    else the local branch of that name, else None. The fetch never prompts, since a prompt would hang a filing."""
     from lib import maintain  # maintain imports intake
-    ran = gitfiles.run(root, "ls-tree", "-r", "--name-only", "main")
+    branch = agent_loop.default_branch(root)
+    fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
+    origin = f"origin/{branch}"
+    if gitfiles.run(root, "rev-parse", "--verify", "-q", f"refs/remotes/{origin}").returncode == 0:
+        return branch, origin, "" if fetched else f"the fetch of {branch} failed, so {origin} may be old"
+    if gitfiles.run(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+        return branch, branch, ""
+    return branch, None, ""
+
+
+def tracked(root, ref):
+    """Every file and folder path on `ref`, or None when git cannot read it."""
+    ran = gitfiles.run(root, "ls-tree", "-r", "--name-only", ref)
     if ran.returncode:
         return None
     paths = set()
@@ -193,23 +209,26 @@ def tracked(root):
     return paths
 
 
-def missing(body, on_main):
-    """The Files area paths that are not on main and that no Creates line names. A word with no slash or dot is not a path."""
+def missing(body, on_ref):
+    """The Files area paths that are not on the landing branch's ref and that no Creates line names. A word with no slash or dot is not a path."""
     made = {p.rstrip("/") for p in creates(body)}
-    return [p for p in files_area(body) if PATH_LIKE.search(p) and p.rstrip("/") not in on_main and p.rstrip("/") not in made]
+    return [p for p in files_area(body) if PATH_LIKE.search(p) and p.rstrip("/") not in on_ref and p.rstrip("/") not in made]
 
 
 def fit(body, title, stories, root):
     """(the body, the lines to print) at filing. Open stories that share a Files area path get one Related line, which replaces an
-    earlier one. Each named path that is not on main and not created prints with the story's title. Filing goes on either way."""
+    earlier one. Each named path that is not on the landing branch and not created prints with the story's title and the ref it read,
+    and a copy that may be old says so first. Filing goes on either way."""
     numbers = related_to(body, stories)
     if numbers:
         line = "Related: " + ", ".join(f"#{n}" for n in numbers) + " (Files area overlaps)"
         body = RELATED.sub(line, body) if RELATED.search(body) else body.rstrip("\n") + "\n" + line + "\n"
-    on_main = tracked(root)
-    if on_main is None:
-        return body, [f"{title}: the Files area check did not run, because git cannot read main"]
-    return body, [f"{title}: Files area names {p}, which is not on main and no Creates line names it" for p in missing(body, on_main)]
+    branch, ref, note = landing(root)
+    on_ref = tracked(root, ref) if ref else None
+    if on_ref is None:
+        return body, [f"{title}: the Files area check did not run, because the checkout holds no copy of {branch} on origin or locally"]
+    lines = [f"{title}: {note}"] if note else []
+    return body, lines + [f"{title}: Files area names {p}, which is not on {ref} and no Creates line names it" for p in missing(body, on_ref)]
 
 
 def command_fit(argv):

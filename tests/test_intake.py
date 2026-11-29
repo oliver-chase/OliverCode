@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import intake  # noqa: E402
@@ -24,12 +24,31 @@ class TestSizeAndPriority(unittest.TestCase):
         self.assertEqual("P2", intake.priority_of({"title": "Add a flag", "body": ""}))
 
 
+def _commit(repo, files, message):
+    for rel in files:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", message)
+
+
+def _origin_and_clone(case, files, branch="main"):
+    """A bare origin whose `branch` holds `files`, a seed that pushes to it, and a clone made from it: (origin, seed, clone)."""
+    base = temp_dir(case, resolve=True)
+    origin = scratch_repo(base / "origin.git", bare=True, branch=branch)
+    seed = scratch_repo(base / "seed", branch=branch)
+    _commit(seed, files, "seed")
+    git(seed, "push", "-q", str(origin), branch)
+    git(base, "clone", "-q", str(origin), str(base / "clone"))
+    return origin, seed, base / "clone"
+
+
 class TestFit(unittest.TestCase):
     def test_an_overlapping_open_story_gets_one_related_line_and_a_repeat_keeps_one(self):
         stories = {7: {"body": "Files area: scripts/lib/intake.py"}}
-        with mock.patch.object(intake, "tracked", return_value={"scripts", "scripts/lib", "scripts/lib/intake.py"}):
-            once, _ = intake.fit("Files area: scripts/lib/intake.py\n", "New", stories, ".")
-            twice, _ = intake.fit(once, "New", stories, ".")
+        _, _, clone = _origin_and_clone(self, ["scripts/lib/intake.py"])
+        once, _ = intake.fit("Files area: scripts/lib/intake.py\n", "New", stories, clone)
+        twice, _ = intake.fit(once, "New", stories, clone)
         self.assertEqual("Related: #7 (Files area overlaps)", once.splitlines()[-1])
         self.assertEqual(once, twice)
 
@@ -40,16 +59,15 @@ class TestFit(unittest.TestCase):
         with mock.patch.object(intake.open_issues, "fetch", return_value=None):
             self.assertRaisesRegex(RuntimeError, "held", intake.open_stories, "o/r")
 
-    def test_a_path_not_on_main_and_not_created_is_printed(self):
-        with mock.patch.object(intake, "tracked", return_value={"a.py"}):
-            _, lines = intake.fit("Files area: a.py, b.py, c.py, word\nCreates: c.py\n", "New", {}, ".")
-        self.assertEqual(1, len(lines))
-        self.assertIn("names b.py", lines[0])
+    def test_a_path_not_on_origin_main_and_not_created_is_printed_with_the_ref_read(self):
+        _, _, clone = _origin_and_clone(self, ["a.py"])
+        _, lines = intake.fit("Files area: a.py, b.py, c.py, word\nCreates: c.py\n", "New", {}, clone)
+        self.assertEqual(["New: Files area names b.py, which is not on origin/main and no Creates line names it"], lines)
 
-    def test_git_unable_to_read_main_is_said(self):
-        with mock.patch.object(intake, "tracked", return_value=None):
-            _, lines = intake.fit("Files area: a.py\n", "New", {}, ".")
-        self.assertIn("did not run", lines[0])
+    def test_a_check_with_no_copy_of_the_branch_says_it_did_not_run(self):
+        empty = scratch_repo(temp_dir(self, resolve=True) / "empty", branch="main")
+        _, lines = intake.fit("Files area: a.py\n", "New", {}, empty)
+        self.assertEqual(["New: the Files area check did not run, because the checkout holds no copy of main on origin or locally"], lines)
 
     def test_a_dot_file_and_a_dot_folder_keep_their_leading_dot(self):  # #1680
         self.assertEqual([".env.example", ".github/workflows/ci.yml"],
@@ -59,16 +77,55 @@ class TestFit(unittest.TestCase):
         self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
                          intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
 
-    def test_a_dot_file_on_main_is_not_printed_as_missing(self):  # #1680
-        with mock.patch.object(intake, "tracked", return_value={".env.example"}):
-            _, lines = intake.fit("Files area: .env.example\n", "New", {}, ".")
+    def test_a_dot_file_on_origin_main_is_not_printed_as_missing(self):  # #1680
+        _, _, clone = _origin_and_clone(self, [".env.example"])
+        _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
         self.assertEqual([], lines)
 
-    def test_a_dot_file_not_on_main_is_printed_with_its_dot(self):  # #1680
-        with mock.patch.object(intake, "tracked", return_value={"env.example"}):
-            _, lines = intake.fit("Files area: .env.example\n", "New", {}, ".")
+    def test_a_dot_file_not_on_origin_main_is_printed_with_its_dot(self):  # #1680
+        _, _, clone = _origin_and_clone(self, ["env.example"])
+        _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
         self.assertEqual(1, len(lines))
         self.assertIn("names .env.example", lines[0])
+
+    def test_local_main_behind_origin_reads_origin_main(self):  # #1687
+        origin, seed, clone = _origin_and_clone(self, ["a.py"])
+        _commit(seed, ["scripts/lib/cmd_headsdown.py"], "new")
+        git(seed, "push", "-q", str(origin), "main")
+        git(clone, "fetch", "-q", "origin")  # origin/main is fresh, the local main is still behind
+        self.assertNotEqual(0, git(clone, "cat-file", "-e", "main:scripts/lib/cmd_headsdown.py", check=False).returncode)  # local main is behind
+        _, lines = intake.fit("Files area: scripts/lib/cmd_headsdown.py\n", "New", {}, clone)
+        self.assertEqual([], lines)
+
+    def test_an_old_origin_copy_is_fetched_once_before_it_is_read(self):  # #1687
+        origin, seed, clone = _origin_and_clone(self, ["a.py"])
+        _commit(seed, ["new.py"], "new")
+        git(seed, "push", "-q", str(origin), "main")  # origin gained new.py; the clone's origin/main has not fetched it
+        self.assertNotEqual(0, git(clone, "cat-file", "-e", "origin/main:new.py", check=False).returncode)  # the clone has not fetched it
+        _, lines = intake.fit("Files area: new.py\n", "New", {}, clone)
+        self.assertEqual([], lines)
+
+    def test_a_failed_fetch_reads_the_last_copy_and_says_it_may_be_old(self):  # #1687
+        origin, _, clone = _origin_and_clone(self, ["a.py", "c.py"])
+        git(clone, "remote", "set-url", "origin", str(origin.parent / "gone.git"))
+        _, lines = intake.fit("Files area: c.py\n", "New", {}, clone)
+        self.assertEqual(["New: the fetch of main failed, so origin/main may be old"], lines)
+
+    def test_no_origin_copy_reads_the_local_branch_of_that_name(self):  # #1687
+        repo = scratch_repo(temp_dir(self, resolve=True) / "local", branch="main")
+        _commit(repo, ["a.py"], "local")
+        _, lines = intake.fit("Files area: a.py, b.py\n", "New", {}, repo)
+        self.assertEqual(["New: Files area names b.py, which is not on main and no Creates line names it"], lines)
+
+    def test_an_engine_branch_reads_origins_copy_of_that_branch(self):  # #1687
+        origin, seed, clone = _origin_and_clone(self, ["a.py"])
+        git(seed, "checkout", "-qb", "staging")
+        _commit(seed, ["scripts/lib/cmd_headsdown.py"], "staging")
+        git(seed, "push", "-q", str(origin), "staging")
+        engine = lambda key, *a, **k: "staging" if key == "engineBranch" else None
+        with mock.patch.object(intake.agent_loop, "setting", engine), mock.patch.object(intake.agent_loop, "is_engine_repo", return_value=True):
+            _, lines = intake.fit("Files area: scripts/lib/cmd_headsdown.py, nope.py\n", "New", {}, clone)
+        self.assertEqual(["New: Files area names nope.py, which is not on origin/staging and no Creates line names it"], lines)
 
 
 class TestRepeatedBlockers(unittest.TestCase):
