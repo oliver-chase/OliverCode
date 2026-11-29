@@ -3,7 +3,7 @@
 
 A command or path outside the policy is denied with the rule that applies, and a trigger (a push,
 a mass delete) asks first. Each decision is written to the
-failure log. A repo with no policy is not restricted. Fails open on anything it cannot parse, because
+failure log. A repo with no policy, and a folder outside any repo, get the headless download rule only. Fails open on anything it cannot parse, because
 a guard that blocks a legitimate action on its own bug costs more than the case it misses.
 """
 
@@ -28,12 +28,11 @@ def decide(data: dict) -> tuple[policy.Decision | None, str]:
     while not base.is_dir() and base != base.parent:
         base = base.parent
     root = repo_gates.repo_root(base)
-    if not root:
-        return None, ""
-    rules = policy.load(root)
-    if not rules:
-        return None, root.name
-    if file_path:
-        return policy.evaluate_path(rules, root, file_path), root.name
+    repo = root.name if root else ""
+    rules = policy.load(root) if root else None
     command = tool_input.get("command") or ""
-    return (policy.evaluate_bash(rules, command, root.name, root) if command else None), root.name
+    if not rules:
+        return (policy.headless_download(command) if command else None), repo
+    if file_path:
+        return policy.evaluate_path(rules, root, file_path), repo
+    return (policy.evaluate_bash(rules, command, repo, root) if command else None), repo

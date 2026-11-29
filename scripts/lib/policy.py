@@ -3,7 +3,7 @@
 `.olivercode/policy.json` lists the commands and paths an agent may use and the moments it must
 stop and ask. `scripts/hooks/policy_guard.py` calls `evaluate_bash` and `evaluate_path` on every
 Bash, Edit and Write call, and each deny or ask is written to the failure log. A repo with no
-policy file is not restricted, and `olivercode health` reports it.
+policy file gets the headless download rule only, and `olivercode health` reports it.
 
 Standard library only: the hook runs on every tool call.
 """
@@ -11,6 +11,7 @@ Standard library only: the hook runs on every tool call.
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import json
 import os
 import re
@@ -36,6 +37,10 @@ FD_COPY = re.compile(r"\d*[<>]&(?:\d+-?|-)(?=\s|$|[;&|)])")
 FD_FILE = re.compile(r"&(>>?)")
 # A heredoc's body is data for the command, unless a shell reads it as its script (_shell_heredoc_bodies).
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
+# What the headless download rule reads past or rewrites before it parses a line.
+KEYWORDS = {"do", "then", "if", "elif", "else", "while", "until", "!", "{", "}"}
+COMMENT = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*""")  # group 1 is quoted or escaped text, which stays
+BACKTICKS = re.compile(r"`([^`]*)`")
 
 DEFAULT = {
     "version": 1,
@@ -144,7 +149,14 @@ def _head(words: list[str]) -> tuple[str, list[str]]:
     return (os.path.basename(words[0]), words[1:]) if words else ("", [])
 
 
-def _shell_heredoc_bodies(command: str):
+def _past_keywords(words: list[str]) -> list[str]:
+    """The words from the first one that is no shell keyword, so `then curl x` reads as `curl x`."""
+    while words and words[0] in KEYWORDS:
+        words = words[1:]
+    return words
+
+
+def _shell_heredoc_bodies(command: str, keywords: bool = False):
     """The body of each heredoc that a shell reads as its script, such as `bash <<EOF`."""
     for match in HEREDOC.finditer(command):
         rest = match.group(0).partition("\n")[2]
@@ -153,35 +165,42 @@ def _shell_heredoc_bodies(command: str):
             feeding = list(_segments(head))
         except ValueError:
             continue
-        if feeding and _head(feeding[-1])[0] in SHELLS:
+        if feeding and _head(_past_keywords(feeding[-1]) if keywords else feeding[-1])[0] in SHELLS:
             yield rest.rsplit("\n", 1)[0]
 
 
-def _commands_with_env(command: str, depth: int = 0):
-    """(environment assignments, command name, words after it) for each simple command, nested shell bodies included."""
+def _commands_with_env(command: str, depth: int = 0, download: bool = False):
+    """(environment assignments, command name, words after it) for each simple command, nested shell bodies included.
+    `download` reads a line the way the download rule needs it: comments dropped, continued lines joined, backticks
+    read as $(...), shell keywords passed over, and a bare assignment given with an empty name."""
+    if download:
+        command = COMMENT.sub(lambda m: m.group(1) or "", command).replace("\\\n", "")
+        command = BACKTICKS.sub(r"$(\1)", command)
     try:
         segments = list(_segments(command))
     except ValueError:
         return
     # A heredoc is data, except when a shell reads it as its script, so that body is judged like a command.
     if depth < 2:
-        for body in _shell_heredoc_bodies(command):
-            yield from _commands_with_env(body, depth + 1)
+        for body in _shell_heredoc_bodies(command, download):
+            yield from _commands_with_env(body, depth + 1, download)
     for words in segments:
-        env, unwrapped = unwrap(words)
+        env, unwrapped = unwrap(_past_keywords(words) if download else words)
         if not unwrapped:
+            if download and env:
+                yield env, "", []
             continue
         name, rest = os.path.basename(unwrapped[0]), unwrapped[1:]
         yield env, name, rest
         if depth >= 2:
             continue
         if name == "eval":
-            yield from _commands_with_env(" ".join(rest), depth + 1)
+            yield from _commands_with_env(" ".join(rest), depth + 1, download)
         elif name in SHELLS:
             # -c alone or in a flag cluster such as -lc or -ic: the next word is the command string.
             idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
             if idx is not None and idx + 1 < len(rest):
-                yield from _commands_with_env(rest[idx + 1], depth + 1)
+                yield from _commands_with_env(rest[idx + 1], depth + 1, download)
 
 
 def _view(command: str) -> str:
@@ -447,9 +466,135 @@ def _forbidden_install(policy: dict, name: str, rest: list[str]) -> Decision | N
     return None
 
 
+ALLOWED_HOSTS = "api.github.com and the loopback addresses (localhost, 127.0.0.0/8 and ::1)"
+# The options of curl 8.7 and GNU wget that take a value, so a value is never read as an address.
+VALUE_SHORT = {"curl": set("AbcCdDeEFHKmoPQrtTuUwxXyYz"), "wget": set("aABDeiIloOPQtTUwX")}
+VALUE_LONG = {
+    "curl": set("""abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to
+        continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary data-raw data-urlencode
+        delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header egd-file engine etag-compare
+        etag-save expect100-timeout form form-string ftp-account ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode
+        happy-eyeballs-timeout-ms haproxy-clientip header hostpubmd5 hostpubsha256 hsts interface ipfs-gateway json
+        keepalive-time key key-type krb libcurl limit-rate local-port login-options mail-auth mail-from mail-rcpt max-filesize
+        max-redirs max-time netrc-file noproxy oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy proto
+        proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers proxy-crlfile
+        proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers
+        proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote random-file range rate referer
+        request request-target resolve retry retry-delay retry-max-time sasl-authzid service-name socks4 socks4a socks5
+        socks5-gssapi-service socks5-hostname speed-limit speed-time stderr telnet-option tftp-blksize time-cond tls-max
+        tls13-ciphers tlsauthtype tlspassword tlsuser trace trace-ascii trace-config unix-socket upload-file url url-query
+        user user-agent variable write-out""".split()),
+    "wget": set("""accept accept-regex append-output backups base bind-address body-data body-file ca-certificate ca-directory
+        certificate certificate-type ciphers compression config connect-timeout crl-file cut-dirs default-page
+        directory-prefix dns-timeout domains egd-file exclude-directories exclude-domains execute follow-tags ftp-password
+        ftp-user header hsts-file http-password http-user ignore-tags include-directories input-file input-metalink level
+        limit-rate local-encoding max-redirect method output-document output-file password pinnedpubkey post-data post-file
+        prefer-family private-key private-key-type progress proxy-password proxy-user quota random-file read-timeout referer
+        regex-type reject reject-regex rejected-log remote-encoding report-speed restrict-file-names secure-protocol timeout
+        tries use-askpass user user-agent wait waitretry warc-dedup warc-file warc-header warc-max-size warc-tempdir""".split()),
+}
+# An option that reads addresses from a file, or sends the request somewhere besides the host the URL names.
+HIDING_SHORT = {"curl": set("Kx"), "wget": set("ei")}  # wget's -x only makes folders
+HIDING_LONG = {
+    "curl": {"abstract-unix-socket", "alt-svc", "config", "connect-to", "dns-servers", "doh-url", "ipfs-gateway", "preproxy",
+             "proxy", "proxy1.0", "resolve", "socks4", "socks4a", "socks5", "socks5-hostname", "unix-socket"},
+    "wget": {"config", "execute", "input-file", "input-metalink", "proxy"},
+}
+# A variable that points curl or wget at a proxy or at another config file. no_proxy only narrows a proxy.
+REDIRECTING_ENV = re.compile(r"(?!(?i:no_proxy)=)(?:\w+_(?i:proxy)|CURL_HOME|WGETRC|SYSTEM_WGETRC|XDG_CONFIG_HOME|HOME)\+?=")
+REDIRECTION = re.compile(r"^\d*(?:<<<|<<-?|<>|>>|>\||>|<)(.*)$", re.S)
+# A command the parser cut at the ( of $(...) or <(...) ends in one of these.
+CUT_WORD = re.compile(r"\$$|(?:^|[@=])[<>]$")
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+AUTHORITY = re.compile(r"(?:[^@\s$`{}]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::\d*)?")
+
+
+def _allowed_host(host: str) -> bool:
+    if host in ("api.github.com", "localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _download_addresses(name: str, rest: list[str]) -> tuple[list[str], str]:
+    """(the addresses a curl or wget command names, why they cannot all be read). A call for help or the version
+    names none."""
+    if rest and CUT_WORD.search(rest[-1]):
+        return [], "it takes a word from a command substitution"
+    addresses, words, options = [], iter(rest), True
+    for word in words:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("--"):
+            option, equals, value = word[2:].partition("=")
+            if option in ("help", "version"):
+                return [], ""
+            known = option in VALUE_LONG[name]
+            # Both programs accept a shortened long option, so the start of a hiding one counts as it.
+            if option in HIDING_LONG[name] or option.startswith("expand-") or (not known and any(h.startswith(option) for h in HIDING_LONG[name])):
+                return [], f"--{option} can send it elsewhere"
+            if known and not equals:
+                value = next(words, None)
+                if value is None:
+                    return [], f"--{option} has no value on the line"
+            if option == "url":
+                addresses.append(value)
+        elif options and word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:], 1):
+                if letter in HIDING_SHORT[name]:
+                    return [], f"-{letter} can send it elsewhere"
+                if letter in "hV":
+                    return [], ""
+                if letter in VALUE_SHORT[name]:
+                    if i == len(word) - 1 and next(words, None) is None:
+                        return [], f"-{letter} has no value on the line"
+                    break
+        else:
+            redirect = REDIRECTION.match(word)
+            if not redirect:
+                addresses.append(word)
+            elif not redirect.group(1):
+                next(words, None)  # the file or text the redirect names
+    return addresses, ""
+
+
+def headless_download(command: str) -> Decision | None:
+    """In a headless session, deny a curl or wget that names a host outside ALLOWED_HOSTS or whose host cannot be
+    read, so text that steers a build cannot make it fetch from anywhere. Only the process environment says the
+    session is headless, so a prefix on the command cannot lift the rule. The limits are in docs/GATES.md."""
+    if not os.environ.get("OLIVERCODE_HEADLESS"):
+        return None
+    commands = list(_commands_with_env(command, download=True))
+    assigned = [w for env, name, rest in commands for w in env + (rest if name in ("export", "declare", "typeset") else [])]
+    redirected = next((w.partition("=")[0] for w in assigned if REDIRECTING_ENV.match(w)), "")
+    for _, name, rest in commands:
+        if name not in VALUE_LONG:
+            continue
+        addresses, unread = _download_addresses(name, rest)
+        if redirected:
+            unread = f"{redirected} is set on the line and can send it elsewhere"
+        for address in addresses if not unread else []:
+            scheme, separator, after = address.partition("://")
+            authority = re.split(r"[/?#]", after if separator else address, maxsplit=1)[0]
+            if scheme.lower() == "file" and separator and not authority:
+                continue
+            match = AUTHORITY.fullmatch(authority)
+            if not match or address.startswith("@") or (separator and not SCHEME.fullmatch(scheme)):
+                unread = f"`{address[:80]}` holds a variable, a pattern or a form the guard does not parse"
+                break
+            host = match.group(1).strip("[]").rstrip(".").lower()
+            if not _allowed_host(host):
+                return Decision("deny", "headless download host", f"A headless session downloads only from {ALLOWED_HOSTS}, and this {name} names {host}. See docs/GATES.md, Headless downloads.")
+        if unread:
+            return Decision("deny", "headless download unreadable", f"The host of this {name} cannot be read: {unread}. Write the URL on the line, with no proxy, input file or config file. A headless session downloads only from {ALLOWED_HOSTS}. See docs/GATES.md, Headless downloads.")
+    return None
+
+
 def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None = None) -> Decision | None:
-    """A decision for a Bash command line: deny a command outside the policy, a recursive delete of the
-    home or root folder, a force push or a write to a denied path, ask at a trigger, else None."""
+    """A decision for a Bash command line: deny a command outside the policy, a headless download from another host,
+    a recursive delete of the home or root folder, a force push or a write to a denied path, ask at a trigger, else None."""
     commands = policy.get("commands", {})
     allow, deny = commands.get("allow", []), commands.get("deny", [])
     triggers = policy.get("triggers", {})
@@ -457,6 +602,9 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
     for pattern in deny:
         if any(re.search(pattern, view) for view in views):
             return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/RULES.md, Execution.")
+    download = headless_download(command)
+    if download:
+        return download
     ask = None
     for env, name, rest in _commands_with_env(command):
         if allow and name not in allow:
