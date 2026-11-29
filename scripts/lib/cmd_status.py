@@ -770,11 +770,31 @@ def kept_rows() -> list[dict]:
     return _rows(lines)
 
 
+def _kept_failure_lines(path: Path) -> list[str]:
+    """The failure log's kept lines, oldest first: the copies its cuts saved in backups/ (#1622), then the live log. A copy or the live log that is there and cannot
+    be read raises OSError. With no copy and no live log, the live log's FileNotFoundError stands."""
+    folder = path.parent / "backups"
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        names = []
+    older = sorted((n for n in names if re.fullmatch(re.escape(path.name) + r"\.\d+", n)), key=lambda n: int(n.rsplit(".", 1)[1]))
+    lines = []
+    for name in older:
+        lines += (folder / name).read_text(encoding="utf-8", errors="replace").splitlines()
+    try:
+        lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        if not older:
+            raise
+    return lines
+
+
 def gate_blocks() -> tuple[list[tuple[float, str, str]], float | None]:
-    """(time, repo, gate) for each commit gate block in the failure log, and the time of its first line of any kind, None when it holds none. It creates nothing,
-    and a log that is missing or cannot be read raises OSError or ValueError."""
+    """(time, repo, gate) for each commit gate block in the failure log, and the time of its first line of any kind, None when it holds none. The lines are the
+    kept ones, so a cut's copies in backups/ count with the live log, each once. It creates nothing, and a log that is missing or cannot be read raises OSError or ValueError."""
     path = Path(os.environ.get("OLIVERCODE_FAILURE_LOG") or failure_log.home_path() / "failures.log")
-    lines = [line.split("\t") for line in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+    lines = [line.split("\t") for line in _kept_failure_lines(path)]
     found = [(_epoch(r[0]), r[1], r[2]) for r in lines if len(r) == 4 and _epoch(r[0])]
     blocks = [b for b in found if not b[2].endswith("_guard") and b[2] not in NOT_COMMIT_GATES]
     return blocks, min((at for at, _, _ in found), default=None)

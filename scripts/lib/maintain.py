@@ -493,14 +493,20 @@ def _free_lock(path: Path, remove: bool) -> bool:
 
 
 def _cut_log(path: Path, cap: int) -> None:
-    """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle."""
-    with path.open("rb") as handle:
-        handle.seek(-(cap + 1), os.SEEK_END)  # one byte before the window says whether it starts on a line
-        window = handle.read()
-    kept = window[1:]
-    if window[:1] != b"\n":
-        kept = kept.split(b"\n", 1)[1] if b"\n" in kept else b""
-    path.write_bytes(kept)
+    """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
+    log's cut lines are saved in its backups folder first (#1622), and a cut that cannot save them leaves the log whole."""
+    data = path.read_bytes()
+    start = max(len(data) - cap, 0)
+    if start and data[start - 1:start] != b"\n":  # the window starts mid-line, so that line is cut too
+        newline = data.find(b"\n", start)
+        start = len(data) if newline < 0 else newline + 1
+    if path.name == "failures.log":
+        try:
+            failure_log.cut(path, data[start:], data[:start])
+        except OSError:
+            pass  # the log stays whole, so the problem check_state reports stays unfixed
+        return
+    path.write_bytes(data[start:])
 
 
 def _names(paths: list[Path]) -> str:
