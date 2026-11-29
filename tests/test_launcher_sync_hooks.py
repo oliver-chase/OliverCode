@@ -4,9 +4,11 @@ Every test runs against a scratch checkout and a scratch HOME. Nothing reaches t
 git reads no machine config (tests/_support.py).
 """
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -191,6 +193,191 @@ class TestSyncHooksCommit(ScratchHome):
             _, out = self.sync()
         self.assertIn("alpha: not committed, the repo's own gates refused it ([commit-msg] BLOCKED: refused)", out)
         self.assertEqual("", git(repo, "diff", "--cached", "--name-only").stdout)
+
+
+# Logs every call and answers only the two reads sync-hooks makes. acme/hidden cannot be read.
+FAKE_GH = """#!/bin/sh
+echo "$*" >> "$FAKE_GH_LOG"
+case "$*" in
+  *acme/hidden*) echo "HTTP 404" >&2; exit 1;;
+  "api repos/acme/secret --jq .visibility") echo private;;
+  "api repos/"*" --jq .visibility") echo public;;
+  "repo view acme/old --json isArchived") echo '{"isArchived": true}';;
+  "repo view "*" --json isArchived") echo '{"isArchived": false}';;
+  *) exit 1;;
+esac
+"""
+# Built at runtime so this file never holds a value the secret gates would match.
+FAKE_KEY = "ghp_" + "a" * 36
+
+
+class TestSyncHooksAdopted(ScratchHome):
+    """Every repo under repoRoot that holds QUALITY_BASELINE.md is synced, with no list naming it (#1599)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.oc / "core" / "templates").mkdir(parents=True)
+        shutil.copytree(TEMPLATES, self.oc / "core" / "templates" / "project")
+        self.fleet = self.tmp / "fleet"
+        self.fleet.mkdir()
+        config = self.tmp / "olivercode.local.json"
+        config.write_text(json.dumps({"repoRoot": str(self.fleet), "otherDeviceRepos": ["elsewhere"], "otherDeviceOwners": ["otherco"]}))
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, body in (("gh", FAKE_GH), ("launcher", "#!/bin/sh\nexit 0\n")):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        self.gh_log = self.tmp / "gh.log"
+        env = mock.patch.dict(os.environ, {
+            **git_env(), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_LOG": str(self.gh_log),
+            "OLIVERCODE_LOCAL_CONFIG": str(config), "OLIVERCODE_HOME": str(self.tmp / "ochome"),
+            "OLIVERCODE_ARCHIVED": "on", "OLIVERCODE_LAUNCHER": str(bin_dir / "launcher")}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        cmd_fleet._repo_state.forget_said()
+
+    def repo(self, name, *, adopted=True, slug=None, path=None):
+        repo = scratch_repo(self.fleet / (path or name), branch="main")
+        (repo / "README").write_text("hello\n")
+        if adopted:
+            (repo / "QUALITY_BASELINE.md").write_text("baseline\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "--no-verify", "-m", "First commit")
+        git(repo, "remote", "add", "origin", f"https://github.com/{slug or 'acme/' + name}.git")
+        return repo
+
+    def sync(self, private=None, **kwargs):
+        with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {}):
+            return quiet(launcher.command_sync_hooks, self.oc, **kwargs)
+
+    def files(self, repo):
+        """Every file in the checkout, .git included, with its bytes."""
+        return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+
+    def hook_is(self, repo, template):
+        self.assertEqual((TEMPLATES / template).read_bytes(), (repo / ".githooks" / "pre-commit").read_bytes(), repo.name)
+
+    def test_every_adopted_repo_is_synced_then_reported_current(self):
+        open_repo, secret = self.repo("open"), self.repo("secret")
+        hidden, nested = self.repo("hidden"), self.repo("nested", path="group/nested")
+        local = self.repo("local")
+        git(local, "remote", "remove", "origin")
+        listed = self.repo("listed", adopted=False)
+        code, out = self.sync({"listed": listed})
+        self.assertEqual(0, code, out)
+        for repo, template in ((open_repo, "pre-commit"), (secret, "pre-commit-private"), (hidden, "pre-commit"),
+                               (nested, "pre-commit"), (local, "pre-commit"), (listed, "pre-commit-private")):
+            self.hook_is(repo, template)
+            self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
+            self.assertEqual(1, out.count(f"[OK] {repo.name}: "), out)
+        self.assertIn("hidden: public-variant hook synced, hooksPath set (public because gh could not read", out)
+        self.assertIn("6 target(s) synced, 0 skipped.", out)
+        code, out = self.sync({"listed": listed})
+        self.assertIn("open: public-variant hooks current", out)
+        self.assertIn("secret: private-variant hooks current", out)
+        self.assertIn("0 target(s) synced, 0 skipped, 6 already current.", out)
+
+    def test_other_repos_keep_every_file_and_are_named_as_skipped(self):
+        plain = self.repo("plain", adopted=False)
+        husky = self.repo("husky")
+        (husky / ".husky").mkdir()
+        (husky / ".husky" / "pre-commit").write_text("true\n")
+        git(husky, "config", "core.hooksPath", ".husky")
+        listed = self.repo("listed", path="_archive/listed")
+        git(listed, "config", "core.hooksPath", ".git/../own")
+        (listed / "own").mkdir()
+        (listed / "own" / "pre-push").write_text("true\n")
+        named = self.repo("elsewhere")
+        owned = self.repo("theirs", slug="otherco/theirs")
+        old = self.repo("old")
+        stored = self.repo("stored", path="_archive/stored")
+        worktree = self.fleet / "linked"
+        git(self.repo("plain-two", adopted=False), "worktree", "add", "-q", str(worktree))
+        repos = [plain, husky, named, owned, old, stored, worktree]
+        before = {repo: self.files(repo) for repo in repos}
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        for repo, words in ((plain, "[SKIP] plain: no QUALITY_BASELINE.md"), (husky, "[SKIP] husky: it runs its own hooks path, .husky"),
+                            (named, "[SKIP] elsewhere: it belongs to another device"), (owned, "[SKIP] theirs: it belongs to another device"),
+                            (old, "skip old: archived on GitHub"), (worktree, "[SKIP] linked: a linked worktree")):
+            self.assertIn(words, out)
+        self.assertEqual(before, {repo: self.files(repo) for repo in repos})
+        self.assertNotIn("stored", out)
+        self.assertIn("0 target(s) synced, 7 skipped.", out)
+
+    def test_a_sync_that_update_starts_writes_into_no_adopted_repo_outside_private_repos(self):
+        differs, listed = self.repo("differs"), self.repo("listed")
+        level = self.repo("level")
+        cmd_fleet._install_hook_pair(level, TEMPLATES, private_repo=False)
+        before = {repo: self.files(repo) for repo in (differs, level)}
+        with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
+            code, out = self.sync({"listed": listed}, commit=True, story="acme/widgets#7")
+        self.assertEqual(0, code, out)
+        self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
+        self.assertIn(f"[NOT SYNCED] differs: the hooks in {differs} differ", out)
+        self.assertIn("Sync them with: olivercode sync-hooks", out)
+        self.assertIn("level: public-variant hooks current", out)
+        self.assertNotIn("level: committed", out)
+        self.assertIn("listed: committed", out)
+        self.hook_is(listed, "pre-commit-private")
+
+    def test_update_marks_the_sync_it_starts(self):
+        seen = []
+        with mock.patch("lib.update_state.problem", return_value=None), mock.patch("lib.update_state.rewritten", return_value=False), \
+                mock.patch.object(cmd_fleet.subprocess, "run",
+                                  side_effect=lambda argv, **kw: seen.append((argv[-1], kw.get("env") or {})) or mock.Mock(returncode=0)):
+            quiet(cmd_fleet.command_update, self.oc)
+        self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(cmd_fleet.FROM_UPDATE_ENV)])
+
+    def test_an_update_from_an_older_release_is_known_by_its_command_line(self):
+        parent = self.tmp / "olivercode"
+        child = (f"import sys; sys.path.insert(0, {str(REPO_ROOT / 'scripts')!r}); "
+                 "from lib import cmd_fleet; print(cmd_fleet._run_by_update())")
+        parent.write_text(f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}], check=True)\n")
+        for args, expected in ((["update"], "True"), (["update", "--story", "acme/widgets#7"], "True"), (["sync-hooks"], "False")):
+            ran = subprocess.run([sys.executable, str(parent), *args], capture_output=True, text=True, check=True)
+            self.assertEqual(expected, ran.stdout.strip(), args)
+
+    def test_a_synced_repo_refuses_a_planted_key_and_takes_an_ordinary_change(self):
+        repo = self.repo("sandbox")
+        self.sync()
+        head = git(repo, "rev-parse", "HEAD").stdout
+        (repo / "leak.txt").write_text(f"token={FAKE_KEY}\n")
+        git(repo, "add", "leak.txt")
+        refused = git(repo, "commit", "-q", "-m", "Add a setting (#1)", check=False)
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("secret", (refused.stdout + refused.stderr).lower())
+        self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+        git(repo, "rm", "-q", "-f", "leak.txt")
+        (repo / "notes.md").write_text("hello again\n")
+        git(repo, "add", "notes.md")
+        passed = git(repo, "commit", "-q", "-m", "Update the greeting (#1)", check=False)
+        self.assertEqual(0, passed.returncode, passed.stdout + passed.stderr)
+
+    def test_past_work_is_left_alone_and_the_push_check_reads_only_new_commits(self):
+        repo = self.repo("history")
+        origin = scratch_repo(self.tmp / "origin.git", bare=True)
+        # An old commit that today's gates would refuse: a push check that read it again would block.
+        (repo / "old.txt").write_text(f"token={FAKE_KEY}\n")
+        git(repo, "add", "old.txt")
+        git(repo, "commit", "-q", "--no-verify", "-m", "WIP old work")
+        git(repo, "remote", "set-url", "origin", str(origin))
+        git(repo, "push", "-q", "origin", "main")
+        past = git(repo, "log", "--format=%H").stdout.split()
+        git(repo, "remote", "set-url", "origin", "https://github.com/acme/history.git")
+        self.sync(commit=True, story="acme/widgets#7")
+        git(repo, "remote", "set-url", "origin", str(origin))
+        (repo / "notes.md").write_text("next\n")
+        git(repo, "add", "notes.md")
+        git(repo, "commit", "-q", "-m", "Next change (#2)")
+        pushed = git(repo, "push", "origin", "main", check=False)
+        self.assertEqual(0, pushed.returncode, pushed.stdout + pushed.stderr)
+        self.assertIn("All gates passed", pushed.stdout + pushed.stderr)
+        self.assertEqual(past, git(origin, "log", "--format=%H", "main").stdout.split()[-len(past):])
+        calls = self.gh_log.read_text().splitlines()
+        reads = ("api repos/acme/history --jq .visibility", "repo view acme/history --json isArchived",
+                 "api users/acme --jq .type")  # the last is the commit gate asking whether the owner is a person
+        self.assertEqual([], [call for call in calls if call not in reads])
 
 
 if __name__ == "__main__":

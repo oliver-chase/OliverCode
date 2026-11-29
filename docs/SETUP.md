@@ -72,11 +72,11 @@ Your own stories for your other repos belong in those repos, and this repo's iss
 ## Step 6: install enforcement
 
 ```bash
-scripts/olivercode sync-hooks            # writes the hooks and sets core.hooksPath in each private repo
+scripts/olivercode sync-hooks            # writes the hooks and sets core.hooksPath in each private and adopted repo
 scripts/olivercode health                # hooks pass now
 ```
 
-`sync-hooks` covers the repos in `privateRepos` only. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP] not present on this machine` is one it did not govern, and the exit code does not show them, so read that list. `--commit --story REF` commits the hook files it changed and pushes nothing.
+`sync-hooks` covers each repo in `privateRepos` and each adopted repo: a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, which `bootstrap` writes (Step 6b). An adopted repo needs no list entry. A listed repo gets the private hooks, and any other gets the variant its GitHub visibility names, public when `gh` cannot read it. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP]` is one it did not govern, because it holds no `QUALITY_BASELINE.md`, runs its own hooks path, belongs to another device or is missing, and an archived one prints `skip`. The exit code does not show them, so read that list. `--commit --story REF` commits the hook files it changed and pushes nothing, so past commits and stories stay as they are.
 
 Give your OliverCode checkout its own board before the first commit. Run `gh auth login`, then `gh auth refresh -s project`, then `scripts/olivercode backlog-setup --apply`. The `docs/backlog-config.json` you received names the repo it came from, so the commit-msg gate skips story checks until this replaces it.
 
@@ -116,7 +116,7 @@ Sessions stop when the Mac sleeps. `olivercode health` prints one warning when `
 
 A steady copy tracks the `stable` tag, which the owner moves by hand to the last commit proven in daily use: `git fetch --tags --force && git checkout stable`. `VERSION` holds the current version (`docs/VERSIONING.md`), and `olivercode health` prints how many commits the checkout is behind its upstream.
 
-`olivercode update` pulls this checkout's tracking branch fast-forward only, re-runs install and re-syncs hooks. A change to a tracked file, a rebase in progress or a diverged checkout is refused before anything changes, and the refusal prints a fix that needs no push. An untracked or ignored file blocks it only when the release adds a file at the same path. On a fork the tracking branch is your own `origin`, so take upstream changes explicitly:
+`olivercode update` pulls this checkout's tracking branch fast-forward only, re-runs install and re-syncs the hooks in `privateRepos`. It writes nothing in an adopted repo outside that list, and names each one whose hooks differ with `olivercode sync-hooks`, which syncs it. A change to a tracked file, a rebase in progress or a diverged checkout is refused before anything changes, and the refusal prints a fix that needs no push. An untracked or ignored file blocks it only when the release adds a file at the same path. On a fork the tracking branch is your own `origin`, so take upstream changes explicitly:
 
 ```bash
 git remote add upstream <the repo you forked from>   # once
@@ -144,7 +144,7 @@ The checkout itself is yours to delete. OliverCode writes no system config. When
 
 ## Folder structure
 
-`sync-hooks` and `health` look for your private repos at the paths `privateRepos` names.
+`sync-hooks` and `health` look for your private repos at the paths `privateRepos` names. `sync-hooks` also walks `repoRoot`, or the folder that holds OliverCode when it is unset, for adopted repos, and leaves out `_worktrees`, `_archive` and every other `_` folder.
 
 When your repos share a parent that is not OliverCode's, set `repoRoot` and name each private repo under `privateRepos`.
 
@@ -232,7 +232,7 @@ Git runs hooks only when `core.hooksPath` resolves to a directory holding an exe
 ```bash
 git config --get core.hooksPath      # expect: .githooks
 scripts/olivercode health            # FAILs with the exact reason if OliverCode or a private repo is in that state
-scripts/olivercode sync-hooks        # repairs it in each private repo
+scripts/olivercode sync-hooks        # repairs it in each private and adopted repo
 ```
 
 For OliverCode, `health` names the fix, `git -C <checkout> config core.hooksPath .githooks`. `sync-hooks` does not walk OliverCode.
@@ -241,7 +241,7 @@ Use the relative `.githooks` and never an absolute path, because an absolute one
 
 ### Hooks report drift after a gate edit
 
-`health` compares each repo's live hook against the templates built from `core/hooks/`, so every private repo diverges after a gate change until `scripts/olivercode sync-hooks` re-syncs it. OliverCode's own hook is rebuilt by `install` and `validate.sh`, not by `sync-hooks`.
+`health` compares each repo's live hook against the templates built from `core/hooks/`, so every private repo diverges after a gate change until `scripts/olivercode sync-hooks` or `update` re-syncs it. An adopted repo outside `privateRepos` is re-synced by `sync-hooks` alone. OliverCode's own hook is rebuilt by `install` and `validate.sh`, not by `sync-hooks`.
 
 ### `validate.sh` fails with "not a git repository"
 

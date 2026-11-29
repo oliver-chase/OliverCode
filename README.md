@@ -85,7 +85,7 @@ python3 /path/to/OliverCode/scripts/olivercode discover --root /path/to/your/rep
 python3 /path/to/OliverCode/scripts/olivercode sync-hooks
 ```
 
-`bootstrap` adds the managed project files, `discover` lists each repo with its rules file and `core.hooksPath`, and `sync-hooks` installs the current hooks in each private repo and sets Git's `core.hooksPath` there. `install` sets it in OliverCode. The project declares its own validation command in its `CLAUDE.md` and keeps project-specific behavior in its own repository.
+`bootstrap` adds the managed project files, `discover` lists each repo with its rules file and `core.hooksPath`, and `sync-hooks` installs the current hooks in each private repo and each repo under `repoRoot` that holds `QUALITY_BASELINE.md`, and sets Git's `core.hooksPath` there. `install` sets it in OliverCode. The project declares its own validation command in its `CLAUDE.md` and keeps project-specific behavior in its own repository.
 
 Check the installation with:
 
