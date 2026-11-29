@@ -347,6 +347,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}",
             "-f", f"f={status['id']}", "-f", f"v={option}"]
     queued = gh_budget.refusal("graphql")
+    lane = os.environ.get(gh_budget.LANE_ENV, "")  # a queued write keeps its share for the replay that sends it
     if not queued:
         try:
             call(runner, move)
@@ -360,8 +361,8 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
             queued = "GraphQL hit its limit"
     archive = ["graphql", "-f", f"query={ARCHIVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}"]
     if queued:
-        gh_budget.enqueue(["gh", "api", *move])
-        gh_budget.enqueue(["gh", "api", *archive])  # the card leaves the board after its move, in the same replay
+        gh_budget.enqueue(["gh", "api", *move], lane=lane)
+        gh_budget.enqueue(["gh", "api", *archive], lane=lane)  # the card leaves the board after its move, in the same replay
         print(f"#{args.story} is commented and closed; its Complete status and archive are queued for the GraphQL reset", file=out)
         return 0
     try:
@@ -373,7 +374,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
                   "evidence comment posted, issue closed, status Complete", file=err)
             return 1
         gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
-        gh_budget.enqueue(["gh", "api", *archive])
+        gh_budget.enqueue(["gh", "api", *archive], lane=lane)
         print(f"#{args.story} is Complete, commented and closed; its archive is queued for the GraphQL reset", file=out)
         return 0
     print(f"#{args.story} is Complete, commented, closed and archived", file=out)

@@ -28,7 +28,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.local_config import OC_ROOT
 from lib import gitfiles
@@ -235,7 +235,8 @@ def _story_slug(wt: Path) -> str:
 
 
 def _gh(*args: str) -> str | None:
-    """The output of one `gh api` REST call, which spends no GraphQL points (#1073). None when it fails."""
+    """The output of one `gh api` REST call, which spends no GraphQL points (#1073). None when it fails. A write is recorded, never refused."""
+    gh_budget.record_if_write(["gh", "api", *args])
     try:
         done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):

@@ -6,9 +6,11 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 # A machine's global git settings, such as a global core.hooksPath, must not reach the temp repos these tests commit in.
 os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
@@ -199,3 +201,47 @@ class LogAction(unittest.TestCase):
                       la.build_claim("outsider", datetime.now(timezone.utc))):
             with self.subTest(later=later):
                 self.assertTrue(self.checked((claim, "OWNER"), (later, "NONE")).startswith("claimed by sess-a at "))
+
+
+class WritesAreCounted(unittest.TestCase):
+    """#1693: the shared gh runner records each write it sends, less the one the session guard counted outside the drain's lane."""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name, "OLIVERCODE_GH_LANE": ""}))
+        self.enterContext(mock.patch.object(la, "_guard_write_used", False))
+        self.sent = self.enterContext(mock.patch.object(la.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "u", "")))
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def send(self, writes):
+        la.gh_api(["repos/o/r/issues/5/comments?per_page=100", "--paginate"])  # a read
+        for _ in range(writes):
+            la.post_comment("o/r", 5, "x")
+
+    def test_in_the_drains_lane_every_write_is_recorded_in_its_share(self):
+        os.environ["OLIVERCODE_GH_LANE"] = "drain"
+        self.send(3)
+        self.assertEqual([int] * 3, [type(t) for t in self.stamps()])
+
+    def test_a_sessions_record_holds_the_number_sent(self):
+        la.gh_budget.reserve_write()  # the guard's one write for the command
+        self.send(3)
+        self.assertEqual(3, len(self.stamps()))
+
+    def test_a_run_that_only_reads_records_nothing_and_leaves_the_guards_write_for_its_first_write(self):
+        self.send(0)
+        self.assertEqual(([], False), (self.stamps(), la._guard_write_used))
+
+    def test_at_the_cap_or_the_drains_share_a_write_is_sent_and_recorded(self):
+        for lane, seeded, writes in (("", [time.time() - 120] * 250, 2), ("drain", [int(time.time()) - 120] * 150, 1)):
+            with self.subTest(lane=lane), mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": lane}):
+                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
+                self.sent.reset_mock()
+                self.send(writes)
+                # the session's run leaves out the guard's one of its two writes, and the drain's records its one
+                self.assertEqual((writes + 1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))

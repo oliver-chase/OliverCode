@@ -1,6 +1,7 @@
 """Test complete_story.py against fixtures and a fake gh runner. No network and no gh.
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
+import contextlib
 import io
 import json
 import os
@@ -38,7 +39,7 @@ class CompleteStory(unittest.TestCase):
         self.run_it("no-builder.json")  # nothing was written, so the copy stays
         self.assertTrue(self.copy.exists())
 
-    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0"):
+    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False):
         calls = []
 
         def runner(args):
@@ -65,8 +66,11 @@ class CompleteStory(unittest.TestCase):
         cfg.close()
         self.addCleanup(os.unlink, cfg.name)
         self.err = io.StringIO()
-        code = cs.main(["--story", "54", "--config", cfg.name, "--evidence", evidence],
-                       runner=runner, out=out, err=self.err, pushed=pushed, **({'live': live} if live else {}))
+        # `real` keeps the script's own gh runner, which counts its writes, and fakes only the process it starts
+        faked = unittest.mock.patch.object(cs.subprocess, "run", lambda argv, **_: runner(argv[2:])) if real else contextlib.nullcontext()
+        with faked:
+            code = cs.main(["--story", "54", "--config", cfg.name, "--evidence", evidence],
+                           runner=cs.gh_api if real else runner, out=out, err=self.err, pushed=pushed, **({'live': live} if live else {}))
         out.flush()
         return code, out.buffer.getvalue().decode(), [" ".join(c) for c in calls]
 
@@ -123,6 +127,19 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(2, len(rows))
         self.assertIn("updateProjectV2ItemFieldValue", rows[0])
         self.assertIn("archiveProjectV2Item", rows[1])
+
+    def test_each_write_of_a_drains_close_is_recorded_in_its_share_whether_sent_or_queued(self):  # #1693
+        import gh_budget
+        stamps = Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json"
+        with unittest.mock.patch.dict(os.environ, {gh_budget.LANE_ENV: "drain"}):
+            self.assertEqual(0, self.run_it("builder-only.json", real=True)[0])
+            self.assertEqual([int] * 4, [type(t) for t in json.loads(stamps.read_text())])  # comment, close, move, archive
+            stamps.unlink()
+            gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
+            self.run_it("builder-only.json", real=True)
+        gh_budget.clear()
+        gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
+        self.assertEqual([int] * 4, [type(t) for t in json.loads(stamps.read_text())])  # the move and archive count when replayed
 
     def test_the_evidence_comment_ends_with_the_close_mark_the_sweep_reads(self):
         code, _, calls = self.run_it("builder-only.json")

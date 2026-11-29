@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, failure_log, open_issues, smoke_runner
+from lib import agent_loop, failure_log, gh_budget, open_issues, smoke_runner
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
 from lib import gitfiles
 
@@ -396,7 +396,9 @@ def own_code(root: Path, rest: str) -> bool:
     return (OC_ROOT / path).exists() and not (root / path).exists()
 
 
-def gh_api(args):
+def gh_api(args, lane: str = ""):
+    """One `gh api` call. A write is recorded in `lane`, else the environment's, and never refused."""
+    gh_budget.record_if_write(["gh", "api", *args], lane)
     return subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
 
 
