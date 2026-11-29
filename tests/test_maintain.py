@@ -12,7 +12,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import health_checks, hygiene, maintain, run_scope
+from lib import failure_log, health_checks, hygiene, maintain, run_scope
 
 
 class TestRetiredJobs(Base):
@@ -474,6 +474,49 @@ class TestStateFolder(Base):
         found = maintain.check_state(True, self.home, self.LIMITS)
         self.assertTrue(found[0].fixed)
         self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
+
+    def test_a_failure_log_cut_keeps_the_lines_it_removes_under_a_new_name_each_time(self):
+        log = self.home / "failures.log"
+        lines = [f"line {n:03d}\n" for n in range(40)]
+        log.write_text("".join(lines))
+        os.utime(log, (1, 1))
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertTrue(found[0].fixed)
+        self.assertEqual(lines[-11:], log.read_text().splitlines(keepends=True))
+        saved = list((self.home / "backups").iterdir())
+        self.assertEqual(["".join(lines[:-11])], [p.read_text() for p in saved])
+        log.write_text("".join(lines))
+        os.utime(log, (1, 1))
+        maintain.check_state(True, self.home, self.LIMITS)
+        self.assertEqual(2, len(list((self.home / "backups").iterdir())))
+        self.assertIn(saved[0], (self.home / "backups").iterdir())
+
+    def test_a_failure_log_that_cannot_keep_its_cut_lines_is_left_whole_and_stays_unfixed(self):
+        log = self.home / "failures.log"
+        text = "".join(f"line {n:03d}\n" for n in range(40))
+        log.write_text(text)
+        os.utime(log, (1, 1))
+        (self.home / "backups").write_text("not a folder")
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertEqual(1, len(found))
+        self.assertFalse(found[0].fixed)
+        self.assertEqual(text, log.read_text())
+
+    def test_a_finding_that_trims_a_long_failure_log_keeps_the_cut_lines_in_backups(self):
+        log = self.home / "failures.log"
+        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
+        log.write_text("".join(lines))
+        failure_log.trim(log, keep=3)
+        self.assertEqual(lines[-3:], log.read_text().splitlines(keepends=True))
+        self.assertEqual(["".join(lines[:-3])], [p.read_text() for p in (self.home / "backups").iterdir()])
+
+    def test_a_trim_whose_cut_lines_cannot_be_kept_leaves_the_log_whole(self):
+        log = self.home / "failures.log"
+        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
+        log.write_text("".join(lines))
+        (self.home / "backups").write_text("not a folder")
+        failure_log.trim(log, keep=3)
+        self.assertEqual("".join(lines), log.read_text())
 
     def test_a_log_written_within_the_last_hour_is_left_and_a_clean_home_reports_nothing(self):
         log = self.home / "maintenance.log"

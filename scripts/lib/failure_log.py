@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,12 +67,12 @@ def locked(path: Path):
         yield
 
 
-def write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str | bytes) -> None:
     """Replace a file with text through a temp file and a rename, so a reader sees the old or the new file, never half of one. Mode 600."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(text if isinstance(text, bytes) else text.encode("utf-8"))
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
@@ -95,8 +96,25 @@ def record(gate: str, reason: str, repo: str = "") -> None:
 KEEP_LINES = 1000
 
 
+def cut(path: Path, kept: bytes, removed: bytes) -> None:
+    """Rewrite a log as `kept` after saving `removed`, the lines it cuts, into the backups folder beside it under a name no later cut overwrites (#1622).
+    If either write fails, the log keeps every line and the saved copy is removed, so a line is never in both places or in neither."""
+    folder = path.parent / "backups"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    saved = folder / f"{path.name}.{time.time_ns()}"
+    fd = os.open(saved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: a taken name raises, it is never overwritten
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(removed)
+        write_private(path, kept)
+    except OSError:
+        saved.unlink(missing_ok=True)
+        raise
+
+
 def trim(path: Path, keep: int = KEEP_LINES) -> None:
-    """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite."""
+    """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite. The cut lines are kept in the backups folder (#1622),
+    and a cut that cannot keep them leaves the log whole."""
     try:
         if path.stat().st_size < 2 * keep * 8:  # a line is never under 8 bytes, so a smaller file cannot hold twice `keep`
             return
@@ -104,7 +122,10 @@ def trim(path: Path, keep: int = KEEP_LINES) -> None:
     except OSError:
         return
     if len(lines) > 2 * keep:
-        write_private(path, "".join(lines[-keep:]))
+        try:
+            cut(path, "".join(lines[-keep:]).encode("utf-8"), "".join(lines[:-keep]).encode("utf-8"))
+        except OSError:
+            pass
 
 
 def entries() -> list[tuple[str, str, str, str]]:

@@ -768,6 +768,23 @@ class TestUsageReport(unittest.TestCase):
             self.assertIn(want, text)
         self.assertNotRegex(text, r"\$0\.00|: 0[.,]| 0 build")
 
+    def test_gate_blocks_in_the_cut_copies_and_the_live_log_count_once_from_the_oldest_kept_line(self):
+        self.full()
+        (self.home / "backups").mkdir(exist_ok=True)
+        (self.home / "backups" / "failures.log.10").write_text("2026-10-05T00:00:00Z\tr\tSecrets\twhy\n")
+        (self.home / "backups" / "failures.log.9").write_text("2026-10-01T00:00:00Z\tr\tPII\twhy\n")
+        blocks, first = cmd_status.gate_blocks()
+        self.assertEqual(5, len(blocks))
+        self.assertEqual(cmd_status._epoch("2026-10-01T00:00:00Z"), first)
+
+    def test_a_cut_copy_that_cannot_be_read_makes_the_gate_figures_unknown_and_exits_1(self):
+        self.full()
+        (self.home / "backups").mkdir(exist_ok=True)
+        (self.home / "backups" / "failures.log.1").mkdir()
+        code, text = self.report()
+        self.assertEqual(1, code)
+        self.assertIn("Commit gate blocks by gate: unknown, because the failure log could not be read", text)
+
     def test_chat_rows_that_name_no_session_are_in_no_token_total_and_read_unknown(self):
         """#1621: the older rows of one session summed the same messages, so only a row that names its session is counted. No row is rewritten."""
         def chat(n: int, runner: str, **extra):
