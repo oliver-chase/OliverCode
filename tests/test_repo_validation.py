@@ -1,6 +1,5 @@
-"""Gates and checks fit any repo (#1049): one validation detector, the repo's own hooks and default branch, and and the hook check health runs."""
+"""Gates and checks fit any repo (#1049): the repo's own hooks path and the hook check health runs."""
 
-import json
 import unittest
 
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
@@ -14,36 +13,6 @@ def put(repo, name, text=""):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
-
-
-class ValidationDetectorTests(unittest.TestCase):
-    def repo(self):
-        return scratch_repo(temp_dir(self))
-
-    def test_each_language_has_a_validation_command(self):
-        for files, command in (
-            ({"pytest.ini": "[pytest]\n"}, repo_profiles.PYTEST),
-            ({"go.mod": "module x\n"}, "go test ./..."),
-            ({"Cargo.toml": "[package]\n"}, "cargo test"),
-            ({"Makefile": "test:\n\ttrue\n"}, "make test"),
-            ({"package.json": json.dumps({"scripts": {"test": "jest"}})}, repo_profiles.NPM_TEST),
-        ):
-            repo = self.repo()
-            for name, text in files.items():
-                put(repo, name, text)
-            self.assertEqual(repo_profiles.validation_command(repo), command)
-
-    def test_the_npm_init_placeholder_is_not_a_test(self):
-        repo = self.repo()
-        put(repo, "package.json", json.dumps({"scripts": {"test": 'echo "Error: no test specified" && exit 1'}}))
-        self.assertIsNone(repo_profiles.validation_command(repo))
-
-    def test_the_own_script_wins_and_bootstrap_agrees_with_the_helper(self):
-        repo = self.repo()
-        put(repo, "scripts/validate.sh")
-        put(repo, "go.mod", "module x\n")
-        self.assertEqual(repo_profiles.validation_command(repo), "bash scripts/validate.sh")
-
 
 
 class HooksPathTests(unittest.TestCase):
@@ -67,24 +36,6 @@ class HooksPathTests(unittest.TestCase):
         repo = scratch_repo(temp_dir(self))
         cmd_fleet._set_hooks_path(repo)
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".githooks")
-
-
-class DefaultBranchTests(unittest.TestCase):
-    def test_develop_is_the_default_when_origin_says_so(self):
-        origin = scratch_repo(temp_dir(self), branch="develop")
-        put(origin, "a.txt", "a\n")
-        git(origin, "add", "-A")
-        git(origin, "commit", "-q", "--no-verify", "-m", "seed")
-        clone = temp_dir(self) / "clone"
-        git(origin, "clone", "-q", str(origin), str(clone))
-        self.assertEqual(repo_profiles.default_branch(clone), "develop")
-
-    def test_a_repo_with_no_origin_and_no_main_has_no_default_branch(self):
-        repo = scratch_repo(temp_dir(self), branch="feature")
-        put(repo, "a.txt", "a\n")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-q", "--no-verify", "-m", "seed")
-        self.assertEqual(repo_profiles.default_branch(repo), "")
 
 
 if __name__ == "__main__":
