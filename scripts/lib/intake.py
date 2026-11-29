@@ -422,9 +422,9 @@ def epic_of(where: Path, root: Path, gh=gh_api) -> tuple[str, int, str] | None:
 
 
 def destination(where: Path, root: Path, gh=gh_api) -> tuple[str, int] | None:
-    """(repo slug, error epic) a story files under, only while that epic is open (#1567). None when no epic is named, or it is closed, deleted or unreadable."""
+    """(repo slug, error epic) a story files under, while that epic is open or closed (#1567, #1700). None when no epic is named, or it is deleted or unreadable."""
     found = epic_of(where, root, gh)
-    return (found[0], found[1]) if found and found[2] == "open" else None
+    return (found[0], found[1]) if found and found[2] in ("open", "closed") else None
 
 
 def run_rows() -> list[dict]:
