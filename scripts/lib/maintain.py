@@ -4,7 +4,7 @@ Each step returns the problems it found and, with --fix, repairs the ones that c
 a dangling activation link, prunes a worktree whose folder is gone, deletes merged local branches, downloads git files that iCloud evicted
 from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut. A problem that is not safe to change on its own (hooks
 that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
-With --fix the daily run also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`.
+With --fix the daily run of a maintainer's install (one whose settings name an engineBranch) also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
 """
 
@@ -409,8 +409,9 @@ def run_clean_clone_suite(root: Path) -> dict:
 
 
 def check_suite(fix: bool, root: Path | None = None, record: Path | None = None) -> list[Problem]:
-    """The daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that names its modules."""
-    if not fix:
+    """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
+    names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests (#1596)."""
+    if not fix or not local_config.setting("engineBranch"):
         return []
     from lib.health_checks import suite_record_path
     result = run_clean_clone_suite(root or OC_ROOT)

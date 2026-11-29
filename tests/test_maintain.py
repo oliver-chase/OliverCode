@@ -222,6 +222,23 @@ class TestCleanCloneSuite(unittest.TestCase):
 
     def setUp(self):
         self.record = temp_dir(self) / "clean-clone-suite.json"
+        self.settings = self.record.with_name("local.json")
+        self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_user_install_runs_no_suite_and_health_asks_for_no_result(self):  # #1596
+        self.settings.write_text("{}")
+        with mock.patch.object(maintain, "run_clean_clone_suite") as run:
+            self.assertEqual([], maintain.check_suite(True, record=self.record))
+        run.assert_not_called()
+        self.assertEqual(((0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
+
+    def test_the_role_line_names_a_user_or_a_maintainer(self):  # #1596
+        self.assertIn("is a maintainer", health_checks.role_line())
+        self.settings.write_text("{}")
+        self.assertIn("is a user", health_checks.role_line())
 
     def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
         self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
@@ -429,8 +446,9 @@ class TestStateFolder(Base):
         from lib import cmd_health
         with mock.patch.object(cmd_health, "_check_state_folder", return_value=(0, 1, 0)) as check:
             with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"):
-                quiet(cmd_health.command_health)
+                out = quiet(cmd_health.command_health)[1]
         check.assert_called_once_with()
+        self.assertEqual(1, out.count("This install is a "))
 
     def test_health_reads_its_limits_from_the_limits_file(self):
         limits = health_checks.state_limits(REPO_ROOT)

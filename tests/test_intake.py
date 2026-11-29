@@ -88,7 +88,10 @@ class TestBugIntake(unittest.TestCase):
         from lib import failure_log
         self.log = failure_log
         home = temp_dir(self)
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log")})
+        self.settings = home / "local.json"
+        self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install; a test of a user's rewrites it
+        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
+                                         "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
         p.start()
         self.addCleanup(p.stop)
         self.home = home
@@ -96,9 +99,9 @@ class TestBugIntake(unittest.TestCase):
         self.prompts = []
         self.bodies = []
 
-    def stop(self, reason, at="2999-01-01T00:00:00Z", stage="stopped"):
+    def stop(self, reason, at="2999-01-01T00:00:00Z", stage="stopped", repo=""):
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"story": "story-9", "stage": stage, "reason": reason, "at": at}) + "\n")
+            fh.write(json.dumps({"story": "story-9", "repo": repo, "stage": stage, "reason": reason, "at": at}) + "\n")
 
     def gh(self, args):
         if args[0].startswith("repos/o/r/issues/") and "POST" not in args:  # the errorEpic's own read: open unless a test says otherwise
@@ -113,7 +116,7 @@ class TestBugIntake(unittest.TestCase):
             return reply if args[0] == "repos/o/r/issues/5" else self.gh(args)
         return gh
 
-    def run_bugs(self, answer, opened=None, cfg=None, say=lambda *_: None, gh=None):
+    def run_bugs(self, answer, opened=None, cfg=None, say=lambda *_: None, gh=None, root=Path(".")):
         def read(task, *a, **k):
             self.prompts.append((task, k))
             return {"verdict": "findings", "text": answer}
@@ -121,7 +124,38 @@ class TestBugIntake(unittest.TestCase):
                 mock.patch.object(intake, "backlog_config", return_value=cfg or {"repoOwner": "o", "repoName": "r", "errorEpic": 5}), \
                 mock.patch.object(intake, "file_story", side_effect=lambda slug, root, t, b, gh: self.bodies.append(b) or 77), \
                 mock.patch.object(intake, "has_backlog_config", return_value=True), mock.patch.object(intake, "ci_candidate", return_value=None):
-            return intake.bugs(Path("."), gh=gh or self.gh, read=read, say=say)
+            return intake.bugs(root, gh=gh or self.gh, read=read, say=say)
+
+    def test_a_user_install_reads_and_files_nothing_for_an_olivercode_checkout(self):  # #1596
+        self.settings.write_text("{}")
+        self.stop("Close refused: no commit")
+        for root in (intake.OC_ROOT, Path(".")):
+            self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=root))
+        self.assertEqual(([], [], []), (self.prompts, self.bodies, self.calls))
+
+    def test_a_user_install_files_its_own_repos_faults_and_none_of_olivercodes(self):  # #1596
+        self.settings.write_text("{}")
+        app = temp_dir(self)
+        self.run_bugs("", root=app)
+        self.stop("Drain blocked: the worker crashed with ValueError()", repo=app.name)
+        self.stop("Drain blocked: the landing queue crashed with x.", repo=app.name)
+        self.log.record("hook-crash", "guard: ValueError()", app.name)
+        self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=app))
+        self.assertEqual([], self.prompts)
+        self.stop("Close refused: engine", repo=app.name)
+        own = BODY.replace("scripts/lib/a.py:1", "scripts/lib/intake.py:1")
+        for _ in range(2):  # the reader places it in OliverCode's code: read once, filed nowhere
+            self.assertEqual(0, self.run_bugs("BUG\n" + own, root=app))
+        self.assertEqual((1, [], []), (len(self.prompts), self.bodies, self.calls))
+        self.stop("Close refused: the repo's own script failed", repo=app.name)
+        self.assertEqual(1, self.run_bugs("BUG\n" + BODY, root=app))
+
+    def test_a_user_install_holds_a_bug_saved_for_olivercode(self):  # #1596
+        self.settings.write_text("{}")
+        held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {"held": held}}))
+        self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
+        self.assertEqual([], self.bodies)
 
     def test_only_a_crash_a_fatal_stop_or_a_refused_close_is_a_candidate(self):
         rows = [{"stage": "stopped", "reason": r} for r in ("Drain blocked: the worker crashed with ValueError()", "Drain blocked: the landing queue crashed with x.",
