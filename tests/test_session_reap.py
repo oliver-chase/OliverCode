@@ -308,6 +308,13 @@ class Reap(unittest.TestCase):
         self.assertIn("refs/wip/cli-old/", git(self.work, "for-each-ref", "refs/wip").stdout)
         self.assertIn('ended local_old "Shop 1"', self.logged())
 
+    def test_a_chat_that_stays_running_still_names_the_processes_that_ended(self):  # #1637
+        self.write_rows(self.call("t1"), self.answer("t1"))
+        real = self.machine.kill
+        with mock.patch.object(session_reap.os, "kill", lambda pid, sig: None if pid == CHAT else real(pid, sig)):
+            self.assertEqual([("stuck", f'local_old "Shop 1" is still running: process {CHAT}'),
+                              ("ended", f'ended process {SHELL}, {SLEEP} of local_old "Shop 1"')], session_reap.sweep(True))
+
     def test_a_retired_chat_that_was_busy_when_read_and_is_quiet_now_is_ended_and_named(self):
         self.write_rows(self.call("t1"), self.answer("t1"))
         self.assertEqual([("ended", 'ended local_old "Shop 1"')], session_reap.sweep(True))

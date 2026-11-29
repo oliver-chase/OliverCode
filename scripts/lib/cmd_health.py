@@ -12,7 +12,7 @@ from lib import queue_shim as _queue_shim
 from lib.health_checks import (
     _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_standards, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
     _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder, _check_temp_folder,
-    _check_memory_link, role_line, _check_long_claude,
+    _check_memory_link, role_line, _check_long_claude, _check_pressure,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 from lib.local_config import private_repos as _private_repos
@@ -191,8 +191,9 @@ def command_health() -> int:
     if not found:
         t.ok(f"{schedules.summary()} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")
 
-    # Claude processes of this user that have run for a day or more, with their memory (#1618). Reads only; ends nothing.
+    # Claude processes of this user that have run for a day or more (#1618), then low memory and any process over the limit (#1637). Reads only; ends nothing.
     t.add(*_check_long_claude())
+    t.add(*_check_pressure())
 
     # Repos to check for remote reachability and oversized files: the private repos,
     # and this framework repo.

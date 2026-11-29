@@ -1,10 +1,11 @@
-"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory, version, Python and launcher.
+"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory files, computer memory, version, Python and launcher.
 
 `health_topology.py` holds the remote and oversized-file checks, and this file re-exports them. `cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 
 from __future__ import annotations
 
+import ctypes
 import getpass
 import json
 import os
@@ -854,11 +855,30 @@ def _ps_text() -> str:
     return subprocess.run(["ps", "-axo", CLAUDE_PS_FIELDS], capture_output=True, text=True, timeout=20, check=True).stdout
 
 
-def _check_long_claude(runner=None, user: str | None = None) -> tuple[int, int, int]:
-    """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
-    memory and each process id with its running time and memory. Ends no process and changes no thread (#1618).
+# `top` prints a process's footprint, which counts the compressed and swapped pages that a resident size leaves out (#1637).
+TOP_ROW = re.compile(r"^(\d+)\*?[ \t]+(\d+(?:\.\d+)?)([BKMGT])[+-]?[ \t]*$", re.M)
+UNIT_KB = {"B": 1 / 1024, "K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}
 
-    `runner` stands in for `ps` in tests, so no check here reads the live machine.
+
+def _top_text() -> str:
+    return subprocess.run(["top", "-l", "1", "-stats", "pid,mem"], capture_output=True, text=True, timeout=30, check=True).stdout
+
+
+def footprints(runner=None) -> dict[int, int] | None:
+    """pid -> footprint in KB for every account's processes, from one `top` sample, or None when it cannot be read."""
+    try:
+        text = (runner or _top_text)()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {int(pid): int(float(n) * UNIT_KB[unit]) for pid, n, unit in TOP_ROW.findall(text)} or None
+
+
+def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[int, int, int]:
+    """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
+    memory and each process id with its running time and memory. Memory is the footprint, or the resident size when that read
+    fails, and the line says which (#1637). Ends no process and changes no thread (#1618).
+
+    `runner` stands in for `ps` and `top` for `top` in tests, so no check here reads the live machine.
     """
     print("\nClaude processes:")
     try:
@@ -870,11 +890,192 @@ def _check_long_claude(runner=None, user: str | None = None) -> tuple[int, int, 
     if not found:
         print("  [OK] no Claude process of yours has run for a day")
         return 1, 0, 0
+    sizes = footprints(top)
+    if sizes is not None and all(int(pid) in sizes for pid, _, _ in found):
+        found = [(pid, etime, sizes[int(pid)]) for pid, etime, _ in found]
+        measure = "Figures are footprints, with compressed and swapped memory included"
+    else:
+        measure = "Figures are resident sizes, which leave out compressed and swapped memory, because the footprint read failed"
     total = sum(kb for _, _, kb in found)
     rows = "\n    ".join(f"process {pid} has run {etime}, using {_memory(kb)}" for pid, etime, kb in found)
-    print(f"  [WARN] {len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. "
+    print(f"  [WARN] {len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. {measure}. "
           f"Archive finished threads in the app to close them; OliverCode ends none of them.\n    {rows}")
     return 0, 0, 1
+
+
+PRESSURE = {1: "normal", 2: "warning", 4: "critical"}  # kern.memorystatus_vm_pressure_level
+LOW = 2
+PROCESS_LIMIT_KB = 4 * 1024 ** 2  # shortcut: a large program on a large computer can pass it, raise it when one warns for no reason
+LARGEST = 5
+SERVICE_FOLDERS = ("/System/Library/", "/usr/libexec/", "/usr/sbin/", "/sbin/")
+RESTART = "restart the computer, which also ends a heads down run"
+
+
+def _sysctl_text() -> str:
+    # By full path: the daily job's PATH (launchd.job_path) has no /usr/sbin, and plists already installed keep it.
+    return subprocess.run(["/usr/sbin/sysctl", "kern.memorystatus_vm_pressure_level", "vm.swapusage", "hw.memsize"],
+                          capture_output=True, text=True, timeout=15, check=True).stdout
+
+
+def memory_pressure(runner=None) -> tuple[int | None, str, int]:
+    """(pressure level, swap in use, the computer's memory in KB). What cannot be read is None, "" or 0."""
+    try:
+        text = (runner or _sysctl_text)()
+    except (OSError, subprocess.SubprocessError):
+        return None, "", 0
+    level = re.search(r"^kern\.memorystatus_vm_pressure_level:\s*(\d+)", text, re.M)
+    swap = re.search(r"^vm\.swapusage:.*?used = (\d+(?:\.\d+)?)([KMGT])", text, re.M)
+    size = re.search(r"^hw\.memsize:\s*(\d+)", text, re.M)
+    return (int(level[1]) if level else None, _memory(int(float(swap[1]) * UNIT_KB[swap[2]])) if swap else "",
+            int(size[1]) // 1024 if size else 0)
+
+
+def pressure_text(level: int | None, swap: str) -> str:
+    name = "unreadable" if level is None else PRESSURE.get(level, f"level {level}")
+    return f"memory pressure {name} with swap in use {swap or 'unreadable'}"
+
+
+def _names_text() -> str:
+    return subprocess.run(["ps", "-axww", "-o", "pid=,rss=,comm="], capture_output=True, text=True, errors="replace",
+                          timeout=20, check=True).stdout
+
+
+def _program_name(comm: str) -> str:
+    """The base name of `comm`, which is a program's path or the title it gave itself. A title can hold a command line, so
+    only its first word is kept."""
+    whole = comm.startswith("/") and (" " not in comm or os.path.exists(comm))
+    return Path(comm if whole else comm.split()[0]).name.rstrip(":")
+
+
+def _pid_path(pid: int) -> str:
+    """The path of a process's program, for one `ps` names without a path. "" when macOS does not say."""
+    buf = ctypes.create_string_buffer(4096)
+    try:
+        length = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidpath(pid, buf, len(buf))
+    except (OSError, AttributeError):
+        return ""
+    return buf.value.decode(errors="replace") if length > 0 else ""
+
+
+def _work_in_progress() -> tuple[dict[int, str], set[int]] | None:
+    """(the work each process is part of, every process listed), or None when the list cannot be read. A process is part of work
+    when session_reap's work rule matches it, when it runs under a match or when it started one. No land lock is tested."""
+    from lib import session_reap
+    try:
+        rows, run = session_reap.table(), session_reap.commands()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not rows or not run:
+        return None
+    marked: dict[int, str] = {}
+    for pid, (parent, _, program) in rows.items():
+        why = session_reap.work(program, run.get(pid, ""))
+        if not why or why == "a Claude session":  # every chat is one: a chat is in use only through what it runs or what runs it
+            continue
+        part, starters = session_reap.tree({pid}, rows), set()
+        while parent > 1 and parent in rows and parent not in starters:  # process 1 starts everything
+            starters.add(parent)
+            parent = rows[parent][0]
+        for member in part | starters:
+            marked.setdefault(member, why)
+    return marked, set(rows)
+
+
+def _in_use(pid: int, work) -> str:
+    """"" when closing the process ends no work that is known, else its mark."""
+    if work is None or (pid and pid not in work[1]):  # process 0, the kernel, is in no `ps` list
+        return "unknown whether in use"
+    return f"in use by {work[0][pid]}" if pid in work[0] else ""
+
+
+def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[list[str], list[str]]:
+    """(each warning of low memory or of one process over the limit, each note on what could not be read). A warning's first line
+    names its processes, and low memory lists suggested actions under it. It reads only, ends no process and prints no command
+    line. Empty off macOS. `sysctl`, `top` and `ps` stand in for those commands in tests (#1637)."""
+    if (system or sys.platform) != "darwin":
+        return [], []
+    level, swap, total = memory_pressure(sysctl)
+    sizes = footprints(top)
+    try:
+        listed = [line.split(None, 2) for line in (ps or _names_text)().splitlines()]
+    except (OSError, subprocess.SubprocessError):
+        listed = []
+    listed = {int(r[0]): (int(r[1]), r[2].strip()) for r in listed if len(r) == 3 and r[0].isdigit() and r[1].isdigit()}
+    resident = sizes is None
+    if resident:
+        sizes = {pid: kb for pid, (kb, _) in listed.items()}
+    ranked = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))
+    half = 0 < total // 2 < PROCESS_LIMIT_KB
+    limit = total // 2 if half else PROCESS_LIMIT_KB
+    over = [(pid, kb) for pid, kb in ranked if kb > limit]
+    low = level is not None and level >= LOW
+
+    def label(pid: int) -> str:
+        comm = listed.get(pid, (0, "" if pid else "kernel_task"))[1]
+        return f"{_program_name(comm)} (process {pid})" if comm else f"process {pid}"
+
+    def service(pid: int) -> bool:
+        comm = listed.get(pid, (0, ""))[1]
+        return not pid or (comm if comm.startswith("/") else _pid_path(pid)).startswith(SERVICE_FOLDERS)
+
+    work = _work_in_progress() if low or over else None
+    if not listed:
+        work = None
+    unknown = ". Whether work is in progress is unknown, so wait until any running work ends before restarting"
+    wait = ". Wait until that work ends before restarting" if work and work[0] else "" if work else unknown
+    measure = "resident size, because the footprint read failed" if resident else "footprint"
+
+    def restart(mark: str) -> str:
+        return f"{RESTART}. How much memory a restart returns is unknown{wait or (unknown if mark else '')}"
+
+    warnings = []
+    if low:
+        top_rows = ranked[:LARGEST]
+        named = ", ".join(f"{label(pid)} {_memory(kb)}" for pid, kb in top_rows) or "the processes could not be read"
+        lines = [f"memory is low: {pressure_text(level, swap)}. Largest by {measure}: {named}"]
+        if top_rows:
+            lines.append("Suggested actions, largest first. OliverCode performs none of them:")
+        for pid, kb in top_rows:
+            mark = _in_use(pid, work)
+            if service(pid):
+                action = f"{mark}; {restart(mark)}" if mark else restart(mark)
+            else:
+                action = f"{mark}, leave it running" if mark else "quit and reopen it"
+            lines.append(f"- {label(pid)} holds up to {_memory(kb)}: {action}")
+        warnings.append("\n    ".join(lines))
+    for pid, kb in over:
+        mark = _in_use(pid, work)
+        if service(pid):
+            fix = f"Fix: {RESTART}, since it is a system service{wait or (unknown if mark else '')}"
+        elif mark:
+            fix = f"It is {mark}, so leave it running until its work ends"
+        else:
+            fix = "Fix: quit and reopen it"
+        bound = f"half of the computer's {_memory(total)}" if half else _memory(PROCESS_LIMIT_KB)
+        warnings.append(f"{label(pid)} holds {_memory(kb)} by {measure}, more than {bound}. {fix}. OliverCode ends no process")
+    notes = []
+    if level is None:
+        notes.append("memory pressure could not be read")
+    if not ranked:
+        notes.append("the processes could not be read, so none was checked against the limit")
+    elif resident and not warnings:
+        notes.append("the footprint read failed, so processes were checked by resident size, which leaves out compressed and swapped memory")
+    return warnings, notes
+
+
+def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[int, int, int]:
+    """Warn, never fail, when macOS reports memory pressure or one process holds too much (`memory_report`, #1637)."""
+    print("\nComputer memory:")
+    if (system or sys.platform) != "darwin":
+        print("  [INFO] not macOS, so memory pressure was not checked")
+        return 0, 0, 0
+    warnings, notes = memory_report(system, sysctl, top, ps)
+    for text in warnings + notes:
+        print(f"  [WARN] {text}")
+    if warnings or notes:
+        return 0, 0, len(warnings) + len(notes)
+    print("  [OK] memory pressure is normal and no process holds too much")
+    return 1, 0, 0
 
 
 def _check_launcher(oc_root: Path, launcher: Path | None = None) -> tuple[int, int, int]:

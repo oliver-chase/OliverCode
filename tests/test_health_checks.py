@@ -374,6 +374,12 @@ class LongRunningClaude(unittest.TestCase):
           " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n"
           " 103  4-00:00:01  other  409600  /usr/local/bin/claude\n"
           " 104  5-00:00:00  kiana  819200  /usr/bin/ffmpeg\n")
+    TOP = "PID    MEM\n101    300M\n102    50M\n"
+
+    def setUp(self):
+        patch = mock.patch.object(health, "_top_text", lambda: self.TOP)  # no test reads the live machine
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_processes_for_a_day_warn_with_count_memory_and_each_process(self):
         result, out = quiet(health._check_long_claude, lambda: self.PS, "kiana")
@@ -386,6 +392,23 @@ class LongRunningClaude(unittest.TestCase):
         self.assertNotIn("process 104", out)
         self.assertIn("Archive finished threads in the app", out)
         self.assertNotIn("[FAIL]", out)
+
+    def test_a_swapped_out_process_is_counted_by_its_footprint(self):
+        ps = " 101  2-03:14:55  kiana  1024  /usr/local/bin/claude\n 105  3-00:00:00  kiana  2048  claude\n"
+        _, out = quiet(health._check_long_claude, lambda: ps, "kiana", lambda: "Processes: 2\n\nPID    MEM\n101    3072M+ \n105    1G\n")
+        self.assertIn("using 4.0 GB in total", out)
+        self.assertIn("process 101 has run 2-03:14:55, using 3.0 GB", out)
+        self.assertIn("compressed and swapped memory included", out)
+        self.assertNotIn("resident", out)
+
+    def test_a_failed_footprint_read_gives_resident_sizes_and_says_so(self):
+        def broken():
+            raise subprocess.TimeoutExpired("top", 30)
+        for top in (broken, lambda: "no rows\n", lambda: "PID    MEM\n999    1G\n"):
+            result, out = quiet(health._check_long_claude, lambda: self.PS, "kiana", top)
+            self.assertEqual(result, (0, 0, 1))
+            self.assertIn("using 300 MB in total", out)
+            self.assertIn("resident sizes, which leave out compressed and swapped memory, because the footprint read failed", out)
 
     def test_no_long_running_claude_reports_ok(self):
         result, out = quiet(health._check_long_claude, lambda: " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n", "kiana")
@@ -407,6 +430,173 @@ class LongRunningClaude(unittest.TestCase):
         self.assertEqual(result, (0, 0, 1))
         self.assertEqual(out.count("[WARN]"), 1)
         self.assertNotIn("[FAIL]", out)
+
+
+def _failing():
+    raise subprocess.CalledProcessError(1, "reader")
+
+
+class MemoryPressure(unittest.TestCase):
+    """#1637: low memory and a process that holds too much are warned about by footprint, with suggested actions that nothing performs.
+    Fake `top`, `sysctl` and `ps` readers stand in, so the live machine is never read and no process is signalled."""
+
+    # pid: (parent, group, footprint, program, command). 20 is a shell that started the land 30, which runs 40.
+    MACHINE = {1: (0, 1, "20M", "/sbin/launchd", "/sbin/launchd"),
+               10: (1, 10, "3G", "/System/Library/CoreServices/WindowServer", "WindowServer -daemon"),
+               20: (1, 20, "2G", "/bin/zsh", "/bin/zsh -l"),
+               30: (20, 30, "1500M", "/usr/bin/python3", "/usr/bin/python3 /x/olivercode land w 1"),
+               40: (30, 30, "1200M", "/opt/bin/helper", "/opt/bin/helper --token=hunter2"),
+               50: (1, 50, "1100M", "/Applications/Editor.app/Contents/MacOS/editor", "editor --secret=hunter2"),
+               60: (1, 60, "900M", "claude", "claude --resume hunter2")}
+
+    def setUp(self):
+        from lib import session_reap
+        self.machine = dict(self.MACHINE)
+        self.level, self.swap = 2, "2048.00M"
+        for patch in (mock.patch.object(session_reap, "_ps", self.work_ps), mock.patch.object(health, "_pid_path", lambda pid: ""),
+                      mock.patch("os.kill", side_effect=AssertionError("no process is ended"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sysctl(self, memory=16):
+        return (f"kern.memorystatus_vm_pressure_level: {self.level}\nvm.swapusage: total = 3072.00M  used = {self.swap}  free = 1024.00M  (encrypted)\n"
+                f"hw.memsize: {memory * 1024 ** 3}\n")
+
+    def top(self):
+        return "Processes: 7 total\n2026/11/29 10:20:46\n\nPID    MEM\n" + "".join(f"{pid}    {m[2]}\n" for pid, m in self.machine.items())
+
+    def names(self):
+        return "".join(f"{pid} 1024 {m[3]}\n" for pid, m in self.machine.items())
+
+    def work_ps(self, *args):
+        if args[-1] == "pid=,command=":
+            return "".join(f"{pid} {m[4]}\n" for pid, m in self.machine.items())
+        return "".join(f"{pid} {m[0]} {m[1]} S {m[3]}\n" for pid, m in self.machine.items())
+
+    def run_check(self, memory=16, top=None, ps=None, system="darwin"):
+        return quiet(health._check_pressure, system, lambda: self.sysctl(memory), top or self.top, ps or self.names)
+
+    def line(self, out, start):
+        [found] = [l.strip() for l in out.splitlines() if l.strip().startswith(start)]
+        return found
+
+    def test_low_memory_names_the_level_the_swap_and_the_five_largest_on_one_line(self):
+        result, out = self.run_check()
+        self.assertEqual(result, (0, 0, 1))
+        self.assertIn("[WARN] memory is low: memory pressure warning with swap in use 2.0 GB. Largest by footprint: WindowServer (process 10) 3.0 GB, "
+                      "zsh (process 20) 2.0 GB, python3 (process 30) 1.5 GB, helper (process 40) 1.2 GB, editor (process 50) 1.1 GB\n", out)
+        self.assertNotIn("process 60", out)
+        self.assertNotIn("hunter2", out)
+        self.assertNotIn("[FAIL]", out)
+        self.level = 4
+        self.assertIn("memory pressure critical", self.run_check()[1])
+
+    def test_suggestions_are_largest_first_and_work_in_progress_is_not_closed(self):
+        _, out = self.run_check()
+        self.assertIn("OliverCode performs none of them", out)
+        rows = [l.strip() for l in out.splitlines() if l.strip().startswith("- ")]
+        self.assertEqual(["WindowServer", "zsh", "python3", "helper", "editor"], [r.split()[1] for r in rows])
+        self.assertEqual("- WindowServer (process 10) holds up to 3.0 GB: restart the computer, which also ends a heads down run. How much memory a "
+                         "restart returns is unknown. Wait until that work ends before restarting", rows[0])
+        for row in rows[1:4]:  # what started the land, the land itself and what runs under it
+            self.assertIn("in use by olivercode land, leave it running", row)
+            self.assertNotRegex(row, "quit|close|restart")
+        self.assertEqual("- editor (process 50) holds up to 1.1 GB: quit and reopen it", rows[4])
+        self.assertNotRegex(out, "(?i)temporary|fewer builds")
+
+    def test_a_service_that_started_work_says_the_gain_is_unknown_and_the_restart_waits(self):
+        self.machine[20] = (1, 20, "2G", "/usr/libexec/starter", "/usr/libexec/starter")
+        _, out = self.run_check()
+        self.assertEqual("- starter (process 20) holds up to 2.0 GB: in use by olivercode land; restart the computer, which also ends a heads down run. "
+                         "How much memory a restart returns is unknown. Wait until that work ends before restarting", self.line(out, "- starter"))
+
+    def test_with_no_work_a_restart_does_not_wait_and_an_idle_chat_may_be_quit(self):
+        self.machine = {pid: self.MACHINE[pid] for pid in (1, 10, 60)}
+        _, out = self.run_check()
+        self.assertTrue(self.line(out, "- WindowServer").endswith("How much memory a restart returns is unknown"))
+        self.assertTrue(self.line(out, "- claude").endswith("quit and reopen it"))
+
+    def test_an_unreadable_work_list_advises_no_quit_and_a_restart_waits(self):
+        from lib import session_reap
+        self.machine[10] = (1, 10, "5G", *self.MACHINE[10][3:])
+        with mock.patch.object(session_reap, "_ps", side_effect=OSError("ps")):
+            _, out = self.run_check()
+        self.assertIn("unknown whether in use, leave it running", self.line(out, "- editor"))
+        self.assertNotIn("quit", out)
+        self.assertIn("wait until any running work ends before restarting", self.line(out, "[WARN] WindowServer"))
+        service = self.line(out, "- WindowServer")
+        self.assertIn("unknown whether in use; restart the computer", service)
+        self.assertIn("How much memory a restart returns is unknown", service)
+        self.assertIn("wait until any running work ends before restarting", service)
+        _, out = self.run_check(ps=_failing)
+        self.assertIn("unknown whether in use", out)
+        self.assertNotIn("quit", out)
+
+    def test_one_process_over_the_limit_warns_at_normal_pressure_with_its_fix(self):
+        self.level = 1
+        self.machine = {1: self.MACHINE[1], 10: (1, 10, "5G", *self.MACHINE[10][3:]), 50: (1, 50, "4500M", *self.MACHINE[50][3:]),
+                        70: (1, 70, "4096M", "/opt/bin/exact", "exact")}
+        result, out = self.run_check()
+        self.assertEqual(result, (0, 0, 2))
+        self.assertIn("WindowServer (process 10) holds 5.0 GB by footprint, more than 4.0 GB. Fix: restart the computer, which also ends a heads down run, "
+                      "since it is a system service. OliverCode ends no process", out)
+        self.assertIn("editor (process 50) holds 4.4 GB by footprint, more than 4.0 GB. Fix: quit and reopen it", out)
+        self.assertNotIn("process 70", out)
+        self.assertNotIn("Suggested", out)
+
+    def test_half_of_a_small_computer_is_over_the_limit_and_work_is_left_running(self):
+        self.level = 1
+        _, out = self.run_check(memory=2)
+        self.assertIn("more than half of the computer's 2.0 GB", out)
+        self.assertIn("It is in use by olivercode land, so leave it running", self.line(out, "[WARN] zsh"))
+        self.assertNotIn("quit", self.line(out, "[WARN] python3"))
+
+    def test_a_service_named_without_its_path_and_the_kernel_get_a_restart(self):
+        self.level = 1
+        self.machine = {80: (1, 80, "5G", "cloudd", "cloudd")}
+        with mock.patch.object(health, "_pid_path", lambda pid: "/System/Library/PrivateFrameworks/x/cloudd"):
+            _, out = self.run_check(top=lambda: self.top() + "0    6G\n")
+        for name in ("cloudd (process 80)", "kernel_task (process 0)"):
+            self.assertIn("since it is a system service", self.line(out, f"[WARN] {name}"))
+
+    def test_a_title_that_holds_a_command_line_prints_its_first_word_only(self):
+        self.machine = {90: (1, 90, "5G", "/opt/x/tool --token hunter2", "tool"), 91: (1, 91, "5G", "npm run hunter2", "npm")}
+        _, out = self.run_check()
+        self.assertIn("tool (process 90)", out)
+        self.assertIn("npm (process 91)", out)
+        self.assertNotIn("hunter2", out)
+
+    def test_a_failed_footprint_read_uses_resident_sizes_and_says_so(self):
+        _, out = self.run_check(top=_failing)
+        self.assertIn("Largest by resident size, because the footprint read failed: launchd (process 1) 1 MB", out)
+        self.level = 1
+        result, out = self.run_check(top=_failing)
+        self.assertEqual(result, (0, 0, 1))
+        self.assertIn("the footprint read failed", out)
+
+    def test_normal_pressure_and_no_large_process_is_ok(self):
+        self.level = 1
+        result, out = self.run_check()
+        self.assertEqual(result, (1, 0, 0))
+        self.assertIn("[OK] memory pressure is normal", out)
+        self.assertNotIn("Suggested", out)
+
+    def test_unreadable_pressure_warns_with_no_suggestions_and_no_failure(self):
+        result, out = quiet(health._check_pressure, "darwin", _failing, self.top, self.names)
+        self.assertEqual(result, (0, 0, 1))
+        self.assertIn("memory pressure could not be read", out)
+        self.assertNotIn("Suggested", out)
+
+    def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
+        with mock.patch.object(health.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
+            self.assertEqual((2, "2.0 GB", 16 * 1024 ** 2), health.memory_pressure())
+        self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
+
+    def test_another_system_is_not_checked_and_adds_no_failure(self):
+        result, out = self.run_check(system="linux")
+        self.assertEqual(result, (0, 0, 0))
+        self.assertIn("memory pressure was not checked", out)
+        self.assertEqual(([], []), health.memory_report("linux", _failing, _failing, _failing))
 
 
 class StaleWorktreeHook(HealthBase):

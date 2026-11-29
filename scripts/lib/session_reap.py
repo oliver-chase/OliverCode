@@ -429,20 +429,23 @@ def stop(roots: set[int], rows: dict) -> list[int]:
     return sorted(live)
 
 
-def end(judged: Callable[[], tuple], name: str) -> list[int]:
-    """Save the chat's work, judge it again since the save took time, end its processes and log it. Returns the processes still running."""
+def end(judged: Callable[[], tuple], name: str) -> tuple[list[int], list[int]]:
+    """Save the chat's work, judge it again since the save took time, end its processes and log it. Returns the processes still running and
+    the ones ended."""
     _, _, folders, cli = judged()
     saved = save_work(folders, cli)
     roots, rows, _, _ = judged()
+    found = tree(roots, rows)
     left = stop(roots, rows)
     log(f"ended {name}: process {', '.join(map(str, sorted(roots)))} and the commands under it, {len(saved)} work snapshot(s) saved first"
         + (f". Still running: {', '.join(map(str, left))}" if left else ""))
-    return left
+    return left, sorted(found - set(left))
 
 
 def sweep(fix: bool) -> list[tuple[str, str]]:
     """Judge each handed-off chat once, for the daily `maintain`: (state, text) for each chat it names. With `fix` a chat that can be judged is ended, else
-    it is only said to be ended. States: ended, stuck (still running after the stop), would, kept (with why). Nothing runs when the setting is off (#1636)."""
+    it is only said to be ended. States: ended, stuck (still running after the stop), would, kept (with why). A stuck chat with some processes ended also
+    gets an ended line that names them (#1637). Nothing runs when the setting is off (#1636)."""
     if not enabled():
         return []
     found = []
@@ -455,8 +458,13 @@ def sweep(fix: bool) -> list[tuple[str, str]]:
                 judge_chat(app, handed_off, names)
                 found.append(("would", f"{name} would be ended (run with --fix)"))
                 continue
-            left = end(lambda: judge_chat(app, handed_off, names), name)
-            found.append(("stuck", f"{name} is still running: process {', '.join(map(str, left))}") if left else ("ended", f"ended {name}"))
+            left, ended = end(lambda: judge_chat(app, handed_off, names), name)
+            if not left:
+                found.append(("ended", f"ended {name}"))
+                continue
+            found.append(("stuck", f"{name} is still running: process {', '.join(map(str, left))}"))
+            if ended:
+                found.append(("ended", f"ended process {', '.join(map(str, ended))} of {name}"))
         except Keep as keep:
             found.append(("kept", f"kept {name}: {keep}"))
         except Exception as exc:  # whatever fails, a chat that cannot be judged keeps running
@@ -475,7 +483,7 @@ def check(writer: str) -> bool:
     deadline, said = monotonic() + WAIT, ""
     while True:
         try:
-            return not end(lambda: judge(writer), name)
+            return not end(lambda: judge(writer), name)[0]
         except Keep as keep:
             why, final = str(keep), keep.final
         except Exception as exc:  # whatever fails, a chat that cannot be judged keeps running

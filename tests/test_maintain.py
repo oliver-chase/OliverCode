@@ -51,6 +51,101 @@ class TestHandedOffChats(Base):
         self.assertIn("would be ended", problems[0].text)
 
 
+class TestMemory(Base):
+    """Daily maintenance reports low memory with its suggestions, and the pressure before and after its fixes, with no owner queue line (#1637).
+    Fake readers stand in for `sysctl`, `top` and `ps`."""
+
+    def setUp(self):
+        super().setUp()
+        from lib import session_reap
+        self.levels = []
+        for patch in (mock.patch.object(health_checks.sys, "platform", "darwin"),
+                      mock.patch.object(health_checks, "_sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.levels.pop(0)}\n"
+                                        "vm.swapusage: total = 3072.00M  used = 1024.00M  free = 2048.00M\n"),
+                      mock.patch.object(health_checks, "_top_text", lambda: "PID    MEM\n50    2G\n"),
+                      mock.patch.object(health_checks, "_names_text", lambda: "50 1024 /opt/bin/editor\n"),
+                      mock.patch.object(session_reap, "_ps", lambda *args: "50 /opt/bin/editor\n" if args[-1] == "pid=,command=" else "50 1 50 S /opt/bin/editor\n")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_low_memory_is_reported_with_the_largest_processes_and_queues_nothing(self):
+        from lib import cmd_owner
+        self.levels = [2]
+        problems = maintain.check_memory()
+        _, out = quiet(maintain.report, problems, False)
+        self.assertIn("[REPORTED] memory: memory is low: memory pressure warning with swap in use 1.0 GB. Largest by footprint: editor (process 50) 2.0 GB", out)
+        self.assertIn("- editor (process 50) holds up to 2.0 GB: quit and reopen it", out)
+        self.assertEqual([], cmd_owner.open_items())
+
+    def test_fixes_under_pressure_report_what_they_removed_and_the_figures_before_and_after(self):
+        from lib import cmd_owner
+        steps = [maintain.Problem("run folders", "1 run folder(s) could not be removed", fixable=True, removed="1 run folder(s)"),
+                 maintain.Problem("links", "links repaired", fixable=True, fixed=True), maintain.Problem("tidy", "2 worktree(s) stay")]
+        self.levels = [1, 1]
+        [problem] = maintain.check_memory((4, "2.0 GB", 0), steps)
+        self.assertEqual("before this run's steps: memory pressure critical with swap in use 2.0 GB. After them: memory pressure normal with swap in use 1.0 GB. "
+                         "The steps ended or removed: run folders: 1 run folder(s). Other work changes these figures too", problem.text)
+        _, out = quiet(maintain.report, [problem], True)
+        self.assertIn("[REPORTED] memory:", out)
+        self.assertNotIn("Suggested", out)
+        self.assertEqual([], cmd_owner.open_items())
+
+    def test_a_step_that_fixed_only_part_still_reports_what_it_removed(self):
+        from lib import session_reap
+        repo = scratch_repo(self.root / "app")
+        (repo / "a.txt").write_text("a")
+        (repo / "b.txt").write_text("b")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        (repo / "a 2.txt").write_text("a")  # identical, so deleted
+        (repo / "b 2.txt").write_text("changed")  # newer, so kept
+        os.utime(repo / "b.txt", (1, 1))
+        tmp = temp_dir(self)
+        folders = [tmp / "oc-run-999999999-gone", tmp / "oc-run-999999999-stuck"]
+        for folder in folders:
+            folder.mkdir()
+        home = temp_dir(self)
+        (home / "free.lock").write_text("")
+        verdicts = [("stuck", "local_old is still running: process 8"), ("ended", "ended process 7 of local_old")]
+        with mock.patch.object(maintain.run_scope, "remove", lambda path: path.name.endswith("gone") and path.rmdir()), \
+                mock.patch.object(session_reap, "sweep", return_value=verdicts):
+            steps = [*maintain.check_copies(self.cfg, True), *maintain.check_run_folders(True, str(tmp)), *maintain.check_handed_off(True),
+                     *maintain.check_state(True, home, {"stateLogBytes": 0})]
+        self.assertEqual([False, False, False], [p.fixed for p in steps[:3]])
+        self.levels = [1, 1]
+        [problem] = maintain.check_memory((2, "", 0), steps)
+        self.assertIn("copies: app: 1 identical sync copy(ies) deleted and 0 older one(s) moved to the archive", problem.text)
+        self.assertIn("run folders: 1 run folder(s) left by a crashed run: oc-run-999999999-gone;", problem.text)
+        self.assertIn("handoff: ended process 7 of local_old", problem.text)
+        self.assertIn("state: 1 lock file(s): free.lock", problem.text)
+        self.assertNotIn("still running", problem.text)
+
+    def test_steps_that_only_checked_removed_nothing(self):
+        repo = scratch_repo(self.root / "app")
+        (repo / "a.txt").write_text("a")
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        (repo / "a 2.txt").write_text("a")
+        self.levels = [1, 1]
+        [problem] = maintain.check_memory((2, "", 0), maintain.check_copies(self.cfg, False))
+        self.assertIn("The steps ended or removed: nothing.", problem.text)
+
+    def test_normal_or_unreadable_pressure_before_and_after_reports_nothing(self):
+        for before in (1, None):
+            self.levels = [1, 1]
+            self.assertEqual([], maintain.check_memory((before, "", 0), []))
+
+    def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
+        steps = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout", "check_outsiders",
+                 "check_queues", "check_suite", "check_failure_gaps", "check_state", "check_run_folders", "check_hooks_path", "check_retired_jobs",
+                 "check_handed_off", "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks")
+        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in steps}), mock.patch.object(maintain.placement, "config"):
+            self.levels = [2, 1, 1]
+            texts = [p.text for p in maintain.run(True, health=False)]
+            self.assertEqual(1, len(texts))
+            self.assertIn("steps: memory pressure warning", texts[0])
+            self.levels = [1]
+            self.assertEqual([], maintain.run(False, health=False))
+
+
 class TestHooksPath(Base):
     def repo(self):
         repo = scratch_repo(self.root / "app")
@@ -329,7 +424,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
                   "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off")
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off", "check_memory")
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
@@ -339,6 +434,7 @@ class TestDailyRow(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
                       mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}),
                       mock.patch.object(maintain.placement, "config"),
+                      mock.patch.object(health_checks, "_sysctl_text", lambda: ""),
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
                       mock.patch("lib.cmd_health.command_health", health)):
             patch.start()
@@ -663,6 +759,13 @@ class TestRunFolders(Base):
 
 class TestHealthStep(Base):
     """maintain runs `olivercode health` without a TypeError and names each stale worktree once (#1499)."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text"):  # health reads no live process or memory figure
+            patch = mock.patch.object(health_checks, name, lambda: "")
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
         from lib import cmd_health
