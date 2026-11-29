@@ -7,6 +7,7 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_agent_loop` finds _support
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
@@ -191,6 +192,98 @@ class TestExitOne(unittest.TestCase):
     def test_another_error_is_not_flagged_as_the_usage_limit(self):  # #1299
         out = self.loop(Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"}))
         self.assertNotIn("usage_limit", out)
+
+
+NY = ZoneInfo("America/New_York")
+NOON = datetime(2026, 11, 29, 12, 0, tzinfo=NY).timestamp()  # the moment a reset is read at
+LIMITS = ("Claude AI usage limit reached|1700000000",
+          "5-hour limit reached ∙ resets 3am (America/Los_Angeles)",
+          "You've hit your session limit · resets 3:45pm (America/New_York)",
+          "You’ve hit your weekly limit · resets Dec 4 at 1pm (America/New_York)",
+          "You've hit your Opus limit · resets Dec 4, 1pm (Europe/London)",
+          "You've hit your Sonnet limit",
+          "Opus weekly limit reached",
+          "Sonnet limit reached",
+          "You've reached your limit for Fable 5.",
+          "You're out of usage credits · resets 9am (UTC)",
+          "You're out of extra usage · resets 3pm",
+          "Your org is out of usage · contact your admin")
+NOT_LIMITS = ("Context limit reached · /compact or /clear to continue",
+              "context window limit reached",
+              "Prompt is too long",
+              "API Error: 500 internal server error",
+              "The test printed: you've hit your target")
+
+
+class TestUsageLimit(unittest.TestCase):
+    """#1677: every wording of a usage limit stops the loop, from a builder or a reader, with the reset when one can be read."""
+
+    def setUp(self):
+        self.repo, self.home = temp_dir(self), temp_dir(self)
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def loop(self, run):
+        return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None)
+
+    def test_a_builder_that_meets_any_limit_is_not_resumed_or_restarted(self):
+        for message in LIMITS:
+            for failed in ({**reply(message, code=1), "stop": "max_turns"}, {**reply("", code=1), "stderr": f"warning\n{message}"}):
+                with self.subTest(failed=failed):
+                    run = Scripted(failed)
+                    out = self.loop(run)
+                    self.assertEqual((1, False, True), (len(run.prompts), out["done"], out.get("usage_limit")))
+                    self.assertIn("usage limit", out["reason"])
+
+    def test_a_reader_that_meets_a_limit_is_asked_once_and_the_loop_passes_it_out(self):
+        for message in LIMITS:
+            with self.subTest(message=message):
+                run = Scripted(reply("built"), {**reply(message, code=1), "stderr": ""})
+                out = self.loop(run)
+                self.assertEqual((2, False, True), (len(run.prompts), out["done"], out.get("usage_limit")))
+                self.assertNotIn("reader_failed", out)
+                self.assertIn("usage limit reached, so nothing is pushed", out["reason"])
+        run = Scripted(reply("built"), {**reply("", code=1), "stderr": LIMITS[0]})
+        self.assertEqual(1700000000, self.loop(run)["reset"])
+
+    def test_another_failure_is_handled_as_any_failed_call(self):
+        for message in NOT_LIMITS:
+            with self.subTest(message=message):
+                builder = self.loop(Scripted({**reply(message, code=1), "stop": "error_during_execution"}))
+                self.assertNotIn("usage_limit", builder)
+                failed = reply(message, code=1)
+                run = Scripted(reply("built"), failed, failed)
+                reader = self.loop(run)
+                self.assertEqual(3, len(run.prompts))
+                self.assertIn("reader_failed", reader)
+                self.assertNotIn("usage_limit", reader)
+
+    def test_a_reply_that_succeeded_marks_no_limit(self):
+        self.assertEqual({}, agent_loop.usage_limit(reply(LIMITS[0])))
+
+    def test_a_reset_is_read_as_the_next_such_moment_in_its_zone(self):
+        for message, expected in (
+                ("Claude AI usage limit reached|1700000000", 1700000000),
+                ("resets 3:45pm (America/New_York)", datetime(2026, 11, 29, 15, 45, tzinfo=NY)),
+                ("resets 9am (America/New_York)", datetime(2026, 11, 30, 9, 0, tzinfo=NY)),  # already past today
+                ("resets 12am (America/New_York)", datetime(2026, 11, 30, 0, 0, tzinfo=NY)),
+                ("resets at 18:30 (UTC)", datetime(2026, 11, 29, 18, 30, tzinfo=timezone.utc)),
+                ("resets Dec 4 at 1pm (America/New_York)", datetime(2026, 12, 4, 13, 0, tzinfo=NY)),
+                ("resets Dec 4, 1:30pm (Europe/London)", datetime(2026, 12, 4, 13, 30, tzinfo=ZoneInfo("Europe/London"))),
+                ("resets Jan 2 at 9am (America/New_York)", datetime(2027, 1, 2, 9, 0, tzinfo=NY)),  # next year's
+                ("resets Jan 2, 2027, 9am (America/New_York)", datetime(2027, 1, 2, 9, 0, tzinfo=NY))):
+            with self.subTest(message=message):
+                self.assertEqual(expected if isinstance(expected, int) else int(expected.timestamp()), agent_loop.reset_time(message, NOON))
+
+    def test_a_reset_that_is_missing_or_cannot_be_read_is_none(self):
+        for message in ("You've hit your Sonnet limit", "resets 3pm", "resets 3pm (Mars/Olympus)", "resets 3pm (../x)", "resets 25pm (UTC)",
+                        "resets 25:00 (UTC)", "resets 3 (UTC)", "resets Foo 4 at 1pm (UTC)", "resets Nov 31 at 1pm (UTC)", "resets soon (UTC)"):
+            with self.subTest(message=message):
+                self.assertIsNone(agent_loop.reset_time(message, NOON))
+                self.assertEqual({"usage_limit": True}, agent_loop.usage_limit(reply(f"Weekly limit reached. {message}", code=1)))
 
 
 class TestTimedOutUsage(unittest.TestCase):

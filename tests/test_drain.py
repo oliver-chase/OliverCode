@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_status, policy, run_lock  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_status, policy, run_lock  # noqa: E402
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -2330,6 +2330,77 @@ class BackstopReason(unittest.TestCase):
 
 class Remembering(FakeIo):
     newly_gated = cmd_drain.Io.newly_gated
+
+
+class UsageLimitStop(unittest.TestCase):
+    """#1677: a drain that met a usage limit keeps the latest reset, logs it on its run-end row and tells the owner it stopped."""
+
+    EARLY = "Claude AI usage limit reached|1796000000"
+    LATE = "Claude AI usage limit reached|1796500000"
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
+        os.environ.pop(cmd_drain.END_ENV, None)
+        mock.patch("lib.cmd_status.write_digest").start()
+        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")).start()
+        self.notify = mock.patch.object(cmd_drain, "notify").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def run_end(self, *messages):
+        """One drain whose stories build side by side and each meet one of `messages`. Returns (its run-end row, its FakeIo)."""
+        builds = {n: [{"done": False, "reason": "Claude usage limit reached: x", **agent_loop.usage_limit({"code": 1, "text": text})}]
+                  for n, text in enumerate(messages, 1)}
+        io = Held([issue(n) for n in builds], cap=len(builds), builds=builds)
+        with mock.patch.object(cmd_drain, "wait", lambda *a, **k: io.gate.set() or wait(*a, **k)):
+            quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io)
+        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        return rows[-1], io
+
+    def texts(self):
+        return [c.args[0] for c in self.notify.call_args_list]
+
+    def test_the_later_of_two_resets_is_kept_in_either_order(self):
+        for messages in ((self.EARLY, self.LATE), (self.LATE, self.EARLY)):
+            with self.subTest(messages=messages):
+                row, io = self.run_end(*messages)
+                self.assertEqual(("run-end", True, 1796500000, 0), (row["stage"], row["usage_limit"], row["reset"], row["stopped"]))
+                self.assertIn("usage limit", row["reason"])
+                self.assertEqual(([1, 2], [1, 2]), (sorted(io.kept), sorted(io.released)))
+
+    def test_the_state_holds_the_reset_and_no_new_builder_starts(self):
+        limit = {"done": False, "reason": "limit", **agent_loop.usage_limit({"code": 1, "text": self.EARLY})}
+        io, st = FakeIo([issue(1), issue(2)], cap=1, builds={1: [limit]}), state()
+        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
+        self.assertEqual((1796000000, [1], [], 1), (st["reset"], io.started, st["blocked"], st["sessions"]))
+
+    def test_the_owner_is_told_the_drain_stopped_and_when_it_resets_with_no_restart_promised(self):
+        self.run_end(self.EARLY)
+        stamp = datetime.fromtimestamp(1796000000, ZoneInfo("America/New_York"))
+        stopped = f"Drain stopped at the Claude usage limit, which resets {stamp:%b %-d at %-I:%M %p %Z}."
+        self.assertEqual([stopped, f"{stopped} 0 stories landed."], self.texts())
+
+    def test_a_limit_with_no_readable_reset_marks_the_row_and_names_none(self):
+        row, _ = self.run_end("You've hit your session limit · resets 3pm")
+        self.assertTrue(row["usage_limit"])
+        self.assertNotIn("reset", row)
+        self.assertEqual(["Drain stopped at the Claude usage limit.", "Drain stopped at the Claude usage limit. 0 stories landed."], self.texts())
+
+    def test_a_run_that_met_no_limit_marks_none(self):
+        io = FakeIo([issue(1)])
+        quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io)
+        row = json.loads((self.home / "run-log.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(set(), {"usage_limit", "reset"} & row.keys())
+
+    def test_a_crash_after_another_session_met_the_limit_restarts_nothing_and_counts_no_failure(self):
+        io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "limited": [9]}
+        io.save_work = lambda wt, n: self.fail("the story did not stop for itself")
+        self.assertEqual((False, 10), cmd_drain.work_story(io, issue(1), st))
+        self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
+        self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
+        self.assertEqual([], self.texts())
 
 
 class OwnerNotice(unittest.TestCase):
