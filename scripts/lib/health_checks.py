@@ -1,4 +1,4 @@
-"""Health checks: vault skill links, voice and design copies, placement drift, memory, version, Python and launcher.
+"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory, version, Python and launcher.
 
 `health_topology.py` holds the remote and oversized-file checks, and this file re-exports them. `cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
@@ -8,18 +8,20 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings
-from lib import failure_log, launchd
+from lib import failure_log, gitfiles, launchd
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS_FILE
-from lib import repo_gates, repo_profiles
+from lib import repo_gates, repo_profiles, repo_state
 from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
@@ -547,29 +549,127 @@ def install_linked(oc_root: Path) -> bool:
     return claude_md.is_symlink() and claude_md.resolve() == (oc_root / "CLAUDE.md").resolve()
 
 
-def _check_stopped_hooks(oc_root: Path, private: dict[str, Path]) -> tuple[int, int, int]:
-    """Fail OliverCode and each private repo whose git runs no gates, such as an unset core.hooksPath, and name the fix (#1286)."""
-    print("\nCommit hooks:")
-    if not install_linked(oc_root):
-        print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
-        return 0, 0, 1
-    passed = failed = skipped = 0
-    templates = repo_gates.hook_templates(oc_root)
-    for name, path in [(oc_root.name, oc_root), *private.items()]:
-        if not (path / ".git").exists():
+# Each credential path git must ignore, with the .gitignore pattern the fix adds for it.
+IGNORE_SAMPLES = {".env.local": ".env.local", ".env": ".env", "credentials.pem": "*.pem", "private.key": "*.key", ".secrets/token": ".secrets/*"}
+EXCEPTION_LINE = re.compile(r"^- (?P<id>[a-z-]+): (?P<reason>\S.*?)\.? Expires (?P<expires>\d{4}-\d{2}-\d{2})\s*$")
+
+
+def contract_exceptions(repo: Path, today: date | None = None) -> dict[str, str]:
+    """The reason and date, by requirement id, of each exception under "Contract exceptions" in the repo's docs/repo-structure-contract.md
+    whose date has not passed. An unreadable or expired entry grants nothing."""
+    try:
+        text = (repo / "docs" / "repo-structure-contract.md").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return {}
+    section = re.search(r"^#+ Contract exceptions\s*\n(.*?)(?=^#+ |\Z)", text, re.S | re.M)
+    granted = {}
+    for line in section.group(1).splitlines() if section else []:
+        match = EXCEPTION_LINE.match(line)
+        if not match:
             continue
-        why = stopped_hook(path, oc_root, private=path != oc_root, templates=templates)
-        if why:
-            fix = repo_gates.fix_command(path) if path == oc_root else "olivercode sync-hooks --commit --story N"
-            # Git runs the files on disk, so current hooks that are only uncommitted still run every gate.
-            current = path != oc_root and not repo_gates.hook_problems(path, templates, True, committed=False)
-            print(f"  [{'WARN' if current else 'FAIL'}] {name}: {why}. Fix: {fix}")
-            skipped += current
-            failed += not current
-        else:
-            passed += 1
+        try:
+            expires = date.fromisoformat(match["expires"])
+        except ValueError:
+            continue
+        if expires >= (today or date.today()):
+            granted[match["id"]] = f"{match['reason']} (expires {expires})"
+    return granted
+
+
+def _file_gaps(repo: Path, oc_root: Path) -> list[tuple[str, str, str]]:
+    """(requirement, what is missing, fix command) for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
+    from lib import agent_loop, policy
+
+    gaps = []
+    quoted = shlex.quote(str(repo))
+    bootstrap = f"olivercode bootstrap {quoted}"
+    # Only the repo's own .gitignore counts: this machine's excludes file is switched off, and -v names the file that matched.
+    done = gitfiles.run(repo, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "-v", "--no-index", *IGNORE_SAMPLES, timeout=15)
+    ignored = set()
+    for row in done.stdout.splitlines():
+        match, sample = row.split("\t", 1)
+        source, _, pattern = match.split(":", 2)
+        if Path(source).name == ".gitignore" and not pattern.startswith("!"):  # not .git/info/exclude, and not a re-include
+            ignored.add(sample)
+    missing = [sample for sample in IGNORE_SAMPLES if sample not in ignored]
+    if done.returncode in (0, 1) and missing:  # any other code means git could not answer
+        patterns = " ".join(shlex.quote(IGNORE_SAMPLES[sample]) for sample in missing)
+        gaps.append(("ignore", f"git does not ignore {', '.join(missing)}",
+                     f"printf '%s\\n' '' {patterns} >> {shlex.quote(str(repo / '.gitignore'))}"))
+    command = agent_loop.validation_command(repo)
+    claude = repo / "CLAUDE.md"
+    if command is None:
+        gaps.append(("validation", "it has no validation command", bootstrap))
+    else:
+        run = " ".join(command)
+        if not claude.is_file() or run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):
+            line = shlex.quote(f"Run `{run}` before every commit.")
+            gaps.append(("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}"))
+    manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
+    changed = [entry["target"] for entry in manifest["templatedFiles"]
+               if entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
+               and not ((repo / entry["target"]).is_file() and (repo / entry["target"]).read_bytes() == (oc_root / entry["source"]).read_bytes())]
+    if changed:
+        gaps.append(("managed-files", f"missing or changed: {', '.join(changed)}", bootstrap))
+    if not (repo / policy.POLICY_FILE).is_file():
+        gaps.append(("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}"))
+    return gaps
+
+
+def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None = None) -> tuple[int, int, int]:
+    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
+
+    An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
+    information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
+    as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
+    """
+    from lib import cmd_fleet, cmd_repo, placement
+    from lib.backlog_setup import origin_owner_name
+
+    print("\nRepo standards (docs/CONTRACT.md):")
+    linked = install_linked(oc_root)
+    passed = failed = 0
+    skipped = int(not linked)
+    if not linked:
+        print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
+    templates = repo_gates.hook_templates(oc_root) if linked else None
+    listed = {path.resolve() for path in private.values()}
+    found = [(path.name, path) for path in cmd_fleet._repos_under_root(oc_root)
+             if path.resolve() not in listed and not placement.is_worktree(path)]
+    for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
+        engine = path.resolve() == oc_root.resolve()
+        if not (path / ".git").exists() or (engine and not linked):
+            continue
+        if not engine:
+            if placement.belongs_to_other_device(name, repo_state.origin(path)):
+                continue
+            if not (path / "QUALITY_BASELINE.md").is_file():
+                print(f"  [INFO] {name}: no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked")
+                continue
+            if repo_state.skipped(name, path):
+                continue
+        gaps = [] if engine else [(*gap, False) for gap in _file_gaps(path, oc_root)]
+        if linked:
+            # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one.
+            is_private = not engine and (path.resolve() in listed or bool(
+                stopped_hook(path, oc_root, False, templates) and cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"))
+            why = stopped_hook(path, oc_root, is_private, templates)
+            if why:
+                fix = repo_gates.fix_command(path) if engine else "olivercode sync-hooks --commit --story N"
+                # Git runs the files on disk, so current hooks that are only uncommitted still run every gate.
+                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False)
+                gaps.append(("hooks", why, fix, current))
+        granted = contract_exceptions(path, today)
+        for requirement, why, fix, warn in gaps:
+            if requirement in granted:
+                print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
+                continue
+            print(f"  [{'WARN' if warn else 'FAIL'}] {name}: {requirement}: {why}. Fix: {fix}")
+            skipped += warn
+            failed += not warn
+        passed += not gaps
     if passed and not failed:
-        print(f"  [OK] git runs the gates in {passed} repo(s)")
+        print(f"  [OK] {passed} repo(s) miss no standard that health checks")
     return passed, failed, skipped
 
 

@@ -231,7 +231,7 @@ Git runs hooks only when `core.hooksPath` resolves to a directory holding an exe
 
 ```bash
 git config --get core.hooksPath      # expect: .githooks
-scripts/olivercode health            # FAILs with the exact reason if OliverCode or a private repo is in that state
+scripts/olivercode health            # FAILs with the exact reason if OliverCode or an adopted repo is in that state
 scripts/olivercode sync-hooks        # repairs it in each private and adopted repo
 ```
 
@@ -241,7 +241,7 @@ Use the relative `.githooks` and never an absolute path, because an absolute one
 
 ### Hooks report drift after a gate edit
 
-`health` compares each repo's live hook against the templates built from `core/hooks/`, so every private repo diverges after a gate change until `scripts/olivercode sync-hooks` or `update` re-syncs it. An adopted repo outside `privateRepos` is re-synced by `sync-hooks` alone. OliverCode's own hook is rebuilt by `install` and `validate.sh`, not by `sync-hooks`.
+`health` compares each adopted repo's live hook against the templates built from `core/hooks/`, so every adopted repo diverges after a gate change until `scripts/olivercode sync-hooks` or `update` re-syncs it. An adopted repo outside `privateRepos` is re-synced by `sync-hooks` alone. OliverCode's own hook is rebuilt by `install` and `validate.sh`, not by `sync-hooks`.
 
 ### `validate.sh` fails with "not a git repository"
 

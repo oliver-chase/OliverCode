@@ -108,6 +108,7 @@ oc() { oc_in "$WS/OliverCode" "$@"; }
 say "--- S1: brand-new machine, sibling layout, the real install ---"
 new_case s1
 mk_oc "$WS/OliverCode"; mk_repo "$WS/app-a"; mk_repo "$WS/app-b"
+touch "$WS/app-a/QUALITY_BASELINE.md" "$WS/app-b/QUALITY_BASELINE.md"  # health checks adopted repos only
 oc install >/dev/null 2>&1 && ok "install on virgin HOME" s1 || bad "install on virgin HOME" s1
 [ -L "$H/.claude/CLAUDE.md" ] && ok "CLAUDE.md symlinked" s1 || bad "CLAUDE.md symlinked" s1
 OCR="$(dirname "$(readlink "$H/.claude/CLAUDE.md" 2>/dev/null)" 2>/dev/null)"
@@ -121,7 +122,11 @@ register "$WS/OliverCode" app-a app-b
 oc sync-hooks 2>&1 | grep -q "app-a: private-variant hook synced" && ok "sync-hooks reaches the private repos" s1 || bad "sync-hooks reaches the private repos" s1
 probe_blocked "$WS/app-a" && ok "secret blocked in app-a (Gate 1 line seen)" s1 || bad "secret blocked in app-a" s1
 probe_blocked "$WS/app-b" && ok "secret blocked in app-b (Gate 1 line seen)" s1 || bad "secret blocked in app-b" s1
-oc health 2>&1 | grep -q "\[OK\] git runs the gates in 3 repo(s)" && ok "health confirms the private repos' hooks" s1 || bad "health confirms the private repos' hooks" s1
+out1="$(oc health 2>&1)"
+echo "$out1" | grep -q "Repo standards" && ! echo "$out1" | grep -q ": hooks:" \
+  && ok "health finds no hooks gap after sync-hooks" s1 || bad "health finds no hooks gap after sync-hooks" s1
+git -C "$WS/app-b" config --unset core.hooksPath
+oc health 2>&1 | grep -q "\[FAIL\] app-b: hooks:" && ok "health names the private repo whose hooks stopped" s1 || bad "health names the private repo whose hooks stopped" s1
 
 # ------------------------------------------------- S2 existing ~/.claude preserved
 say "--- S2: existing ~/.claude (real rules + vendor skill + foreign symlink) ---"

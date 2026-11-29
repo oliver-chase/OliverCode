@@ -1,12 +1,14 @@
 """Tests for repo_gates.hook_problems() and _install_hook_pair() in scripts/olivercode.
 
 When core.hooksPath is unset or points elsewhere, or the hook is missing, not executable or the wrong variant, git runs weaker
-gates or none and says nothing. `olivercode health` is the detector for OliverCode and each private repo, so it must not report OK then.
+gates or none and says nothing. `olivercode health` is the detector for OliverCode and each adopted repo, so it must not report OK then.
 """
 
 import os
 import shutil
+import subprocess
 import unittest
+from datetime import date, timedelta
 from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
@@ -15,7 +17,7 @@ TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
-from lib import health_checks  # noqa: E402
+from lib import health_checks, placement  # noqa: E402
 
 
 class TestHookProblems(unittest.TestCase):
@@ -168,24 +170,132 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         self.assertEqual([], session_check.notes(repo, claude), "gates are on, so nothing to say")
         self.assertEqual("", health_checks.stopped_hook(repo, REPO_ROOT, private=False))
 
+        (repo / "QUALITY_BASELINE.md").write_text("adopted\n")
         git(repo, "config", "--unset", "core.hooksPath")
         self.assertNotEqual("", health_checks.stopped_hook(repo, REPO_ROOT, private=False))
         with mock.patch.object(health_checks, "OC_ROOT", REPO_ROOT), \
                 mock.patch.object(health_checks, "install_linked", return_value=True), \
                 mock.patch.object(health_checks.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
-            result, out = quiet(health_checks._check_stopped_hooks, REPO_ROOT, {"notes": repo, "more": repo, "third": repo})
+            _, out = quiet(health_checks._check_standards, REPO_ROOT, {"notes": repo, "more": repo, "third": repo})
         self.assertEqual(1, built.call_count)
-        self.assertEqual((1, 3), result[:2])
-        self.assertIn("[FAIL] notes", out)
+        self.assertEqual(3, out.count(": hooks: core.hooksPath is unset"))
+        self.assertIn("[FAIL] notes: hooks:", out)
         self.assertIn("Fix: olivercode sync-hooks --commit --story N", out)
         with mock.patch.object(health_checks, "install_linked", return_value=False):
-            result, out = quiet(health_checks._check_stopped_hooks, REPO_ROOT, {"notes": repo})
-        self.assertEqual((0, 0, 1), result)
+            _, out = quiet(health_checks._check_standards, REPO_ROOT, {"notes": repo})
         self.assertIn("[WARN] install has not linked this checkout", out)
-        self.assertNotIn("[FAIL]", out)
+        self.assertNotIn(": hooks:", out)
         note = " ".join(session_check.notes(repo, claude))
         self.assertIn("core.hooksPath is unset", note)
         self.assertIn("olivercode sync-hooks", note)
+
+
+class TestRepoStandards(unittest.TestCase):
+    """Health names each standard an adopted repo misses, honors a recorded exception and changes nothing (#1600)."""
+
+    REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks")
+
+    def setUp(self):
+        root = temp_dir(self, "olivercode-standards-", resolve=True)
+        self.repo = scratch_repo(root / "widgets")
+        quiet(launcher.command_bootstrap, REPO_ROOT, self.repo, False)
+        (self.repo / "CLAUDE.md").write_text("Run `bash scripts/validate.sh` before every commit.\n")
+        quiet(launcher.command_policy, ["init", str(self.repo)])
+        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
+        self.root = root
+        config = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
+        for patcher in (mock.patch.object(health_checks, "install_linked", return_value=True),
+                        mock.patch.object(placement, "config", return_value=config)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def check(self, private=None):
+        return quiet(health_checks._check_standards, REPO_ROOT, private or {})
+
+    def break_all(self):
+        (self.repo / ".gitignore").write_text(".env\n*.key\n")
+        (self.repo / "QUALITY_BASELINE.md").write_text("edited\n")
+        (self.repo / ".olivercode" / "policy.json").unlink()
+        git(self.repo, "config", "--unset", "core.hooksPath")
+        (self.repo / "scripts" / "validate.sh").unlink()
+
+    def lines(self, out):
+        return [line for line in out.splitlines() if "widgets: " in line]
+
+    def test_an_adopted_repo_under_repo_root_that_meets_every_standard_prints_no_gap(self):
+        result, out = self.check()
+        self.assertEqual([], self.lines(out), out)
+        self.assertEqual(0, result[1], out)
+
+    def test_each_gap_gets_one_line_with_the_repo_the_requirement_and_the_fix(self):
+        self.break_all()
+        result, out = self.check()
+        found = self.lines(out)
+        self.assertEqual(len(self.REQUIREMENTS), len(found), out)
+        for requirement in self.REQUIREMENTS:
+            (line,) = [text for text in found if f"[FAIL] widgets: {requirement}: " in text]
+            self.assertIn(". Fix: ", line)
+        for fix in (f"olivercode bootstrap {self.repo}", f"olivercode policy init {self.repo}", "olivercode sync-hooks"):
+            self.assertIn(fix, out)
+        self.assertEqual(len(self.REQUIREMENTS), result[1])
+
+    def test_the_printed_commands_close_the_ignore_and_validation_naming_gaps(self):
+        (self.repo / ".gitignore").write_text("*.key")  # no final newline
+        (self.repo / "CLAUDE.md").write_text("Rules.")
+        _, out = self.check()
+        fixes = [line.split(". Fix: ", 1)[1] for line in self.lines(out)]
+        self.assertEqual(2, len(fixes), out)
+        for fix in fixes:
+            subprocess.run(["sh", "-c", fix], check=True)
+        self.assertEqual([], self.lines(self.check()[1]))
+
+    def test_only_the_repos_gitignore_counts_for_the_ignore_requirement(self):
+        (self.repo / ".gitignore").write_text("*.key\n.secrets/*\n*.pem\n!credentials.pem\n")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "exclude").write_text(".env\n")
+        excludes = self.root / ".gitignore"  # a machine's excludes file may carry the same name
+        excludes.write_text(".env.local\n")
+        git(self.repo, "config", "core.excludesFile", str(excludes))
+        (line,) = self.lines(self.check()[1])
+        self.assertIn("widgets: ignore: git does not ignore .env.local, .env, credentials.pem. Fix: ", line)
+
+    def test_an_exception_not_yet_expired_prints_as_exception_and_fails_nothing(self):
+        (self.repo / ".olivercode" / "policy.json").unlink()
+        contract = self.repo / "docs" / "repo-structure-contract.md"
+        base = contract.read_text() + "\n## Contract exceptions\n\n- permission-policy: not needed yet. Expires "
+        contract.write_text(base + date.today().isoformat() + "\n")
+        result, out = self.check()
+        (line,) = self.lines(out)
+        self.assertIn("[EXCEPTION] widgets: permission-policy: not needed yet", line)
+        self.assertEqual(0, result[1], out)
+        contract.write_text(base + (date.today() - timedelta(days=1)).isoformat() + "\n")
+        result, out = self.check()
+        self.assertIn("[FAIL] widgets: permission-policy", out)
+        self.assertEqual(1, result[1])
+
+    def test_a_repo_that_did_not_adopt_gets_one_information_line(self):
+        self.break_all()
+        (self.repo / "QUALITY_BASELINE.md").unlink()
+        for private in ({}, {"widgets": self.repo}):
+            result, out = self.check(private)
+            (line,) = self.lines(out)
+            self.assertIn("[INFO] widgets: no QUALITY_BASELINE.md", line)
+            self.assertEqual(0, result[1], out)
+
+    def test_health_changes_no_file_or_commit_and_names_no_past_commit(self):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qn", "-m", "a commit with no story reference")
+        self.break_all()
+
+        def state():
+            files = {p.relative_to(self.repo): p.read_bytes() for p in self.repo.rglob("*") if p.is_file() and ".git" not in p.parts}
+            return files, git(self.repo, "rev-parse", "HEAD").stdout, git(self.repo, "config", "--local", "--list").stdout
+
+        before = state()
+        _, out = self.check()
+        self.assertEqual(before, state())
+        self.assertEqual(len(self.REQUIREMENTS), len(self.lines(out)), out)
+        self.assertNotIn("story reference", out)
 
 
 class TestMissingJobs(unittest.TestCase):
