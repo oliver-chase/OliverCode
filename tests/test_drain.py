@@ -1575,6 +1575,7 @@ class StoppedRun(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         mock.patch("lib.cmd_status.write_digest").start()
+        mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()  # a stopped run refuses later runs for the life of its process (#1615)
         self.addCleanup(mock.patch.stopall)
 
     def test_a_stop_releases_the_stories_in_flight_and_returns_them_to_ready(self):

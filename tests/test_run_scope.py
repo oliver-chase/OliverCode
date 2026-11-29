@@ -1,0 +1,278 @@
+"""Every build and validation runs in a temp folder of its own, removed with the processes it started (#1615)."""
+
+import io
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest import mock
+
+from _support import REPO_ROOT, temp_dir
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import agent_loop, cmd_drain, cmd_land, model, run_scope  # noqa: E402
+from test_drain import FakeIo, issue  # noqa: E402
+
+# a test that makes temp files and deletes none, then notes where its three variables pointed
+LEAVES = f"""#!/usr/bin/env bash
+"{sys.executable}" -c 'import tempfile; tempfile.mkdtemp(); tempfile.mkstemp()'
+mkdir "$TMPDIR/locked" && touch "$TMPDIR/locked/file" && chmod 500 "$TMPDIR/locked"
+printf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" > "$SEEN"
+exit "$CODE"
+"""
+# five processes to end: the command itself, a child, one in a session of its own, one orphaned in its own session, and a system binary orphaned
+# in a process group of its own
+STARTS = """
+import os, subprocess, sys, time
+nap = [sys.executable, "-c", "import time; time.sleep(60)"]
+pids = [os.getpid(), subprocess.Popen(nap).pid, subprocess.Popen(["/bin/sleep", "60"], start_new_session=True).pid]
+leave = "import subprocess, sys; print(subprocess.Popen(sys.argv[1:], start_new_session=True, stdout=subprocess.DEVNULL).pid)"
+pids.append(int(subprocess.check_output([sys.executable, "-c", leave, *nap])))
+regroup = leave.replace("start_new_session=True", "preexec_fn=os.setpgrp").replace("import subprocess", "import os, subprocess")
+pids.append(int(subprocess.check_output([sys.executable, "-c", regroup, "/bin/sleep", "60"])))
+with open(os.environ["SEEN"], "w") as fh:
+    fh.write("\\n".join([os.environ["TMPDIR"], *map(str, pids)]))
+print("started", flush=True)
+time.sleep(60)
+"""
+
+
+# a foreground drain whose one builder holds a run open on a pool thread
+DRAINS = f"""
+import sys
+from pathlib import Path
+from unittest import mock
+sys.path[:0] = [{str(REPO_ROOT / 'scripts')!r}, {str(REPO_ROOT / 'tests')!r}]
+from lib import cmd_drain, run_scope
+from test_drain import FakeIo, issue
+
+class Building(FakeIo):
+    def build(self, i, wt, note):
+        run_scope.run(["bash", "scripts/validate.sh"])
+
+with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path.cwd()), mock.patch.object(cmd_drain, "backlog_config", return_value={{"repoOwner": "o", "repoName": "r"}}), \\
+        mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"), mock.patch.object(cmd_drain, "status_page", return_value=""), \\
+        mock.patch.object(cmd_drain, "notify"), mock.patch("lib.cmd_status.write_digest"):
+    sys.exit(cmd_drain.command_drain(["r", "--foreground"], lambda repo, slug, parallel=None: Building([issue(1)])))
+"""
+
+
+def alive(pid: int) -> bool:
+    state = subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.repo = temp_dir(self)
+        (self.repo / "scripts").mkdir()
+        self.seen = self.home / "seen"
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "SEEN": str(self.seen), "CODE": "0"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def script(self, text):
+        (self.repo / "scripts" / "validate.sh").write_text(text)
+
+    def stopped(self) -> None:
+        """Every process STARTS made has ended and its run folder is gone."""
+        folder, *pids = self.seen.read_text().split("\n")
+        self.addCleanup(lambda: [os.kill(int(p), signal.SIGKILL) for p in pids if alive(int(p))])
+        self.assertEqual((5, []), (len(pids), [p for p in pids if alive(int(p))]))
+        self.assertFalse(os.path.exists(folder))
+
+
+class TestPassingOrFailingRun(Base):
+    def folder(self) -> str:
+        seen = self.seen.read_text().split()
+        self.assertEqual(1, len(set(seen)))
+        self.assertEqual(3, len(seen))
+        self.assertNotEqual(os.environ.get("TMPDIR"), seen[0])
+        self.assertFalse(os.path.exists(seen[0]))
+        return seen[0]
+
+    def test_a_drain_validation_gets_one_folder_that_is_gone_after_a_pass_and_a_failure(self):
+        self.script(LEAVES)
+        folders = []
+        for code in ("0", "1"):
+            with mock.patch.dict(os.environ, {"CODE": code}), mock.patch.object(agent_loop.validated, "record"):
+                self.assertEqual(int(code), agent_loop.validate_code(self.repo)[0])
+            folders.append(self.folder())
+        self.assertNotEqual(*folders)
+
+    def test_a_landing_validation_gets_one_folder_that_is_gone_after_a_pass_and_a_failure(self):
+        self.script(LEAVES)
+        for code in ("0", "1"):
+            with mock.patch.dict(os.environ, {"CODE": code}):
+                self.assertEqual(code == "0", cmd_land._validates(self.repo, io.StringIO()))
+            self.folder()
+
+    def test_a_build_gets_one_folder_that_is_gone_when_it_ends(self):
+        fake = temp_dir(self) / "claude"
+        fake.write_text(LEAVES)
+        fake.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertEqual(0, model.run_cli("task", str(self.repo), project_only=False)["code"])
+        self.folder()
+
+    def test_a_process_left_holding_the_output_ends_with_the_run(self):
+        self.script(f'"{sys.executable}" -c "import time; time.sleep(60)" &\necho $! > "$SEEN"\n')
+        began = time.monotonic()
+        with mock.patch.object(agent_loop.validated, "record"):
+            self.assertEqual(0, agent_loop.validate_code(self.repo)[0])
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertFalse(alive(int(self.seen.read_text())))
+
+    def test_a_folder_that_cannot_be_removed_is_named_in_the_run_log(self):
+        real = run_scope.shutil.rmtree
+
+        def refuse(path, ignore_errors=False):
+            if not ignore_errors:
+                raise PermissionError("not allowed")
+
+        with mock.patch.object(run_scope.shutil, "rmtree", refuse):
+            folder = run_scope.run([sys.executable, "-c", "import os; print(os.environ['TMPDIR'])"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.addCleanup(real, folder, ignore_errors=True)
+        row = agent_loop.run_log_lines()[-1]
+        self.assertIn(folder, row)
+        self.assertIn("not allowed", row)
+
+
+class TestStoppedRun(Base):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(run_scope, "_stopped", False)  # stop_all refuses later runs for the life of its process
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.repo / "starts.py").write_text(STARTS)
+        self.script(f'"{sys.executable}" starts.py\n')
+
+    def test_a_drain_validation_past_its_limit_ends_every_process_and_the_folder(self):
+        with mock.patch.object(agent_loop, "VALIDATE_TIMEOUT", 4):
+            self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
+        self.stopped()
+
+    def test_a_landing_validation_past_its_limit_ends_every_process_and_the_folder(self):
+        log = io.StringIO()
+        with mock.patch.object(agent_loop, "VALIDATE_TIMEOUT", 4):
+            self.assertFalse(cmd_land._validates(self.repo, log))
+        self.assertIn("ran past 4 seconds and was stopped", log.getvalue())
+        self.stopped()
+
+    def wait_for_start(self):
+        deadline = time.monotonic() + 30
+        while not (self.seen.exists() and len(self.seen.read_text().split("\n")) == 6):
+            self.assertLess(time.monotonic(), deadline, "the run never started")
+            time.sleep(0.05)
+
+    def test_stop_all_ends_a_run_on_another_thread(self):
+        worker = threading.Thread(target=run_scope.run, args=(["bash", "scripts/validate.sh"],), kwargs={"cwd": self.repo, "stdout": subprocess.DEVNULL})
+        worker.start()
+        self.wait_for_start()
+        run_scope.stop_all()
+        worker.join(20)
+        self.assertFalse(worker.is_alive())
+        self.stopped()
+
+    def test_stop_all_ends_a_run_that_is_still_starting_and_refuses_the_next(self):
+        starting, go, started = threading.Event(), threading.Event(), []
+        real = subprocess.Popen
+
+        def slow(argv, *args, **kw):
+            if argv[0] != "/bin/sleep":  # the process list is read through Popen too
+                return real(argv, *args, **kw)
+            starting.set()
+            go.wait(20)
+            started.append((real(argv, *args, **kw), kw["env"]["TMPDIR"]))
+            return started[-1][0]
+
+        with mock.patch.object(run_scope.subprocess, "Popen", slow):
+            worker = threading.Thread(target=run_scope.run, args=(["/bin/sleep", "60"],))
+            worker.start()
+            self.assertTrue(starting.wait(20))
+            stopper = threading.Thread(target=run_scope.stop_all)
+            stopper.start()
+            stopper.join(0.5)
+            go.set()
+            stopper.join(20)
+            worker.join(20)
+            with self.assertRaises(SystemExit):
+                run_scope.run(["/bin/sleep", "60"])
+        self.assertFalse(stopper.is_alive() or worker.is_alive())
+        self.assertEqual(1, len(started))
+        proc, folder = started[0]
+        self.assertIsNotNone(proc.poll())
+        self.assertFalse(os.path.exists(folder))
+
+    def test_two_builders_log_and_post_nothing_for_their_stories_after_the_stop(self):
+        running = temp_dir(self)
+        nap = "import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(60)"
+
+        class Building(FakeIo):
+            def build(self, i, wt, note):
+                agent_loop.log_stage(f"story-{i['number']}", "repo", "building")
+                run_scope.run([sys.executable, "-c", nap, str(running / str(i["number"]))])
+                return {"done": False, "reason": "the builder crashed"}
+
+        stories = [issue(1), issue(2)]
+        drain_io = Building(stories)
+        with ThreadPoolExecutor(len(stories)) as pool:
+            builders = [pool.submit(cmd_drain.work_story, drain_io, story, cmd_drain.new_state()) for story in stories]
+            try:
+                deadline = time.monotonic() + 30
+                while len(list(running.iterdir())) < len(stories):
+                    self.assertLess(time.monotonic(), deadline, "the builders never started")
+                    time.sleep(0.05)
+                logged = agent_loop.run_log_lines()
+            finally:
+                run_scope.stop_all()
+        self.assertEqual([SystemExit, SystemExit], [type(b.exception()) for b in builders])
+        self.assertEqual(logged, agent_loop.run_log_lines())
+        self.assertEqual(([], [], []), (drain_io.comments, drain_io.released, drain_io.kept))
+
+    def test_a_drain_whose_terminal_closes_ends_the_run_on_its_builder_thread(self):
+        main, terminal = os.openpty()
+        drain = subprocess.Popen([sys.executable, "-c", DRAINS], cwd=self.repo, stdin=subprocess.DEVNULL, stdout=terminal, stderr=terminal, start_new_session=True)
+        os.close(terminal)
+        self.addCleanup(drain.wait)
+        self.addCleanup(drain.kill)
+        try:
+            self.wait_for_start()
+        finally:
+            os.close(main)  # every later write to the terminal fails
+        drain.send_signal(signal.SIGHUP)
+        self.assertEqual(130, drain.wait(30))
+        self.stopped()
+
+    def test_a_runner_sent_sigterm_ends_the_run_on_its_way_out(self):
+        code = (f"import sys; sys.path.insert(0, {str(REPO_ROOT / 'scripts')!r}); from lib import run_scope; "
+                "run_scope.run(['bash', 'scripts/validate.sh'])")
+        runner = subprocess.Popen([sys.executable, "-c", code], cwd=self.repo, stdout=subprocess.DEVNULL)
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        self.wait_for_start()
+        runner.terminate()
+        self.assertEqual(128 + signal.SIGTERM, runner.wait(20))
+        self.stopped()
+
+
+class TestLongPaths(Base):
+    def test_a_socket_under_the_run_folder_stays_within_the_limit_even_in_a_run_inside_a_run(self):
+        bind = ("import os, socket, tempfile; path = os.path.join(tempfile.mkdtemp(prefix='olivercode-test-'), 'server.sock'); "
+                "socket.socket(socket.AF_UNIX).bind(path); print(len(os.path.realpath(path)))")
+        nested = (f"import sys; sys.path.insert(0, {str(REPO_ROOT / 'scripts')!r}); from lib import run_scope; "
+                  f"sys.exit(run_scope.run([sys.executable, '-c', {bind!r}]).returncode)")
+        for script in (bind, nested):
+            done = run_scope.run([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.assertEqual(0, done.returncode, done.stdout)
+            self.assertLess(int(done.stdout), 104)  # macOS's sun_path, the shorter of the two systems
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,7 +13,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from lib import claude_settings
+from lib import claude_settings, run_scope
 
 TIMEOUT = 900
 ALLOWED_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -65,6 +65,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
     `project_only` runs the session with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out (#911). None reads PROJECT_ENV, which is project-only unless it is "0" (#1016), and
     `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
+    The call gets a temp folder of its own, and what it started ends with it (#1615).
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
     if not available():
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
@@ -89,7 +90,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}  # headless runs bill the subscription, never per token
     env[HEADLESS_ENV] = "1"
     try:
-        ran = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        ran = run_scope.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as exc:
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],
