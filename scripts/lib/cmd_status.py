@@ -347,10 +347,13 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     return rows[start:]
 
 
-def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False) -> str:
+def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False) -> str:
     """The `Next:` line after a run's end (#1571). A run that landed a story and left one to build or retry tells the session to start the drain
     again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
-    since it never read the queue (#1578). Otherwise the step names the owner's work, or the step that needs no owner."""
+    since it never read the queue (#1578). Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
+    never says to start the drain again (#1650)."""
+    if ended:
+        return "Next: start no new run, since this one reached its end time."
     if held:
         return f"Next: wait for GitHub's hold to lift, then start the drain again: `olivercode drain {repo}`."
     can_build = counted["stopped"] > 0 or any(k in ("blocker", "other") for k in skipped.values())
@@ -367,9 +370,11 @@ def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool
 def exit_line(repo: str, rows: list[dict]) -> str:
     """The lines `watch --until-exit` prints for the run in ROWS: its landed and stopped counts and why it ended (#1490), then each story it
     skipped and why (#1510), then a `Next:` line (#1571). A run with no run-end row is counted from its story rows."""
+    from lib import cmd_drain
     if not rows:
         return f"No drain is running for {repo}."
     last = rows[-1]
+    ended = cmd_drain.END_REACHED in (last.get("reason") or "")
     if last["stage"] == "run-end":
         counted = run_total(rows)
         why = "It logged a restart and the new run never started." if _restarting(rows) else last.get("reason") or "No story it could start was left."
@@ -381,7 +386,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = {**last, "landed": len(done), "stopped": len(stopped)}
         why = "It logged no run-end row, so no drain finished it."
         limited = held = False
-    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held)}"
+    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended)}"
 
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:

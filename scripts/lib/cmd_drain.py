@@ -4,8 +4,9 @@ It lists open stories through REST (epics, claimed and owner-gated stories are s
 and never two whose stories name the same files, then drives each one run -> validate -> `olivercode land` -> comment and close on REST. A builder that crashes
 or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
-that is gone starts no new story (#1480). A story whose validation fails the way the base branch's does is held with no restart (#1481). Every outside
-effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
+that is gone starts no new story (#1480). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
+an end time starts no new story or restart once it has passed (#1650). Every outside effect goes through the `Io` object, so tests inject fakes and never
+touch the machine or GitHub.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import threading
 import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime
 from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, validated
@@ -59,6 +61,8 @@ FINDING = "\n\nFinding:\n"
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts (#1531)
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log (#1539)
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
+END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
+END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner (#1481)
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
@@ -130,6 +134,21 @@ def skip_reason(issue: dict, repo: Path | None = None) -> str:
     return ""
 
 
+def past_end(io, state: dict, say=print) -> bool:
+    """True once the time in the run's end-time file has passed (#1650). Each call reads the file again, so a moved time counts at the next check. A file
+    that cannot be read or holds no time leaves the last time read in force, and the run says so once. A run with no end-time file never ends this way."""
+    if not (path := state.get("end_file")):
+        return False
+    try:
+        at = datetime.fromisoformat(Path(path).read_text(encoding="utf-8").strip())
+        state["end"] = at.replace(tzinfo=at.tzinfo or local_config.zone()).timestamp()
+    except (OSError, ValueError, OverflowError) as exc:
+        if not state.get("end_unread"):
+            state["end_unread"] = True
+            say(f"The end time was not read from {path}: {exc}. The last time read, if any, still holds.")
+    return "end" in state and io.now() >= state["end"]
+
+
 def is_epic(issue: dict) -> bool:
     names = [str(l.get("name", "") if isinstance(l, dict) else l).lower() for l in issue.get("labels") or []]
     return "epic" in names or bool(EPIC.search(issue.get("body") or ""))
@@ -168,6 +187,10 @@ class Io:
     def branch(self) -> str:
         """The repo's default branch, which every ancestry and count check reads (#877)."""
         return agent_loop.default_branch(self.repo)
+
+    def now(self) -> float:
+        """The clock a drain's end time is compared with (#1650)."""
+        return time.time()
 
     def code_head(self) -> str:
         """The commit OliverCode's own checkout is on, which is the code a drain started now would run, or "" when git cannot say (#1480)."""
@@ -790,6 +813,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         io.comment(n, f"Drain blocked: the worktree was not created: {exc}")
         return False, 0
     for restart in (0, 1):  # one restart, and only after a crash or a timeout (#1515)
+        if restart and past_end(io, state):  # the work stays in the worktree, where a later run's builder finds it (#1650)
+            io.comment(n, f"Drain stopped: the end time was reached, so the builder was not restarted. Last reason: {note}")
+            return False, tokens
         state["sessions"] += 1
         state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
@@ -909,7 +935,8 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
     the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
-    checkout leaves the head the run started on, which `state['moved']` then names, or once a validation called a command that is gone (#1480)."""
+    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), or once the
+    end time has passed (#1650)."""
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
     lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded (#1317)
@@ -934,7 +961,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state["gone_told"] = True
             say(f"No new story starts: validation calls a command that is gone: {next(iter(state['gone'].values()))}")
             notify("Validation calls a command that no longer exists, so no new story starts.")
-        return bool(state.get("moved") or state.get("gone"))
+        ended = past_end(io, state, say)
+        if ended and not state.get("end_told"):
+            state["end_told"] = True
+            say(f"No new story starts. {END_REACHED}")
+        return bool(ended or state.get("moved") or state.get("gone"))
 
     def enqueue(issue: dict, worktree: Path) -> None:
         committed[issue["number"]] = issue
@@ -1224,14 +1255,14 @@ def slug_of(repo: Path) -> str:
     return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin, as dispatch does (#1012)
 
 
-def detach(argv: list[str], repo: Path, spawn=subprocess.Popen) -> int:
+def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None = None) -> int:
     """Start this drain again as its own session with its output in a log, so it outlives the chat or terminal that started it (#1276).
     Python runs unbuffered, so a line is in the log as soon as the drain says it (#1510)."""
     log = failure_log.home() / "logs"
     log.mkdir(mode=0o700, exist_ok=True)
     agent_loop.roll(log / f"drain-{repo.name}.log")
     with open(log / f"drain-{repo.name}.log", "a", encoding="utf-8") as out:
-        spawn([sys.executable, "-u", str(OC_ROOT / "scripts" / "olivercode"), "drain", *argv, "--foreground"], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        spawn([sys.executable, "-u", str(OC_ROOT / "scripts" / "olivercode"), "drain", *argv, "--foreground"], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
     print(f"Drain started for {repo.name} in its own process. Log: {out.name}. Follow it with `olivercode watch {repo.name}`.")
     return 0
 
@@ -1239,7 +1270,8 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen) -> int:
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
     """`drain REPO` runs up to the machine-wide builder limit, or N with `--parallel N` (#1055), one while the machine is heavily loaded (#1487), detached unless `--foreground` is given (#1276).
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
-    OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480)."""
+    OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
+    holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650)."""
     args, parallel, rest, foreground = list(argv), None, [], False
     while args:
         arg = args.pop(0)
@@ -1271,6 +1303,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays
         previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
     code, state, ran, restart = 0, new_state(), False, False
+    state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it (#1650)
     try:
         if not take_run(io, slug, f"drain {repo.name}"):
             return 0
@@ -1279,7 +1312,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             code = drain(io, state, sleep=sleep)
             while code == 0 and run_lock.release(slug, pid):  # a story another thread queued as this run ended is worked before the lock goes
                 code = drain(io, state, sleep=sleep)
-            restart = code == 0 and bool(state.get("moved")) and not state.get("limited")  # a new run would only meet the usage limit again
+            restart = code == 0 and bool(state.get("moved")) and not state.get("limited") and not past_end(io, state)  # a new run would only meet the usage limit again, or start nothing
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below (#1076)
         code = 130
     finally:
@@ -1297,6 +1330,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                    else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
                    else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
                    else "")  # `watch --until-exit` prints it (#1490)
+            if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again (#1650)
+                why = f"{why} {END_REACHED}".lstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}))
@@ -1320,5 +1355,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         sys.stderr.flush()
         exit_now(130)
     if restart:  # the lock is gone, so the new process can take it
-        return detach([a for a in argv if a != "--foreground"], repo, spawn)
+        ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
+        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends})
     return code
