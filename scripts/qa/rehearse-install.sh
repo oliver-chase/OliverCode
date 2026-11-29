@@ -50,6 +50,8 @@ mk_oc() { # $1 = dest
     local origin_url
     origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" \
       && git -C "$dest" remote set-url origin "$origin_url"
+    # A real clone's origin/HEAD names the default branch, not the branch the source has checked out.
+    git -C "$dest" remote set-head origin main >/dev/null 2>&1
     return
   fi
   mkdir -p "$dest"
@@ -239,8 +241,9 @@ mk_oc "$WS/origin"
 git -C "$WS/origin" branch -m main 2>/dev/null
 mk_repo "$WS/app"
 git clone -q "$WS/origin" "$WS/OliverCode"
-chmod +x "$WS/OliverCode/scripts/olivercode" "$WS/OliverCode"/scripts/*.sh 2>/dev/null
+# No chmod here: the clone takes each file's mode from the commit, and a chmod would dirty the tracked files.
 register "$WS/OliverCode" app  # olivercode.local.json is gitignored, so the clone stays clean for update
+git -C "$WS/OliverCode" diff --quiet || bad "precondition: update clone has no changed tracked file" s10
 ( cd "$WS/origin" && printf '\n# upstream change\n' >> README.md \
   && git add README.md && git -c user.email=rehearsal -c user.name=rehearsal commit -q -m upstream --no-verify )
 oc_in "$WS/OliverCode" update >/dev/null 2>&1
