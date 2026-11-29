@@ -91,20 +91,65 @@ HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # e
 
 MANAGED_PATHS = tuple(f".githooks/{n}" for n in HOOK_FILES)
 
+VALIDATE = "scripts/validate.sh"
+QUEUE_BLOCK_MARK = b"# managed:validate-queue"  # the first line of the block an older release wrote into validate.sh (#1315)
+
+
+def _without_queue_block(data: bytes) -> bytes | None:
+    """validate.sh bytes without its managed validate-queue block, or None when the block is absent or not closed.
+
+    The block runs from its marker line to the `fi` that closes its outer `if`, and the blank line after it goes too.
+    Nested if/fi pairs inside it are counted; nothing else in the file is touched."""
+    lines = data.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.lstrip().startswith(QUEUE_BLOCK_MARK)), None)
+    if start is None:
+        return None
+    depth = 0
+    for end in range(start, len(lines)):
+        code = lines[end].strip()
+        if code.startswith(b"if "):
+            depth += 1
+        elif code == b"fi":
+            depth -= 1
+            if depth == 0:
+                after = end + 1 + (1 if end + 1 < len(lines) and not lines[end + 1].strip() else 0)
+                return b"".join(lines[:start] + lines[after:])
+            if depth < 0:
+                return None
+    return None
+
+
+def _remove_queue_block(repo_path: Path) -> None:
+    """Take the validate-queue block out of the repo's scripts/validate.sh, if it holds one. Every other byte and the file mode stay (#1601)."""
+    script = repo_path / VALIDATE
+    if script.is_file():
+        kept = _without_queue_block(script.read_bytes())
+        if kept is not None:
+            script.write_bytes(kept)
+
 
 def _hook_snapshot(repo_path: Path) -> dict:
     """Each hook file's bytes and executable bit before sync runs, and whether git already saw it changed.
 
+    validate.sh joins the snapshot only while it holds the queue block, so a validate.sh with no block is never
+    committed by sync, even when it has the owner's uncommitted edits.
+
     A path whose git status is not empty (modified, staged, deleted or untracked) differs for a reason that
     is not sync's, so the commit step leaves that repo alone."""
+    paths = MANAGED_PATHS + ((VALIDATE,) if _has_queue_block(repo_path) else ())
     snap = {}
-    status = gitfiles.run(repo_path, "status", "--porcelain", "--untracked-files=all", "--", *MANAGED_PATHS).stdout.splitlines()
+    status = gitfiles.run(repo_path, "status", "--porcelain", "--untracked-files=all", "--", *paths).stdout.splitlines()
     changed = {line[3:].split(" -> ")[-1].strip('"') for line in status}
-    for rel in MANAGED_PATHS:
+    for rel in paths:
         path = repo_path / rel
         snap[rel] = {"data": path.read_bytes() if path.is_file() else None,
                      "exec": path.is_file() and os.access(path, os.X_OK), "dirty": rel in changed}
     return snap
+
+
+def _has_queue_block(repo_path: Path) -> bool:
+    script = repo_path / VALIDATE
+    return script.is_file() and _without_queue_block(script.read_bytes()) is not None
 
 
 def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None) -> None:
@@ -268,7 +313,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
         is_private = visibility != "public"
         matches = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
-                   and not (root / ".githooks" / "pre-commit-private").exists())
+                   and not (root / ".githooks" / "pre-commit-private").exists() and not _has_queue_block(root))
         read_only = from_update and not listed
         if read_only and not matches:
             print(f"  [NOT SYNCED] {name}: the hooks in {root} differ, and update writes into no repo outside privateRepos. "
@@ -278,7 +323,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if matches else f"{visibility}-variant hook synced, hooksPath set")
         if unread:
             line += f" (public because {unread})"
-        install = (lambda: None) if matches else (lambda: _install_hook_pair(root, templates_dir, private_repo=is_private))
+        install = (lambda: None) if matches else (lambda: (_install_hook_pair(root, templates_dir, private_repo=is_private), _remove_queue_block(root)))
         if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story):
             current += matches
             updated += not matches
