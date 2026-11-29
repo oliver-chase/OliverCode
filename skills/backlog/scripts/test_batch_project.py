@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -156,4 +157,85 @@ class BatchProject(unittest.TestCase):
         updates.clear()
         self.assertEqual(0, bp.replay(runner=runner, out=io.StringIO(), err=io.StringIO()))
         self.assertEqual([], updates)
+
+    def cards(self, archived=(), refuse=None):
+        """A fake gh whose every issue already has a card, the numbers in archived have archived cards, and
+        refuse(call_index, query) may return a failed CompletedProcess for a write. It records every query it gets."""
+        fake, self.calls = Runner(), []
+        def runner(args):
+            query = args[-1]
+            self.calls.append(query)
+            if "projectItems" in query:
+                data = {"repository": {}}
+                for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", query):
+                    node = {"id": f"I{number}", "isArchived": int(number) in archived, "project": {"id": "P"}}
+                    data["repository"][alias] = {"projectItems": {"nodes": [node]}}
+                return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
+            if "updateProject" in query and refuse:
+                failure = refuse(len([q for q in self.calls if "updateProject" in q]) - 1, query)
+                if failure:
+                    return failure
+            return fake(args)
+        return runner
+
+    def writes(self):
+        """The update mutations the fake saw, as (number of field updates, query text) pairs."""
+        return [(q.count("updateProjectV2ItemFieldValue("), q) for q in self.calls if "updateProject" in q]
+
+    def test_an_archived_card_is_left_out_before_any_write_and_the_rest_go_in_chunks_of_fifteen(self):
+        numbers = list(range(1, 21))
+        self.input.write_text(json.dumps({"issues": [{"number": n, "fields": {"status": "Ready"}} for n in numbers]}))
+        err, out = io.StringIO(), io.StringIO()
+        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(archived={2}), err=err, out=out)
+        self.assertEqual(1, code)
+        self.assertNotIn("grouped send failed", err.getvalue())
+        dropped = [line for line in err.getvalue().splitlines() if "dropped" in line]
+        self.assertEqual(1, len(dropped))
+        self.assertIn("dropped #2: its card is archived, so it cannot be changed", dropped[0])
+        writes = self.writes()
+        self.assertEqual([15, 4], [count for count, _ in writes])
+        self.assertFalse(any('itemId:"I2"' in query for _, query in writes))
+        self.assertEqual([], self.queue())
+
+    def test_the_grouped_error_is_printed_before_the_fallback(self):
+        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}, {"number": 2, "fields": {"status": "Ready"}}]}))
+        refuse = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid")
+        err = io.StringIO()
+        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse), err=err, out=io.StringIO())
+        lines = err.getvalue().splitlines()
+        self.assertIn("grouped send failed: Field value is invalid", lines[0])
+        self.assertIn("kept #1", lines[1])
+        self.assertEqual(2, len(self.queue()[0]["issues"]))
+
+    def test_an_update_GitHub_accepted_is_not_sent_again_by_the_fallback(self):
+        numbers = range(1, 9)  # 8 issues x 4 fields = 32 updates, so the grouped send makes chunks of 15, 15 and 2
+        fields = {"status": "Ready", "priority": "P1", "size": "L", "workType": "Story"}
+        self.input.write_text(json.dumps({"issues": [{"number": n, "fields": fields} for n in numbers]}))
+        refuse_second = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid") if index == 1 else None
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse_second), out=out, err=err))
+        writes = self.writes()
+        # Grouped: the first chunk (15 updates) was accepted, the second was refused. The fallback sends only the other 17.
+        self.assertEqual([15, 15], [count for count, _ in writes[:2]])
+        fallback = writes[2:]
+        self.assertEqual(17, sum(count for count, _ in fallback))
+        self.assertFalse(any(f'itemId:"I{n}"' in query for n in (1, 2, 3) for _, query in fallback))
+        self.assertIn("applied 32 field update(s) across 8 queued issue(s)", out.getvalue())
+        self.assertEqual([], self.queue())
+
+    def test_a_limit_after_a_dropped_issue_still_prints_the_drop_and_keeps_the_rest_queued(self):
+        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}, {"number": 2, "fields": {"status": "Ready"}}]}))
+        def refuse(index, query):
+            if index == 0:
+                return subprocess.CompletedProcess([], 1, "", "Field value is invalid")
+            if 'itemId:"I1"' in query:
+                return subprocess.CompletedProcess([], 1, "", "Could not resolve to an Issue")
+            return subprocess.CompletedProcess([], 1, "", "API rate limit exceeded")
+        err, out = io.StringIO(), io.StringIO()
+        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse), err=err, out=out)
+        self.assertEqual(1, code)
+        self.assertIn("dropped #1: Could not resolve to an Issue", err.getvalue())
+        self.assertIn("rate-limited work stays queued", err.getvalue())
+        queued = self.queue()
+        self.assertEqual([2], [i["number"] for job in queued for i in job["issues"]])
 
