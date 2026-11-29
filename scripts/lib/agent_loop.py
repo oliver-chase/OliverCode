@@ -130,15 +130,16 @@ def validate(cwd: str | Path) -> tuple[bool, str]:
 
 
 class Tail(str):
-    """The end of a failed gate's output, with the failure_key of the whole output as `key`, since the cut can drop what tells two failures apart (#1513)."""
+    """The end of a failed gate's output, with the whole output as `whole` (#1602) and its failure_key as `key`, since the cut can drop what tells two failures apart (#1513)."""
 
     key: frozenset[str]
+    whole: str
 
 
 def gate_tail(output: str) -> Tail:
     """The last TAIL_LINES lines of a gate's output, which is all a fix session sees of the failure (#888)."""
     tail = Tail("\n".join(output.strip().splitlines()[-TAIL_LINES:])[-TAIL_CHARS:])
-    tail.key = failure_key(output)
+    tail.key, tail.whole = failure_key(output), output
     return tail
 
 

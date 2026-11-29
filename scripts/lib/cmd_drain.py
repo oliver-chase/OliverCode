@@ -62,6 +62,7 @@ GONE = "is not a valid command"  # what `olivercode` prints for a command it no 
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner (#1481)
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
+UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks (#1602)
 
 
 class NotTheStorys(RuntimeError):
@@ -90,8 +91,13 @@ def stop_if_gone(tail: str) -> None:
 
 
 def failing_line(tail: str) -> str:
-    """The line a story's failed validation and the base's are compared by (#1481): the last one that says FAIL or BLOCKED or names the failed smoke
-    modules, since a gate that passed may print after the one that failed, else the last line. Timing lines are left out, and the smoke line loses its counts."""
+    """The line a story's failed validation and the base's are compared by (#1481): the headings of every test unittest reports failed or errored in the whole
+    output of the last run (#1602). With none, the last line that says FAIL or BLOCKED or names the failed smoke modules, since a gate that passed may print
+    after the one that failed, else the last line. Timing lines are left out, and the smoke line loses its counts.
+    shortcut: a failure with no heading beside named tests, such as a crashed module, is left out, upgrade when a story is held for one the base lacks."""
+    runs = re.split(r"^--- validate failed", getattr(tail, "whole", tail), flags=re.M)  # land's log ends each of its runs with this marker
+    if named := UNITTEST_HEADING.findall(runs[-2:][0]):
+        return ", ".join(sorted(agent_loop.comparable(named)))
     lines = []
     for line in (raw.strip() for raw in tail.splitlines()):
         if not line or line.startswith(NOISE):
@@ -170,7 +176,7 @@ class Io:
         return agent_loop.validation_command(self.repo)
 
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
-        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "" (#1431). A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now (#1481), and a timeout is rerun once and then read as unknown (#1436). The log says when the validation starts and how it ended, or that a recorded pass answered, and names `story` when its failed validation is what asked (#1552).
+        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "" (#1431). A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now (#1481), and a timeout is rerun once and then read as unknown (#1436). The log says when the validation starts and how it ended, or that a recorded pass answered, and names `story` when its failed validation is what asked (#1552). A failed check saves its whole output to a file the closing line names (#1602).
         shortcut: a base that cannot be fetched or checked out counts as passing, upgrade when a drain needs to stop on an unreadable base."""
         git = ["git", "-C", str(self.repo)]
         if subprocess.run([*git, "fetch", "-q", "origin", self.branch()], capture_output=True, text=True).returncode:
@@ -196,8 +202,12 @@ class Io:
                 if code == agent_loop.TIMED_OUT:
                     print("Base validation timed out twice, so staging is unknown and stories of every priority build (#1436).")
                     return ""
-            line = "" if code == 0 else failing_line(tail)
-            print(f"Base validation {'failed' if line else 'passed'} in {int(time.monotonic() - began)}s" + (f": {line}" if line else ""))
+            line, detail = "", ""
+            if code:
+                line, saved = failing_line(tail), failure_log.home() / "logs" / f"base-{self.repo.name}.log"
+                failure_log.write_private(saved, getattr(tail, "whole", tail))
+                detail = f": {line} (whole output: {saved})"
+            print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
         finally:
             subprocess.run([*git, "worktree", "remove", "--force", str(wt)], capture_output=True, text=True)
