@@ -22,7 +22,7 @@ from lib import failure_log, gitfiles, launchd
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS_FILE
-from lib import repo_gates, repo_profiles, repo_state
+from lib import repo_gates, repo_profiles, repo_state, run_scope
 from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
@@ -501,6 +501,7 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
 
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
 MIB = 1024 * 1024
+GIB = 1024 * MIB
 
 
 def state_limits(root: Path | None = None) -> dict:
@@ -545,6 +546,21 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None) ->
         print(f"  [FAIL] {text}, over the limit in docs/LIMITS.json: {'; '.join(over)}. Run `olivercode maintain --fix` to clear what is not live")
         return 0, 1, 0
     print(f"  [OK] {text}, within the limit in docs/LIMITS.json")
+    return 1, 0, 0
+
+
+def _check_temp_folder(base: str | None = None) -> tuple[int, int, int]:
+    """The temp folder's entries and bytes, as one line with its most common name prefixes. Over run_scope's TEMP_ENTRIES or TEMP_BYTES it warns,
+    and `maintain --fix` removes the run folders a crash left. Nothing else in it is removed (#1617)."""
+    print("\nTemp folder:")
+    where = base or run_scope.BASE
+    entries, size, prefixes = run_scope.temp_folder(where)
+    common = ", ".join(f"{name} ({n})" for name, n in prefixes) or "none"
+    text = f"{where} holds {entries} entries and {size / GIB:.1f} GB; most common prefixes: {common}"
+    if entries > run_scope.TEMP_ENTRIES or size > run_scope.TEMP_BYTES:
+        print(f"  [WARN] {text}, past {run_scope.TEMP_ENTRIES} entries or {run_scope.TEMP_BYTES // GIB} GB. Files outside the runner's own folders are yours to clear")
+        return 0, 0, 1
+    print(f"  [OK] {text}")
     return 1, 0, 0
 
 

@@ -5,12 +5,14 @@ import fcntl
 import io
 import json
 import os
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import health_checks, hygiene, maintain
+from lib import health_checks, hygiene, maintain, run_scope
 
 
 class TestRetiredJobs(Base):
@@ -509,6 +511,82 @@ class TestStateFolder(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRunFolders(Base):
+    """A run folder whose runner is gone is removed and counted, a live runner's folder stays, and the temp folder's other files are never removed (#1617)."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = temp_dir(self)
+
+    def dead_pid(self) -> int:
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait()
+        return proc.pid
+
+    def test_a_crashed_runs_folder_is_left_by_a_check_and_removed_and_counted_by_fix(self):
+        dead = self.tmp / f"oc-run-{self.dead_pid()}-abc"
+        dead.mkdir()
+        (dead / "file").write_text("x")
+        found = maintain.check_run_folders(False, str(self.tmp))
+        self.assertIn("1 run folder(s) left by a crashed run", found[0].text)
+        self.assertFalse(found[0].fixed)
+        self.assertTrue(dead.exists())
+        found = maintain.check_run_folders(True, str(self.tmp))
+        self.assertIn("1 run folder(s) left by a crashed run removed", found[0].text)
+        self.assertTrue(found[0].fixed)
+        self.assertFalse(dead.exists())
+        self.assertEqual([], maintain.check_run_folders(True, str(self.tmp)))
+
+    def test_a_live_runners_folder_stays_whether_it_is_this_process_or_a_child(self):
+        mine = self.tmp / f"oc-run-{os.getpid()}-abc"
+        mine.mkdir()
+        child = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        theirs = self.tmp / f"oc-run-{child.pid}-def"
+        theirs.mkdir()
+        self.assertEqual([], maintain.check_run_folders(True, str(self.tmp)))
+        self.assertTrue(mine.exists())
+        self.assertTrue(theirs.exists())
+
+    def test_other_temp_files_and_folders_with_no_pid_are_never_removed(self):
+        kept = [self.tmp / "com.apple.thing", self.tmp / "oc-run-nopid", self.tmp / f"oc-run-{self.dead_pid()}-log.txt"]
+        kept[0].mkdir()
+        kept[1].mkdir()
+        kept[2].write_text("x")  # a file, not a run folder, though its pid is gone
+        self.assertEqual([], maintain.check_run_folders(True, str(self.tmp)))
+        self.assertTrue(all(p.exists() for p in kept))
+
+    def test_a_run_folder_is_named_for_its_runner_and_a_run_removes_its_own(self):
+        with mock.patch.object(run_scope, "BASE", str(self.tmp)):
+            run = run_scope._Run()
+            self.assertTrue(os.path.basename(run.folder).startswith(f"oc-run-{os.getpid()}-"))
+            run.close()
+        self.assertFalse(os.path.exists(run.folder))
+
+    def test_health_warns_over_the_entry_limit_in_one_line_and_passes_under_it(self):
+        for n in range(3):
+            (self.tmp / f"oc-run-{n}-x").write_text("x")
+        (self.tmp / "com.apple.thing").write_text("x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
+            over = health_checks._check_temp_folder(str(self.tmp))
+        with contextlib.redirect_stdout(out):
+            under = health_checks._check_temp_folder(str(self.tmp))
+        self.assertEqual((0, 0, 1), over)
+        self.assertEqual((1, 0, 0), under)
+        lines = [l for l in out.getvalue().splitlines() if " entries " in l]
+        self.assertEqual(2, len(lines))
+        self.assertIn("[WARN]", lines[0])
+        self.assertIn("4 entries", lines[0])
+        self.assertIn("oc (3), com (1)", lines[0])
+        self.assertIn("[OK]", lines[1])
+
+    def test_health_warns_over_the_byte_limit(self):
+        (self.tmp / "big").write_bytes(b"x" * 10)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
+            self.assertEqual((0, 0, 1), health_checks._check_temp_folder(str(self.tmp)))
 
 
 class TestHealthStep(Base):

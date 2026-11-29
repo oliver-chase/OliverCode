@@ -3,8 +3,9 @@
 `popen` and `run` start a command in its own session with TMPDIR, TMP and TEMP naming a new folder. When the command ends, passes its time limit or the
 runner is stopped, every process the run still holds is ended and the folder is removed. A run's processes are the ones in its session, the ones whose
 environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
+A folder is named for the runner's pid, so a folder a runner left behind when it was killed names a process that is gone, and `leftovers` finds it (#1617).
 shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
-there ignores TMPDIR; a runner killed with SIGKILL leaves its folder in /tmp. Sweep old run folders by owner pid when one of these is seen.
+there ignores TMPDIR. A folder made before the pid was in its name has no owner, so it is never swept.
 """
 
 from __future__ import annotations
@@ -17,13 +18,17 @@ import signal
 import subprocess
 import tempfile
 import threading
+from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
+RUN_PREFIX = "oc-run-"
 VARS = ("TMPDIR", "TMP", "TEMP")
 GRACE = 3.0  # seconds a process gets to end after each signal
 DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
+TEMP_ENTRIES = 10_000  # entries in the temp folder past which `olivercode health` warns (#1617)
+TEMP_BYTES = 5 * 1024 ** 3
 
 _active: set[_Run] = set()
 _starting = threading.Lock()  # held while a run starts, so stop_all finds each run with its process or not at all
@@ -106,9 +111,53 @@ def _remove(folder: str) -> None:
         agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # a process another user runs is alive
+        return True
+    return True
+
+
+def leftovers(base: str | None = None) -> list[Path]:
+    """The run folders in the temp folder whose runner is gone, so a crash left them and no process holds them (#1617). A folder whose
+    runner is alive, or whose name carries no pid, is never listed."""
+    found = []
+    for path in Path(base or BASE).glob(f"{RUN_PREFIX}*"):
+        owner = re.fullmatch(rf"{RUN_PREFIX}(\d+)-.*", path.name)
+        if owner and path.is_dir() and not path.is_symlink() and not _alive(int(owner.group(1))):
+            found.append(path)
+    return sorted(found)
+
+
+def remove(path: Path) -> None:
+    """Remove a leftover run folder the way a run removes its own."""
+    _remove(str(path))
+
+
+def temp_folder(base: str | None = None) -> tuple[int, int, list[tuple[str, int]]]:
+    """The entries in the temp folder, their bytes with links left out, and the three most common name prefixes with their counts (#1617)."""
+    root = Path(base or BASE)
+    if not root.is_dir():
+        return 0, 0, []
+    names = list(root.iterdir())
+    prefixes = Counter((m.group(1) if (m := re.match(r"\.?([A-Za-z]+)", p.name)) else "(other)") for p in names)
+    size = 0
+    # shortcut: every file's size is read on each health run, a cached size is the upgrade if health gets slow over a large temp folder
+    for dirpath, _, files in os.walk(root):
+        for name in files:
+            full = os.path.join(dirpath, name)
+            with contextlib.suppress(OSError):
+                if not os.path.islink(full):
+                    size += os.path.getsize(full)
+    return len(names), size, prefixes.most_common(3)
+
+
 class _Run:
     def __init__(self):
-        self.folder = tempfile.mkdtemp(prefix="oc-run-", dir=BASE)
+        self.folder = tempfile.mkdtemp(prefix=f"{RUN_PREFIX}{os.getpid()}-", dir=BASE)
         self.proc: subprocess.Popen | None = None
         self.closed = False
         self.lock = threading.RLock()  # the watcher, the caller and stop_all can end one run at once
