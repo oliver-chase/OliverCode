@@ -268,26 +268,39 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
     return 0, 0, 1
 
 
+def missing_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
+    """One line per job install schedules that launchd has not loaded, with what stops without it and the command that loads it. Nothing is
+    checked off macOS, for a relocated HOME or where install has not linked this checkout, since install loads no job there (#1597)."""
+    from lib.cmd_install import install_jobs, real_home
+    if not (real_home() and install_linked(oc_root)):
+        return []
+    return [f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`"
+            for job in install_jobs() if not launchd.loaded(job.module.LABEL)]
+
+
 def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
-    """Fail when an OliverCode launchd job runs a python or an olivercode script that is gone. launchd keeps the job and it fails on
+    """Fail for each job install schedules that is not loaded (#1597), and when an OliverCode launchd job runs a python or an olivercode script that is gone. launchd keeps the job and it fails on
     every run, so a worktree removed after its install turns the job off with no error (#1399). Only the first two arguments are
     checked: they are the python and the script, and a later argument may be a path that never had to exist."""
     folder = agents or launchd.agents_dir()
     jobs = sorted(folder.glob("com.olivercode.*.plist"))
-    if not jobs:
+    missing = missing_job_lines()
+    if not jobs and not missing:
         return 0, 0, 0
     gone = []
     for plist_file in jobs:
         args = launchd.job_arguments(plist_file)
         gone += [(plist_file.stem, a) for a in args[:2] if isinstance(a, str) and not Path(a).exists()]
     print("\nScheduled jobs:")
-    if not gone:
+    if not gone and not missing:
         print("  [OK] every OliverCode scheduled job runs a file that exists")
         return 1, 0, 0
+    for line in missing:
+        print(f"  [FAIL] {line}")
     for label, path in gone:
         print(f"  [FAIL] {label} runs {path}, which does not exist. Reschedule the job from a checkout that exists, or remove it "
               "with its unschedule command")
-    return 0, len(gone), 0
+    return 0, len(gone) + len(missing), 0
 
 
 # The sources a worktree's commit hooks are built from. A worktree builds them from its own branch, so they are older than

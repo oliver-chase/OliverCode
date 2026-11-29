@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote, urlparse
 
 from lib import launchd
@@ -195,7 +196,7 @@ def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
     return {k for k, b in bases.items() if counts[b] >= 2}
 
 
-def _real_home() -> bool:
+def real_home() -> bool:
     """True on a Mac when HOME is the real home folder, so a test or a relocated HOME never loads or removes a job."""
     return sys.platform == "darwin" and Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
@@ -209,16 +210,53 @@ def _unused(path: Path, sep: str) -> Path:
     return found
 
 
-def _schedule_jobs() -> None:
-    """Load the launchd job that replays queued gh writes at each GraphQL reset (`olivercode gh-limit --schedule`, #704)
-    and the daily maintenance job (`olivercode maintain --schedule`, #1395). Only on a Mac and only for the real home folder, so a test or a relocated HOME never loads a job."""
-    if not _real_home():
-        return
+class Job(NamedTuple):
+    """A job install schedules, with the words install, health and the session start check say about it (#1597)."""
+    name: str
+    module: object  # holds LABEL and schedule()
+    command: str  # `olivercode <command> --schedule` loads it
+    by_hand: str  # what to run where nothing can be scheduled
+    when: str
+    changes: str
+    stops: str  # what stops working without it
+
+
+def install_jobs() -> tuple[Job, ...]:
     from lib import cmd_ghreplay, maintain
-    for name, module, command in (("GitHub replay job", cmd_ghreplay, "gh-limit"), ("daily maintenance job", maintain, "maintain")):
-        if os.environ.get("XPC_SERVICE_NAME") == module.LABEL:
-            continue  # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
-        print(f"  [JOB] {name} " + ("loaded" if module.schedule(True) == 0 else f"failed; run `olivercode {command} --schedule`"))
+    return (
+        Job("GitHub replay job", cmd_ghreplay, "gh-limit", "gh-limit replay", "every 10 minutes",
+            "Sends the GitHub writes queued during a rate limit, such as issues, comments and board cards, and deletes each from the queue "
+            "once sent. One that keeps failing moves to your owner queue, and the report is saved in ~/.olivercode/gh-queue-report.txt",
+            "GitHub writes queued during a rate limit are never sent"),
+        Job("daily maintenance job", maintain, "maintain", "maintain --fix", "daily at 06:30",
+            "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
+            "copies, the jobs of removed commands, and stale locks, unread files and old log lines in ~/.olivercode. Deletes merged story "
+            "branches on origin only when deleteMergedRemoteBranches is true. Fast-forwards a clean OliverCode checkout, reruns install when "
+            "a link in ~/.claude is broken, archives older sync copies, moves .git out of synced folders, downloads git files iCloud evicted, "
+            "resets an absolute core.hooksPath and updates your owner queue. A fresh Claude session reads new failures, and the job files or "
+            "reopens bug stories on GitHub. A maintainer's install also runs OliverCode's tests",
+            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and new failures are not filed as bugs"),
+    )
+
+
+def _schedule_jobs() -> None:
+    """Load each job of install_jobs (#704, #1395) and list it with when it runs and what it changes. Jobs load only on a Mac and only
+    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand (#1597)."""
+    if not launchd.supported():
+        print("  [JOB] No job was scheduled, because scheduling uses launchd, which only macOS has. Run these by hand:")
+        for job in install_jobs():
+            print(f"        `olivercode {job.by_hand}`, {job.when}. {job.changes}")
+            print(f"        `olivercode {job.command} --schedule` prints the crontab line that does this for you")
+        return
+    if not real_home():
+        return
+    for job in install_jobs():
+        # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
+        own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
+        state = ("is running this install" if own else "loaded" if job.module.schedule(True) == 0
+                 else f"failed; run `olivercode {job.command} --schedule`")
+        print(f"  [JOB] {job.name} {state}")
+        print(f"        Runs {job.when}. {job.changes}")
 
 
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page"))
@@ -322,7 +360,7 @@ def remove_jobs(oc_root: Path, home: Path | None = None, run=subprocess.run, sta
 
 def _retire_removed_jobs(oc_root: Path) -> None:
     """Remove the jobs of removed commands, and any other job of this checkout the code no longer defines, under the same real-home rule as the scheduled jobs."""
-    if _real_home():
+    if real_home():
         remove_jobs(oc_root, stale_only=True)
 
 

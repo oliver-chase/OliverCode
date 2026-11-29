@@ -29,6 +29,11 @@ def plist_path(label: str, home: Path | None = None) -> Path:
     return agents_dir(home) / f"{label}.plist"
 
 
+def loaded(label: str) -> bool:
+    """True when launchd holds the job LABEL for this user."""
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
+
+
 def job_arguments(plist_file: Path) -> list:
     """The ProgramArguments of the job file PLIST_FILE, or [] when the file is missing, corrupt or has none."""
     try:

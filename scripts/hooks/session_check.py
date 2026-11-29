@@ -10,6 +10,7 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - a link that loads OliverCode's rules into ~/.claude is broken
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
+- a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
 
 In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
 count, the last story landed and the digest to read before acting (#985).
@@ -40,7 +41,7 @@ def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
         if link.is_symlink() and not link.exists():
             out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
                        "Run `scripts/olivercode install` from the OliverCode folder.")
-    out += ([] if headless() else placement_notes()) + gh_notes() + checkout_notes()
+    out += ([] if headless() else placement_notes()) + job_notes() + gh_notes() + checkout_notes()
     root = repo_gates.repo_root(cwd)
     if root:
         if repo_gates.has_gates(root):
@@ -116,6 +117,19 @@ def placement_notes() -> list[str]:
     names = ", ".join(f"{f.path.name} ({f.kind})" for f in stray[:5]) + (f" and {len(stray) - 5} more" if len(stray) > 5 else "")
     return [f"{len(stray)} repo/worktree/backup item(s) sit outside repoRoot: {names}. "
             "Run `olivercode place` for the fix for each, and `olivercode clean` for merged worktrees."]
+
+
+def job_notes() -> list[str]:
+    """One line per job install schedules that is not loaded, and nothing in a headless builder (#1597)."""
+    if headless():
+        return []
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from lib.health_checks import missing_job_lines
+        return [f"{line}." for line in missing_job_lines()]
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        print(f"session_check: scheduled job check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return []
 
 
 def checkout_notes() -> list[str]:
@@ -200,12 +214,12 @@ def main() -> int:
 
 
 def payload(parts: list[str], found: list[str]) -> dict:
-    """The hook's output: every note goes to the session as context, and the update line also goes to the user as a system message,
-    since context alone reaches only the model (#1285)."""
+    """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a
+    system message, since context alone reaches only the model (#1285, #1597)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
-    update = next((n for n in found if "`olivercode update`" in n), "")
-    if update:
-        out["systemMessage"] = update
+    shown = [n for n in found if "`olivercode update`" in n or " --schedule`" in n]
+    if shown:
+        out["systemMessage"] = "\n".join(shown)
     return out
 
 
