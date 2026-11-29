@@ -251,7 +251,7 @@ class NewThread(unittest.TestCase):
 
 
 class LongThread(unittest.TestCase):
-    """#1319, #1556: a thread past 100,000 tokens of context is flagged once per session, and never in a headless builder."""
+    """#1319, #1556, #1673: a thread past 100,000 tokens of context is flagged, again at each 50,000 more, and never in a headless builder."""
 
     def setUp(self):
         self.tmp = temp_dir(self)
@@ -272,11 +272,41 @@ class LongThread(unittest.TestCase):
         data = {"prompt": prompt, "session_id": session, "cwd": str(self.tmp), "transcript_path": str(self.transcript)}
         return subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env).stdout
 
-    def test_a_long_thread_is_flagged_once_per_session(self):
+    def test_each_session_is_flagged_on_its_own(self):
         self.write(105_000)
         self.assertIn("olivercode handoff write", self.run_hook())
         self.assertEqual("", self.run_hook())
         self.assertIn("olivercode handoff write", self.run_hook(session="s2"))
+
+    def test_the_line_repeats_with_the_size_at_each_further_50_000_tokens(self):
+        self.write(105_000)
+        self.assertIn("context is 105,000 tokens", self.run_hook())
+        for size in (155_000, 230_000):
+            self.write(size)
+            out = self.run_hook()
+            self.assertIn(f"context is {size:,} tokens", out)
+            self.assertIn("Hand off now, without asking the owner", out)
+
+    def test_less_growth_than_that_adds_nothing(self):
+        self.write(105_000)
+        self.run_hook()
+        for size in (130_000, 154_999):  # measured from the last line, so small steps do not move the mark
+            self.write(size)
+            self.assertEqual("", self.run_hook(), size)
+        self.write(155_000)
+        self.assertIn("olivercode handoff write", self.run_hook())
+
+    def test_an_empty_marker_from_before_the_stored_size_counts_as_flagged_at_100_000(self):
+        (self.tmp / "long-thread-s1").touch()
+        self.write(149_000)
+        self.assertEqual("", self.run_hook())
+        self.write(150_000)
+        self.assertIn("context is 150,000 tokens", self.run_hook())
+
+    def test_a_refused_or_only_proposed_session_leaves_helpers_and_no_question(self):
+        self.write(105_000)
+        self.assertIn("If the app refuses to start the session or would only propose it, give large reads and builds to helpers, "
+                      "keep working and ask the owner nothing.", self.run_hook())
 
     def test_the_line_says_handoff_write_gives_the_calls_that_start_the_next_thread(self):
         self.write(105_000)
