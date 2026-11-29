@@ -105,6 +105,16 @@ def stop_if_gone(tail: str) -> None:
         raise CommandGone(line)
 
 
+def validate_twice(cwd: str | Path, story: int = 0) -> tuple[int, str]:
+    """agent_loop.validate_code, run once more when it runs out of time, so a busy computer costs one more run (#1436, #1708). The log says so for `story`."""
+    code, tail = agent_loop.validate_code(cwd)
+    if code == agent_loop.TIMED_OUT:
+        if story:
+            print(f"#{story}: validation ran out of time and runs again.", flush=True)
+        code, tail = agent_loop.validate_code(cwd)
+    return code, tail
+
+
 def failing_line(tail: str) -> str:
     """The line a story's failed validation and the base's are compared by (#1481): the headings of every test unittest reports failed or errored in the whole
     output of the last run (#1602). With none, the last line that says FAIL or BLOCKED or names the failed smoke modules, since a gate that passed may print
@@ -246,12 +256,10 @@ class Io:
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")
             began = time.monotonic()
-            code, tail = agent_loop.validate_code(wt)
-            if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging: rerun once, then build everything
-                code, tail = agent_loop.validate_code(wt)
-                if code == agent_loop.TIMED_OUT:
-                    print("Base validation timed out twice, so staging is unknown and stories of every priority build (#1436).")
-                    return ""
+            code, tail = validate_twice(wt)
+            if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging, so build everything
+                print("Base validation timed out twice, so staging is unknown and stories of every priority build (#1436).")
+                return ""
             line, detail = "", ""
             if code:
                 line, saved = failing_line(tail), failure_log.home() / "logs" / f"base-{self.repo.name}.log"
@@ -422,10 +430,10 @@ class Io:
 
         def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model (#1480)
             self.onto_base(cwd, n)
-            passed, tail = agent_loop.validate(cwd)
-            if not passed:
+            code, tail = validate_twice(cwd, n)
+            if code:
                 self.blame(tail, n)
-            return passed, tail
+            return code == 0, tail
 
         def gate(cwd):  # the landing's weakened-test check against the merge base, since the rebase may not have run (#1551, #1689)
             if not (since := gitfiles.out(cwd, "merge-base", f"origin/{self.branch()}", "HEAD").strip()):
