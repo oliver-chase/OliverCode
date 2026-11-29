@@ -148,11 +148,11 @@ def default_builders(cores: int | None = None, mem_gb: int | None = None) -> int
 
 
 def max_builders() -> int:
-    """The machine-wide builder limit drain and dispatch share: maxBuilders in the local file, else the default for this machine."""
+    """The machine-wide builder limit drain and dispatch share: maxBuilders in the local file, else the default for this machine, 4 at most (#1672)."""
     saved = setting("maxBuilders")
     if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
         return saved
-    return default_builders()
+    return min(default_builders(), 4)
 
 
 DEFAULT_ZONE = "America/New_York"  # the zone local_time formats in when the local file names no timeZone (#1386)

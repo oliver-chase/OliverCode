@@ -1,6 +1,6 @@
 """Launcher command `drain`: `olivercode drain REPO` works a repo's open stories until none remain (#707).
 
-It lists open stories through REST (epics, claimed and owner-gated stories are skipped), orders them P0 first, starts headless builders up to the builder cap
+It lists open stories through REST (epics, claimed and owner-gated stories are skipped), orders them P0 first, starts headless builders one at a time while the computer has room, up to the builder cap,
 and never two whose stories name the same files, then drives each one run -> validate -> `olivercode land` -> comment and close on REST. A builder that crashes
 or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
@@ -42,6 +42,7 @@ MOST = 1_000_000  # the largest number an option takes, so no end time overflows
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
+START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds (#1672)
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
@@ -196,6 +197,7 @@ class Io:
     """Every outside effect of a drain. Tests replace the methods; the defaults use REST, git, the headless loop and `olivercode land`."""
 
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
+    last_start = float("-inf")  # the monotonic clock at this run's last builder start (#1672)
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
@@ -370,11 +372,18 @@ class Io:
         """The most builders this run may hold: --parallel N, else the machine-wide limit (#1055)."""
         return self.parallel or local_config.max_builders()
 
-    def capacity(self) -> int:
-        """Builders this run may hold now: --parallel N, else the machine limit less what other repos' runs are building. At most 1 while the
-        1-minute load average is above twice the core count, so a heavy load slows new starts and never ends the run (#1487)."""
+    def capacity(self, held: int) -> int:
+        """The most builders this run may hold now that it holds `held`, never above --parallel N, else the machine limit less what other repos' runs
+        are building. With none held it allows one, however busy the computer is. Otherwise it allows one more only when START_GAP seconds have passed
+        since this run last started one, the 1-minute load is at most the core count and memory pressure reads below warning. Pressure that cannot be
+        read counts as normal (#1672)."""
         free = self.parallel or max(0, local_config.max_builders() - run_lock.building_elsewhere(self.slug))
-        return min(free, 1) if os.getloadavg()[0] > 2 * (os.cpu_count() or 1) else free
+        if not held:
+            return min(free, 1)
+        from lib.health_checks import LOW, memory_pressure
+        room = (time.monotonic() - self.last_start >= START_GAP and os.getloadavg()[0] <= (os.cpu_count() or 1)
+                and (memory_pressure()[0] or 0) < LOW)
+        return min(free, held + 1 if room else held)
 
     def beat(self, building: list[int]) -> None:
         """Tell the repo's run lock which stories are building now (#992)."""
@@ -1079,9 +1088,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             landing[lander.submit(land_batch, io, batch, say)] = batch
 
     def step() -> None:
-        """Wait for a builder or the batch to finish, at most until the next recheck is due, and take in what finished (#1583)."""
+        """Wait for a builder or the batch to finish, at most until the next recheck is due (#1583) or START_GAP has passed since the last start
+        (#1672), and take in what finished."""
         nonlocal due
-        done, _ = wait([*running, *landing], timeout=max(0.0, due - time.monotonic()), return_when=FIRST_COMPLETED)
+        now, gap_over = time.monotonic(), io.last_start + START_GAP
+        end = min(due, gap_over) if gap_over > now else due
+        done, _ = wait([*running, *landing], timeout=max(0.0, end - now), return_when=FIRST_COMPLETED)
         io.reread = time.monotonic() >= due  # a deadline, so builders that finish often never put the live read off
         if io.reread:
             due = time.monotonic() + RECHECK
@@ -1215,7 +1227,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner (#1014)
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if state.get("limited") or halted() or len(running) >= io.capacity():  # no builder starts once one has hit the usage limit (#1299) or the run is halted (#1480)
+                if state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts once one has hit the usage limit (#1299) or the run is halted (#1480)
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -1231,13 +1243,14 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
                 running[pool.submit(work_story, io, issue, state, enqueue)] = issue
+                io.last_start = time.monotonic()
                 busy.append(areas)
                 started = True
             log_queue(io, state, [i for i in todo if i["number"] not in taken | {r["number"] for r in running.values()}])
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and waits < FULL_WAITS and io.capacity() == 0 and not state.get("limited"):
+                if todo and not started and waits < FULL_WAITS and io.capacity(0) == 0 and not state.get("limited"):
                     waits += 1
                     sleep(300)
                     continue
@@ -1367,7 +1380,7 @@ def parse_args(argv: list[str]) -> dict | None:
 
 
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
-    """`drain REPO` runs up to the machine-wide builder limit, or N with `--parallel N` (#1055), one while the machine is heavily loaded (#1487), detached unless `--foreground` is given (#1276).
+    """`drain REPO` holds up to the machine-wide builder limit, or up to N with `--parallel N` (#1055), adding one at a time while the computer has room (#1672), detached unless `--foreground` is given (#1276).
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
     holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
