@@ -1412,6 +1412,57 @@ class TestRealIo(unittest.TestCase):
         self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
         self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": "Ready"}}]}], queued)
 
+    def resume_saved_work(self, finishes):
+        """Save a stopped builder's work on story 7's branch, then work the story with a next builder that commits only when `finishes`.
+        Returns (closed, subjects landed, comments)."""
+        remote = scratch_repo(temp_dir(self), bare=True)
+        git(self.repo, "remote", "add", "origin", str(remote))
+        wt = temp_dir(self) / "wt"
+        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
+        (wt / "half.py").write_text("x = 1\n")
+        self.assertEqual(["half.py"], self.io.save_work(wt, 7))
+        landed, comments = [], []
+
+        def build(story, worktree, note):
+            if finishes:
+                (wt / "rest.py").write_text("y = 2\n")
+                git(wt, "add", "rest.py")
+                git(wt, "commit", "-qm", "Finish the thing (#7)")
+            return {"done": True, "tokens": 1, "summary": "The story is not finished."}
+
+        def land(worktree, n):
+            self.assertTrue(cmd_drain.cmd_land.squash(worktree, str(n), mock.Mock()))
+            self.assertEqual(1, self.io.commits(worktree))  # a landing that fails after the squash leaves a branch that still reads as finished
+            landed.extend(git(worktree, "log", "--format=%s", "origin/main..HEAD").stdout.splitlines())
+            git(self.repo, "update-ref", "refs/remotes/origin/main", git(worktree, "rev-parse", "HEAD").stdout.strip())
+            return True, "RESULT pushed"
+
+        self.io.validation, self.io.worktree, self.io.build, self.io.land = lambda: ["true"], lambda n: wt, build, land
+        self.io.close_by_script = lambda *a, **k: (True, "")
+        self.io.comment = lambda n, body: comments.append(body)
+        self.assertTrue(self.io.commits(wt, saved=True))
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=wt.parent)):
+            closed, _ = cmd_drain._work_story(self.io, issue(7), state())
+        return closed, landed, comments
+
+    def test_saved_work_the_next_builder_adds_nothing_to_does_not_land_and_the_comment_quotes_its_report(self):  # #1642
+        closed, landed, comments = self.resume_saved_work(finishes=False)
+        self.assertEqual((False, []), (closed, landed))
+        self.assertEqual(1, len(comments))
+        self.assertIn("no commit", comments[0])
+        self.assertIn("The builder's last report:\nThe story is not finished.", comments[0])
+
+    def test_saved_work_the_next_builder_commits_on_lands_under_that_commits_subject(self):  # #1642
+        self.assertEqual((True, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
+
+    def test_saved_work_alone_is_not_queued_and_still_holds_off_the_landed_shortcut(self):  # #1642
+        git(self.repo, "commit", "--allow-empty", "-qm", f"{cmd_drain.cmd_land.PARTIAL} (#7)")
+        self.assertEqual(0, self.io.commits(self.repo))
+        folder = temp_dir(self)
+        (folder / f"{self.repo.name}-7").symlink_to(self.repo)
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=folder)):
+            self.assertTrue(self.io.pending(7))
+
     def test_a_stopped_owner_gated_story_goes_to_backlog_and_not_ready(self):  # #1496
         queued = []
         story = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})

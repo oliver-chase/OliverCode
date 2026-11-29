@@ -139,6 +139,7 @@ def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
     return prepare_worktree(wt, repo)
 
 
+PARTIAL = "Partial work from a stopped builder"  # opens the subject of the commit the drain makes to save a stopped builder's work (#1328)
 RESUME_NOTE = ("Earlier partial work is present on branch story/{n}. Run `git status` and `git log` first, check what the earlier session already did, "
                "and continue from it without redoing it.")
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
@@ -178,13 +179,13 @@ def _main_checkout(wt: Path) -> Path | None:
 def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
     story (#898) and a conflict a merge commit resolved stays resolved through the rebase (#1585). Its message is the first non-merge commit's subject
-    with the story number. A branch of one commit keeps its own message. Returns False when the squash failed."""
+    with the story number, passing over saved partial work, so a finished branch never reads as unfinished (#1642). A branch of one commit keeps its own message. Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
     if len(commits) < 2:
         return True
     subjects = [subject for parents, _, subject in (c.partition("\t") for c in commits) if " " not in parents]  # two parents make a merge
-    title = re.sub(r"\s*\(#\d+\)\s*$", "", next(iter(subjects), "")).strip() or f"Story {story}"
+    title = re.sub(r"\s*\(#\d+\)\s*$", "", next((s for s in subjects if not s.startswith(PARTIAL)), "")).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
     made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})")

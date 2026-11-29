@@ -403,14 +403,17 @@ class Io:
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
         cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n, "gate": gate})
 
-    def commits(self, worktree: Path) -> int:
-        done = subprocess.run(["git", "-C", str(worktree), "rev-list", "--count", f"origin/{self.branch()}..HEAD"], capture_output=True, text=True)
-        return int(done.stdout.strip() or 0) if done.returncode == 0 else 0
+    def commits(self, worktree: Path, saved: bool = False) -> int:
+        """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
+        to it, unless `saved` counts that work too (#1642)."""
+        done = subprocess.run(["git", "-C", str(worktree), "log", "--format=%s", f"origin/{self.branch()}..HEAD"], capture_output=True, text=True)
+        subjects = done.stdout.splitlines() if done.returncode == 0 else []
+        return 0 if not saved and subjects and subjects[0].startswith(cmd_land.PARTIAL) else len(subjects)
 
     def pending(self, n: int) -> bool:
         """True when story/N's worktree already holds commits that origin's default branch lacks, so an older commit naming the story is not its finish (#1011)."""
         path = placement_config().worktrees / f"{self.repo.name}-{n}"
-        return path.is_dir() and self.commits(path) > 0
+        return path.is_dir() and self.commits(path, saved=True) > 0
 
     def since_claim(self, n: int) -> list[str]:
         """The git log filter that keeps only commits made after the drain claimed story n, so an older commit that names it never stands in for
@@ -573,7 +576,7 @@ class Io:
         files = [line[3:].strip() for line in status.stdout.splitlines() if line.strip()] if status.returncode == 0 else []
         if not files:
             return []
-        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"Partial work from a stopped builder (#{n})"], ["push", "--no-verify", "origin", f"HEAD:refs/heads/story/{n}"])
+        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"], ["push", "--no-verify", "origin", f"HEAD:refs/heads/story/{n}"])
         for step in steps:
             done = subprocess.run(["git", "-C", str(worktree), *step], capture_output=True, text=True)
             if done.returncode != 0:
@@ -832,7 +835,8 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if policy_stopped(io, n, worktree):
             return False, tokens
         if out["done"]:  # a failed landing is neither a crash nor a timeout
-            io.comment(n, f"Drain blocked: {note}")
+            report = "" if io.commits(worktree) else f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished (#1642)
+            io.comment(n, f"Drain blocked: {note}{report}")
             return False, tokens
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or backstop decided the story stops (#1513); the stopped row takes this comment as its reason (#1318)
             io.comment(n, f"Drain stopped: {note}")
