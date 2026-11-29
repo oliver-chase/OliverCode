@@ -396,15 +396,125 @@ class TestIsWrite(unittest.TestCase):
                   "olivercode backlog-setup --apply", "gh release create v1", "gh repo delete o/r --yes", "gh pr review 3 --approve",
                   "gh workflow run ci.yml", "gh label create bug", "gh -R o/r release delete v1", "gh run rerun 9", "x=$(gh pr merge 12)",
                   "echo `gh pr merge 12`", "gh api repos/o/r/issues/1 --method=PATCH", "gh api repos/o/r/issues --input body.json",
-                  'gh api graphql -f query="mutation{ x }"')
+                  'gh api graphql -f query="mutation{ x }"', "gh api repos/o/r/issues/$(cat n) -X PATCH",
+                  "gh api repos/o/r/issues/`cat n` -X PATCH", "gh api `cat path` -X PATCH", "bash -o pipefail -ec 'gh issue close 1'")
         reads = ("cat skills/backlog/scripts/log_action.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
                  "gh workflow list", "gh label list", "gh api repos/o/r --method=GET", 'gh api graphql -f query="{ repository(owner: \\"o\\") { id } }"')
-        self.assertEqual([], [c for c in writes if not gh_guard.is_write(c)], "these should be writes")
-        self.assertEqual([], [c for c in reads if gh_guard.is_write(c)], "these should be reads")
+        self.assertEqual([], [c for c in writes if gh_guard.count_writes(c) != 1], "these should be writes")
+        self.assertEqual([], [c for c in reads if gh_guard.count_writes(c) != 0], "these should be reads")
 
     def test_a_write_by_gh_is_also_a_gh_call(self):
         for command in ("gh -R o/r issue close 3", 'bash -c "gh pr merge 1"', "olivercode backlog-setup --apply"):
             self.assertTrue(gh_guard.uses_gh(command), command)
+
+
+class TestEveryWriteIsCounted(Isolated):
+    """#1679: each write a command holds is counted, and a command whose number of writes cannot be read is refused."""
+
+    THREE = ("gh issue close 1 && gh issue close 2 && gh issue close 3", "gh issue close 1; gh issue close 2; gh issue close 3",
+             "gh issue close 1\ngh issue close 2\ngh issue close 3",
+             'gh issue comment 1 -b "two\nlines; here"  # don\'t stop\ngh issue close 2 2>&1 | cat\nn="$(gh issue create -t x)"')
+
+    def recorded(self):
+        path = self.home / "gh-writes.json"
+        return len(json.loads(path.read_text())) if path.exists() else 0
+
+    def ran(self, command, cwd=""):
+        """(the refusal, the writes it recorded) for one command on an empty hour."""
+        for name in ("gh-writes.json", "gh-calls.json"):
+            (self.home / name).unlink(missing_ok=True)
+        return gh_guard.refusal(command, cwd=str(cwd)), self.recorded()
+
+    def test_several_writes_in_one_command_are_each_recorded(self):
+        for command in self.THREE:
+            with self.subTest(command=command):
+                self.assertEqual(("", 3), self.ran(command))
+
+    def test_a_quoted_substitution_counts_once_for_its_own_word(self):
+        for command in ('a="$(gh issue close 1)"; b="$(gh issue close 12)"', 'a="$(gh issue close 12)"; b="`gh issue close 1`"',
+                        'echo "$(gh issue close 1) $(gh issue close 1)"'):
+            with self.subTest(command=command):
+                self.assertEqual(("", 2), self.ran(command))
+        self.assertEqual(("", 1), self.ran('x="$(gh issue close 1)"; for n in 1 2; do echo "gh issue close 1 $n"; done'))
+
+    def test_a_command_without_room_is_refused_and_records_nothing(self):
+        now = time.time()
+        with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 4):
+            gh_budget.reserve_write(now=now - 600)
+            gh_budget.reserve_write(now=now - 300)
+            why = gh_guard.refusal(self.THREE[0])
+            self.assertIn(f"Write again after about {time.strftime('%H:%M', time.localtime(now + 3000))}", why)
+            self.assertEqual(2, self.recorded())
+            self.assertIn("Send fewer writes", gh_budget.reserve_write(count=5))
+
+    def test_the_drain_share_counts_every_write(self):
+        with mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 3):
+            self.assertEqual("", gh_budget.reserve_write(lane="drain", count=2))
+            self.assertIn("The drain has made 2 GitHub writes", gh_budget.reserve_write(lane="drain", count=2))
+            self.assertEqual(2, self.recorded())
+
+    def test_a_write_after_a_shell_word_is_held_or_counted(self):
+        commands = ("if true; then gh issue close 1; fi", "if false; then :; else gh issue close 1; fi", "true && { gh issue close 1; }",
+                    "(gh issue close 1)", "if ! gh issue close 1; then :; fi")
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(("", 1), self.ran(command))
+        gh_budget.note_limit()
+        for command in commands:
+            with self.subTest(held=command):
+                why, count = self.ran(command)
+                self.assertIn("until about", why)
+                self.assertEqual(0, count)
+
+    def test_a_held_compound_command_with_git_is_denied_whole(self):
+        gh_budget.note_limit()
+        out = self.hook(GUARD, {"tool_input": {"command": "git status; if true; then gh issue close 1; fi"}})
+        self.assertEqual("deny", out["permissionDecision"])
+
+    def test_a_write_in_a_loop_or_through_xargs_is_refused(self):
+        for command in ("for n in 1 2; do gh issue close $n; done", "while read n; do gh issue close $n; done < list",
+                        "for n in 1 2\ndo\n  gh issue close $n\ndone", "until gh pr merge 1; do :; done", "cat list | xargs gh issue close",
+                        "cat list | xargs -I {} -P 4 gh issue close {}", "xargs -n1 sh -c 'gh issue close $0' < list",
+                        'bash -c "for n in 1 2; do gh issue close $n; done"', 'for n in 1 2; do x="$(gh issue create -t $n)"; done',
+                        "git status && for n in 1 2; do gh issue close $n; done"):
+            with self.subTest(command=command):
+                why, count = self.ran(command)
+                self.assertIn("Send one write per command", why)
+                self.assertEqual(0, count)
+        out = self.hook(GUARD, {"tool_input": {"command": "git status && cat list | xargs gh issue close"}})
+        self.assertEqual("deny", out["permissionDecision"])
+
+    def test_an_untracked_shell_script_that_writes_is_refused_and_a_tracked_one_runs(self):
+        repo = temp_dir(self)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        loose = temp_dir(self)
+        for folder in (repo, loose):
+            (folder / "w.sh").write_text("#!/bin/bash\nfor n in 1 2; do\n  gh issue close $n\ndone\n")
+            (folder / "r.sh").write_text("gh issue list\n")
+            (folder / "p.py").write_text("#!/usr/bin/env python3\n# gh issue close 1\ngh issue close 1\n")
+        refused = ("bash w.sh", "sh -eu ./w.sh", "bash -o pipefail w.sh", "source w.sh", "./w.sh", f"cd {loose} && zsh w.sh",
+                   f"git status && bash {loose}/w.sh", "bash w.sh -c prod", "sh -e w.sh -c 'echo ok'", "./w.sh -c prod",
+                   "cat > new.sh <<'EOF'\ngh issue close 1\nEOF\nbash new.sh")
+        for folder in (repo, loose):
+            for command in refused:
+                with self.subTest(command=command, folder=folder):
+                    self.assertIn("Send one write per command", self.ran(command, folder)[0])
+            for command in ("bash r.sh", "bash -n w.sh", "cat w.sh", "./p.py", "bash missing.sh"):
+                with self.subTest(passes=command, folder=folder):
+                    self.assertEqual(("", 0), self.ran(command, folder))
+        subprocess.run(["git", "-C", str(repo), "add", "w.sh"], check=True)
+        self.assertEqual(("", 0), self.ran("bash w.sh", repo))
+        out = self.hook(GUARD, {"tool_input": {"command": "bash w.sh"}, "cwd": str(loose)})
+        self.assertEqual("deny", out["permissionDecision"])
+
+    def test_one_write_counts_once_and_reads_count_nothing_even_in_a_loop(self):
+        self.assertEqual(("", 1), self.ran("gh issue list && gh issue close 1 && gh issue view 1"))
+        self.assertEqual(("", 1), self.ran("for n in 1 2; do gh issue view $n; done; gh issue close 1"))
+        for command in ("for n in 1 2; do gh issue view $n; done", "cat list | xargs -n1 gh issue view",
+                        "while true; do gh pr view 1; done", "gh issue list # gh issue close 1",
+                        "git commit -m 'Count `gh issue close` and $(gh pr merge)'"):
+            with self.subTest(command=command):
+                self.assertEqual(("", 0), self.ran(command))
 
 
 class TestReplay(Isolated):

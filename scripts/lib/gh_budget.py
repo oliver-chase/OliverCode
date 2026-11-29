@@ -293,10 +293,11 @@ def _replay(run) -> str:
     return report
 
 
-def _reserve(name: str, window: int, cap: int, now: float, share: int = 0) -> tuple[float, bool]:
-    """Record one call in a rolling window shared by every agent. Returns (0, False) when it may go ahead. When the cap
-    is reached it records nothing and returns the time the oldest call leaves the window. A `share` marks the drain's
-    call, which is also stopped at that many drain calls: then the time is the oldest drain call's, and the flag True.
+def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count: int = 1) -> tuple[float, int, bool]:
+    """Record `count` calls in a rolling window shared by every agent. Returns (0, 0, False) when they may go ahead. When
+    they would pass the cap it records nothing and returns the time enough old calls have left the window, and the calls
+    made. A `share` marks the drain's calls, which are also stopped at that many drain calls: then the time and the number
+    are the drain's, and the flag True. `count` is never above the cap or the share.
     shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
     code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
     home().mkdir(parents=True, exist_ok=True)
@@ -308,42 +309,48 @@ def _reserve(name: str, window: int, cap: int, now: float, share: int = 0) -> tu
                 stamps = [t for t in json.loads(fh.read() or "[]") if now - t < window]
             except ValueError:
                 stamps = []
-            if len(stamps) >= cap:
-                return stamps[0] + window, False
+            if len(stamps) + count > cap:
+                return stamps[len(stamps) + count - cap - 1] + window, len(stamps), False
             mine = [t for t in stamps if isinstance(t, int)]
-            if share and len(mine) >= share:
-                return mine[0] + window, True
-            stamps.append(int(now) if share else float(now))
+            if share and len(mine) + count > share:
+                return mine[len(mine) + count - share - 1] + window, len(mine), True
+            stamps += [int(now) if share else float(now)] * count
             fh.seek(0)
             fh.truncate()
             fh.write(json.dumps(stamps))
             fh.flush()
-            return 0.0, False
+            return 0.0, 0, False
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def reserve_write(now: float | None = None, lane: str = "") -> str:
-    """Count one GitHub write against the rolling hourly cap shared by every agent. Returns '' when the write may
-    go ahead (and records it), or the text that stops it, naming when the oldest write falls out of the hour. The
-    "drain" lane is also stopped at its share of the cap; a board-queue write or an owner session names no lane."""
+def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> str:
+    """Count `count` GitHub writes against the rolling hourly cap shared by every agent. Returns '' when they may all
+    go ahead (and records them), or the text that stops them and records none, naming when enough old writes fall out
+    of the hour. The "drain" lane is also stopped at its share of the cap; a board-queue write or an owner session
+    names no lane."""
     share = min(DRAIN_WRITES_PER_HOUR, WRITES_PER_HOUR) if lane == "drain" else 0
-    free_at, at_share = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now or time.time(), share)
+    limit = share or WRITES_PER_HOUR
+    if count > limit:
+        return (f"This command holds {count} GitHub writes, more than the {limit} an hour allows it. Send fewer writes per "
+                "command. See docs/RULES.md, Execution.")
+    free_at, made, at_share = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now or time.time(), share, count)
     if not free_at:
         return ""
     when = time.strftime("%H:%M", time.localtime(free_at))
+    more = "one more" if count == 1 else f"{count} more"
     if at_share:
-        return (f"The drain has made {share} GitHub writes in the last hour, its share of this machine's {WRITES_PER_HOUR}. "
-                f"It may write again after about {when}. See docs/RULES.md, Execution.")
-    return (f"This machine has made {WRITES_PER_HOUR} GitHub writes in the last hour, the cap under GitHub's burst limit. "
-            f"Write again after about {when}. See docs/RULES.md, Execution.")
+        return (f"The drain has made {made} GitHub writes in the last hour, and {more} would pass its share of {share} of this "
+                f"machine's {WRITES_PER_HOUR}. It may write again after about {when}. See docs/RULES.md, Execution.")
+    return (f"This machine has made {made} GitHub writes in the last hour, and {more} would pass the cap of {WRITES_PER_HOUR} "
+            f"under GitHub's burst limit. Write again after about {when}. See docs/RULES.md, Execution.")
 
 
 def reserve_call(now: float | None = None) -> str:
     """Count one gh call of any kind against a per-minute cap shared by every agent, so a burst from several agents
     slows down before GitHub refuses it. Returns '' when the call may go ahead, or the text naming the wait."""
     now = now or time.time()
-    free_at, _ = _reserve("gh-calls.json", 60, CALLS_PER_MINUTE, now)
+    free_at, _, _ = _reserve("gh-calls.json", 60, CALLS_PER_MINUTE, now)
     if not free_at:
         return ""
     return (f"This machine has made {CALLS_PER_MINUTE} gh calls in the last minute, the cap under GitHub's limit. "
