@@ -109,8 +109,8 @@ class TestStatus(unittest.TestCase):
 
     def test_the_tokens_per_closed_story_average_the_run_log_of_the_stories_that_recorded_tokens(self):
         rows = [dict(issue("2026-11-01", "2026-11-20"), number=4), dict(issue("2026-11-01", "2026-11-21"), number=5), dict(issue("2026-11-01"), number=6)]
-        log = [{"story": "story-4", "input": 600, "output": 400}, {"story": "story-4", "input": 1000, "output": 0},
-               {"story": "story-5", "input": 1000, "output": 0}, {"story": "story-6", "input": 9000, "output": 0}]
+        log = [{"story": "story-4", "round": 1, "input": 100, "output": 400, "cache_read": 300, "cache_write": 200}, {"story": "story-4", "round": 2, "input": 1000, "output": 0},
+               {"story": "story-5", "round": 1, "input": 1000, "output": 0}, {"story": "story-6", "round": 1, "input": 9000, "output": 0}]
         self.assertEqual("Tokens per closed story: 1,500 across the 2 stories that recorded tokens, out of 2 closed in the last 7 days.",
                          cmd_status.tokens_per_story(rows, log))
         self.assertIn("not recorded", cmd_status.tokens_per_story(rows, []))
@@ -118,7 +118,7 @@ class TestStatus(unittest.TestCase):
     def test_status_prints_the_open_count_the_rate_the_tokens_and_the_zero_date(self):
         rows = [dict(issue("2026-11-01", "2026-11-20"), number=n) for n in range(1, 15)] + [issue("2026-11-20")] * 7
         out = io.StringIO()
-        with mock.patch.object(cmd_status, "run_log", return_value=[{"story": "story-1", "input": 100, "output": 50}]), \
+        with mock.patch.object(cmd_status, "run_log", return_value=[{"story": "story-1", "round": 1, "input": 100, "output": 50}]), \
                 mock.patch.object(cmd_status, "live_claims", return_value={}), mock.patch.object(cmd_status, "runner_alive", return_value=False):
             cmd_status.run("o/r", count=lambda s, state: 14, fetch=lambda s, since: rows, now=NOW, out=lambda t: out.write(t + "\n"))
         text = out.getvalue()
@@ -665,6 +665,149 @@ class TestWatchUntilExit(unittest.TestCase):
         lines = []
         self.assertEqual(1, cmd_status.command_watch(["--until-exit"], out=lines.append))
         self.assertTrue(lines[0].startswith("Usage:"))
+
+
+class TestUsageReport(unittest.TestCase):
+    """`status usage` (#1608): two periods and two commits from the kept run log, the failure log and the transcripts on this computer."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.projects = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+
+    def write(self, name: str, rows: list[dict]):
+        path = self.home / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def story(self, n: int, day: int, commit: str, repo: str = "r", cost: float | None = 0.5, again: bool = False) -> list[dict]:
+        def row(name: str, minute: int, seconds: int = 0, **extra):
+            return {"commit": commit, "story": f"story-{n}", "repo": repo, "stage": name, "at": f"2026-11-{day:02d}T10:{minute:02d}:00Z", "seconds": seconds, **extra}
+
+        def session(suffix: str, minute: int):
+            return {"commit": commit, "story": f"story-{n}{suffix}", "round": 1, "input": 10, "output": 20, "cache_read": 60, "cache_write": 30,
+                    "cost_usd": cost, "at": f"2026-11-{day:02d}T10:{minute:02d}:00Z"}
+
+        retry = [row("validating", 5, 240), row("building", 6, 60)] if again else []
+        return [row("claimed", 0), row("building", 0), session("", 4), *retry, row("validating", 7, 120), session("-review", 8), row("landing", 9, 60),
+                row("landed", 10, 30)]
+
+    def transcript(self, name: str, *messages):
+        folder = self.projects / "secret-client-folder"
+        folder.mkdir(exist_ok=True)
+        lines = [json.dumps({"type": "assistant", "timestamp": at, "message": {"id": mid, "content": "private words", "usage": {"input_tokens": n}}}) for mid, at, n in messages]
+        (folder / f"{name}.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+    def report(self, days: int = 7):
+        out = []
+        code = cmd_status.usage_report(days, now=NOW.timestamp(), out=out.append, projects=self.projects)
+        return code, "\n".join(out)
+
+    def full(self):
+        """Rows from 1 Nov, so both periods of 7 days (8 to 15 Nov and 15 to 22 Nov) are covered."""
+        self.write("backups/run-log.jsonl.5", self.story(1, 1, "aaaaaaaa11"))
+        self.write("run-log.jsonl.1", self.story(2, 10, "aaaaaaaa11", again=True))
+        stop = {"commit": "bbbbbbbb22", "story": "story-4", "repo": "r", "at": "2026-11-20T11:00:00Z", "stage": "stopped"}
+        self.write("run-log.jsonl", self.story(3, 20, "bbbbbbbb22") + [{**stop, "reason": "Landing refused: weakened-test"},
+                                                                       {**stop, "reason": "Drain blocked: Landing failed: again"},
+                                                                       {"check": "daily", "commit": "cccccccc33", "at": "2026-11-20T12:00:00Z"}])
+        (self.home / "failures.log").write_text("".join(f"{at}\t{repo}\t{gate}\twhy\n" for at, repo, gate in (
+            ("2026-11-01T00:00:00Z", "r", "Secrets"), ("2026-11-10T00:00:00Z", "r", "PII"), ("2026-11-20T00:00:00Z", "r-3", "Commit message"),
+            ("2026-11-20T00:00:00Z", "r", "gh_guard"), ("2026-11-20T00:00:00Z", "r", "maintain"))), encoding="utf-8")
+
+    def test_each_period_prints_each_repo_its_figures_stops_and_gate_blocks(self):
+        self.full()
+        code, text = self.report()
+        current, previous = text.split("Current period")[1].split("Previous period")[:2]
+        self.assertEqual(0, code)
+        for want in ("  r:", "Stories landed: 1.", "Sessions per story: 1.0 build and 1.0 review, over 1. Passed first time: 100% of 1.",
+                     "Median minutes: building 2.0, validating 1.0, landing 0.5.",
+                     "Tokens: input 20, output 40, cache read 120, cache write 60. Cache read share of input: 60%.",
+                     "Reported cost: $1.00 (API-price equivalent, not billed), from 2 of 2 sessions.", "Stops by reason: landing refused: weakened-test 1.",
+                     "Commit gate blocks by gate: Commit message 1."):
+            self.assertIn(want, current)
+        self.assertNotIn("r-3", text)
+        for want in ("Passed first time: 0% of 1.", "Median minutes: building 6.0, validating 2.0, landing 0.5.", "Stops by reason: none recorded.",
+                     "Commit gate blocks by gate: PII 1."):
+            self.assertIn(want, previous)
+
+    def test_each_commit_the_rows_name_prints_the_same_figures(self):
+        self.full()
+        versions = self.report()[1].split("Versions,")[1].split("All Claude Code sessions")[0]
+        old, new = versions.split("Commit aaaaaaaa")[1].split("Commit bbbbbbbb")
+        for part in (old, new):
+            for want in ("Stories landed: 1.", "Sessions per story:", "Median minutes:", "Tokens: input 20", "Reported cost: $1.00", "Stops by reason:",
+                         "Commit gate blocks by gate: unknown, because the failure log names no commit."):
+                self.assertIn(want, part)
+        self.assertIn("weakened-test 1", new)
+        self.assertNotIn("cccccccc", versions)
+
+    def test_all_sessions_count_each_message_once_beside_the_runner_and_print_no_text_or_name(self):
+        self.full()
+        self.transcript("old", ("a", "2026-11-01T00:00:00Z", 999))
+        self.transcript("one", ("b", "2026-11-20T00:00:00Z", 100), ("b", "2026-11-20T00:00:01Z", 100), ("c", "2026-11-10T00:00:00Z", 7))
+        self.transcript("resumed", ("b", "2026-11-20T00:00:00Z", 100), ("d", "2026-11-21T00:00:00Z", 1))
+        text = self.report()[1]
+        chat = text.split("All Claude Code sessions on this computer")[1]
+        self.assertIn("Current period, all sessions: input 101, output 0", chat)
+        self.assertIn("Current period, runner: input 20, output 40", chat)
+        self.assertIn("Previous period, all sessions: input 7, ", chat)
+        for private in ("private words", "secret-client-folder", "resumed.jsonl"):
+            self.assertNotIn(private, text)
+
+    def test_a_gap_reads_unknown_with_the_first_date_covered_and_never_zero(self):
+        self.write("run-log.jsonl", self.story(3, 20, "", cost=None))
+        self.transcript("one", ("b", "2026-11-20T00:00:00Z", 100))
+        code, text = self.report()
+        self.assertEqual(0, code)
+        for want in ("Run log: kept from 2026-11-20.", "The run log covers this period from 2026-11-20 only.",
+                     "Run-log figures: unknown. The run log starts on 2026-11-20.", "Reported cost: unknown, no session reports one.",
+                     "Commit gate blocks by gate: unknown, because no failure log is kept.", "unknown, because no row in these periods names a commit.",
+                     "Previous period, all sessions: unknown. The transcript history starts on 2026-11-19.",
+                     "Previous period, runner: unknown. The run log starts on 2026-11-20."):
+            self.assertIn(want, text)
+        self.assertNotRegex(text, r"\$0\.00|: 0[.,]| 0 build")
+
+    def test_no_kept_row_and_no_transcript_read_unknown(self):
+        code, text = self.report()
+        self.assertEqual(0, code)
+        self.assertIn("Run log: unknown, because no row is kept.", text)
+        self.assertIn("Current period, all sessions: unknown, because no transcript history is kept.", text)
+
+    def test_a_log_or_transcript_that_cannot_be_read_reads_unknown_and_exits_one(self):
+        self.full()
+        (self.home / "run-log.jsonl.1").unlink()
+        (self.home / "run-log.jsonl.1").mkdir()
+        (self.projects / "p").mkdir()
+        (self.projects / "p" / "bad.jsonl").symlink_to(self.projects / "p" / "gone")
+        code, text = self.report()
+        self.assertEqual(1, code)
+        self.assertIn("Run-log figures: unknown, because the run log could not be read", text)
+        self.assertIn("all sessions: unknown, because 1 transcript files or folders could not be read.", text)
+        self.assertIn("Commit gate blocks by gate: Commit message 1.", text)
+        self.assertNotIn("Stories landed", text)
+
+    def test_the_report_changes_no_file_and_starts_no_process_or_connection(self):
+        self.full()
+        self.transcript("one", ("b", "2026-11-20T00:00:00Z", 100))
+        os.chmod(self.home / "run-log.jsonl", 0o644)  # any write path through failure_log.home would tighten this
+
+        def snapshot():
+            return {str(p): (p.stat().st_mode, p.stat().st_mtime_ns, p.stat().st_size) for root in (self.home, self.projects) for p in [root, *root.rglob("*")]}
+
+        before = snapshot()
+        refuse = AssertionError("the report reached outside this process")
+        with mock.patch("subprocess.Popen", side_effect=refuse), mock.patch("socket.socket", side_effect=refuse):
+            self.assertEqual(0, self.report()[0])
+        self.assertEqual(before, snapshot())
+
+    def test_days_is_a_positive_number_and_defaults_to_seven(self):
+        with mock.patch.object(cmd_status, "usage_report", return_value=0) as report, mock.patch("builtins.print"):
+            self.assertEqual(0, cmd_status.command_status(["usage"]))
+            self.assertEqual(0, cmd_status.command_status(["usage", "--days", "30"]))
+            for bad in (["--days", "0"], ["--days", "x"], ["--days"], ["--root", "."]):
+                self.assertEqual(1, cmd_status.command_status(["usage", *bad]))
+        self.assertEqual([mock.call(7), mock.call(30)], report.call_args_list)
 
 
 if __name__ == "__main__":
