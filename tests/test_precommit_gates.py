@@ -9,10 +9,12 @@ Every `exit 1` in a gate has a test that fails when it becomes `true`.
 """
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 from _support import ISOLATION, REPO_ROOT, git, git_env, scratch_repo
@@ -159,6 +161,8 @@ PUBLIC = [
     ({}, {}, {"a.py": 'HOME_DIR = "/Users/' + 'jane"\n'}, 1, []),
     ({}, {}, {"docs/mockup-notes.md": "Reach me at jane" + "@example.org\n"}, 1, []),
     ({}, {}, {".githooks/pre-commit": "# an address such as git@github.com is explained here\n"}, 0, []),
+    # Removing a fixture home folder joins its neighbours into an address, which the shared search has to find too.
+    ({}, {}, {"tests/join.txt": "a@a.b" + "/home/x/\n"}, 1, ["BLOCKED: tests/join.txt"]),
 ]
 
 
@@ -196,6 +200,95 @@ class TestTreeScan(GateHarness):
         result = self.run_hook(OLIVERCODE_SCAN_TREE="1")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("secret pattern", result.stdout)
+
+
+OWNER = "zorbian" + "quill"  # a made-up author, joined at runtime
+# gate: (a value it blocks, the words that name the file)
+BLOCKED_VALUES = {
+    "secret": ("sk-" + "f" * 32, "BLOCKED: {} matches secret pattern"),
+    "pii": ("/Users/" + "sample/work", "BLOCKED: {} contains PII"),
+    "owner": (OWNER, "{}:1 names the owner"),
+}
+
+
+class SharedSearchCases:
+    """The content gates search the snapshot together and read one by one only the files that search returns."""
+
+    GATES = ("secret", "pii", "owner")
+
+    def setUp(self):
+        super().setUp()
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "seed", "--author",
+            f"{OWNER} <{OWNER}@example.invalid>")
+
+    def shim_path(self, bodies):
+        """A PATH that starts with a shell script for each named program. REAL in a body is the program it hides."""
+        bin_dir = self.tmp / "shims"
+        bin_dir.mkdir(exist_ok=True)
+        for name, body in bodies.items():
+            script = bin_dir / name
+            script.write_text("#!/bin/sh\n" + body.replace("REAL", shlex.quote(shutil.which(name))))
+            script.chmod(0o755)
+        return str(bin_dir) + os.pathsep + os.environ["PATH"]
+
+    def test_clean_files_add_no_program_launch(self):
+        log = self.tmp / "launches"
+        path = self.shim_path({name: f'echo {name} >> "{log}"\n'
+                                     f'case "$*" in *" -- ./"*) echo shared >> "{log}" ;; esac\nexec REAL "$@"\n'
+                               for name in ("awk", "cat", "git", "grep", "python3", "sed", "xargs")})
+        runs = []
+        for first, end in ((0, 5), (5, 105)):
+            for n in range(first, end):
+                self.write(f"notes/{n}.txt", "Plain notes.\n")
+            git(self.tmp, "add", "notes")
+            log.write_text("")
+            self.assertAllowed(PATH=path)
+            runs.append(Counter(log.read_text().split()))
+        self.assertEqual(runs[0]["shared"], len(self.GATES))
+        self.assertEqual(runs[0], runs[1])
+
+    def test_a_link_and_an_awkward_name_are_each_read(self):
+        for gate in self.GATES:
+            value, words = BLOCKED_VALUES[gate]
+            with self.subTest(gate):
+                self.tearDown()
+                self.setUp()
+                names = ["-", "-lead.txt", "two words.txt"]
+                for name in names:
+                    self.write(name, value + "\n")
+                os.symlink(value, self.tmp / "link")
+                names.append("link")
+                git(self.tmp, "add", "--", *names)
+                out = self.assertBlocked(gate).stdout
+                for name in names:
+                    self.assertIn(words.format(name), out)
+
+    def test_a_failed_search_reads_every_text_file(self):
+        shared = 'case "$*" in *" -- ./"*) {} exit 2 ;; esac\nexec REAL "$@"\n'
+        failures = {
+            "cannot start": {"xargs": "exit 127\n"},
+            "exits 2": {"grep": shared.format("")},
+            "names a file, then exits 2": {"grep": shared.format("echo ./clean.txt;")},
+        }
+        for failure, bodies in failures.items():
+            for gate in self.GATES:
+                value, words = BLOCKED_VALUES[gate]
+                with self.subTest(failure, gate=gate):
+                    self.tearDown()
+                    self.setUp()
+                    self.stage("clean.txt", "Plain notes.\n")
+                    self.stage("later.txt", value + "\n")
+                    out = self.assertBlocked(gate, PATH=self.shim_path(bodies)).stdout
+                    self.assertIn(words.format("later.txt"), out)
+
+
+class TestSharedSearchPublicHook(SharedSearchCases, GateHarness):
+    pass
+
+
+class TestSharedSearchPrivateHook(SharedSearchCases, GateHarness):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
+    GATES = ("secret", "owner")  # the private hook has no PII gate
 
 
 class TestLinkedWorktree(unittest.TestCase):
