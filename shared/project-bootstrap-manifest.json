@@ -30,6 +30,11 @@
       "mode": "strict"
     },
     {
+      "source": "scripts/lib/smoke_runner.py",
+      "target": "scripts/smoke_runner.py",
+      "mode": "presence"
+    },
+    {
       "source": "core/templates/project/CLAUDE.md",
       "target": "CLAUDE.md",
       "mode": "presence"

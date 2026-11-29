@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""The smoke tests of validate.sh: every tests/test_*.py module and every skills/*/scripts/test_*.py module, each in its own process (#757).
+"""A repo's test run: every tests/test_*.py module and every skills/*/scripts/test_*.py module, each in its own process (#757).
+
+OliverCode keeps this file at scripts/lib/smoke_runner.py. `olivercode bootstrap` copies it to a repo's scripts/smoke_runner.py and
+`olivercode sync-hooks` keeps that copy the same (#1610), so it imports the standard library only.
 
     smoke_runner.py [REPO_ROOT]
 
@@ -7,8 +10,8 @@ Each module runs as `python3 -m unittest -b MODULE` from its own folder, several
 machine's core count), largest file first so the slowest modules start first. -b buffers a module's output and this runner replays
 it only for a failing module: several tests exercise paths that print "[FAIL]" or "Error:" by design, and unbuffered, a green run
 read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
-$OLIVERCODE_HOME/validate-timings.json, or its test count when none are recorded) is split into up to MAX_CHUNKS processes by test
-id, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
+$OLIVERCODE_HOME/validate-timings-REPO.json, one file per repository, or its test count when none are recorded) is split into up to
+MAX_CHUNKS processes by test id, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
 modules, which is where to look when the smoke gate slows down.
 Every full validation includes tests/test_drain_canary.py, the end-to-end drain test, because it is one of the tests/test_*.py modules (#1273).
 """
@@ -16,6 +19,7 @@ Every full validation includes tests/test_drain_canary.py, the end-to-end drain 
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -28,6 +32,8 @@ from pathlib import Path
 
 
 MAX_CHUNKS = 6
+HERE = Path(__file__).resolve().parent
+ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
 LISTER = ("import sys, unittest\n"
           "def walk(s):\n"
           "    for t in s:\n"
@@ -35,13 +41,20 @@ LISTER = ("import sys, unittest\n"
           "print('\\n'.join(walk(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]))))\n")
 
 
-def timings_file() -> Path:
-    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / "validate-timings.json"
+def timings_file(root: Path = ROOT) -> Path:
+    """One file for each repository: every worktree of a repo shares it, and two repos never do."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}  # a git hook sets these for its own repo
+    done = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
+                          text=True, env=env)
+    common = Path(done.stdout.strip()) if done.returncode == 0 else root.resolve()
+    repo = common.parent if common.name == ".git" else common
+    name = f"validate-timings-{repo.name}-{hashlib.sha256(os.fsencode(repo)).hexdigest()[:8]}.json"
+    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / name
 
 
-def load_timings() -> dict[str, float]:
-    """Seconds per module from the last run. A missing file is a fresh install (no timings); a damaged one is ignored and named."""
-    path = timings_file()
+def load_timings(root: Path = ROOT) -> dict[str, float]:
+    """Seconds per module from the last run. A missing file is a first run (no timings); a damaged one is ignored and named."""
+    path = timings_file(root)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return {k: float(v) for k, v in data.items() if float(v) >= 0}
@@ -52,8 +65,8 @@ def load_timings() -> dict[str, float]:
         return {}
 
 
-def save_timings(seconds: dict[str, float]) -> None:
-    path = timings_file()
+def save_timings(seconds: dict[str, float], root: Path = ROOT) -> None:
+    path = timings_file(root)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -120,7 +133,7 @@ def run(root: Path, out=sys.stdout) -> int:
         return 0
     with tempfile.TemporaryDirectory(prefix="olivercode-smoke-") as tmp:
         log_dir = Path(tmp)
-        units = plan(mods, load_timings(), jobs())
+        units = plan(mods, load_timings(root), jobs())
 
         def one(unit):
             name, module, folder, ids = unit
@@ -150,14 +163,13 @@ def run(root: Path, out=sys.stdout) -> int:
         spent: dict[str, float] = {}
         for name, _, took in results:
             spent[name.split("#")[0]] = spent.get(name.split("#")[0], 0.0) + took
-        save_timings(spent)
+        save_timings(spent, root)
         print(f"  Ran {ran} tests across {len(mods)} modules, all passed", file=out)
     return 0
 
 
 def main(argv: list[str]) -> int:
-    root = Path(argv[0]) if argv else Path(__file__).resolve().parents[2]
-    return run(root)
+    return run(Path(argv[0]) if argv else ROOT)
 
 
 if __name__ == "__main__":

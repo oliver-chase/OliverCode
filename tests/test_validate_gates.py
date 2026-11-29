@@ -2,11 +2,12 @@
 
 import io
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import smoke_runner  # noqa: E402
@@ -102,7 +103,6 @@ class ParallelGates(unittest.TestCase):
     def test_validate_sh_lists_each_gate_once_and_runs_one_by_name(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
         self.assertIn("GATES=(precommit fleet bloat quality refs docs limits smoke)", text)
-        import subprocess
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 
@@ -110,6 +110,9 @@ class ParallelGates(unittest.TestCase):
 class SmokeRunner(unittest.TestCase):
     def make(self, body):
         root = temp_dir(self, "olivercode-smoke-")
+        home = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")})
+        home.start()
+        self.addCleanup(home.stop)
         (root / "tests").mkdir()
         (root / "tests" / "test_a.py").write_text(
             f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        {body}\n", encoding="utf-8")
@@ -125,6 +128,41 @@ class SmokeRunner(unittest.TestCase):
         self.assertEqual(1, smoke_runner.run(self.make("self.fail('boom')"), out))
         self.assertIn("--- test_a ---", out.getvalue())
         self.assertIn("boom", out.getvalue())
+
+    def test_a_bootstrapped_repo_runs_its_copy_on_every_module(self):
+        root = self.make("self.fail('boom')")
+        scratch_repo(root)
+        (root / "tests" / "test_b.py").write_text((root / "tests" / "test_a.py").read_text().replace("self.fail('boom')", "pass"))
+        env = git_env(OLIVERCODE_HOME=str(root / "home"))
+        subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "bootstrap", str(root)], env=env, check=True,
+                       capture_output=True)
+        copy = root / "scripts" / "smoke_runner.py"
+        self.assertEqual((REPO_ROOT / "scripts" / "lib" / "smoke_runner.py").read_bytes(), copy.read_bytes())
+        # No argument and another working folder: the copy finds the repo that holds it.
+        done = subprocess.run([sys.executable, str(copy)], cwd=temp_dir(self), env=env, capture_output=True, text=True)
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+        self.assertIn("--- test_a ---", done.stdout)
+        self.assertIn("boom", done.stdout)
+        self.assertIn("Ran 2 tests across 2 modules, 1 failed: test_a", done.stdout)
+
+    def test_two_repos_keep_their_own_timings_and_worktrees_share_them(self):
+        first, second = self.make("pass"), self.make("pass")
+        for root in (first, second):
+            scratch_repo(root)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
+            smoke_runner.save_timings({"test_a": 1.0}, first)
+            smoke_runner.save_timings({"test_a": 9.0}, second)
+            self.assertEqual({"test_a": 1.0}, smoke_runner.load_timings(first))
+            self.assertEqual({"test_a": 9.0}, smoke_runner.load_timings(second))
+            self.assertEqual(0, smoke_runner.run(first, io.StringIO()))
+            self.assertEqual({"test_a": 9.0}, smoke_runner.load_timings(second))
+            git(first, "commit", "-q", "--allow-empty", "--no-verify", "-m", "First commit")
+            tree = temp_dir(self) / "tree"
+            git(first, "worktree", "add", "-q", str(tree))
+            self.assertEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(tree))
+            with mock.patch.dict(os.environ, {"GIT_DIR": str(second / ".git")}):
+                self.assertEqual(smoke_runner.timings_file(tree), smoke_runner.timings_file(first))
+                self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
 
     def test_parallelism_comes_from_the_core_count_and_can_be_overridden(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": ""}), mock.patch("os.cpu_count", return_value=12):
