@@ -264,5 +264,133 @@ class Reap(unittest.TestCase):
         self.assertEqual(1, self.logged().count("kept local_old \"Shop 1\": it is mid-turn"))
 
 
+    # The daily sweep of `maintain --fix` ends each handed-off chat that is quiet and read, or names why it keeps one, and names no idle chat (#1636).
+    NAME = "shop-handoff-2026-11-29.md"
+
+    def bash(self, call_id, command, at):
+        return self.row("assistant", at, message={"content": [{"type": "tool_use", "id": call_id, "name": "Bash", "input": {"command": command}}]})
+
+    def printed(self, call_id, text, at):
+        return self.row("user", at, message={"content": [{"type": "tool_result", "tool_use_id": call_id, "content": text}]})
+
+    def older(self):
+        """Forget the retired record Reap.setUp made, so the writer is an older chat with no record."""
+        with cmd_handoff.thread_state() as state:
+            state["retired"] = {}
+
+    def handoff_rows(self, at=HANDED_OFF, name=NAME):
+        return [self.bash("w1", "olivercode handoff write shop /tmp/draft.md", at - 10),
+                self.printed("w1", f"Handoff written: /h/{name}. It is the only shop handoff.\n", at)]
+
+    def write_handoff(self, at=HANDED_OFF, name=NAME):
+        self.write_rows(*self.handoff_rows(at, name))
+
+    def read_handoff(self, at=HANDED_OFF + 100, name=NAME):
+        return [self.bash("r1", "olivercode handoff read shop", at), self.printed("r1", f"# Shop\n\nHandoff read and deleted: {name}. No copy is kept.\n", at + 1)]
+
+    def reader(self, *rows):
+        """A different chat, local_reader, whose transcript holds `rows`."""
+        (self.tmp / "app" / "account" / "org" / "local_reader.json").write_text(
+            json.dumps({"sessionId": "local_reader", "cliSessionId": "cli-reader", "title": "Reader", "cwd": str(self.work)}), encoding="utf-8")
+        (self.tmp / ".claude" / "projects" / "p" / "cli-reader.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def assert_running(self):
+        self.assertEqual([], self.machine.signals)
+        self.assertIn(CHAT, self.machine.live)
+
+    def test_an_older_chat_whose_handoff_another_chat_read_is_ended_after_its_work_is_saved_and_named(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        (self.work / "a.txt").write_text("not committed\n", encoding="utf-8")
+        self.assertEqual([("ended", 'ended local_old "Shop 1"')], session_reap.sweep(True))
+        self.assertEqual([], [pid for pid in (CHAT, SHELL, SLEEP) if pid in self.machine.live])
+        self.assertIn("refs/wip/cli-old/", git(self.work, "for-each-ref", "refs/wip").stdout)
+        self.assertIn('ended local_old "Shop 1"', self.logged())
+
+    def test_a_retired_chat_that_was_busy_when_read_and_is_quiet_now_is_ended_and_named(self):
+        self.write_rows(self.call("t1"), self.answer("t1"))
+        self.assertEqual([("ended", 'ended local_old "Shop 1"')], session_reap.sweep(True))
+        self.assertEqual([], [pid for pid in (CHAT, SHELL, SLEEP) if pid in self.machine.live])
+
+    def test_a_retired_chat_still_mid_turn_is_kept_and_named_with_why(self):
+        self.write_rows(self.call("t1"))
+        self.assertEqual([("kept", 'kept local_old "Shop 1": it is mid-turn: a tool call is unanswered')], session_reap.sweep(True))
+        self.assert_running()
+
+    def test_a_handoff_nobody_read_keeps_running(self):
+        self.older()
+        self.write_handoff()
+        self.assertEqual([], session_reap.sweep(True))  # no reader's transcript is found
+        self.assert_running()
+
+    def test_a_chat_that_read_its_own_handoff_is_not_one_another_read(self):
+        self.older()
+        self.write_rows(*self.handoff_rows(), *self.read_handoff())
+        self.assertEqual([], session_reap.sweep(True))
+        self.assert_running()
+
+    def test_a_handoff_deleted_by_a_newer_write_is_not_read_under_the_old_chat(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.write_by_reader(), *self.read_handoff())
+        self.assertEqual([], session_reap.sweep(True))
+        self.assert_running()
+
+    def write_by_reader(self):
+        return [self.bash("w2", "olivercode handoff write shop /tmp/next.md", HANDED_OFF + 50),
+                self.printed("w2", f"Handoff written: /h/{self.NAME}. It is the only shop handoff.\n", HANDED_OFF + 51)]
+
+    def test_a_write_that_did_not_succeed_names_no_handoff(self):
+        self.older()
+        self.write_rows(self.bash("w1", "olivercode handoff write shop /tmp/draft.md", HANDED_OFF - 10),
+                        self.printed("w1", "Refused: no handoff was written.\n", HANDED_OFF))
+        self.reader(*self.read_handoff())
+        self.assertEqual([], session_reap.sweep(True))
+        self.assert_running()
+
+    def test_a_chat_with_no_process_is_not_named(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        self.machine.live.pop(CHAT)
+        self.assertEqual([], session_reap.sweep(True))
+        self.assertEqual([], self.machine.signals)
+
+    def test_a_protected_older_chat_is_kept_and_the_report_says_why(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        self.set_record(isStarred=True)
+        self.assertEqual([("kept", 'kept local_old "Shop 1": it is starred')], session_reap.sweep(True))
+        self.set_record()
+        with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": "cli-old"}]):
+            self.assertEqual([("kept", 'kept local_old "Shop 1": an open owner item names it')], session_reap.sweep(True))
+        self.assert_running()
+
+    def test_check_only_names_the_chat_it_would_end_and_ends_none(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        self.assertEqual([("would", 'local_old "Shop 1" would be ended (run with --fix)')], session_reap.sweep(False))
+        self.assert_running()
+
+    def test_turned_off_the_sweep_ends_and_names_nothing(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        self.config.write_text('{"closeHandedOffChats": false}', encoding="utf-8")
+        self.assertEqual([], session_reap.sweep(True))
+        self.assert_running()
+
+    def test_the_chat_that_runs_the_check_is_never_ended(self):
+        self.older()
+        self.write_handoff()
+        self.reader(*self.read_handoff())
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": "local_old"}):
+            self.assertEqual([], session_reap.sweep(True))
+        self.assert_running()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,29 @@ class TestRetiredJobs(Base):
         self.assertEqual([], maintain.check_retired_jobs(True, agents))
 
 
+class TestHandedOffChats(Base):
+    """maintain names each handed-off chat the daily sweep ends or keeps, and no owner queue line asks about one (#1636)."""
+
+    def test_an_ended_chat_is_fixed_and_a_kept_one_is_reported_with_no_owner_line(self):
+        from lib import cmd_owner, session_reap
+        verdicts = [("ended", 'ended local_old "Shop 1"'), ("kept", 'kept local_reader: it is starred')]
+        with mock.patch.object(session_reap, "sweep", return_value=verdicts), mock.patch.object(cmd_owner, "add") as add:
+            problems = maintain.check_handed_off(True)
+            code, out = quiet(maintain.report, problems, True)
+        self.assertEqual([True, False], [p.fixed for p in problems])
+        self.assertEqual(1, code)
+        self.assertIn("[REPORTED] handoff: kept local_reader: it is starred", out)
+        add.assert_not_called()
+
+    def test_check_only_names_a_chat_it_would_end_and_ends_none(self):
+        from lib import session_reap
+        with mock.patch.object(session_reap, "sweep", return_value=[("would", 'local_old "Shop 1" would be ended (run with --fix)')]) as sweep:
+            problems = maintain.check_handed_off(False)
+        sweep.assert_called_once_with(False)
+        self.assertEqual([("handoff", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+        self.assertIn("would be ended", problems[0].text)
+
+
 class TestHooksPath(Base):
     def repo(self):
         repo = scratch_repo(self.root / "app")
@@ -306,7 +329,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
                   "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks")
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off")
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
