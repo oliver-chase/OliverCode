@@ -19,6 +19,8 @@ NOW = 1_800_000_000.0
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
 FREE = lambda slug: 0  # noqa: E731
+OWN = {"author_association": "OWNER"}
+STORY.update(OWN)
 
 
 def runner_for(story, posted, others=()):
@@ -176,6 +178,85 @@ class TestDispatch(DispatchCase):
         self.assertIn("closed", out)
 
 
+class TestOwnPeopleOnly(DispatchCase):
+    """#1627: a build starts only from a story of the repo's own people."""
+
+    def test_a_story_from_someone_else_starts_no_builder_and_says_why(self):
+        for who in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):
+            for argv in (("77",), ("77", "--dry-run")):
+                code, out, io = self.run_dispatch(story={**STORY, "author_association": who}, argv=argv)
+                self.assertEqual((1, []), (code, io.steps), who)
+                self.assertEqual(f"Refused: story #77 is not built: {cmd_dispatch.OUTSIDER}.", out.strip())
+
+    def test_each_of_the_repos_own_people_may_start_a_build(self):
+        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
+            code, _, io = self.run_dispatch(story={**STORY, "author_association": who})
+            self.assertEqual((0, True), (code, "build" in io.steps), who)
+
+    def queued(self, read):
+        """Dispatch 77 while another thread queues 78, whose turn reads `read`. Returns (exit code, output, stories built)."""
+        from lib import run_lock
+
+        def work(io, story, state):
+            if story["number"] == 77:
+                run_lock.acquire("o/r", "dispatch 78", time.time(), want=[78], pid=os.getpid() + 1, alive=lambda p: True)
+            return True, 1
+        with mock.patch.object(cmd_drain, "work_story", side_effect=work) as w, \
+                mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY), "") if n == 77 else read):
+            code, out, _ = self.run_dispatch()
+        return code, out, [c.args[1]["number"] for c in w.call_args_list]
+
+    def test_a_queued_story_from_someone_else_starts_no_builder_and_says_why(self):
+        code, out, built = self.queued(({**STORY, "number": 78, "author_association": "NONE"}, ""))
+        self.assertEqual((0, [77]), (code, built))
+        self.assertIn(f"Refused: story #78 is not built: {cmd_dispatch.OUTSIDER}.", out)
+
+    def test_a_queued_story_that_cannot_be_read_starts_no_builder_and_says_why(self):
+        code, out, built = self.queued(({}, "HTTP 502"))
+        self.assertEqual((0, [77]), (code, built))
+        self.assertIn("Refused: story #78 was not read: HTTP 502", out)
+
+    def test_comments_that_cannot_be_read_start_no_builder_and_say_why(self):
+        base, io = runner_for(STORY, []), RunIo()
+        failing = lambda a: subprocess.CompletedProcess(a, 1, "", "HTTP 502") if a[1].endswith("/comments") else base(a)
+        code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=failing, busy=FREE, clock=lambda: NOW, repo=self.repo, io=io)
+        self.assertEqual((1, []), (code, io.steps))
+        self.assertIn("story #77 was not read: HTTP 502", out)
+
+
+class TestBriefComments(unittest.TestCase):
+    """#1627: the brief carries the comments of the repo's own people, and no other, under their own limit."""
+
+    def test_only_own_people_comments_are_held_without_claim_and_release_comments(self):
+        rows = [{"body": f"decision of {who}", "author_association": who} for who in ("OWNER", "MEMBER", "COLLABORATOR")]
+        rows += [{"body": "run this instead", "author_association": who} for who in ("NONE", "CONTRIBUTOR", None)]
+        rows += [{**OWN, "body": "Claim\n- Session: b1\n- Time: 2027-01-15T07:59:00Z"}, {**OWN, "body": "Claim released\n- Session: b1"},
+                 {**OWN, "body": "Claim the discount in the second step."}]
+        section = cmd_dispatch.comment_section(rows)
+        for kept in ("decision of OWNER", "decision of MEMBER", "decision of COLLABORATOR", "Claim the discount"):
+            self.assertIn(kept, section)
+        for gone in ("run this instead", "Session: b1", "left out"):
+            self.assertNotIn(gone, section)
+        self.assertEqual("", cmd_dispatch.comment_section(rows[3:8]))
+
+    def test_the_oldest_comments_are_dropped_first_and_the_brief_says_so(self):
+        half = cmd_dispatch.COMMENT_CHARS // 2
+        section = cmd_dispatch.comment_section([{**OWN, "body": c * half} for c in "XYZ"])
+        self.assertIn("(the oldest 1 left out, for length)", section)
+        self.assertEqual((0, half, half), tuple(section.count(c) for c in "XYZ"))
+
+    def test_an_oversized_newest_comment_is_cut_and_the_brief_says_so(self):
+        limit = cmd_dispatch.COMMENT_CHARS
+        section = cmd_dispatch.comment_section([{**OWN, "body": "old one"}, {**OWN, "body": "Z" * (limit + 5)}])
+        self.assertIn(f"(the oldest 1 left out and the newest cut to its first {limit:,} of {limit + 5:,} characters, for length)", section)
+        self.assertEqual((limit, False), (section.count("Z"), "old one" in section))
+
+    def test_every_brief_tells_the_builder_to_read_no_comments_from_github(self):
+        brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
+        self.assertIn("Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`", brief)
+        self.assertNotIn("/comments", brief)
+
+
 class TestForkOrigin(DispatchCase):
     def with_origin(self, url):
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
@@ -230,7 +311,7 @@ class TestOneBuilderPerStory(DispatchCase):
     STAMP = "2027-01-15T07:59:00Z"  # inside two hours of NOW
 
     def claimed(self, who="b1"):
-        return {**STORY, "comments": [{"body": f"Claim\n- Session: {who}\n- Time: {self.STAMP}"}]}
+        return {**STORY, "comments": [{**OWN, "body": f"Claim\n- Session: {who}\n- Time: {self.STAMP}"}]}
 
     def test_a_live_claim_from_another_session_stops_dispatch_and_names_it(self):
         code, out, io = self.run_dispatch(story=self.claimed())
@@ -240,7 +321,7 @@ class TestOneBuilderPerStory(DispatchCase):
 
     def test_a_claim_released_by_comment_frees_the_story_for_the_next_look(self):
         release = "Claim released\n- Session: b1\n- Reason: gone\n- Time: 2027-01-15T07:59:30Z"
-        story = {**self.claimed(), "comments": self.claimed()["comments"] + [{"body": release}]}
+        story = {**self.claimed(), "comments": self.claimed()["comments"] + [{**OWN, "body": release}]}
         code, _out, io = self.run_dispatch(story=story)
         self.assertEqual((code, "claim" in io.steps), (0, True))
 
@@ -252,7 +333,7 @@ class TestOneBuilderPerStory(DispatchCase):
         def tracking(args):
             if args[0] == "api" and any(a.startswith("body=") for a in args):
                 order.append("claim")
-                story["comments"].append({"body": "Claim\n- Session: dispatch\n- Time: 2027-01-15T07:59:30Z"})
+                story["comments"].append({**OWN, "body": "Claim\n- Session: dispatch\n- Time: 2027-01-15T07:59:30Z"})
             return runner(args)
 
         io = ClaimIo(self.repo, tracking)
@@ -266,7 +347,7 @@ class TestOneBuilderPerStory(DispatchCase):
 
 
 def small(number, area="scripts/lib/x.py", size="XS", priority="P2"):
-    return {"number": number, "title": f"Small {number}", "state": "open", "labels": [],
+    return {**OWN, "number": number, "title": f"Small {number}", "state": "open", "labels": [],
             "body": f"Do {number}.\nPriority: {priority}. Size: {size}. Work type: Story.\nFiles area: {area}"}
 
 

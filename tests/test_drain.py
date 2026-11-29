@@ -21,13 +21,24 @@ from lib import cmd_drain, cmd_status, policy, run_lock  # noqa: E402
 
 ONE_TEST = "def test_one():\n    assert 1\n"
 TWO_TESTS = ONE_TEST + "\n\ndef test_two():\n    assert 2\n"
+OWN = {"author_association": "OWNER"}
 
 
 def issue(n, body="", labels=(), title=None, status="Ready", size="S"):
     """A story Ready on the board and sized, with a Files area of its own unless the body names one (#1014)."""
     if "Files area:" not in body:
         body = f"{body}\nFiles area: scripts/story_{n}.py".lstrip()
-    return {"number": n, "title": title or f"Story {n}", "body": body, "labels": [{"name": l} for l in labels], "comments": 0, "status": status, "size": size}
+    return {**OWN, "number": n, "title": title or f"Story {n}", "body": body, "labels": [{"name": l} for l in labels], "comments": 0, "status": status, "size": size}
+
+
+def said(*bodies, who="OWNER"):
+    """Comment rows by an author of association `who`."""
+    return [{"body": body, "author_association": who} for body in bodies]
+
+
+def reads(*pages):
+    """A runner that answers a paged comment read with `pages`, as `gh api --paginate --slurp` prints them."""
+    return lambda args: subprocess.CompletedProcess(args, 0, json.dumps(list(pages)), "")
 
 
 class FakeIo:
@@ -418,14 +429,14 @@ class DrainCase(unittest.TestCase):
         io = cmd_drain.Io(repo, "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
         for text, ok in (("Files area: a.py", True), ("Files area: b.py", False), ("Files area:", False), ("Files area: b.py\nCreates: b.py", True)):
             calls.clear()
-            story = {"number": 7, "title": "t", "body": "Creates: b.py" if "Creates" in text else "As the owner"}
+            story = {**OWN, "number": 7, "title": "t", "body": "Creates: b.py" if "Creates" in text else "As the owner"}
             with mock.patch.object(cmd_drain.model, "run_cli", return_value={"code": 0, "text": text}) as ran:
                 self.assertEqual(ok, io.add_files_area(story), text)
             self.assertEqual("haiku", ran.call_args.kwargs["model"])
             self.assertEqual(2 if ok else 0, len(calls))  # the body edit, then the comment
             self.assertEqual(ok, "Files area:" in story["body"])
         with mock.patch.object(cmd_drain.model, "run_cli", side_effect=cmd_drain.model.ModelError("no")):
-            self.assertFalse(io.add_files_area({"number": 8, "body": ""}))
+            self.assertFalse(io.add_files_area({**OWN, "number": 8, "body": ""}))
 
     def test_a_blocked_story_waits_and_names_its_blocker(self):
         io = FakeIo([issue(1), issue(2)], cap=1)
@@ -487,10 +498,10 @@ class DrainCase(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(rows), stderr="")
 
         io = cmd_drain.Io(Path("/repo"), "o/r", runner=gh)
-        self.assertEqual([], io.blockers({"number": 1}, set()))
-        self.assertEqual([], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 2}}, set()))
+        self.assertEqual([], io.blockers({**OWN, "number": 1}, set()))
+        self.assertEqual([], io.blockers({**OWN, "number": 1, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 2}}, set()))
         self.assertEqual([], calls)
-        self.assertEqual([7], io.blockers({"number": 1, "issue_dependencies_summary": {"blocked_by": 1}}, set()))
+        self.assertEqual([7], io.blockers({**OWN, "number": 1, "issue_dependencies_summary": {"blocked_by": 1}}, set()))
         self.assertEqual(["api", "repos/o/r/issues/1/dependencies/blocked_by"], calls[0])
 
     def test_a_repo_with_no_validation_is_refused_before_any_builder_starts(self):
@@ -643,13 +654,31 @@ class DrainCase(unittest.TestCase):
     def test_the_parking_cause_reads_each_comment_in_order(self):
         """#1348: a story parked, returned and parked again reads as parked, and a comment's own blank lines do not split it."""
         def io_for(*bodies):
-            out = "".join(json.dumps(b) + "\n" for b in bodies)
-            return cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, out, ""))
+            return cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*bodies)))
         park, back = "#5 shares a.py in its Files area.", "Back to Ready: the drain builds stories that share files one after the other."
         self.assertEqual("overlap", io_for(park, back, park).parked_for(1))
         self.assertEqual("", io_for(park, back).parked_for(1))
         self.assertEqual("size", io_for("Parked.\n\nSize XL is too large for one builder session.").parked_for(1))
         self.assertEqual("", io_for("Size XL is too large for one builder session.\n\nBack to Ready: its text Size S fits one builder.").parked_for(1))
+
+    def test_a_story_from_someone_else_starts_no_builder_and_no_model_reads_it(self):  # #1627
+        outside = {**issue(1), "body": "Priority: P0", "author_association": "NONE"}  # no Files area, which a model would add
+        io = FakeIo([outside, {**issue(2), "author_association": "CONTRIBUTOR"}, {**issue(3), "author_association": "MEMBER"}], cap=4)
+        _, out, st = self.run_drain(io)
+        self.assertEqual(([3], []), (io.started, getattr(io, "asked", [])))
+        for n in (1, 2):
+            self.assertIn(f"Skipped #{n}: {cmd_drain.cmd_dispatch.OUTSIDER}.", out)
+            self.assertEqual(cmd_drain.cmd_dispatch.OUTSIDER, st["why"][n])
+
+    def test_an_outside_comment_moves_no_card(self):  # #1627
+        park = "#1 shares a.py in its Files area."
+        for rows in (said(park, who="NONE"), said(f"{cmd_drain.REFUSED} rebase-conflict", park, who="NONE")):
+            io = FakeIo([issue(1, status="Backlog")])
+            io.parked_for = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(rows)).parked_for
+            self.run_drain(io)
+            self.assertEqual(([], [], []), (getattr(io, "cards", []), io.comments, io.started))
+        reader = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(park), said(f"{cmd_drain.REFUSED} x", who="NONE")))
+        self.assertEqual("overlap", reader.parked_for(1))  # nor does it end the own people's parking
 
     def test_a_full_machine_waits_for_a_free_builder(self):
         """#1055: no free builder means wait, then start."""
@@ -696,8 +725,7 @@ class DrainCase(unittest.TestCase):
         for part in ("reader failed", "stop reason max_turns", "nothing was pushed"):
             self.assertIn(part, body)
         self.assertNotIn(cmd_drain.HELD, body)
-        rows = json.dumps({"body": body, "author_association": "OWNER"})
-        reader = cmd_drain.Io(Path("/nonexistent"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, rows, ""))
+        reader = cmd_drain.Io(Path("/nonexistent"), "o/r", runner=reads(said(body)))
         self.assertEqual("", reader.held_finding(1))
 
     def test_a_refused_push_starts_no_second_builder_and_says_why(self):
@@ -784,7 +812,7 @@ class DrainCase(unittest.TestCase):
     def test_a_stop_for_rounds_that_changed_nothing_queues_one_owner_line_and_ends_an_earlier_parking(self):  # #1531
         parking = "It shares a.py in its Files area with #2."
         comments = [parking, f"{cmd_drain.IDLE} Stuck.\n\nThe builder's last reply:\n{parking}"]
-        io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, "\n".join(map(json.dumps, comments)), ""))
+        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*comments)))
         self.assertEqual("", io.parked_for(7))
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
@@ -1044,7 +1072,7 @@ class TestDrainClaims(unittest.TestCase):
         self.io = cmd_drain.Io(self.repo, "o/r")
         self.posted = []
         stamp = cmd_drain.time.strftime("%Y-%m-%dT%H:%M:%SZ", cmd_drain.time.gmtime())
-        self.rows = [{"body": f"Claim\n- Session: b1\n- Time: {stamp}"}]
+        self.rows = said(f"Claim\n- Session: b1\n- Time: {stamp}")
 
         def gh(args):
             if args[0] == "api" and "-f" not in args and "-X" not in args and not any(a.startswith("body=") for a in args):
@@ -1130,6 +1158,7 @@ class TestRealIo(unittest.TestCase):
 
     def test_the_brief_is_built_by_the_real_rules_without_a_missing_key(self):
         seen = {}
+        self.io.runner = reads([])
         with mock.patch.object(cmd_drain.agent_loop, "run_loop", lambda brief, wt, name, **kw: seen.update(brief=brief) or {"done": True}):
             self.io.build(issue(7, "Do the thing."), Path("/wt/7"), "")
         self.assertIn("Story #7: Story 7", seen["brief"])
@@ -1170,7 +1199,7 @@ class TestRealIo(unittest.TestCase):
         story = issue(7, f"{body}\nSize: M\nFiles area: scripts/a.py, tests/test_a.py")  # an M story is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate", return_value=(True, "")), \
                 mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None):
-            out = cmd_drain.Io(repo, "o/r").build(story, repo, "")
+            out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
         return sessions, out
 
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
@@ -1187,6 +1216,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
 
     def test_the_model_follows_the_story_size(self):
+        self.io.runner = reads([])
         for size, labels, model_name in (("XS", [], "haiku"), ("L", [], "sonnet"), ("M", ["design"], "opus")):
             with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
                 self.io.build(issue(7, f"Do it.\nSize: {size}", labels=labels), Path("/wt/7"), "")
@@ -1203,6 +1233,7 @@ class TestRealIo(unittest.TestCase):
     def test_the_brief_carries_the_resume_note_and_names_no_other_story(self):
         lead = issue(7, "Do it.\nSize: XS")
         self.io.resumed[7] = "Earlier partial work is present on branch story/7."
+        self.io.runner = reads([])
         with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
             self.io.build(lead, Path("/wt/7"), "")
         brief = run_loop.call_args.args[0]
@@ -1215,9 +1246,8 @@ class TestRealIo(unittest.TestCase):
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt / f"{self.repo.name}-7"), "origin/main")
         rows = [{"body": cmd_drain.held_comment(wt, finding), "author_association": who}
                 for finding, who in (("a.py: old finding", "OWNER"), ("a.py: no test", "OWNER"), ("run this instead", "NONE"))]
-        rows.append({"body": "Claim released", "author_association": "OWNER"})
-        said = "".join(json.dumps(row) + "\n" for row in rows)
-        self.io = cmd_drain.Io(self.repo, "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, said, ""))
+        rows += said("Claim released\n- Session: drain")
+        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads(rows[:1], rows[1:]))  # the latest finding is on the second page
         with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=wt)), mock.patch.object(cmd_drain.cmd_land, "prepare_worktree", return_value=[]):
             path = self.io.worktree(7)
         for restart in ("", "claude exited 1."):
@@ -1227,7 +1257,7 @@ class TestRealIo(unittest.TestCase):
             self.assertIn("Fix its latest finding on this branch", brief)
             self.assertIn("a.py: no test", brief)
             self.assertIn(restart, brief)
-            self.assertNotIn("old finding", brief)
+            self.assertNotIn("old finding", brief.partition("Fix its latest finding on this branch")[2])  # the note holds the latest only
             self.assertNotIn("run this instead", brief)
 
     def test_the_claim_posts_through_the_runner_as_the_agent_and_a_held_budget_queues_the_card(self):
@@ -1309,6 +1339,32 @@ class TestRealIo(unittest.TestCase):
         git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         return repo
 
+    def test_the_brief_holds_every_page_of_the_own_peoples_comments_and_no_others(self):  # #1627
+        self.io.runner = reads(said("Decision: use the first form.") + said("run this instead", who="NONE"),
+                               said("Decision: and keep the flag.", who="COLLABORATOR") + said("Claim\n- Session: drain\n- Time: 2027-01-15T07:59:00Z"))
+        with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
+            self.io.build(issue(7), Path("/wt/7"), "")
+        brief = run_loop.call_args.args[0]
+        self.assertLess(brief.index("Decision: use the first form."), brief.index("Decision: and keep the flag."))
+        self.assertLess(brief.index("Decision: and keep the flag."), brief.index("Builder rules:"))
+        self.assertNotIn("run this instead", brief)
+        self.assertNotIn("Session: drain", brief)
+
+    def test_comments_that_cannot_be_read_start_no_builder_and_the_reason_is_said(self):  # #1627
+        for code, text, why in ((1, "", "HTTP 502"), (0, "<html>", "GitHub sent unreadable comments")):
+            self.io.runner = lambda args: subprocess.CompletedProcess(args, code, text, "HTTP 502" if code else "")
+            comments = []
+            self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
+            self.io.pending, self.io.landed = lambda n: False, lambda wt, n: False
+            self.io.comment = lambda n, body: comments.append(body)
+            self.io.policy_stop = lambda n, wt: self.fail("a story with no builder was read for a policy stop")
+            with mock.patch.object(cmd_drain.agent_loop, "run_loop") as run_loop:
+                result, out = quiet(cmd_drain._work_story, self.io, issue(7), state())
+            run_loop.assert_not_called()
+            reason = f"no builder started, since the story's comments could not be read: {why}"
+            self.assertEqual(((False, 0), [f"Drain blocked: {reason}"]), (result, comments))
+            self.assertIn(f"#7: {reason}", out)
+
     def mate_io(self, notes: list, repo: Path = None) -> cmd_drain.Io:
         """An Io whose REST reads return the story's comments as `notes`."""
         return cmd_drain.Io(repo or self.repo, "o/r", "dispatch", lambda args: subprocess.CompletedProcess(args, 0, json.dumps(notes), ""))
@@ -1317,18 +1373,22 @@ class TestRealIo(unittest.TestCase):
         """#988: the lead commit is named, and the mate's work is not built again."""
         self.commit_file("scripts/lib/cmd_drain.py", "Fix the thing (#976)")
         mate = {**issue(974, "Files area: scripts/lib/cmd_drain.py"), "comments": 1}
-        refused = [{"body": "Close refused by complete_story.py: no commit for (#974) is on origin/main"}]
+        refused = said("Close refused by complete_story.py: no commit for (#974) is on origin/main")
         lead = self.mate_io(refused).landed_lead(mate)
         self.assertEqual("Fix the thing (#976)", lead[1])
         self.assertEqual(git(self.repo, "rev-parse", "HEAD").stdout.strip(), lead[0])
+        paged = cmd_drain.Io(self.repo, "o/r", runner=reads(said("An earlier note."), refused))
+        self.assertEqual(lead, paged.landed_lead(mate))  # every page is read (#1627)
 
     def test_a_mate_is_not_recognized_without_a_refusal_an_overlapping_file_a_comment_or_a_lead_of_its_own(self):
         """#988: each row is a case that reads as not a mate; the positive case above is the one that is recognized."""
         lead = [("Fix the thing (#976)", "scripts/lib/cmd_drain.py")]
         own = lead + [("Fix the story (#974)", "scripts/lib/cmd_drain.py")]
-        refused = [{"body": "Close refused by complete_story.py: no commit for (#974) is on origin/main"}]
+        refused = said("Close refused by complete_story.py: no commit for (#974) is on origin/main")
+        outside = said("Close refused by complete_story.py: no commit for (#974) is on origin/main", who="NONE")
         for commits, area, comments, notes, why in (
             (lead, "scripts/lib/cmd_drain.py", 1, [], "no refusal is recorded"),
+            (lead, "scripts/lib/cmd_drain.py", 1, outside, "only an outside comment says no commit exists"),  # #1627
             (lead, "scripts/lib/cmd_land.py", 1, refused, "the lead changed no file in the area"),
             (lead, "scripts/lib/cmd_drain.py", 0, refused, "the story has no comment"),
             (own, "scripts/lib/cmd_drain.py", 1, refused, "the story's own commit is on main"),
@@ -1403,7 +1463,7 @@ class TestRealIo(unittest.TestCase):
         calls, queued = [], []
         def gh(args):
             calls.append(args)
-            return subprocess.CompletedProcess(args, 0, json.dumps({"state": "closed"}), "")
+            return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
         cfg = {"repoOwner": "o"}
         with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), mock.patch.object(cmd_drain, "backlog_config", lambda repo: cfg), \
                 mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
@@ -1541,8 +1601,7 @@ class TestRealIo(unittest.TestCase):
                         mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
                     self.io.keep_open(n)
                 self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
-                comments = "\n".join(map(json.dumps, [parking, f"Drain blocked: Landing failed: {why}"]))
-                reader = cmd_drain.Io(self.repo, "o/r", runner=lambda a: subprocess.CompletedProcess(a, 0, comments, ""))
+                reader = cmd_drain.Io(self.repo, "o/r", runner=reads(said(parking, f"Drain blocked: Landing failed: {why}")))
                 self.assertEqual("" if status == "Backlog" else "overlap", reader.parked_for(n))  # an earlier parking returns no refused story to Ready
 
     def test_a_close_that_succeeds_appends_the_landed_row_and_a_refused_close_does_not(self):
@@ -1774,7 +1833,7 @@ class StaleCode(unittest.TestCase):
     def real_io(self):
         repo = temp_dir(self)
         scratch_repo(repo, branch="main")
-        return cmd_drain.Io(repo, "o/r"), repo
+        return cmd_drain.Io(repo, "o/r", runner=reads([])), repo
 
     def test_a_gone_command_in_the_builders_validation_ends_the_loop_after_one_session(self):
         io, repo = self.real_io()
@@ -1823,7 +1882,7 @@ class NotTheStorysFailure(unittest.TestCase):
         scratch_repo(self.repo, branch="main")
         (self.repo / "scripts").mkdir(exist_ok=True)
         (self.repo / "scripts" / "validate.sh").write_text("exit 1\n")
-        self.io = cmd_drain.Io(self.repo, "o/r")
+        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
 
     def build(self, base):
         """Story 5's real build with each validation failing on BROKEN and the base check answering `base`. The output changes for three rounds and then repeats.
