@@ -103,7 +103,9 @@ class TestUninstall(PathCase):
 
 class TestHealth(PathCase):
     def health(self):
-        with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"):
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # live machine readings, not the launcher lines
+        with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
+                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0)) for name in still}):
             return quiet(cmd_health.command_health)[1]
 
     def lines(self, out):
