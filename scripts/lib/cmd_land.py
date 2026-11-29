@@ -360,9 +360,132 @@ def _renamed(old: tuple[str, str], new: tuple[str, str], was: set[str], made: se
     return True
 
 
+def _parsed(source: str) -> ast.Module | None:
+    """The tree of a Python source that parses and holds no star import, else None."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    return None if any(isinstance(node, ast.alias) and node.name == "*" for node in ast.walk(tree)) else tree
+
+
+def _bindings(tree: ast.Module, word: str) -> list[ast.AST]:
+    """Each node of the tree that binds, deletes or declares `word`."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            bound = [] if isinstance(node.ctx, ast.Load) else [node.id]
+        elif isinstance(node, ast.alias):
+            bound = [node.asname or node.name.split(".")[0]]
+        elif isinstance(node, ast.keyword):  # a call's keyword argument binds nothing here
+            continue
+        else:
+            bound = [getattr(node, field, None) for field in ("name", "arg", "rest")] + list(getattr(node, "names", []))
+        if word in bound:
+            found.append(node)
+    return found
+
+
+def _imported(tree: ast.Module, word: str) -> str | None:
+    """The module `word` names, when each of its bindings is a top-level `import module as word`, alias optional. Else None."""
+    top = {id(alias): alias.name for stmt in tree.body if isinstance(stmt, ast.Import)
+           for alias in stmt.names if alias.asname or "." not in alias.name}
+    modules = {top.get(id(node)) for node in _bindings(tree, word)}
+    return modules.pop() if len(modules) == 1 else None
+
+
+def _decorated(tree: ast.Module) -> dict[int, str]:
+    """{line: qualified name} of the decorators of each class or function that shares its qualified name with no other."""
+    names, lines, todo = Counter(), {}, [("", tree)]
+    while todo:
+        prefix, node = todo.pop()
+        for child in ast.iter_child_nodes(node):
+            inner = prefix
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                inner = f"{prefix}{child.name}::"
+                names[inner] += 1
+                lines.update({decorator.lineno: inner for decorator in child.decorator_list})
+            todo.append((inner, child))
+    return {line: name for line, name in lines.items() if names[name] == 1}
+
+
+def _swapped(old: str, new: str) -> tuple[str, str, str] | None:
+    """(a, b, name) when each line is a whole one-line decorator and `new` is `old` with one `a.name` outside every string become `b.name`."""
+    x, y = re.split(r"(\w+)", old), re.split(r"(\w+)", new)
+    changed = [i for i, (p, q) in enumerate(zip(x, y)) if p != q]
+    if len(x) != len(y) or len(changed) != 1 or not old.lstrip().startswith("@"):
+        return None
+    i = changed[0]
+    column = len("".join(x[:i]).lstrip().encode())  # ast counts columns in bytes
+    names = []
+    for line, word in ((old, x[i]), (new, y[i])):
+        try:
+            tree = ast.parse(f"{line.strip()}\ndef _(): pass")  # a decorator that runs on to another line does not parse
+        except (SyntaxError, ValueError):
+            return None
+        quoted = {id(inner) for node in ast.walk(tree) if type(node).__name__ in ("JoinedStr", "TemplateStr") for inner in ast.walk(node)}
+        names.append([node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                      and (node.value.id, node.value.lineno, node.value.col_offset) == (word, 1, column) and id(node) not in quoted])
+    return (x[i], y[i], names[0][0]) if names[0] and names[0] == names[1] else None
+
+
+def _module_files(paths: list[str], module: str) -> list[str]:
+    """The paths that are module `module`: its file or its package, under any folder."""
+    stem = "/" + module.replace(".", "/")
+    return [path for path in paths if f"/{path}".endswith((f"{stem}.py", f"{stem}/__init__.py"))]
+
+
+def _follows_re_export(wt: Path, since: str, path: str, gone: tuple[int, str], came: tuple[int, str]) -> bool:
+    """Whether skip decorator `came` (line, text) is `gone` calling `name` from the module the old one only re-exported it from (#1625)."""
+    swap = _swapped(gone[1], came[1])
+    if not swap:
+        return False
+    *words, name = swap
+    sides = []
+    for rev, (number, text), word in zip((since, "HEAD"), (gone, came), words):
+        source = gitfiles.run(wt, "show", f"{rev}:{path}").stdout
+        tree = _parsed(source)
+        if tree is None or source.split("\n")[number - 1:number] != [text]:
+            return False
+        sides.append((_decorated(tree).get(number), _imported(tree, word)))
+    (was, a), (now, b) = sides
+    if not (was and was == now and a and b):
+        return False
+    base, head = (gitfiles.run(wt, "ls-tree", "-r", "-z", "--name-only", rev).stdout.split("\0") for rev in (since, "HEAD"))
+    exporters, defining = _module_files(base, a), _module_files(base, b)
+    if len(exporters) != 1 or len(defining) != 1 or defining != _module_files(head, b):
+        return False
+    tree = _parsed(gitfiles.run(wt, "show", f"{since}:{exporters[0]}").stdout)
+    if tree is None:
+        return False
+    exports = {id(alias) for stmt in tree.body if isinstance(stmt, ast.ImportFrom) and not stmt.level and stmt.module == b
+               for alias in stmt.names if alias.name == name and alias.asname in (None, name)}
+    bound = _bindings(tree, name)
+    return bool(bound) and all(id(node) in exports for node in bound)
+
+
+def _followed_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]]) -> set[tuple[str, int]]:
+    """(path, line) of each added skip decorator in a Python test file that only follows a removed re-export. It takes the place of a removed
+    line of its own hunk, and a removed line pays for one added line (#1625)."""
+    added = {(path, line) for path, line, sign, _, _ in rows if sign == "+"}
+    spare = [row for row in rows if row[2] == "-" and SKIP.search(row[3])]
+    followed = set()
+    for path, line, sign, text, _ in rows:
+        if sign != "+" or not (path.endswith(".py") and TEST_FILE.search(path) and SKIP.search(text)):
+            continue
+        start = line  # a zero-context hunk's added lines are consecutive, and its removed rows name the first of them
+        while (path, start - 1) in added:
+            start -= 1
+        paid = next((row for row in spare if row[:2] == (path, start) and _follows_re_export(wt, since, path, (row[4], row[3]), (line, text))), None)
+        if paid:
+            spare.remove(paid)
+            followed.add((path, line))
+    return followed
+
+
 def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
              before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
-             modules: tuple[set[str], set[str]] = (frozenset(), frozenset())) -> list[str]:
+             modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset()) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
@@ -371,7 +494,8 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     `before` and `after` hold the sources of the Python test files the commit deletes or edits, as they were and as the edited ones are now, and
     `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one has moved: each new statement
     covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
-    still matches when only such a base name became such a new one (#1584)."""
+    still matches when only such a base name became such a new one (#1584). `followed` holds the (file, line) of each added skip that
+    only follows a removed re-export, which is not counted (#1625)."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
     code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
@@ -414,7 +538,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
         unmatched.setdefault(path, []).append(" ".join(key[0].split())[:120])
     for path, line, sign, text, was in rows:
         test = TEST_FILE.search(path)
-        if sign == "+" and test and SKIP.search(text):
+        if sign == "+" and test and SKIP.search(text) and (path, line) not in followed:
             found.append(f"{path}:{line} adds a skip")
         if sign == "+" and (test or VALIDATION_FILE.search(path)) and OR_TRUE.search(text):
             found.append(f"{path}:{line} adds || true to a test command")
@@ -448,7 +572,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
                     for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
     rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout)
-    found += weakened(rows, excused, before, added, after, modules)
+    found += weakened(rows, excused, before, added, after, modules, _followed_skips(wt, since, rows))
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
