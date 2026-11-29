@@ -7,6 +7,7 @@ that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc 
 With --fix the daily run of a maintainer's install (one whose settings name an engineBranch) also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh and records the commit, exit code and test count for `olivercode health`, and one run-log row keeps them with each health failure and warning.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
 Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
+It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from lib import gitfiles
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
-REPORT_ONLY = {"blocker", "handoff"}  # problem steps the report names and no owner queue line asks about
+REPORT_ONLY = {"blocker", "handoff", "memory"}  # problem steps the report names and no owner queue line asks about
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Problem:
     text: str
     fixable: bool = False
     fixed: bool = False
+    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem (#1637)
 
 
 def _repos(cfg: placement.Config) -> list[Path]:
@@ -51,6 +53,12 @@ def _repos(cfg: placement.Config) -> list[Path]:
     return [p for p in sorted(cfg.root.iterdir())
             if not p.name.startswith("_") and ((p / ".git").is_dir() or (p / hygiene.NOSYNC).is_dir())
             and not repo_state.skipped(p.name, p)]
+
+
+def _gone(paths: list[Path], what: str) -> str:
+    """"N what: names" for the `paths` that no longer exist, or "" when all of them do."""
+    gone = [p for p in paths if not os.path.lexists(p)]
+    return f"{len(gone)} {what}: {_names(gone)}" if gone else ""
 
 
 def dataless_files(repo: Path) -> list[Path]:
@@ -73,6 +81,7 @@ def check_links(fix: bool, install=None) -> list[Problem]:
         with contextlib.redirect_stdout(io.StringIO()):
             install()
         problem.fixed = not any(p.is_symlink() and not p.exists() for p in broken)
+        problem.removed = _gone(broken, "dangling link(s)")
     return [problem]
 
 
@@ -87,7 +96,10 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
         if fix:
             gitfiles.run(repo, "worktree", "prune", timeout=60)
             after = gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout
-            problem.fixed = not any(not Path(l[9:]).exists() for l in after.splitlines() if l.startswith("worktree "))
+            left = [l for l in after.splitlines() if l.startswith("worktree ") and not Path(l[9:]).exists()]
+            problem.fixed = not left
+            if len(gone) > len(left):
+                problem.removed = f"{repo.name}: {len(gone) - len(left)} record(s) of worktrees with no folder"
         found.append(problem)
     return found
 
@@ -131,6 +143,8 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
                     gitfiles.run(repo, "branch", "-d", name, timeout=60)
                 after = set(gitfiles.run(repo, "branch", "--format=%(refname:short)", timeout=60).stdout.split())
                 problem.fixed = not (set(mergeable) & after)
+                if deleted := [name for name in mergeable if name not in after]:
+                    problem.removed = f"{repo.name}: {len(deleted)} merged local branch(es): {', '.join(deleted[:4])}"
             found.append(problem)
         stale = []
         for line in gitfiles.run(repo, "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads", timeout=60).stdout.splitlines():
@@ -190,6 +204,10 @@ def check_copies(cfg: placement.Config, fix: bool) -> list[Problem]:
         if fix:
             hygiene.clear_copies(repo, cfg.archive, copies)
             problem.fixed = not keep and not hygiene.stray_copies(repo)
+            cleared = [c.verdict for c in copies if c.verdict != "newer" and not c.path.exists()]
+            if cleared:
+                problem.removed = (f"{repo.name}: {cleared.count('identical')} identical sync copy(ies) deleted and "
+                                   f"{cleared.count('older')} older one(s) moved to the archive")
     return found
 
 
@@ -201,7 +219,9 @@ def check_git_sync(cfg: placement.Config, fix: bool) -> list[Problem]:
             continue
         found.append(problem := Problem("gitsync", f"{repo.name}: .git is inside {marker}", fixable=True))
         if fix:
+            copies = list(repo.glob(".git [0-9]*"))
             problem.fixed = not (why := hygiene.protect_git(repo, cfg.archive))
+            problem.removed = _gone(copies, f"sync copy(ies) of .git in {repo.name}")
             problem.text += f" ({why})" if why else ""
     return found
 
@@ -327,7 +347,8 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
             age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
             kept.append(f"{wt.path} ({why}; last commit {age})")
     if removed:
-        found.append(Problem("tidy", f"removed {len(removed)} merged and clean worktree(s)", fixable=True, fixed=True))
+        what = f"{len(removed)} merged and clean worktree(s)"
+        found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
     if kept:
         found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
     if ps_text is None:
@@ -357,6 +378,7 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
             subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
             plist.unlink(missing_ok=True)
             problem.fixed = not plist.exists()
+            problem.removed = f"the job {label}" if problem.fixed else ""
         found.append(problem)
     return found
 
@@ -364,7 +386,22 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
 def check_handed_off(fix: bool) -> list[Problem]:
     """Each handed-off chat still running is ended by --fix once its work is saved, and each chat named or kept is listed with why (#1636)."""
     from lib import session_reap
-    return [Problem("handoff", text, fixable=state != "kept", fixed=state == "ended") for state, text in session_reap.sweep(fix)]
+    return [Problem("handoff", text, fixable=state != "kept", fixed=state == "ended", removed=text if state == "ended" else "")
+            for state, text in session_reap.sweep(fix)]
+
+
+def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
+    """Health's memory warnings. With `before`, the pressure read before the fixes, at warning or worse, also what `steps` ended or removed
+    and the pressure and swap before and after them (#1637)."""
+    from lib import health_checks
+    after = health_checks.memory_pressure() if before else None  # read first, so it is the closest to the steps
+    found = [Problem("memory", text) for text in health_checks.memory_report()[0]]
+    if before and (before[0] or 0) >= health_checks.LOW:
+        gone = "; ".join(f"{p.step}: {p.removed}" for p in steps or [] if p.removed)
+        found.append(Problem("memory", f"before this run's steps: {health_checks.pressure_text(*before[:2])}. After them: "
+                                       f"{health_checks.pressure_text(*after[:2])}. The steps ended or removed: {gone or 'nothing'}. "
+                                       "Other work changes these figures too"))
+    return found
 
 
 def check_job_python(agents: Path | None = None) -> list[Problem]:
@@ -532,21 +569,21 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     locks = [p for p in sorted(home.glob("*.lock")) if _free_lock(p, remove=fix)]
     if locks:
         found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {_names(locks)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in locks)))
+                             fixed=fix and not any(p.exists() for p in locks), removed=_gone(locks, "lock file(s)")))
     dead = [home / name for name in sorted(_removed_outputs()) if (home / name).is_file()]
     if dead:
         if fix:
             for path in dead:
                 path.unlink(missing_ok=True)
         found.append(Problem(STATE_STEP, f"{len(dead)} output file(s) of removed jobs: {_names(dead)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in dead)))
+                             fixed=fix and not any(p.exists() for p in dead), removed=_gone(dead, "output file(s) of removed jobs")))
     unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
     if unread:
         if fix:
             for path in unread:
                 shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
         found.append(Problem(STATE_STEP, f"{len(unread)} file(s) no code reads: {_names(unread)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in unread)))
+                             fixed=fix and not any(p.exists() for p in unread), removed=_gone(unread, "file(s) no code reads")))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
     quiet = [p for p in logs if time.time() - p.stat().st_mtime >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
     big = [p for p in quiet if cap and p.stat().st_size > cap and p not in dead]
@@ -554,8 +591,9 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         if fix:
             for path in big:
                 _cut_log(path, cap)
-        found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {_names(big)}", fixable=True,
-                             fixed=fix and not any(p.stat().st_size > cap for p in big)))
+        cut = [p for p in big if p.stat().st_size <= cap]
+        found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {_names(big)}", fixable=True, fixed=fix and cut == big,
+                             removed=f"the oldest lines of {len(cut)} log(s): {_names(cut)}" if cut else ""))
     return found
 
 
@@ -570,17 +608,21 @@ def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
     for path in dead:
         run_scope.remove(path)
     left = [p for p in dead if os.path.lexists(p)]
+    removed = _gone(dead, "run folder(s) left by a crashed run")
     if not left:
-        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {_names(dead)}", fixable=True, fixed=True)]
-    return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {_names(left)}", fixable=True)]
+        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {_names(dead)}", fixable=True, fixed=True, removed=removed)]
+    return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {_names(left)}", fixable=True, removed=removed)]
 
 
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
+    from lib import health_checks
+    before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
                 *check_git_sync(cfg, fix), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+    problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
@@ -608,7 +650,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY:  # a repeat gate block (#1569), and a handed-off chat kept or still running (#1636), no owner decision settles
+        elif p.step in REPORT_ONLY:  # no owner decision settles a repeat gate block (#1569), a handed-off chat (#1636) or low memory (#1637)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
