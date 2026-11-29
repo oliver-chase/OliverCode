@@ -600,6 +600,17 @@ class TestCostLog(Isolated):
             gh_budget.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
             self.assertEqual("", gh_budget.share_refusal("lead", now=110, fetch=self.points(1500)))
 
+    def test_readings_from_two_counters_are_neither_charged_nor_held(self):
+        """A drop between readings that name different resets came from two counters, so it is not spend and holds no session."""
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
+            gh_budget.note_before("c", fetch=self.points(4000, reset=1000), now=100)
+            gh_budget.note_after("c", "busy", "gh x", fetch=self.points(1000, reset=2000), now=101)  # 3000 down, another counter
+            gh_budget.note_before("q", fetch=self.points(2000, reset=2000), now=102)
+            gh_budget.note_after("q", "quiet", "gh x", fetch=self.points(1990, reset=2000), now=103)  # 10 down, the same counter
+            rows = {r["session"]: r["points"] for r in gh_budget._read_rows(104, 3600)}
+            self.assertEqual({"busy": 0, "quiet": 10}, rows)
+            self.assertEqual("", gh_budget.share_refusal("busy", now=110, fetch=self.points(1000, reset=2000)))
+
     def test_spend_before_the_last_reset_does_not_count(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
             # GitHub's hour last reset at 2000 and resets next at 5600, so the rows at 1500 are from the hour before.
