@@ -4,8 +4,8 @@ GitHub's limit belongs to the account, so several agents calling `gh` at once dr
 all stop at once. This module keeps the state in ~/.olivercode (outside every repo):
 
 - gh-limit.json records when a limit was seen and the time to hold off until
-- a rolling cap on writes per hour, so a burst of board writes stops before GitHub throttles it, and the drain
-  is held to a share of that cap, so queued board writes and the owner's sessions keep the rest
+- a rolling cap on writes per hour and per minute, so a burst of board writes stops before GitHub throttles it, and the
+  drain is held to a share of the hourly cap, so queued board writes and the owner's sessions keep the rest
 
 `scripts/hooks/gh_guard.py` refuses a `gh` command while the limit holds, and `gh_watch.py` records a
 limit any agent hits, so one agent's failure protects all the others. Standard library only.
@@ -45,10 +45,12 @@ def _env_int(name: str, default: int) -> int:
 
 
 # GitHub also throttles a steady burst of writes whatever the points left, so the machine as a whole gets a
-# rolling cap on writes.
-WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 90)
-# The most of those the drain and its headless sessions may make, never above the machine's cap (#1478).
-DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 60)
+# rolling cap on writes. GitHub documents 500 an hour, so 250 leaves room (#1685).
+WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 250)
+# The most of those the drain and its headless sessions may make, never above the machine's cap (#1478, #1685).
+DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 150)
+# And no more than this many writes in any 60 seconds, across every agent. GitHub documents 80 a minute (#1685).
+WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
 # Stop before GitHub does: below this many GraphQL points every agent holds until the reset. 0 switches it off.
@@ -293,11 +295,13 @@ def _replay(run) -> str:
     return report
 
 
-def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count: int = 1) -> tuple[float, int, bool]:
-    """Record `count` calls in a rolling window shared by every agent. Returns (0, 0, False) when they may go ahead. When
-    they would pass the cap it records nothing and returns the time enough old calls have left the window, and the calls
-    made. A `share` marks the drain's calls, which are also stopped at that many drain calls: then the time and the number
-    are the drain's, and the flag True. `count` is never above the cap or the share.
+def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count: int = 1,
+             burst: int = 0) -> tuple[float, int, str]:
+    """Record `count` calls in a rolling window shared by every agent. Returns (0, 0, "") when they may go ahead. When
+    they would pass the cap it records nothing and returns the time enough old calls have left the window, the calls
+    made, and "cap". A `share` marks the drain's calls, which are also stopped at that many drain calls: then the time
+    and the number are the drain's, and the kind "share". A `burst` also stops the calls once that many are in the last
+    60 seconds, returning "minute" and the seconds to wait. `count` is never above the cap, the share or the burst.
     shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
     code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
     home().mkdir(parents=True, exist_ok=True)
@@ -310,36 +314,44 @@ def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count
             except ValueError:
                 stamps = []
             if len(stamps) + count > cap:
-                return stamps[len(stamps) + count - cap - 1] + window, len(stamps), False
+                return stamps[len(stamps) + count - cap - 1] + window, len(stamps), "cap"
             mine = [t for t in stamps if isinstance(t, int)]
             if share and len(mine) + count > share:
-                return mine[len(mine) + count - share - 1] + window, len(mine), True
+                return mine[len(mine) + count - share - 1] + window, len(mine), "share"
+            recent = sorted(t for t in stamps if now - t < 60)
+            if burst and len(recent) + count > burst:
+                return recent[len(recent) + count - burst - 1] + 60, len(recent), "minute"
             stamps += [int(now) if share else float(now)] * count
             fh.seek(0)
             fh.truncate()
             fh.write(json.dumps(stamps))
             fh.flush()
-            return 0.0, 0, False
+            return 0.0, 0, ""
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> str:
-    """Count `count` GitHub writes against the rolling hourly cap shared by every agent. Returns '' when they may all
-    go ahead (and records them), or the text that stops them and records none, naming when enough old writes fall out
-    of the hour. The "drain" lane is also stopped at its share of the cap; a board-queue write or an owner session
-    names no lane."""
+    """Count `count` GitHub writes against the rolling hourly cap and the per-minute cap shared by every agent. Returns ''
+    when they may all go ahead (and records them), or the text that stops them and records none, naming when enough old
+    writes fall out of the hour or the minute. The "drain" lane is also stopped at its share of the hourly cap; a
+    board-queue write or an owner session names no lane."""
     share = min(DRAIN_WRITES_PER_HOUR, WRITES_PER_HOUR) if lane == "drain" else 0
-    limit = share or WRITES_PER_HOUR
+    limit = min(share or WRITES_PER_HOUR, WRITES_PER_MINUTE)
     if count > limit:
-        return (f"This command holds {count} GitHub writes, more than the {limit} an hour allows it. Send fewer writes per "
+        return (f"This command holds {count} GitHub writes, more than the {limit} one command may make. Send fewer writes per "
                 "command. See docs/RULES.md, Execution.")
-    free_at, made, at_share = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now or time.time(), share, count)
+    now = now or time.time()
+    free_at, made, kind = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now, share, count, WRITES_PER_MINUTE)
     if not free_at:
         return ""
     when = time.strftime("%H:%M", time.localtime(free_at))
     more = "one more" if count == 1 else f"{count} more"
-    if at_share:
+    if kind == "minute":
+        return (f"This machine has made {made} GitHub writes in the last minute, and {more} would pass the cap of "
+                f"{WRITES_PER_MINUTE} a minute under GitHub's limit. Try again in {math.ceil(free_at - now)} seconds. "
+                "See docs/RULES.md, Execution.")
+    if kind == "share":
         return (f"The drain has made {made} GitHub writes in the last hour, and {more} would pass its share of {share} of this "
                 f"machine's {WRITES_PER_HOUR}. It may write again after about {when}. See docs/RULES.md, Execution.")
     return (f"This machine has made {made} GitHub writes in the last hour, and {more} would pass the cap of {WRITES_PER_HOUR} "

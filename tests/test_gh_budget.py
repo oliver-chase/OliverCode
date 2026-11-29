@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -71,21 +72,94 @@ class TestWriteCap(Isolated):
 
     def test_the_drain_is_stopped_at_its_share_while_other_writes_still_pass(self):
         now = time.time()
-        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 600 + i, lane="drain") for i in range(60)})
+        # three seconds apart, so no 60 seconds holds more than the minute cap of 30 (#1685)
+        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 600 + 3 * i, lane="drain") for i in range(150)})
         why = gh_budget.reserve_write(now=now, lane="drain")
-        self.assertIn("The drain has made 60 GitHub writes", why)
+        self.assertIn("The drain has made 150 GitHub writes", why)
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 600 + 3600)), why)
         self.assertEqual("", gh_budget.reserve_write(now=now))  # the board queue and the owner's sessions name no lane
 
     def test_a_full_machine_stops_every_lane(self):
-        self.assertEqual({""}, {gh_budget.reserve_write() for _ in range(90)})
+        now = time.time()
+        # 14 seconds apart over the hour, so no minute holds more than the minute cap of 30 (#1685)
+        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 3500 + 14 * i) for i in range(250)})
         for lane in ("", "drain"):
-            self.assertIn("This machine has made 90 GitHub writes", gh_budget.reserve_write(lane=lane))
+            self.assertIn("This machine has made 250 GitHub writes", gh_budget.reserve_write(lane=lane))
 
     def test_a_share_set_above_the_machine_cap_stops_at_the_cap(self):
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 2), mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 5):
             self.assertEqual(["", ""], [gh_budget.reserve_write(lane="drain") for _ in range(2)])
             self.assertIn("This machine has made 2 GitHub writes", gh_budget.reserve_write(lane="drain"))
+
+
+class TestWriteFigures(Isolated):
+    """#1685: the machine may make 250 writes an hour, the drain 150 of them, and no more than 30 in any 60 seconds."""
+
+    def seed(self, stamps):
+        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
+
+    def stamps(self):
+        path = self.home / "gh-writes.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def test_the_machines_hour_is_250_and_the_second_write_is_refused_with_a_time(self):
+        now = time.time()
+        self.seed([now - 3550 + 14 * i for i in range(249)])  # the newest is 78 seconds old, so none is in the minute
+        self.assertEqual("", gh_budget.reserve_write(now=now))
+        why = gh_budget.reserve_write(now=now)
+        self.assertIn("would pass the cap of 250", why)
+        self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
+        self.assertEqual(250, len(self.stamps()))
+
+    def test_the_drains_share_is_150_and_a_write_naming_no_lane_still_passes(self):
+        now = time.time()
+        self.seed([int(now - 3550 + 14 * i) for i in range(149)])  # drain writes, as integers, none in the minute
+        self.assertEqual("", gh_budget.reserve_write(now=now, lane="drain"))
+        self.assertIn("share of 150", gh_budget.reserve_write(now=now, lane="drain"))
+        self.assertEqual("", gh_budget.reserve_write(now=now))
+
+    def test_thirty_writes_in_a_minute_refuse_one_more_in_any_lane_and_record_nothing(self):
+        now = time.time()
+        self.seed([now - 50 + i for i in range(30)])  # the hour has room
+        for lane in ("", "drain"):
+            with self.subTest(lane=lane):
+                why = gh_budget.reserve_write(now=now, lane=lane)
+                self.assertIn("in the last minute", why)
+                seconds = int(re.search(r"Try again in (\d+) seconds", why).group(1))
+                self.assertIn(seconds, (10, 11))  # the oldest write leaves the minute about 10 seconds from now, rounded up
+                self.assertEqual(30, len(self.stamps()))
+
+    def test_the_minute_passes_once_the_oldest_of_thirty_is_over_a_minute_old(self):
+        now = time.time()
+        self.seed([now - 61] + [now - 50 + i for i in range(29)])  # 29 in the minute, so one more makes 30
+        self.assertEqual("", gh_budget.reserve_write(now=now))
+
+    def test_one_command_holding_more_than_30_writes_is_refused_and_records_none(self):
+        for lane in ("", "drain"):
+            with self.subTest(lane=lane):
+                why = gh_budget.reserve_write(lane=lane, count=31)
+                self.assertIn("Send fewer writes per command", why)
+                self.assertIn("31 GitHub writes", why)
+        self.assertEqual([], self.stamps())
+
+    def test_a_setting_names_the_hour_the_drains_share_and_the_minute(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import gh_budget as g; "
+                "print(g.WRITES_PER_HOUR, g.DRAIN_WRITES_PER_HOUR, g.WRITES_PER_MINUTE)")
+        base = {k: v for k, v in os.environ.items() if not k.startswith("OLIVERCODE_GH_")}
+
+        def figures(env):
+            done = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT / "scripts" / "lib")],
+                                  capture_output=True, text=True, env=env, check=True)
+            return done.stdout.split()
+
+        self.assertEqual(["250", "150", "30"], figures(base))
+        named = {**base, "OLIVERCODE_GH_WRITES_PER_HOUR": "200", "OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "100",
+                 "OLIVERCODE_GH_WRITES_PER_MINUTE": "20"}
+        self.assertEqual(["200", "100", "20"], figures(named))
+
+    def test_a_limit_github_names_still_holds_gh_calls_as_before(self):
+        gh_budget.note_limit(fetch=lambda: {})
+        self.assertIn("GitHub's rate limit was hit", gh_budget.refusal("rest"))
 
 
 class TestCallCap(Isolated):
