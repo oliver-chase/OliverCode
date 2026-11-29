@@ -163,9 +163,9 @@ def claim_thread(project: str, sid: str, handoff: bool = False) -> tuple[int, li
     return number, name_steps(project, number, sid, old, old_app)
 
 
-def command_errors(text: str) -> list[str]:
-    """One 'line N: ...' for each drain or dispatch command in `text` that would print a usage error or name a repo that does not resolve."""
-    errors = []
+def commands(text: str):
+    """(line number, command name, the text after it, its words) for each `olivercode drain` or `dispatch` command in `text`: a backticked one, or a
+    whole line inside a code fence."""
     fenced = False
     for number, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("```"):
@@ -178,43 +178,32 @@ def command_errors(text: str) -> list[str]:
                 words = tail.split()
             if words:
                 words[-1] = words[-1].rstrip(".,;:)")
-            if name == "dispatch":
-                if words != ["--plan"] and cmd_dispatch._parse(words) is None:
-                    errors.append(f"line {number}: `olivercode dispatch{tail.rstrip()}` is a usage error. {cmd_dispatch.USAGE}")
-                continue
-            repos, bad_flag, i = [], False, 0
-            while i < len(words):
-                if words[i] == "--parallel" and i + 1 < len(words) and words[i + 1].isdigit() and int(words[i + 1]) > 0:
-                    i += 1
-                elif words[i].startswith("-") and words[i] != "--foreground":
-                    bad_flag = True
-                elif not words[i].startswith("-"):
-                    repos.append(words[i])
-                i += 1
-            if bad_flag or len(repos) != 1:
-                errors.append(f"line {number}: `olivercode drain{tail.rstrip()}` is a usage error. {cmd_drain.USAGE}")
-            elif cmd_drain.resolve_repo(repos[0]) is None:
-                errors.append(f"line {number}: `olivercode drain{tail.rstrip()}` names {repos[0]}, which is not a repo with docs/backlog-config.json.")
+            yield number, name, tail.rstrip(), words
+
+
+def command_errors(text: str) -> list[str]:
+    """One 'line N: ...' for each drain or dispatch command in `text` that would print a usage error or name a repo that does not resolve."""
+    errors = []
+    for number, name, tail, words in commands(text):
+        if name == "dispatch":
+            if words != ["--plan"] and cmd_dispatch._parse(words) is None:
+                errors.append(f"line {number}: `olivercode dispatch{tail}` is a usage error. {cmd_dispatch.USAGE}")
+            continue
+        if (options := cmd_drain.parse_args(words)) is None:
+            errors.append(f"line {number}: `olivercode drain{tail}` is a usage error. {cmd_drain.USAGE}")
+            continue
+        errors += [f"line {number}: `olivercode drain{tail}` names {repo}, which is not a repo with docs/backlog-config.json."
+                   for repo in options["repos"] if cmd_drain.resolve_repo(repo) is None]
     return errors
 
 
 def drain_repo(text: str) -> str | None:
-    """The repo named by the first `olivercode drain REPO` in `text` that resolves, or None. A handoff that names no drain gets no watch line (#1434)."""
-    fenced = False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        for name, tail in (FENCED_RE.findall(line) if fenced else COMMAND_RE.findall(line)):
-            if name != "drain":
-                continue
-            try:
-                words = shlex.split(tail, comments=True)  # a trailing `# note` is not an argument
-            except ValueError:
-                words = tail.split()
-            repos = [w.rstrip(".,;:)") for i, w in enumerate(words) if not w.startswith("-") and not (i and words[i - 1] == "--parallel")]
-            if repos and cmd_drain.resolve_repo(repos[0]) is not None:
-                return repos[0]
+    """The repo of the first plain `olivercode drain REPO` in `text` that resolves, or None. A handoff that names no drain gets no watch line (#1434),
+    and neither does a heads down line, since that run starts and follows its own drains (#1652)."""
+    for _number, name, _tail, words in commands(text):
+        options = cmd_drain.parse_args(words) if name == "drain" else None
+        if options and options["repos"] and "hours" not in options and cmd_drain.resolve_repo(options["repos"][0]) is not None:
+            return options["repos"][0]
     return None
 
 
