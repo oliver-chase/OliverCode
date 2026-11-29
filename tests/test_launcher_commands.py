@@ -76,6 +76,25 @@ class TestInstall(HomeCase):
                 cmd_install._schedule_jobs()
             self.assertEqual([sched.call_args_list, daily.call_args_list], [[mock.call(True)]] * 2)
 
+    def test_a_mac_install_lists_each_job_with_when_it_runs_and_what_it_changes(self):
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.object(cmd_install, "real_home", return_value=True), \
+                mock.patch("lib.cmd_ghreplay.schedule", return_value=0), mock.patch("lib.maintain.schedule") as daily, \
+                mock.patch.dict(os.environ, {"XPC_SERVICE_NAME": "com.olivercode.maintain"}):
+            _, out = quiet(cmd_install._schedule_jobs)
+        daily.assert_not_called()  # the job running this install is listed and never reloaded
+        for text in ("GitHub replay job loaded", "Runs every 10 minutes. Sends", "daily maintenance job is running this install",
+                     "Runs daily at 06:30. Deletes merged local branches"):
+            self.assertIn(text, out)
+
+    def test_an_install_off_macos_says_no_job_was_scheduled_and_what_to_run_by_hand(self):
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=False), \
+                mock.patch("lib.cmd_ghreplay.schedule") as replay, mock.patch("lib.maintain.schedule") as daily:
+            _, out = quiet(cmd_install.command_install, self.root)
+        replay.assert_not_called()
+        daily.assert_not_called()
+        for text in ("No job was scheduled", "`olivercode gh-limit replay`, every 10 minutes", "`olivercode maintain --fix`, daily at 06:30"):
+            self.assertIn(text, out)
+
     def test_existing_real_claude_md_is_backed_up_not_destroyed(self):
         claude_dir = self.tmp / ".claude"
         claude_dir.mkdir(parents=True)

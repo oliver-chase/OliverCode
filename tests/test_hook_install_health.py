@@ -13,7 +13,7 @@ from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
 from lib import health_checks  # noqa: E402
 
@@ -186,3 +186,37 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         note = " ".join(session_check.notes(repo, claude))
         self.assertIn("core.hooksPath is unset", note)
         self.assertIn("olivercode sync-hooks", note)
+
+
+class TestMissingJobs(unittest.TestCase):
+    """A job install schedules that is not loaded is named by health, maintain and the session start, and a loaded one prints nothing (#1597)."""
+
+    def run_with(self, loaded, real=True):
+        for patcher in (mock.patch.object(cmd_install, "real_home", return_value=real),
+                        mock.patch.object(health_checks, "install_linked", return_value=True),
+                        mock.patch.object(health_checks.launchd, "loaded", side_effect=lambda label: label in loaded),
+                        mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": ""})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return load_script("scripts/hooks/session_check.py", "session_check_1597")
+
+    def test_a_missing_job_gets_one_line_with_what_stops_and_the_command(self):
+        session_check = self.run_with({"com.olivercode.gh-replay"})
+        (note,) = session_check.job_notes()
+        for text in ("daily maintenance job is not loaded", "stops updating itself", "`olivercode maintain --schedule`"):
+            self.assertIn(text, note)
+        self.assertNotIn("\n", note)
+        self.assertEqual(note, session_check.payload([note], [note])["systemMessage"])
+        result, out = quiet(health_checks._check_scheduled_jobs, temp_dir(self))
+        self.assertEqual((0, 1, 0), result)
+        self.assertIn(f"[FAIL] {note[:-1]}", out)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual([], session_check.job_notes())
+
+    def test_loaded_jobs_and_a_machine_with_none_scheduled_print_nothing(self):
+        session_check = self.run_with({"com.olivercode.gh-replay", "com.olivercode.maintain"})
+        self.assertEqual([], session_check.job_notes())
+        self.assertEqual(((0, 0, 0), ""), quiet(health_checks._check_scheduled_jobs, temp_dir(self)))
+        with mock.patch.object(cmd_install, "real_home", return_value=False), mock.patch.object(health_checks.launchd, "loaded") as asked:
+            self.assertEqual([], session_check.job_notes())
+        asked.assert_not_called()
