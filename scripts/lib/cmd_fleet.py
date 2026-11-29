@@ -1,17 +1,19 @@
-"""Launcher commands that act on OliverCode and its private repos: backlog-setup, sync-hooks and update."""
+"""Launcher commands that act on OliverCode and the repos that run its hooks: backlog-setup, sync-hooks and update."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from lib import backlog_setup as _backlog_setup
-from lib import gitfiles, repo_gates, repo_profiles, update_state
+from lib import gitfiles, placement, repo_gates, repo_profiles, update_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag
+from lib.cmd_repo import repo_visibility
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import OC_ROOT, load_local
 from lib.local_config import private_repos as _private_repos
@@ -162,7 +164,7 @@ def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: s
         return False
 
 
-def _name_unsynced(oc_root: Path) -> None:
+def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
     """Name each cloned repo in an older release's fleet registry that sync-hooks does not reach, so none goes stale unseen (#1595).
 
     The registry is the first of these that exists, in the order that release read them."""
@@ -174,7 +176,7 @@ def _name_unsynced(oc_root: Path) -> None:
     registry = next((path for path in candidates if path.is_file()), None)
     if registry is None:
         return
-    reached = {root.resolve() for root in [oc_root, *private]}
+    reached = {root.resolve() for root in [oc_root, *private, *(adopted or [])]}
     found = False
     try:
         moved = load_local().get("repoPaths") or {}
@@ -187,12 +189,55 @@ def _name_unsynced(oc_root: Path) -> None:
         print(f"  [NOT SYNCED] {registry} could not be read ({exc!r}), so the repos it lists are no longer synced and are not named")
         return
     if found:
-        print(f"  {registry} lists them, and this release syncs only the privateRepos in olivercode.local.json. "
-              "They keep the hooks they have. List a repo there only if it is private, since it gets the private hooks.")
+        print(f"  {registry} lists them, and this release syncs the privateRepos in olivercode.local.json and the repos under repoRoot "
+              "that hold QUALITY_BASELINE.md. They keep the hooks they have. List a repo in privateRepos only if it is private, since it gets the private hooks.")
+
+
+FROM_UPDATE_ENV = "OLIVERCODE_FROM_UPDATE"  # update sets it for the hook sync it starts
+UPDATE_COMMAND = re.compile(r"(?i)^\S*python.*[/ ]olivercode update( --story \S+)?$")
+
+
+def _run_by_update() -> bool:
+    """True when `olivercode update` started this process. An update from an older release, such as the one that brings
+    this code in, sets no variable, so the parent's command line is read too (#1599)."""
+    if os.environ.get(FROM_UPDATE_ENV):
+        return True
+    try:
+        parent = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(os.getppid())], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False  # shortcut: an older update on a machine with no usable ps syncs like sync-hooks, drop the ps read once no release lacks the variable
+    return bool(UPDATE_COMMAND.search(parent.stdout.strip()))
+
+
+def _repos_under_root(oc_root: Path) -> list[Path]:
+    """Every checkout under repoRoot except OliverCode, leaving out `_worktrees`, `_archive` and every other `_` folder."""
+    root = placement.config().root
+    return sorted(path for path in placement.checkouts(root)
+                  if path.resolve() != oc_root.resolve() and not any(part.startswith("_") for part in path.relative_to(root).parts))
+
+
+def _left_alone(name: str, root: Path, listed: bool) -> str:
+    """Why sync-hooks writes nothing in this repo, or "". An archived repo is told apart by repo_state."""
+    if not (root / ".git").exists():
+        return f"no .git at {root}"
+    if not listed and placement.is_worktree(root):
+        return "a linked worktree"
+    if not listed and not (root / "QUALITY_BASELINE.md").is_file():
+        return "no QUALITY_BASELINE.md, so it has not adopted these hooks"
+    own = repo_profiles.own_hooks_path(root)
+    if own:
+        return f"it runs its own hooks path, {own}"
+    if placement.belongs_to_other_device(name, _repo_state.origin(root)):
+        return "it belongs to another device (otherDeviceRepos or otherDeviceOwners)"
+    return ""
 
 
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None) -> int:
-    """Converge hooks + core.hooksPath in every private repo (OliverCode itself is not walked).
+    """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
+
+    An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry, and its GitHub
+    visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
+    When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks differ is named.
 
     With commit=True each repo's changed hook files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
@@ -201,29 +246,52 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         print("sync-hooks --commit needs --story REF, the story from your backlog that the commit cites.")
         return 1
     templates_dir = repo_gates.hook_templates(oc_root)
-    updated = 0
-    skipped = 0
+    from_update = _run_by_update()
+    updated = current = skipped = unsynced = 0
     failed_repos: list[str] = []
+    adopted: list[Path] = []
 
-    for name, root in _private_repos().items():
-        if (root / ".git").exists():
-            if _repo_state.skipped(name, root):
-                skipped += 1
-                continue
-            if _sync_one(name, root, failed_repos, lambda: _install_hook_pair(root, templates_dir, private_repo=True),
-                         f"  [OK] {name}: private-variant hook synced, hooksPath set", commit, story):
-                updated += 1
-        else:
-            print(f"  [SKIP] {name}: no .git at {root}")
+    private = _private_repos()
+    listed_paths = {root.resolve() for root in private.values()}
+    targets = [(name, root, True) for name, root in private.items()]
+    targets += [(root.name, root, False) for root in _repos_under_root(oc_root) if root.resolve() not in listed_paths]
+    for name, root, listed in targets:
+        why = _left_alone(name, root, listed)
+        if not listed and (root / "QUALITY_BASELINE.md").is_file():
+            adopted.append(root)
+        if why:
+            print(f"  [SKIP] {name}: {why}")
+        if why or _repo_state.skipped(name, root):
             skipped += 1
-    _name_unsynced(oc_root)
+            continue
+        visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
+        is_private = visibility != "public"
+        matches = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
+                   and not (root / ".githooks" / "pre-commit-private").exists())
+        read_only = from_update and not listed
+        if read_only and not matches:
+            print(f"  [NOT SYNCED] {name}: the hooks in {root} differ, and update writes into no repo outside privateRepos. "
+                  "Sync them with: olivercode sync-hooks")
+            unsynced += 1
+            continue
+        line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if matches else f"{visibility}-variant hook synced, hooksPath set")
+        if unread:
+            line += f" (public because {unread})"
+        install = (lambda: None) if matches else (lambda: _install_hook_pair(root, templates_dir, private_repo=is_private))
+        if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story):
+            current += matches
+            updated += not matches
+    _name_unsynced(oc_root, adopted)
 
-    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
+    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "")
+          + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
 
 
 def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
     """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
+
+    The hook sync names each adopted repo outside privateRepos whose hooks differ and writes nothing in it.
 
     A dirty, mid-rebase or diverged checkout is refused before anything changes (update_state.py).
 
@@ -258,5 +326,6 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
         return pull_code
     launcher = [sys.executable, str(root / "scripts" / "olivercode")]
     install_code = subprocess.run([*launcher, "install"]).returncode
-    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])]).returncode
+    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
+                               env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
     return install_code or sync_code
