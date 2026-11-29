@@ -42,7 +42,7 @@ class TestValidateTimeout(unittest.TestCase):
         repo = temp_dir(self)
         (repo / "scripts").mkdir()
         (repo / "scripts" / "validate.sh").write_text("exit 0\n")
-        with mock.patch.object(agent_loop.subprocess, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
+        with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
             passed, tail = agent_loop.validate(repo)
         self.assertFalse(passed)
         self.assertIn("ran past", tail)
@@ -59,7 +59,7 @@ class TestValidateOnce(unittest.TestCase):
 
     def argv(self, code=0):
         ran = agent_loop.subprocess.CompletedProcess([], code, "ok", "")
-        with mock.patch.object(agent_loop.subprocess, "run", return_value=ran) as run, mock.patch.object(agent_loop.validated, "record") as record:
+        with mock.patch.object(agent_loop.run_scope, "run", return_value=ran) as run, mock.patch.object(agent_loop.validated, "record") as record:
             agent_loop.validate(self.repo)
         return run.call_args.args[0], record
 
@@ -74,9 +74,9 @@ class TestValidateOnce(unittest.TestCase):
     def test_a_timeout_exit_and_a_runner_timeout_both_report_the_timed_out_code(self):
         """#1436: exit 124 from the gates and a runner timeout are the same code, and neither records a pass."""
         ran = agent_loop.subprocess.CompletedProcess([], 124, "", "gate stopped")
-        with mock.patch.object(agent_loop.subprocess, "run", return_value=ran), mock.patch.object(agent_loop.validated, "record") as record:
+        with mock.patch.object(agent_loop.run_scope, "run", return_value=ran), mock.patch.object(agent_loop.validated, "record") as record:
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
-        with mock.patch.object(agent_loop.subprocess, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
+        with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
         record.assert_not_called()
 

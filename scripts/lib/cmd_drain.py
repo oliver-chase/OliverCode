@@ -24,7 +24,7 @@ from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, validated
+from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, validated
 from lib.open_issues import fetch as fetch_open, owner_gated, rank
 from lib.cmd_land import command_land
 from lib.validate_gates import PROGRESS
@@ -708,7 +708,7 @@ def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, i
     except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row (#1011)
         return False, 0
     finally:
-        if not handed:
+        if not handed and not run_scope.stopped():  # a stopped drain has released its claims already (#1615)
             io.release(n)
 
 
@@ -881,6 +881,19 @@ def _stop_on_term(signum, frame):
     raise KeyboardInterrupt
 
 
+def _hangup_handler():
+    """A SIGHUP, such as a closed terminal, ends a run the same way, because builder and validation sessions do not get the hangup themselves (#1615)."""
+    terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()]  # read now: a closed terminal may no longer say it is one
+
+    def stop(signum, frame):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closing terminal can hang up twice, and the second must not cut the cleanup short
+        for name in terminal:  # a write to a closed terminal raises, which would skip the cleanup
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+        raise KeyboardInterrupt
+
+    return stop
+
+
 def log_queue(io, state: dict, stories: list[dict]) -> None:
     """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
     from the latest row, so they never read the board themselves (#1570)."""
@@ -892,7 +905,7 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
 
 
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
-    """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C or SIGTERM) releases
+    """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
     the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
     checkout leaves the head the run started on, which `state['moved']` then names, or once a validation called a command that is gone (#1480)."""
     running: dict = {}
@@ -1129,7 +1142,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 break
             step()
-    except BaseException:  # Ctrl-C or SIGTERM (#1076): the stories in flight go back to Ready and their claims go, then the stop goes on
+    except BaseException:  # Ctrl-C, SIGTERM or SIGHUP (#1076): the stories in flight go back to Ready and their claims go, then the stop goes on
         stopped = True
         unfinished = {i["number"]: i for i in [*running.values(), *committed.values()]}
         for fut, batch in landing.items():  # the batch in flight is waited for, so a story it lands is not put back on Ready
@@ -1252,7 +1265,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     slug = slug_of(repo)
     io, pid = io_factory(repo, slug, parallel=parallel), os.getpid()
     on_main = threading.current_thread() is threading.main_thread()  # signal handlers can only be set on the main thread (#1076)
-    previous = signal.signal(signal.SIGTERM, _stop_on_term) if on_main else None
+    previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_on_term)} if on_main else {}
+    if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays
+        previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
     code, state, ran, restart = 0, new_state(), False, False
     try:
         if not take_run(io, slug, f"drain {repo.name}"):
@@ -1294,8 +1309,10 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
             landed, retry = len(state["closed"]), len(state["blocked"]) + len(state.get("base", ()))
             notify(f"Done: {landed} {'story' if landed == 1 else 'stories'} landed. {retry} will try again.{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
-        if on_main:
-            signal.signal(signal.SIGTERM, previous)
+        if code == 130:
+            run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here (#1615)
+        for sig, handler in previous.items():  # put back after stop_all, so a second hangup cannot end the process while it works
+            signal.signal(sig, handler)
     if code == 130:  # builder threads would hold the exit until their sessions end, so a stopped run ends the process here (#1076)
         sys.stdout.flush()
         sys.stderr.flush()

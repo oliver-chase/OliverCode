@@ -26,7 +26,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, run_lock, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, intake, local_config, maintain, repo_profiles, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.local_config import OC_ROOT
 from lib import gitfiles
@@ -59,20 +59,23 @@ def _run(wt: Path, log, *cmd: str, env: dict | None = None) -> bool:
 
 
 def _validates(wt: Path, log, say=print) -> bool:
-    """Validate up to twice. Every line goes to the log, and each gate's start, finish and budget line also prints at that moment."""
+    """Validate up to twice, each run in a temp folder of its own and held to the runner's time limit (#1615). Every line goes to the log, and each
+    gate's start, finish and budget line also prints at that moment."""
     for _ in range(2):
         try:
-            proc = subprocess.Popen(agent_loop.validation_command(wt) or ["false"], cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    errors="replace")
+            with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, cwd=wt, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                for line in proc.stdout:
+                    log.write(line)
+                    if line.startswith(PROGRESS):
+                        say(line.rstrip("\n"), flush=True)
+                code = proc.wait()
+            if proc.timed_out:
+                log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
+            elif code == 0:
+                return True
         except OSError as exc:
             log.write(f"validate: {exc}\n")
-        else:
-            for line in proc.stdout:
-                log.write(line)
-                if line.startswith(PROGRESS):
-                    say(line.rstrip("\n"), flush=True)
-            if proc.wait() == 0:
-                return True
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False

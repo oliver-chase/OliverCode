@@ -24,7 +24,7 @@ class TestRunCli(unittest.TestCase):
 
     def call(self, stdout=REPLY, code=0, **kw):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")
-        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("subprocess.run", return_value=ran) as run:
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran) as run:
             out = model.run_cli("task", str(self.home), session="s1", **kw)
         return run, out
 
@@ -87,7 +87,7 @@ class TestRunCli(unittest.TestCase):
     def test_the_stop_reason_and_the_stderr_tail_come_back_on_a_failed_call(self):
         capped = json.dumps({"subtype": "error_max_turns", "terminal_reason": "max_turns", "is_error": True, "session_id": "abc", "errors": ["Reached maximum number of turns (30)"]})
         ran = mock.Mock(returncode=1, stdout=capped, stderr="x" * 2000 + "warn")
-        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("subprocess.run", return_value=ran):
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", return_value=ran):
             out = model.run_cli("task", str(self.home))
         self.assertEqual((1, "max_turns", "abc"), (out["code"], out["stop"], out["session_id"]))
         self.assertIn("maximum number of turns", out["text"])
@@ -95,7 +95,7 @@ class TestRunCli(unittest.TestCase):
 
     def test_a_timeout_names_the_session_it_stopped(self):
         import subprocess
-        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("claude", 1)):
+        with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", side_effect=subprocess.TimeoutExpired("claude", 1)):
             with self.assertRaises(model.ModelTimeout) as caught:
                 model.run_cli("task", str(self.home), resume="abc")
         self.assertEqual("abc", caught.exception.session_id)
@@ -117,7 +117,7 @@ class TestRunCli(unittest.TestCase):
     def test_a_project_only_run_refuses_to_start_when_no_olivercode_hook_is_installed(self):
         path = self.home / "settings.json"
         path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}))
-        with mock.patch.object(model, "user_settings", return_value=path), mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("subprocess.run") as run:
+        with mock.patch.object(model, "user_settings", return_value=path), mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run") as run:
             with self.assertRaisesRegex(model.ModelError, "install"):
                 model.run_cli("task", str(self.home), project_only=True)
         run.assert_not_called()

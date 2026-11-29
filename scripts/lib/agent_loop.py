@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import failure_log, gitfiles, model, usage_sessions, validated
+from lib import failure_log, gitfiles, model, run_scope, usage_sessions, validated
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
@@ -115,7 +115,7 @@ def validate_code(cwd: str | Path) -> tuple[int, str]:
     if command is None:
         return 1, NO_VALIDATION
     try:
-        ran = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
+        ran = run_scope.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
     except subprocess.TimeoutExpired:
         return TIMED_OUT, f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
     if ran.returncode == 0:

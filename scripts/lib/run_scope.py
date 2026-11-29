@@ -1,0 +1,208 @@
+"""One temp folder for each build and validation, removed with every process the run started (#1615).
+
+`popen` and `run` start a command in its own session with TMPDIR, TMP and TEMP naming a new folder. When the command ends, passes its time limit or the
+runner is stopped, every process the run still holds is ended and the folder is removed. A run's processes are the ones in its session, the ones whose
+environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
+shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
+there ignores TMPDIR; a runner killed with SIGKILL leaves its folder in /tmp. Sweep old run folders by owner pid when one of these is seen.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
+
+BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
+VARS = ("TMPDIR", "TMP", "TEMP")
+GRACE = 3.0  # seconds a process gets to end after each signal
+DRAIN = 30  # seconds `run` waits past its limit for output that a process it could not find still holds open
+
+_active: set[_Run] = set()
+_starting = threading.Lock()  # held while a run starts, so stop_all finds each run with its process or not at all
+_stopped = False  # True once stop_all ran
+
+
+def _table(*args: str) -> list[str]:
+    try:
+        return subprocess.run(["ps", "-A", *args], capture_output=True, text=True, errors="replace").stdout.splitlines()
+    except OSError:
+        return []
+
+
+def _marked(folder: str) -> set[int]:
+    """The processes whose environment names the run folder, which finds one that left the tree and the group."""
+    needle = f"TMPDIR={folder}"
+    found = set()
+    if os.path.isdir("/proc/self"):
+        for entry in Path("/proc").glob("[0-9]*"):
+            with contextlib.suppress(OSError):
+                if needle.encode() in (entry / "environ").read_bytes().split(b"\0"):
+                    found.add(int(entry.name))
+        return found
+    named = re.compile(rf"(?<!\S){re.escape(needle)}(?!\S)")
+    return {int(line.split()[0]) for line in _table("-E", "-ww", "-o", "pid=,command=") if named.search(line)}
+
+
+def _session(pid: int) -> int:
+    try:
+        return os.getsid(pid)
+    except OSError:
+        return 0
+
+
+def _found(proc: subprocess.Popen, folder: str, seen: set[int]) -> set[int]:
+    """The run's live processes. `seen` keeps one that was found before its parent ended."""
+    rows = [(int(f[0]), int(f[1]), int(f[2]), f[3]) for f in (line.split() for line in _table("-o", "pid=,ppid=,pgid=,state=")) if len(f) == 4]
+    pids = seen | _marked(folder) | {pid for pid, *_ in rows if _session(pid) == proc.pid}
+    if proc.returncode is None:  # once the root is reaped, its number can belong to another process
+        pids.add(proc.pid)
+    size = -1
+    while size != len(pids):
+        size = len(pids)
+        groups = {group for pid, _, group, _ in rows if pid in pids} - {os.getpgrp()}
+        pids |= {pid for pid, parent, group, _ in rows if parent in pids or group in groups}
+    return {pid for pid, _, _, state in rows if pid in pids and not state.startswith("Z")} - {os.getpid()}
+
+
+def _end(proc: subprocess.Popen, folder: str) -> None:
+    seen: set[int] = set()
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        told: set[int] = set()
+        deadline = monotonic() + GRACE
+        while monotonic() < deadline:
+            live = _found(proc, folder, seen)
+            if not live:
+                return
+            seen |= live
+            for pid in live - told:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, sig)
+            told |= live
+            sleep(0.05)
+
+
+def _remove(folder: str) -> None:
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder):
+        return
+    if not os.path.islink(folder):  # a test that took away its own write permission would keep the folder
+        for root, dirs, _ in os.walk(folder):
+            for path in (root, *(os.path.join(root, d) for d in dirs)):
+                if not os.path.islink(path):
+                    with contextlib.suppress(OSError):
+                        os.chmod(path, 0o700)
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        from lib import agent_loop, failure_log  # local import: agent_loop imports this module
+        agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
+
+
+class _Run:
+    def __init__(self):
+        self.folder = tempfile.mkdtemp(prefix="oc-run-", dir=BASE)
+        self.proc: subprocess.Popen | None = None
+        self.closed = False
+        self.lock = threading.RLock()  # the watcher, the caller and stop_all can end one run at once
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.proc:
+                _end(self.proc, self.folder)
+                self.proc.kill()  # does nothing once it ended, and ends it when the process list could not be read
+                self.proc = None
+
+    def close(self) -> None:
+        with self.lock:
+            if not self.closed:
+                self.stop()
+                _remove(self.folder)
+                self.closed = True
+        _active.discard(self)
+
+    def watch(self, proc: subprocess.Popen, timeout: float | None) -> None:
+        """End the run when its command ends, so nothing it left holds the output open, or when it passes the limit."""
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            proc.timed_out = True
+        self.stop()
+
+
+def stopped() -> bool:
+    """True once stop_all ran, so a thread it woke leaves the stopped runner's records alone."""
+    return _stopped
+
+
+def stop_all() -> None:
+    """End every run still open in this process and refuse any later one, for a stop that leaves through os._exit, which runs no finally block."""
+    global _stopped
+    with _starting:
+        _stopped = True
+        runs = list(_active)
+    for run_ in runs:
+        run_.close()
+
+
+@contextlib.contextmanager
+def _signals_unwind():
+    """SIGTERM and SIGHUP raise while a run is open on the main thread, so the run is ended on the way out. By default they end the runner at once, and
+    the run's processes, which are in their own session, would keep going."""
+    def leave(signum, frame):
+        raise SystemExit(128 + signum)
+
+    main = threading.current_thread() is threading.main_thread()  # only it may set a handler
+    taken = [s for s in (signal.SIGTERM, signal.SIGHUP) if main and signal.getsignal(s) == signal.SIG_DFL]
+    for sig in taken:
+        signal.signal(sig, leave)
+    try:
+        yield
+    finally:
+        for sig in taken:
+            signal.signal(sig, signal.SIG_DFL)
+
+
+@contextlib.contextmanager
+def popen(argv: list[str], timeout: float | None = None, env: dict | None = None, **kw):
+    """subprocess.Popen inside a run folder of its own. `timed_out` on the process is True once the run passed `timeout` seconds and was stopped.
+    After stop_all it raises SystemExit, for a new run and for one the stop ended, so no thread takes the stop for a crash or a failed run."""
+    with _signals_unwind():
+        run_ = None
+        try:
+            with _starting:
+                if _stopped:
+                    raise SystemExit("The runner is stopping, so no new run starts.")
+                run_ = _Run()
+                _active.add(run_)
+                env = {**(os.environ if env is None else env), **dict.fromkeys(VARS, run_.folder)}
+                proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+                proc.timed_out = False
+                run_.proc = proc
+            threading.Thread(target=run_.watch, args=(proc, timeout), daemon=True).start()
+            with proc:
+                try:
+                    yield proc
+                finally:
+                    run_.stop()  # before Popen's exit, which waits for the command
+        finally:
+            if run_:
+                run_.close()
+            if _stopped:  # replaces the ended run's result, and any error that ending it caused
+                raise SystemExit("The runner is stopping, so the run has no result.")
+
+
+def run(argv: list[str], timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run inside a run folder of its own. Raises subprocess.TimeoutExpired once the run passed `timeout` seconds and was stopped."""
+    with popen(argv, timeout=timeout, **kw) as proc:
+        out, err = proc.communicate(timeout=None if timeout is None else timeout + DRAIN)
+    if proc.timed_out:
+        raise subprocess.TimeoutExpired(argv, timeout, out, err)
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
