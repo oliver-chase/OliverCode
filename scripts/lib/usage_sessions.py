@@ -43,15 +43,19 @@ def _add(total: dict, message: dict) -> None:
         total[key] += int(message["usage"].get(field) or 0)
 
 
-def usage_between(path: Path, start: float, end: float) -> dict:
-    """The input, output, cache_read and cache_write tokens of the assistant messages in a transcript written from START to END (epoch seconds), each message id counted once,
-    and the model of the last one ("" when none fell in the window)."""
-    total, seen, model = dict.fromkeys(TOKENS, 0), set(), ""
+def usage_between(path: Path, start: float, end: float, counted: tuple[float, float] | None = None, seen: set | None = None) -> dict:
+    """The input, output, cache_read and cache_write tokens of the assistant messages in a transcript written from START to END (epoch seconds) and outside COUNTED, a span
+    an earlier landing summed (#1621), and the model of the last one ("" when none was summed). A message counts once, at the time of its first line, so one whose later
+    lines pass a window's edge is not summed again. Pass one SEEN set to count each id once across several files."""
+    total, seen, model = dict.fromkeys(TOKENS, 0), set() if seen is None else seen, ""
     try:
         for at, message in messages(path):
-            if not start <= at <= end or (message.get("id") and message["id"] in seen):
+            if message.get("id"):
+                if message["id"] in seen:
+                    continue
+                seen.add(message["id"])
+            if not start <= at <= end or (counted and counted[0] <= at <= counted[1]):
                 continue
-            seen.add(message.get("id"))
             model = message.get("model") or model
             _add(total, message)
     except OSError:
