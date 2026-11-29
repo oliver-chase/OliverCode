@@ -398,6 +398,75 @@ class Reap(unittest.TestCase):
             self.assertEqual([], session_reap.sweep(True))
         self.assert_running()
 
+    def set_project(self, project=None):
+        """Name the project in the writer's retired record, or drop the name when `project` is None (#1668)."""
+        with cmd_handoff.thread_state() as state:
+            record = state["retired"]["writer"]
+            if project is None:
+                record.pop("project", None)
+            else:
+                record["project"] = project
+
+    def reply(self, text, at=HANDED_OFF + 10, **extra):
+        return self.row("assistant", at, message={"content": [{"type": "text", "text": text}]}, **extra)
+
+    def replies(self):
+        return session_reap.replies_path("OliverCode")
+
+    def test_a_retired_chat_saves_its_replies_after_the_handoff_and_then_ends(self):
+        self.set_project("OliverCode")
+        self.write_rows(self.reply("before the handoff", at=HANDED_OFF - 5), self.reply("Result: 2 landed."),
+                        self.reply("a side agent's words", isSidechain=True))
+        self.assert_ended()
+        saved = self.replies().read_text(encoding="utf-8")
+        self.assertIn("Result: 2 landed.", saved)
+        self.assertNotIn("before the handoff", saved)
+        self.assertNotIn("side agent", saved)
+        self.assertIn("1 reply after the handoff saved", self.logged())
+
+    def test_a_chat_that_waits_on_a_helper_saves_its_replies_once_the_helper_ends(self):
+        self.set_project("OliverCode")
+        self.write_rows(self.reply("Helper started, waiting for its result."))
+        self.machine.add(103, CHAT, "claude", "-p build", group=CHAT)  # a helper the chat started
+        self.assertFalse(self.replies().exists())
+        self.assert_kept("a Claude session is running under it")
+        self.assertFalse(self.replies().exists())
+        self.write_rows(self.reply("Helper result: 3 stories built."))
+        helper_gone = (lambda seconds: (self.machine.live.pop(103, None), self.sleep(seconds)))
+        with mock.patch.object(session_reap, "WAIT", 3600), mock.patch.object(session_reap, "sleep", helper_gone):
+            self.assertTrue(session_reap.check("writer"), self.logged())
+        self.assertIn("Helper result: 3 stories built.", self.replies().read_text(encoding="utf-8"))
+
+    def test_a_chat_whose_record_names_no_project_saves_nothing(self):
+        self.set_project(None)
+        self.write_rows(self.reply("Result: 2 landed."))
+        self.assert_ended()
+        self.assertFalse(self.replies().exists())
+
+    def test_a_chat_that_replied_nothing_after_its_handoff_saves_nothing(self):
+        self.set_project("OliverCode")
+        self.write_rows(self.reply("before the handoff", at=HANDED_OFF - 5))
+        self.assert_ended()
+        self.assertFalse(self.replies().exists())
+
+    def test_a_later_handoff_of_the_project_keeps_its_replies_file(self):
+        self.set_project("OliverCode")
+        self.write_rows(self.reply("Result from the older chat."))
+        self.replies().write_text("the newer handoff's replies", encoding="utf-8")
+        with cmd_handoff.thread_state() as state:
+            state["retired"]["newer"] = {"app": "local_newer", "time": "", "wrote": HANDED_OFF + 100, "project": "OliverCode"}
+        self.assert_ended()
+        self.assertEqual("the newer handoff's replies", self.replies().read_text(encoding="utf-8"))
+
+    def test_a_heads_down_run_with_its_own_process_survives_the_writer_end(self):
+        run, drain = 300, 301  # the run is started in its own session, so it is no child of the chat (#1652)
+        self.machine.add(run, 1, "/opt/Python", "-u -m lib.cmd_headsdown", group=run)
+        self.machine.add(drain, run, "/opt/Python", "/oc/scripts/olivercode drain shop --foreground", group=drain)
+        self.assert_ended()
+        self.assertIn(run, self.machine.live)
+        self.assertIn(drain, self.machine.live)
+        self.assertNotIn(run, [pid for pid, _ in self.machine.signals])
+
 
 if __name__ == "__main__":
     unittest.main()

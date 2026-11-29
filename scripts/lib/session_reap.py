@@ -5,7 +5,8 @@ minutes, saves its uncommitted work, then ends its process and the commands unde
 worktree. A chat that is starred, named by an open owner item, typed in after the handoff, mid-turn, running a land, validation or drain, or that cannot be
 read keeps running. session-reap.log in the OliverCode home names each chat that is kept or ended, and why. closeHandedOffChats false turns it off.
 `sweep` is the daily pass of `maintain --fix` (#1636): it judges every handed-off chat once, the retired ones and the older ones whose last handoff write
-another chat read, and ends the ones it can. An older chat no one read, or one with no process, is not named.
+another chat read, and ends the ones it can. An older chat no one read, or one with no process, is not named. Before a retired chat is ended, its replies
+after the handoff are saved to the project's replies file in the OliverCode home, for the next thread to read (#1668).
 shortcut: a chat that stays busy past the hour waits for the next daily `maintain --fix`, which ends it once it is quiet.
 """
 
@@ -411,6 +412,53 @@ def save_work(folders: set[str], session: str) -> list[str]:
     return made
 
 
+def replies_path(project: str) -> Path:
+    """The file that holds what the last retired thread of `project` said after its handoff, in the OliverCode home (#1668)."""
+    return failure_log.home() / f"handoff-replies-{project}.md"
+
+
+def replies_after(path: Path, handed_off: float) -> list[str]:
+    """The text of each reply the chat wrote after `handed_off`, in order. A line that is not JSON is skipped, and a file that cannot be read has none."""
+    texts = []
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("type") != "assistant" or row.get("isSidechain"):
+                    continue
+                message = row.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                at = _when(row.get("timestamp"))
+                if at is None or at <= handed_off or not isinstance(content, list):
+                    continue
+                texts += [b["text"].strip() for b in content
+                          if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip()]
+    except OSError:
+        return []
+    return texts
+
+
+def save_replies(retired: dict, cli: str) -> int:
+    """Write the replies the retired chat gave after its handoff to its project's replies file, replacing the last one, and return how many were saved.
+    Nothing is saved when the record names no project, the chat replied nothing after its handoff, or a later handoff of the same project was read,
+    since that handoff's file is the newer one (#1668)."""
+    from lib import cmd_handoff  # here, because cmd_handoff imports this module
+    project, handed_off = retired.get("project"), retired.get("wrote")
+    if not project or not isinstance(handed_off, (int, float)):
+        return 0
+    if any(isinstance(rec, dict) and rec.get("project") == project and rec.get("wrote", 0) > handed_off for rec in cmd_handoff.stored_state()["retired"].values()):
+        return 0
+    path = usage_sessions.transcript(cli)
+    texts = replies_after(path, handed_off) if path else []
+    if texts:
+        failure_log.write_private(replies_path(project), f"Replies from the last {project} thread after its handoff, saved {failure_log.stamp()}:\n\n"
+                                  + "\n\n".join(texts) + "\n")
+    return len(texts)
+
+
 def stop(roots: set[int], rows: dict) -> list[int]:
     """End the chat's processes and everything under them, the chat first, and return the ones still running."""
     live = {pid: rows[pid][2] for pid in tree(roots, rows)}
@@ -429,15 +477,17 @@ def stop(roots: set[int], rows: dict) -> list[int]:
     return sorted(live)
 
 
-def end(judged: Callable[[], tuple], name: str) -> tuple[list[int], list[int]]:
-    """Save the chat's work, judge it again since the save took time, end its processes and log it. Returns the processes still running and
-    the ones ended."""
+def end(judged: Callable[[], tuple], name: str, retired: dict | None = None) -> tuple[list[int], list[int]]:
+    """Save the chat's work, judge it again since the save took time, save its replies after the handoff when `retired` is its record, end its processes
+    and log it. Returns the processes still running and the ones ended."""
     _, _, folders, cli = judged()
     saved = save_work(folders, cli)
     roots, rows, _, _ = judged()
     found = tree(roots, rows)
+    replies = save_replies(retired or {}, cli)
     left = stop(roots, rows)
     log(f"ended {name}: process {', '.join(map(str, sorted(roots)))} and the commands under it, {len(saved)} work snapshot(s) saved first"
+        + (f", {replies} repl{'y' if replies == 1 else 'ies'} after the handoff saved" if replies else "")
         + (f". Still running: {', '.join(map(str, left))}" if left else ""))
     return left, sorted(found - set(left))
 
@@ -448,6 +498,8 @@ def sweep(fix: bool) -> list[tuple[str, str]]:
     gets an ended line that names them (#1637). Nothing runs when the setting is off (#1636)."""
     if not enabled():
         return []
+    from lib import cmd_handoff
+    retired = {rec["app"]: rec for rec in cmd_handoff.stored_state()["retired"].values() if isinstance(rec, dict) and rec.get("app")}
     found = []
     for app, handed_off, names in handed_off_chats():
         if idle(app):
@@ -458,7 +510,7 @@ def sweep(fix: bool) -> list[tuple[str, str]]:
                 judge_chat(app, handed_off, names)
                 found.append(("would", f"{name} would be ended (run with --fix)"))
                 continue
-            left, ended = end(lambda: judge_chat(app, handed_off, names), name)
+            left, ended = end(lambda: judge_chat(app, handed_off, names), name, retired.get(app))
             if not left:
                 found.append(("ended", f"ended {name}"))
                 continue
@@ -478,12 +530,13 @@ def sweep(fix: bool) -> list[tuple[str, str]]:
 def check(writer: str) -> bool:
     """Judge the retired chat `writer` until it can be ended, a final reason keeps it or the wait runs out. True when it was ended."""
     from lib import cmd_handoff
-    app = (cmd_handoff.stored_state()["retired"].get(writer) or {}).get("app") or writer
+    record = cmd_handoff.stored_state()["retired"].get(writer) or {}
+    app = record.get("app") or writer
     name = chat_name(app)
     deadline, said = monotonic() + WAIT, ""
     while True:
         try:
-            return not end(lambda: judge(writer), name)[0]
+            return not end(lambda: judge(writer), name, record)[0]
         except Keep as keep:
             why, final = str(keep), keep.final
         except Exception as exc:  # whatever fails, a chat that cannot be judged keeps running
