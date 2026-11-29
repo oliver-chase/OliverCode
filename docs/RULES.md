@@ -40,6 +40,7 @@ Working rules that hold in every session:
 - Gate and lint findings get one pass: fix every finding, then re-run once
 - Read a file before its first edit, and grep for callers before changing a function signature
 - A deterministic script beats a model call, and a targeted grep or line range beats a whole-file read
+- A count, list or format check that code can verify runs as a command, and delegated work stays on Sonnet unless the owner names another model (#1663)
 
 `olivercode install` merges Claude Code hook entries into `~/.claude/settings.json`, each pointing at this checkout's script. Every entry is deterministic and fails open with a note on stderr, so a hook's own bug never blocks a commit or a session. `olivercode health` fails when one is missing.
 
