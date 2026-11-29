@@ -63,6 +63,9 @@ HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what
 FINDING = "\n\nFinding:\n"
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts (#1531)
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log (#1539)
+JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it (#1655)
+POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts (#1058)
+SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts (#1328)
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
@@ -491,7 +494,8 @@ class Io:
         lead = next(((sha, subject) for sha, subject, files in rows if intake.overlaps(sorted(files), area) and re.search(r"\(#\d+\)", subject)), None)
         if lead is None or not issue.get("comments"):
             return None
-        refused = any(f"no commit for (#{n})" in str(note.get("body") or "") for note in self.own_comments(n)[0])
+        bodies = (str(note.get("body") or "") for note in self.own_comments(n)[0])
+        refused = any(f"no commit for (#{n})" in body for body in bodies if not body.startswith(JUDGED))
         return lead if refused else None
 
     def land(self, worktree: Path, n: int) -> tuple[bool, str]:
@@ -524,13 +528,16 @@ class Io:
         """Validate several committed stories once as a stack, so each one's land reuses the pass (#1317)."""
         return cmd_land.stack([(wt, str(n)) for wt, n in items])
 
-    def comment(self, n: int, body: str) -> None:
-        """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it (#1603)."""
+    def comment(self, n: int, body: str) -> bool:
+        """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it (#1603).
+        Returns True when it was posted or queued."""
         self.said[n] = body
         post = ["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"]
         done = self.gh(post)
         if done.returncode and (gh_budget.refusal("rest") or gh_budget.is_limit(done.stderr)):
             gh_budget.enqueue(["gh", *post], cwd=str(self.repo))
+            return True
+        return not done.returncode
 
     def close_by_script(self, worktree: Path, n: int, why: str, stage: str = "landed") -> tuple[bool, str]:
         """Log the builder entry for the commit that names the story on origin's default branch, then close the story through complete_story.py
@@ -571,10 +578,16 @@ class Io:
         cfg = backlog_config(self.repo)
         cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": fields}]}]))
 
+    def send_cards(self) -> None:
+        """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued (#1655)."""
+        cmd_dispatch.batch_project.replay(out=sys.stdout, err=sys.stderr)
+
     def parked_for(self, n: int) -> str:
         """The cause a Backlog story was parked for ('overlap' or 'size'), or '' when its latest comment about it is not a parking or none is (#1348)."""
         cause = ""
         for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
+            if body.startswith(JUDGED):  # it parks nothing and ends no parking, whatever words it quotes (#1655)
+                continue
             if body.startswith(IDLE) or REFUSED in body or RETURNED in body:  # a stop for rounds that changed nothing (#1531) or a refused landing (#1539) ends any earlier parking, so no drain returns the card to Ready
                 cause = ""
             elif m := PARKED.search(body):
@@ -782,7 +795,7 @@ def policy_stop_in(repo: str, start: str) -> dict | None:
 
 def policy_stop_comment(stop: dict) -> str:
     """The one comment a policy-stopped story gets: the rule and gate, the last finding, the file it named and the one next action (#1058)."""
-    return (f"Stopped by the policy, so drain starts no restart: {stop['rule']} answered this builder's commit with ask, and a headless session cannot answer it.\n"
+    return (f"{POLICY}, so drain starts no restart: {stop['rule']} answered this builder's commit with ask, and a headless session cannot answer it.\n"
             f"- Gate: {stop['gate'] or 'none'}\n"
             f"- Last finding: {stop['finding'] or 'none'}\n"
             f"- File: {stop['file'] or 'none named'}\n"
@@ -882,7 +895,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             return False, tokens
     saved = io.save_work(worktree, n)
     if saved:  # the one comment names where the work is, so a split starts from it (#1328)
-        io.comment(n, f"Builder stopped without landing, and its work is kept on branch story/{n}, which no drain lands by itself.\n- Files changed: {', '.join(saved)}\n- Stop reason: {note}")
+        io.comment(n, f"{SAVED} story/{n}, which no drain lands by itself.\n- Files changed: {', '.join(saved)}\n- Stop reason: {note}")
     else:
         io.comment(n, f"Drain blocked: the builder crashed or timed out again after its one restart on {worktree}. Last reason: {note}")
     return False, tokens

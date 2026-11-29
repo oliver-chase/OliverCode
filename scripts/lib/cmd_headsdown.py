@@ -4,12 +4,12 @@
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
 landing or after the run returned a story to Ready. A repo whose drain made neither is done. A drain that ended for the usage limit or a GitHub hold is
 started again after a wait, a few times at most and within the run's time (#1666). A repo another run holds gets its drain once that run ends. The record
-names what each repo waited for. The run ends when every repo is done, or after the work in progress once its time or its spending cap is reached or `stop` is
-called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
+names what each repo waited for. Between drains a second reviewer, one model call a story, judges the stories the run's drains
+stopped (#1655, settle_stopped.py). The run ends when every repo is done, or after the work in progress once its time or its spending cap is reached or
+`stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
-No model call.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, failure_log, gh_budget, intake, local_config, run_lock
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
@@ -93,10 +93,13 @@ class Io:
     runner_alive = staticmethod(cmd_status.runner_alive)
     open_stories = staticmethod(cmd_status.board_open)
 
-    def returned(self, repo: dict) -> list[int]:
-        """The stories this run returned to Ready in the repo since its drain started.
-        shortcut: no step of the run returns a story yet, so this is always empty; the first step that returns one answers here."""
-        return []
+    def settle(self, record: dict, repo: dict, may_review) -> list[int]:
+        """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready (#1655). A fault in it never ends the run."""
+        try:
+            return settle_stopped.settle(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+        except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
+            print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return []
 
     def keep_awake(self, pid: int) -> bool:
         """Hold the computer awake until process `pid` exits, so the hold lasts as long as the run and no model session is started for it. False when
@@ -195,6 +198,15 @@ def check_end(io, record: dict, counted: set) -> None:
                          else TIME_REACHED if record["until"] and io.now() >= record["until"] else "")
 
 
+def may_review(io, record: dict, counted: set, pause: str) -> bool:
+    """True when one more reviewer may start: the drain did not end for the usage limit or a GitHub hold, and the run is not ending. It reads the spend
+    again and writes the record, so a run that is judging still reports itself alive."""
+    record["beat"] = io.now()
+    check_end(io, record, counted)
+    write(record)
+    return not pause and not record["why"]
+
+
 def end_rows(repo: dict) -> list[dict]:
     return [row for row in intake.run_rows() if row.get("stage") == "run-end" and row.get("slug") == repo["slug"]]
 
@@ -274,7 +286,8 @@ def run(io=None) -> int:
                 repo["landed"] += landed
                 repo["stopped"] += sum(row.get("stopped", 0) for row in ends)
                 pause = paused(ends)
-                if not pause and not landed and not io.returned(repo) and not run_lock.active(slug, io.now()):
+                returned = io.settle(record, repo, lambda: may_review(io, record, counted, pause))
+                if not pause and not landed and not returned and not run_lock.active(slug, io.now()):
                     done(repo, NO_PROGRESS)
                     continue
                 check_end(io, record, counted)  # no restart starts on a spend or a time read before the drain ended
