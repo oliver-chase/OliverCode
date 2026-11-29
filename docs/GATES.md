@@ -44,6 +44,18 @@ The private variant drops the PII gate because a private repo holds personal dat
 
 A gate reads its config (`docs/PII-GATE.json`, `docs/IDENTIFIER-GATE.json`) from HEAD, so a commit that edits the config does not exempt itself. Bootstrap writes the public variant, which runs the PII gate, when it cannot read a repo's visibility.
 
+### Kept hooks
+
+`sync-hooks`, the hook sync `update` starts and `olivercode bootstrap` compare a repo's hook files with the new ones before they write. A repo that would lose a check keeps its hooks, and each `[KEPT]` line names the check and the file to delete to accept the loss:
+
+- A check is a `GATE_NAME` line in the hook, or a marker for a check with no name of its own: the size baseline cap (`SIZE-RAISE-1`) and closes card (`CLOSES-CARD-1`)
+- A hook file the shared source did not build, or a `pre-commit` or `commit-msg` that names no check, is kept because its checks cannot be listed. A leftover `pre-commit-private`, which a sync deletes, is compared too
+- When `core.hooksPath` is unset or names another folder, each hook git runs from there counts, because a sync moves the path to `.githooks`. A repo with its own relative hooks folder is skipped as above
+
+In a kept repo `sync-hooks` writes and commits nothing, the test runner and `validate.sh` included. `bootstrap` writes no hook file and stamps the other files. `health` still reports the repo as out of date.
+
+To keep a check, move it into `pre-commit.local` in `.githooks/` or list it in `docs/SUITE-CHECKS.json` (see "Repo-local hook"), then delete the named file. Both run at commit, so a commit message or push check cannot move there. To accept a loss, delete each named file and run the command again, with or without `--commit`. A check that kept its name and now checks less is not seen unless a marker names it, and `backlog-setup` writes `commit-msg` without this comparison.
+
 ### Owner identifiers
 
 The gate builds its identifiers from `git log` authors (the full author name as one phrase, plus each email local part), from the owner segment of the `origin` remote, and from the string values of account, shop, store, handle, username, owner, brand and seller keys in the files that `configGlobs` lists. Noreply addresses, bots, Claude, GitHub and Anthropic are ignored. Matching is lowercase on whole words, for identifiers of 5 characters or more.

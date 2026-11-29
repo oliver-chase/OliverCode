@@ -51,7 +51,7 @@ class TestCommandSyncHooks(ScratchHome):
     def test_a_private_repo_gets_the_private_variant_as_its_live_hook_and_a_hooks_path(self):
         repo = scratch_repo(self.tmp / "vault")
         (repo / ".githooks").mkdir()
-        (repo / ".githooks" / "pre-commit-private").write_text("stale\n")
+        shutil.copy(TEMPLATES / "pre-commit-private", repo / ".githooks" / "pre-commit-private")  # a leftover copy that holds no other check
         code, out = self.sync({"vault": repo})
         self.assertEqual(code, 0)
         self.assertIn("[OK] vault: private-variant hook synced", out)
@@ -112,8 +112,8 @@ class TestCommandSyncHooks(ScratchHome):
         self.assertIsNone(cmd_fleet._without_queue_block(b"# managed:validate-queue block\nif x; then\n  echo\n"))
 
 
-class TestSyncHooksCommit(ScratchHome):
-    """`sync-hooks --commit`: the hook files sync wrote are committed by path, and only those."""
+class CommitCase(ScratchHome):
+    """One private repo named alpha, and a sync of it that commits unless told otherwise."""
 
     def setUp(self):
         super().setUp()
@@ -137,6 +137,10 @@ class TestSyncHooksCommit(ScratchHome):
                 mock.patch.object(cmd_fleet._repo_state, "archived", return_value=archived), \
                 mock.patch.dict(os.environ, git_env(), clear=True):
             return quiet(launcher.command_sync_hooks, self.oc, commit=commit, story=story)
+
+
+class TestSyncHooksCommit(CommitCase):
+    """`sync-hooks --commit`: the hook files sync wrote are committed by path, and only those."""
 
     def test_a_changed_hook_is_committed_by_path_and_an_unrelated_staged_file_stays_staged(self):
         repo = self.repo()
@@ -187,13 +191,14 @@ class TestSyncHooksCommit(ScratchHome):
     def test_a_hook_with_local_edits_before_sync_makes_the_repo_skip(self):
         repo = self.repo()
         self.sync()
-        (repo / ".githooks" / "pre-push").write_text("local edit\n")
+        edited = (TEMPLATES / "pre-push").read_text() + "# local edit\n"
+        (repo / ".githooks" / "pre-push").write_text(edited)
         head = git(repo, "rev-parse", "HEAD").stdout
         code, out = self.sync()
         self.assertEqual(0, code, out)
         self.assertIn("alpha: not committed, .githooks/pre-push already had uncommitted changes that are not the template", out)
         self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
-        self.assertEqual("local edit\n", (repo / ".githooks" / "pre-push").read_text())
+        self.assertEqual(edited, (repo / ".githooks" / "pre-push").read_text())
         code, out = self.sync()  # a re-run asks again and never commits the template over the edit (#1032)
         self.assertIn("not the template", out)
         self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
@@ -253,6 +258,161 @@ class TestSyncHooksCommit(ScratchHome):
             _, out = self.sync()
         self.assertIn("alpha: not committed, the repo's own gates refused it ([commit-msg] BLOCKED: refused)", out)
         self.assertEqual("", git(repo, "diff", "--cached", "--name-only").stdout)
+
+
+class TestSyncHooksKeepsChecks(CommitCase):
+    """A sync or bootstrap that would drop a check replaces no hook until the user deletes the named file (#1635)."""
+
+    def hook(self, repo, name="pre-commit", template=None, extra="", commit=True):
+        """Give the repo a hook built from TEMPLATE (its own name by default) with EXTRA appended, committed unless told otherwise."""
+        path = repo / ".githooks" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text((TEMPLATES / (template or name)).read_text() + extra)
+        path.chmod(0o755)
+        git(repo, "config", "core.hooksPath", ".githooks")
+        if commit:
+            git(repo, "add", f".githooks/{name}")
+            git(repo, "commit", "-q", "--no-verify", "-m", f"Add {name}")
+        return path
+
+    def state(self, repo):
+        """Every file in the checkout with its bytes, plus HEAD, the index and the hooks path."""
+        files = {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
+        return (files, git(repo, "rev-parse", "HEAD").stdout, git(repo, "status", "--porcelain").stdout,
+                git(repo, "config", "--get", "core.hooksPath", check=False).stdout)
+
+    def assert_kept(self, repo, *said, **kwargs):
+        before = self.state(repo)
+        code, out = self.sync(**kwargs)
+        self.assertEqual(0, code, out)
+        self.assertEqual(before, self.state(repo), out)
+        for words in said:
+            self.assertIn(words, out)
+        self.assertIn("alpha: nothing was written or committed", out)
+        self.assertIn("1 kept.", out)
+        self.assertNotIn("[OK] alpha", out)
+        return out
+
+    def test_each_check_that_would_go_is_named_with_its_file_and_every_hook_stays(self):
+        repo = self.repo()
+        path = self.hook(repo, extra='GATE_NAME="Size ratchet"\nGATE_NAME="Duplicate text"\n')
+        self.hook(repo, "pre-push", extra="# older\n")
+        for from_update in ("", "1"):
+            with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: from_update}):
+                out = self.assert_kept(repo, commit=False)
+            for check in ("Size ratchet", "Duplicate text"):
+                self.assertIn(f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
+        self.assertFalse((repo / ".githooks" / "commit-msg").exists())
+
+    def test_a_private_repos_personal_data_check_is_named_like_any_other(self):
+        repo = self.repo()
+        path = self.hook(repo, template="pre-commit")
+        out = self.assert_kept(repo, f'the check "PII" would go', f"delete {path}")
+        self.assertEqual(1, out.count("would go"), out)
+
+    def test_a_size_baseline_cap_under_a_shared_check_name_is_named(self):
+        repo = self.repo()
+        path = self.hook(repo, "commit-msg", extra="# SIZE-RAISE-1. A raise over the cap blocks.\n")
+        self.assert_kept(repo, f'the check "Size baseline cap" would go', f"delete {path}")
+
+    def test_a_hook_git_runs_from_another_folder_counts_as_a_check_that_would_go(self):
+        repo = self.repo()
+        shared = self.tmp / "shared-hooks"
+        shared.mkdir()
+        for folder, configured in ((repo / ".git" / "hooks", None), (shared, str(shared))):
+            with self.subTest(configured=configured):
+                if configured:
+                    git(repo, "config", "core.hooksPath", configured)
+                hook = folder / "pre-commit"
+                hook.write_text("#!/bin/sh\nexit 0\n")
+                hook.chmod(0o755)
+                self.assert_kept(repo, f"the hook {hook} would go", f"delete {hook}")
+                hook.unlink()
+                code, out = self.sync(commit=False)
+                self.assertEqual(0, code, out)
+                self.assertEqual(".githooks", git(repo, "config", "--get", "core.hooksPath").stdout.strip())
+                git(repo, "config", "--unset", "core.hooksPath")
+                shutil.rmtree(repo / ".githooks")
+
+    def test_a_kept_repo_gets_no_runner_update_and_no_commit(self):
+        repo = self.repo()
+        (self.oc / "scripts" / "lib").mkdir(parents=True)
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "smoke_runner.py").write_text("# older\n")
+        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
+        git(repo, "add", "scripts")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add scripts")
+        self.hook(repo, extra='GATE_NAME="Size ratchet"\n')
+        self.hook(repo, "pre-push", commit=False)  # uncommitted and equal to the template, which a sync would commit
+        out = self.assert_kept(repo, 'the check "Size ratchet" would go')
+        self.assertNotIn("[COMMIT]", out)
+
+    def test_a_hook_the_shared_source_did_not_build_is_kept(self):
+        older = "#!/usr/bin/env bash\n# Pre-commit hook: public repos.\n# Generated by the repo's hook generator.\nexit 0\n"
+        repo = self.repo()
+        (self.oc / "scripts" / "lib").mkdir(parents=True)  # bootstrap gives the repo a runner, which sync then compares
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        for name, text in (("pre-commit", "#!/bin/sh\nnpm test\n"), ("pre-commit-private", "stale\n"),
+                           ("pre-push", "#!/bin/sh\nexit 0\n"), ("pre-commit", older)):
+            with self.subTest(name=name, text=text):
+                path = repo / ".githooks" / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text)
+                git(repo, "config", "core.hooksPath", ".githooks")
+                self.assert_kept(repo, f"{path} is not a hook OliverCode's shared source built", "its checks cannot be listed")
+                code, out = quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)
+                self.assertEqual(0, code, out)
+                if name != "pre-commit-private":  # bootstrap neither writes nor deletes that file
+                    self.assertIn("its checks cannot be listed", out)
+                self.assertEqual(text, path.read_text())
+                path.unlink()
+
+    def test_bootstrap_keeps_the_hooks_names_the_checks_and_stamps_the_rest(self):
+        repo = self.repo()
+        path = self.hook(repo, extra='GATE_NAME="Size ratchet"\n')
+        before = path.read_bytes()
+        code, out = quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)
+        self.assertEqual(0, code, out)
+        self.assertIn(f'[KEPT] the check "Size ratchet" would go, because the new hook does not hold it. To accept the loss, delete {path}', out)
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual(["pre-commit"], [p.name for p in (repo / ".githooks").iterdir()])
+        self.assertTrue((repo / "QUALITY_BASELINE.md").is_file())
+        path.unlink()
+        code, out = quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)
+        self.assertNotIn("[KEPT]", out)
+        self.assertEqual((TEMPLATES / "pre-commit").read_bytes(), path.read_bytes())
+
+    def test_deleting_the_named_file_accepts_the_loss_with_or_without_commit(self):
+        repo = self.repo()
+        for commit, remove in ((False, "unlink"), (True, "unlink"), (True, "git rm")):
+            with self.subTest(commit=commit, remove=remove):
+                paths = [self.hook(repo, extra='GATE_NAME="Size ratchet"\n'),
+                         self.hook(repo, "pre-commit-private", extra='GATE_NAME="Duplicate text"\n')]
+                self.assert_kept(repo, 'the check "Size ratchet" would go', 'the check "Duplicate text" would go', commit=commit)
+                for path in paths:
+                    path.unlink() if remove == "unlink" else git(repo, "rm", "-q", str(path))
+                head = git(repo, "rev-parse", "HEAD").stdout
+                code, out = self.sync(commit=commit)
+                self.assertEqual(0, code, out)
+                self.assertEqual((TEMPLATES / "pre-commit-private").read_bytes(), paths[0].read_bytes())
+                self.assertFalse(paths[1].exists())
+                if commit:
+                    self.assertRegex(out, r"alpha: committed [0-9a-f]{7,}")
+                    self.assertEqual("", git(repo, "status", "--porcelain").stdout)
+                else:
+                    self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+                    git(repo, "add", "-A")
+                    git(repo, "commit", "-q", "--no-verify", "-m", "Take the new hooks")
+
+    def test_an_older_hook_that_holds_no_other_check_is_synced(self):
+        repo = self.repo()
+        path = self.hook(repo, template="pre-commit-private", extra="# an older build\n")
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        self.assertNotIn("[KEPT]", out)
+        self.assertRegex(out, r"alpha: committed [0-9a-f]{7,}")
+        self.assertEqual((TEMPLATES / "pre-commit-private").read_bytes(), path.read_bytes())
 
 
 # Logs every call and answers only the two reads sync-hooks makes. acme/hidden cannot be read.
