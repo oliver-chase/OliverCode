@@ -7,6 +7,7 @@ the session's token budget refuses the next call or when the caller's gate refus
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -116,6 +117,9 @@ def default_branch(cwd: str | Path) -> str:
 
 
 TIMED_OUT = 124  # the exit validate_gates.py gives when a run passes its time budget, and the code a runner timeout gets here (#1436)
+# smoke_runner's lines for the test processes it holds, and for the tests it ran
+PROCESSES = re.compile(r"^\s*Test processes at once: (\d+), set by (.+)$", re.M)
+TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 
 def validate_code(cwd: str | Path) -> tuple[int, str]:
@@ -123,13 +127,39 @@ def validate_code(cwd: str | Path) -> tuple[int, str]:
     command = validation_command(cwd)
     if command is None:
         return 1, NO_VALIDATION
+    began = time.monotonic()
     try:
         ran = run_scope.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return TIMED_OUT, f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+    except subprocess.TimeoutExpired as exc:
+        stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+        log_validation(cwd, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
+        return TIMED_OUT, stopped
+    seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
     if ran.returncode == 0:
         validated.record(Path(cwd))
-    return ran.returncode, gate_tail(ran.stdout)
+    log_validation(cwd, seconds, ran.returncode, tail, ran.stdout)
+    return ran.returncode, tail
+
+
+def log_validation(cwd: str | Path, seconds: float, code: int, tail: str, output: str) -> None:
+    """Append the run-log row of one validation (#1702). A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
+    `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
+    from lib import cmd_drain  # imported here because cmd_drain imports this module
+    row = {"check": "validation", "at": failure_log.stamp(), "seconds": int(seconds), "exit": code}
+    if branch := re.fullmatch(r"story/(\d+)", gitfiles.out(cwd, "branch", "--show-current", timeout=10).strip()):
+        row["story"] = f"story-{branch[1]}"
+    if slug := STORY_SLUG.get(row.get("story", "")) or origin_of(cwd):
+        row["slug"] = slug
+    with contextlib.suppress(OSError):
+        row["load"] = round(os.getloadavg()[0], 2)
+    if (ran := TESTS_RAN.findall(output)) and int(ran[-1]):  # the runner's summary comes after any a failed module's output quotes
+        row["tests"] = int(ran[-1])
+    if first := PROCESSES.search(output):
+        own = re.split(r"^--- .+ ---$", output[first.start():], maxsplit=1, flags=re.M)[0]  # a failed module's replayed output may quote the line
+        row.update(processes=int(first[1]), processes_most=max(int(n) for n, _ in PROCESSES.findall(own)), processes_set_by=first[2])
+    if code:
+        row["failing_line"] = cmd_drain.failing_line(tail)[:300]
+    append_run_log(row)
 
 
 def validate(cwd: str | Path) -> tuple[bool, str]:
