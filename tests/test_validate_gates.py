@@ -4,6 +4,8 @@ import io
 import os
 import subprocess
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -237,32 +239,42 @@ class SmokeRunner(unittest.TestCase):
             self.assertEqual(3, smoke_runner.jobs())
 
 
+def taken(mine):
+    """(slots a Share holds, processes other runners held when it last counted)."""
+    return len(mine.slots), mine.others
+
+
+def other_runner(case, count):
+    """Another validation holding COUNT slots until the test calls give(0) on it, or ends."""
+    with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": str(count)}):
+        block = smoke_runner.share()
+        mine = block.__enter__()
+    case.addCleanup(block.__exit__, None, None, None)
+    return mine
+
+
 class JobsFollowMemoryAndSharing(unittest.TestCase):
     """#1639: one runner starts no more test processes than the cores, the available memory and the other runners leave."""
 
     def run_two_modules(self):
-        """Run a two module repo and return (what the run printed, the pool sizes it used)."""
+        """Run a two module repo and return what the run printed."""
         root = temp_dir(self)
         (root / "tests").mkdir()
         for name in ("test_a", "test_b"):
             (root / "tests" / f"{name}.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
         out = io.StringIO()
-        with mock.patch.object(smoke_runner, "ThreadPoolExecutor", wraps=smoke_runner.ThreadPoolExecutor) as pool:
-            self.assertEqual(0, smoke_runner.run(root, out))
-        return out.getvalue(), [c.kwargs["max_workers"] for c in pool.call_args_list]
+        self.assertEqual(0, smoke_runner.run(root, out))
+        return out.getvalue()
 
-    def test_little_memory_sets_the_number_which_is_read_once_and_said(self):
-        memory = fake_machine(self, memory=3)
-        out, sizes = self.run_two_modules()
+    def test_little_memory_sets_the_number_which_is_said(self):
+        fake_machine(self, memory=3)
+        out = self.run_two_modules()
         self.assertIn("Test processes at once: 3, set by available memory", out)
-        self.assertEqual([3], sizes)
-        self.assertEqual(1, memory.call_count)
+        self.assertEqual(1, out.count("Test processes at once"))
 
     def test_plenty_of_memory_runs_one_process_per_core(self):
         memory = fake_machine(self, memory=8)
-        out, sizes = self.run_two_modules()
-        self.assertIn("Test processes at once: 8, set by the core count", out)
-        self.assertEqual([8], sizes)
+        self.assertIn("Test processes at once: 8, set by the core count", self.run_two_modules())
         memory.return_value = 64
         self.assertEqual(8, smoke_runner.jobs())
 
@@ -277,9 +289,8 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
     def test_the_users_number_is_used_whatever_the_memory_and_whatever_else_runs(self):
         fake_machine(self, memory=1)
         with smoke_runner.share(), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "11"}):
-            out, sizes = self.run_two_modules()
+            out = self.run_two_modules()
         self.assertIn("Test processes at once: 11, set by OLIVERCODE_VALIDATE_JOBS", out)
-        self.assertEqual([11], sizes)
 
     def test_memory_that_cannot_be_read_runs_one_process_per_core(self):
         fake_machine(self, memory=None)
@@ -308,22 +319,20 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
             first = smoke_runner.share()
             first.__enter__()
         self.addCleanup(first.__exit__, None, None, None)
-        out, sizes = self.run_two_modules()
-        self.assertIn("Test processes at once: 3, set by what other validations leave", out)
-        self.assertEqual([3], sizes)
+        self.assertIn("Test processes at once: 3, set by what other validations leave", self.run_two_modules())
         memory.return_value = 6
         with smoke_runner.share() as second:
-            self.assertEqual((1, 5), second)
+            self.assertEqual((1, 5), taken(second))
             with smoke_runner.share() as nested:  # every slot is taken, and it still starts at once
-                self.assertEqual((1, 6), nested)
+                self.assertEqual((1, 6), taken(nested))
         memory.return_value = None
         with smoke_runner.share() as unread:
-            self.assertEqual((3, 5), unread)
+            self.assertEqual((3, 5), taken(unread))
 
     def test_a_runner_that_ended_or_was_killed_holds_nothing(self):
         fake_machine(self, memory=64)
         with smoke_runner.share() as ended:
-            self.assertEqual((8, 0), ended)
+            self.assertEqual((8, 0), taken(ended))
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import smoke_runner\n"
                 "with smoke_runner.share():\n    print('held', flush=True)\n    time.sleep(60)\n")
         runner = subprocess.Popen([sys.executable, "-c", code, str(REPO_ROOT / "scripts" / "lib")], stdout=subprocess.PIPE, text=True,
@@ -333,19 +342,150 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.addCleanup(runner.kill)
         self.assertEqual("held\n", runner.stdout.readline())
         with smoke_runner.share() as beside:
-            self.assertEqual((3, 5), beside)
+            self.assertEqual((3, 5), taken(beside))
         runner.kill()
         runner.wait()
         with smoke_runner.share() as after:
-            self.assertEqual((8, 0), after)
+            self.assertEqual((8, 0), taken(after))
 
     def test_with_no_home_nothing_is_shared_and_none_is_created(self):
         fake_machine(self, memory=64)
         absent = temp_dir(self) / "absent"
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(absent)}), smoke_runner.share() as first, smoke_runner.share() as second:
-            self.assertEqual([(8, 0), (8, 0)], [first, second])
+            self.assertEqual([(8, 0), (8, 0)], [taken(first), taken(second)])
             self.assertFalse(smoke_runner.bounded())
         self.assertFalse(absent.exists())
+
+
+class FreedProcessesAreUsed(unittest.TestCase):
+    """#1684: a runner takes a slot before each unit and gives it back after, so its number rises when another run frees some."""
+
+    def start(self, modules=6, failing=""):
+        """Start a run, in a thread, of MODULES modules that each wait for the `go` file. Returns the repo, the output and the ending
+        call, which lets the modules finish and returns the run's exit code. Each test appends its name to the `ran` file."""
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        for number in range(modules):
+            name = f"test_m{number}"
+            (root / "tests" / f"{name}.py").write_text(
+                "import pathlib, time, unittest\n"
+                f"ROOT = pathlib.Path({str(root)!r})\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        with open(ROOT / 'ran', 'a') as ran:\n"
+                "            ran.write(__name__ + '\\n')\n"
+                "        end = time.monotonic() + 60\n"
+                "        while not (ROOT / 'go').exists() and time.monotonic() < end:\n"
+                "            time.sleep(0.02)\n"
+                f"        self.assertNotEqual({failing!r}, __name__)\n", encoding="utf-8")
+        out, codes = io.StringIO(), []
+        thread = threading.Thread(target=lambda: codes.append(smoke_runner.run(root, out)))
+
+        def end():
+            (root / "go").touch()
+            thread.join(90)
+            return codes[0]
+
+        thread.start()
+        self.addCleanup(thread.join, 90)
+        self.addCleanup((root / "go").touch)  # runs before the join
+        return root, out, end
+
+    def started(self, root, count):
+        """Wait until COUNT tests have started, give the runner time to start more, and return how many did."""
+        ran = root / "ran"
+        names = lambda: ran.read_text().split() if ran.exists() else []
+        until = time.monotonic() + 30
+        while len(names()) < count and time.monotonic() < until:
+            time.sleep(0.05)
+        time.sleep(1.5)
+        return len(names())
+
+    def test_freed_processes_start_more_units_up_to_what_a_new_run_would_take_and_the_number_is_said(self):
+        fake_machine(self, memory=8)
+        large, small = other_runner(self, 4), other_runner(self, 4)
+        root, out, end = self.start(failing="test_m4")
+        self.assertEqual(1, self.started(root, 1))
+        self.assertIn("Test processes at once: 1, set by what other validations leave", out.getvalue())
+        large.give(0)
+        self.assertEqual(4, self.started(root, 4))
+        self.assertIn("Test processes at once: 4, set by what other validations leave", out.getvalue())
+        small.give(0)
+        self.assertEqual(6, self.started(root, 6))
+        self.assertIn("Test processes at once: 8, set by the core count", out.getvalue())
+        self.assertEqual(1, end())
+        self.assertEqual([f"test_m{n}" for n in range(6)], sorted((root / "ran").read_text().split()))
+        self.assertIn("Ran 6 tests across 6 modules, 1 failed: test_m4", out.getvalue())
+        with smoke_runner.share() as after:
+            self.assertEqual((8, 0), taken(after))
+
+    def test_a_run_kept_at_one_process_still_runs_every_test(self):
+        fake_machine(self, memory=8)
+        other_runner(self, 8)
+        root, out, end = self.start(modules=3)
+        self.assertEqual(1, self.started(root, 1))
+        self.assertEqual(0, end())
+        self.assertEqual(["test_m0", "test_m1", "test_m2"], sorted((root / "ran").read_text().split()))
+        self.assertIn("Ran 3 tests across 3 modules, all passed", out.getvalue())
+
+    def test_the_users_number_holds_from_start_to_end(self):
+        fake_machine(self, memory=1)
+        other = other_runner(self, 8)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "3"}):
+            root, out, end = self.start()
+            self.assertEqual(3, self.started(root, 3))
+            other.give(0)
+            self.assertEqual(3, self.started(root, 3))
+            self.assertEqual(0, end())
+        self.assertEqual(1, out.getvalue().count("Test processes at once"))
+        self.assertIn("Test processes at once: 3, set by OLIVERCODE_VALIDATE_JOBS", out.getvalue())
+
+    def test_a_run_that_starts_with_one_process_splits_long_modules_for_the_most_it_could_get(self):
+        fake_machine(self, memory=8)
+        other_runner(self, 8)
+        root = temp_dir(self)
+        (root / "tests").mkdir()
+        tests = "".join(f"    def test_{n}(self):\n        pass\n" for n in range(12))
+        (root / "tests" / "test_long.py").write_text(f"import unittest\nclass T(unittest.TestCase):\n{tests}")
+        (root / "tests" / "test_short.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
+        out = io.StringIO()
+        with mock.patch.object(smoke_runner, "plan", wraps=smoke_runner.plan) as plan:
+            self.assertEqual(0, smoke_runner.run(root, out))
+        self.assertEqual(8, plan.call_args.args[2])
+        self.assertIn("Test processes at once: 1,", out.getvalue())
+        self.assertIn("Ran 13 tests across 2 modules, all passed", out.getvalue())
+
+    def test_runs_together_stay_within_the_cores_and_memory_apart_from_the_one_each_has(self):
+        fake_machine(self, memory=6)
+        with smoke_runner.share() as first, smoke_runner.share() as second, smoke_runner.share() as third:
+            self.assertEqual([6, 1, 1], [len(s.slots) for s in (first, second, third)])
+            first.give(2)
+            for runner in (first, second, third, first):
+                runner.fill(10)
+            self.assertEqual([4, 1, 1], [len(s.slots) for s in (first, second, third)])
+
+    def test_a_runs_own_processes_are_not_counted_twice_against_available_memory(self):
+        memory = fake_machine(self, memory=6)
+        with smoke_runner.share() as mine:
+            memory.side_effect = lambda: 6 - len(mine.slots)  # each process takes 1 GB
+            mine.give(5)
+            mine.fill(10)
+            self.assertEqual(6, len(mine.slots))
+
+    def test_a_reading_that_stays_low_never_raises_the_number_step_by_step(self):
+        memory = fake_machine(self, memory=3)
+        with smoke_runner.share() as mine:
+            for _ in range(4):
+                mine.fill(10)
+            self.assertEqual(3, len(mine.slots))
+        memory.return_value = 8
+        other = other_runner(self, 7)
+        with smoke_runner.share() as mine:
+            memory.return_value = 2
+            other.give(0)
+            for _ in range(4):
+                mine.fill(10)
+            self.assertEqual(3, len(mine.slots))  # the 2 GB free and the one process it already runs
 
 
 if __name__ == "__main__":
