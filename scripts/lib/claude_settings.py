@@ -44,7 +44,6 @@ ALLOW = (
     "mcp__ccd_session_mgmt__stop_session",
     "mcp__ccd_session_mgmt__send_message",
     "mcp__ccd_session_mgmt__set_session_title",
-    "mcp__ccd_session_mgmt__archive_session",
     "mcp__ccd_session_mgmt__detach_session",
     "mcp__ccd_sidebar__set_pinned",
     "mcp__ccd_sidebar__move_sessions",
@@ -57,6 +56,10 @@ ALLOW = (
 # `validate.sh*` runs whatever script the repo in front of the session ships. Install takes them back out.
 RETIRED_ALLOW = ("Bash(git worktree remove *)", "Bash(git -C * worktree remove *)", "Bash(bash scripts/validate.sh*)")
 
+# Pre-approved by an earlier install and no longer added (#1703): an archive waits for the owner's yes, so the app asks.
+# Uninstall still takes it out of settings that hold it, and install leaves it alone.
+LEGACY_ALLOW = ("mcp__ccd_session_mgmt__archive_session",)
+
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
     "mcp__ccd_session__start_session": "start a new Claude Code session, for a builder on a backlog story",
@@ -64,7 +67,6 @@ ALLOW_WHY = {
     "mcp__ccd_session_mgmt__stop_session": "stop a builder session that was started for a story",
     "mcp__ccd_session_mgmt__send_message": "send a message to another session",
     "mcp__ccd_session_mgmt__set_session_title": "rename a session in the sidebar",
-    "mcp__ccd_session_mgmt__archive_session": "archive a finished session",
     "mcp__ccd_session_mgmt__detach_session": "detach a session from its window",
     "mcp__ccd_sidebar__set_pinned": "pin or unpin a session in the sidebar",
     "mcp__ccd_sidebar__move_sessions": "move sessions between sidebar groups",
@@ -293,8 +295,9 @@ def without(settings: dict, oc_root: Path = OC_ROOT) -> dict:
     _check_shape(settings)
     out = json.loads(json.dumps(settings))
     perms = out.get("permissions")
-    if isinstance(perms, dict) and any(a in (perms.get("allow") or []) for a in ALLOW):
-        perms["allow"] = [a for a in perms["allow"] if a not in ALLOW]
+    owned = (*ALLOW, *LEGACY_ALLOW)
+    if isinstance(perms, dict) and any(a in (perms.get("allow") or []) for a in owned):
+        perms["allow"] = [a for a in perms["allow"] if a not in owned]
         if not perms["allow"]:
             del perms["allow"]
         if not perms:
