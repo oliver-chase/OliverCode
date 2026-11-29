@@ -466,16 +466,13 @@ class TestDailyRow(unittest.TestCase):
         self.assertEqual([], self.rows())
 
 
-class TestRepoRepair(Base):
-    """Daily maintenance brings each adopted repo level with its remote and files one repair story for its setup gaps (#1643).
-    The remote and its work clone live outside repoRoot, so only the adopted clone is scanned."""
-
-    GAP = [("validation", "it has no validation command", "olivercode bootstrap mine")]
+class RepoRepairCase(Base):
+    """An adopted clone under repoRoot with its remote, and GitHub faked. The remote and its work clone live outside repoRoot, so only the
+    adopted clone is scanned."""
 
     def setUp(self):
         super().setUp()
         patches = {
-            "gaps": mock.patch.object(health_checks, "_file_gaps", return_value=[]),
             "epic": mock.patch.object(intake, "epic_of", return_value=("owner/mine", 900, "open")),
             "opened": mock.patch.object(open_issues, "fetch", return_value=[]),
             "file": mock.patch.object(intake, "file_story", return_value=42),
@@ -508,6 +505,18 @@ class TestRepoRepair(Base):
 
     def head(self, repo):
         return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+class TestRepoRepair(RepoRepairCase):
+    """Daily maintenance brings each adopted repo level with its remote and files one repair story for its setup gaps (#1643)."""
+
+    GAP = [health_checks.Gap("validation", "it has no validation command", "olivercode bootstrap mine", ("scripts/validate.sh",))]
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(health_checks, "_file_gaps", return_value=[])
+        self.gaps = patch.start()
+        self.addCleanup(patch.stop)
 
     def test_a_clean_checkout_behind_its_remote_is_fast_forwarded_with_fix(self):
         self.push_one_more()
@@ -591,6 +600,141 @@ class TestRepoRepair(Base):
         (self.mine / "QUALITY_BASELINE.md").unlink()
         self.assertEqual([], repo_repair.check(self.cfg, True))
         self.assertEqual(before, self.head(self.mine))
+
+
+class TestSetupRepair(RepoRepairCase):
+    """Daily maintenance repairs each adopted repo's managed files, permission policy and ignore rules in one local commit (#1644).
+    A scratch OliverCode checkout ships two versions of one managed file and one version of another."""
+
+    REPAIRED = [".gitignore", ".olivercode/policy.json", "QUALITY_BASELINE.md", "scripts/docs_check.py"]
+
+    def setUp(self):
+        super().setUp()
+        self.oc = scratch_repo(temp_dir(self, resolve=True) / "oc")
+        manifest = {"templatedFiles": [{"source": f"t/{target}", "target": target, "mode": "strict"}
+                                       for target in ("QUALITY_BASELINE.md", "scripts/docs_check.py")]}
+        self.ship({"shared/project-bootstrap-manifest.json": json.dumps(manifest), "t/QUALITY_BASELINE.md": "standards\n",
+                   "t/scripts/docs_check.py": "print('docs')\n"})
+        self.ship({"t/QUALITY_BASELINE.md": "standards, newer\n"})
+        patch = mock.patch.object(local_config, "OC_ROOT", self.oc)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for key, value in (("user.email", "test@example.invalid"), ("user.name", "Test"), ("core.hooksPath", ".git/hooks")):
+            git(self.mine, "config", key, value)
+        self.publish({".gitignore": ".env\n"})
+
+    def ship(self, files):
+        self.write(self.oc, files)
+        git(self.oc, "add", "."); git(self.oc, "commit", "-q", "-m", "ship")
+
+    def write(self, repo, files):
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+
+    def publish(self, files):
+        self.write(self.work, files)
+        git(self.work, "add", "."); git(self.work, "commit", "-q", "-m", "more"); git(self.work, "push", "-q", "origin", "main")
+        git(self.mine, "pull", "-q")
+
+    def run_repair(self, fix=True):
+        return " | ".join(p.text for p in repo_repair.check(self.cfg, fix))
+
+    def untouched(self, before):
+        self.assertEqual(before, self.head(self.mine))
+        self.assertFalse((self.mine / "scripts").exists())
+        self.assertFalse((self.mine / ".olivercode").exists())
+
+    def test_a_clean_repair_commits_only_the_repaired_files_citing_the_story_and_pushes_nothing(self):
+        (self.mine / "notes.txt").write_text("unrelated\n")
+        git(self.mine, "add", "notes.txt")
+        before = self.head(self.mine)
+        text = self.run_repair()
+        self.assertEqual(before, git(self.mine, "rev-parse", "HEAD~1").stdout.strip(), text)
+        self.assertEqual(before, git(self.mine, "rev-parse", "origin/main").stdout.strip())
+        self.assertEqual(self.REPAIRED, sorted(git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout.split()))
+        self.assertIn("(#42)", git(self.mine, "log", "-1", "--format=%s").stdout)
+        self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
+        self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
+        self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
+        self.assertEqual({"validation"}, {gap.requirement for gap in health_checks._file_gaps(self.mine, self.oc)})
+        self.assertIn("citing #42", text)
+
+    def test_a_check_only_run_names_the_repair_and_writes_nothing(self):
+        before = self.head(self.mine)
+        self.assertIn("would be repaired and committed (run with --fix)", self.run_repair(fix=False))
+        self.untouched(before)
+
+    def test_uncommitted_work_in_a_file_to_repair_leaves_the_repo_as_it_is(self):
+        (self.mine / ".gitignore").write_text(".env\nmine\n")
+        before = self.head(self.mine)
+        self.assertIn("because .gitignore holds uncommitted work", self.run_repair())
+        self.untouched(before)
+        self.assertEqual(".env\nmine\n", (self.mine / ".gitignore").read_text())
+
+    def test_a_changed_managed_file_stays_and_is_named(self):
+        self.publish({"QUALITY_BASELINE.md": "our own check\n"})
+        text = self.run_repair()
+        self.assertIn("QUALITY_BASELINE.md matches no shipped copy, so it stays", text)
+        self.assertEqual("our own check\n", (self.mine / "QUALITY_BASELINE.md").read_text())
+        self.assertNotIn("QUALITY_BASELINE.md", git(self.mine, "show", "--name-only", "--format=", "HEAD").stdout)
+
+    def test_a_refused_commit_puts_the_files_back_and_says_why(self):
+        hook = self.mine / ".git" / "hooks" / "pre-commit"
+        self.write(self.mine, {".git/hooks/pre-commit": "#!/bin/sh\necho no entry >&2\nexit 1\n"})
+        hook.chmod(0o755)
+        before = self.head(self.mine)
+        text = self.run_repair()
+        self.assertIn("the repo's own gates refused it (no entry), so the files are back as they were", text)
+        self.untouched(before)
+        self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
+        self.assertEqual("standards\n", (self.mine / "QUALITY_BASELINE.md").read_text())
+
+    def test_an_unpushed_repair_is_named_and_no_second_one_is_made(self):
+        self.run_repair()
+        waiting = git(self.mine, "rev-parse", "--short", "HEAD").stdout.strip()
+        git(self.mine, "rm", "-q", ".olivercode/policy.json"); git(self.mine, "commit", "-q", "-m", "drop")
+        before = self.head(self.mine)
+        self.assertIn(f"repair commit {waiting} waits to be pushed, so no second one is made", self.run_repair())
+        self.assertEqual(before, self.head(self.mine))
+        self.assertFalse((self.mine / ".olivercode" / "policy.json").exists())
+
+    def test_a_checkout_that_is_not_level_or_has_no_story_to_cite_is_not_repaired(self):
+        self.epic.return_value = ("owner/mine", 900, "gone")
+        before = self.head(self.mine)
+        self.assertIn("because there is no repair story to cite", self.run_repair())
+        self.untouched(before)
+        self.epic.return_value = ("owner/mine", 900, "open")
+        git(self.mine, "commit", "-q", "--allow-empty", "-m", "local")
+        before = self.head(self.mine)
+        self.assertIn("because main is not level with origin/main", self.run_repair())
+        self.untouched(before)
+
+    def test_an_open_repair_story_is_the_one_cited(self):
+        self.opened.return_value = [{"number": 7, "title": "Repair the setup of mine"}]
+        self.run_repair()
+        self.assertIn("(#7)", git(self.mine, "log", "-1", "--format=%s").stdout)
+
+    def test_a_recorded_exception_is_not_repaired(self):
+        self.publish({"docs/repo-structure-contract.md": "## Contract exceptions\n- ignore: kept short. Expires 2999-01-01\n"})
+        self.run_repair()
+        self.assertEqual(".env\n", (self.mine / ".gitignore").read_text())
+        self.assertTrue((self.mine / ".olivercode" / "policy.json").is_file())
+
+    def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
+        from lib import cmd_owner
+        lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
+
+        def health():
+            print("\n".join(f"  [FAIL] {line}" for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
+            return 1
+
+        with mock.patch("lib.cmd_health.command_health", health):
+            _, out = quiet(maintain.report, maintain.check_health(), True)
+        for line in lines:
+            self.assertIn(f"[REPORTED] repair: {line}", out)
+        self.assertEqual(["maintain health: mine: hooks: core.hooksPath is unset. Fix: x"],
+                         [item["step"] for item in cmd_owner.items() if item["status"] == "open"])
 
 
 class TestFailureGaps(unittest.TestCase):

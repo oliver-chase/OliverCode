@@ -17,6 +17,7 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
 from lib import failure_log, gitfiles, launchd
@@ -607,8 +608,16 @@ def contract_exceptions(repo: Path, today: date | None = None) -> dict[str, str]
     return granted
 
 
-def _file_gaps(repo: Path, oc_root: Path) -> list[tuple[str, str, str]]:
-    """(requirement, what is missing, fix command) for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
+class Gap(NamedTuple):
+    requirement: str
+    why: str
+    fix: str
+    paths: tuple[str, ...]  # the repo's files that miss the requirement
+    needs: tuple[str, ...] = ()  # managed-files: OliverCode's source of each path. ignore: the patterns .gitignore lacks
+
+
+def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
+    """One Gap for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
     from lib import agent_loop, policy
 
     gaps = []
@@ -624,26 +633,29 @@ def _file_gaps(repo: Path, oc_root: Path) -> list[tuple[str, str, str]]:
             ignored.add(sample)
     missing = [sample for sample in IGNORE_SAMPLES if sample not in ignored]
     if done.returncode in (0, 1) and missing:  # any other code means git could not answer
-        patterns = " ".join(shlex.quote(IGNORE_SAMPLES[sample]) for sample in missing)
-        gaps.append(("ignore", f"git does not ignore {', '.join(missing)}",
-                     f"printf '%s\\n' '' {patterns} >> {shlex.quote(str(repo / '.gitignore'))}"))
+        lacking = tuple(IGNORE_SAMPLES[sample] for sample in missing)
+        patterns = " ".join(shlex.quote(pattern) for pattern in lacking)
+        gaps.append(Gap("ignore", f"git does not ignore {', '.join(missing)}",
+                        f"printf '%s\\n' '' {patterns} >> {shlex.quote(str(repo / '.gitignore'))}", (".gitignore",), lacking))
     command = agent_loop.validation_command(repo)
     claude = repo / "CLAUDE.md"
     if command is None:
-        gaps.append(("validation", "it has no validation command", bootstrap))
+        gaps.append(Gap("validation", "it has no validation command", bootstrap, ("scripts/validate.sh",)))
     else:
         run = " ".join(command)
         if not claude.is_file() or run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):
             line = shlex.quote(f"Run `{run}` before every commit.")
-            gaps.append(("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}"))
+            gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
-    changed = [entry["target"] for entry in manifest["templatedFiles"]
+    changed = [(entry["target"], entry["source"]) for entry in manifest["templatedFiles"]
                if entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
                and not ((repo / entry["target"]).is_file() and (repo / entry["target"]).read_bytes() == (oc_root / entry["source"]).read_bytes())]
     if changed:
-        gaps.append(("managed-files", f"missing or changed: {', '.join(changed)}", bootstrap))
+        targets, sources = zip(*changed)
+        gaps.append(Gap("managed-files", f"missing or changed: {', '.join(targets)}", bootstrap, targets, sources))
     if not (repo / policy.POLICY_FILE).is_file():
-        gaps.append(("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}"))
+        gaps.append(Gap("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}",
+                        (policy.POLICY_FILE,)))
     return gaps
 
 
@@ -679,7 +691,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
                 continue
             if repo_state.skipped(name, path):
                 continue
-        gaps = [] if engine else [(*gap, False) for gap in _file_gaps(path, oc_root)]
+        gaps = [] if engine else [(*gap[:3], False) for gap in _file_gaps(path, oc_root)]
         if linked:
             # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one.
             is_private = not engine and (path.resolve() in listed or bool(
