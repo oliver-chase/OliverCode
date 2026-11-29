@@ -573,12 +573,21 @@ class TestRepoRepair(RepoRepairCase):
         self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
         self.assertIn("would be filed in Backlog (run with --fix)", problems[0].text)
 
-    def test_a_repo_with_a_gap_and_no_open_epic_files_nothing_and_names_the_config_key(self):
+    def test_a_repo_with_a_setup_gap_and_a_closed_epic_gets_one_backlog_story_under_that_epic(self):
+        self.gaps.return_value = self.GAP
+        self.epic.return_value = ("owner/mine", 900, "closed")
+        problems = repo_repair.check(self.cfg, True)
+        self.file.assert_called_once()
+        self.assertEqual("Backlog", self.file.call_args.kwargs["status"])
+        self.assertIn("Epic: #900", self.file.call_args.args[3])
+        self.assertIn("filed repair story #42 in Backlog", problems[0].text)
+
+    def test_a_repo_with_a_gap_and_no_epic_files_nothing_and_names_the_config_key(self):
         self.gaps.return_value = self.GAP
         self.epic.return_value = ("owner/mine", 900, "gone")
         problems = repo_repair.check(self.cfg, True)
         self.file.assert_not_called()
-        self.assertIn("no open errorEpic", problems[0].text)
+        self.assertIn("no errorEpic", problems[0].text)
         self.assertIn("errorEpic", problems[0].text)
 
     def test_a_repo_left_unrepaired_is_tried_again_on_the_next_run_and_queues_no_owner_line(self):

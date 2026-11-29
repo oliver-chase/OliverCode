@@ -4,7 +4,7 @@ of their managed files, permission policy and ignore rules (#1644).
 An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
 device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded through
 maintain.fast_forward; any other checkout is left as it is and the report says why. A repo with setup gaps (health_checks._file_gaps) gets
-one repair story in Backlog under its errorEpic while that epic is open, and none while a story of that title is open. A recorded contract
+one repair story in Backlog under its errorEpic, and none while a story of that title is open. A recorded contract
 exception leaves its gap out of both the story and the repair.
 
 With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
@@ -88,18 +88,18 @@ def _body(path: Path, gaps: list, epic: int) -> str:
 
 
 def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | None:
-    """File one repair story for the setup gaps, under the repo's open errorEpic, and return the number of the filed or already open one.
+    """File one repair story for the setup gaps, under the repo's errorEpic, and return the number of the filed or already open one.
     A missing epic is named by its config key."""
     from lib.local_config import OC_ROOT
     if not gaps:
         return None
-    found = intake.epic_of(path, OC_ROOT) if intake.has_backlog_config(path) else None
-    if not found or found[2] != "open":
+    found = intake.destination(path, OC_ROOT) if intake.has_backlog_config(path) else None
+    if not found:
         config = path / (intake.BACKLOG_CONFIG if (path / intake.BACKLOG_CONFIG).is_file() else intake.LOCAL_BACKLOG_CONFIG)
-        problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no open errorEpic to file a repair story under: "
-                                         f"set the errorEpic key, to an open epic's issue number, in {config}"))
+        problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no errorEpic to file a repair story under: "
+                                         f"set the errorEpic key, to an epic's issue number, in {config}"))
         return None
-    slug, epic, _ = found
+    slug, epic = found
     title = TITLE.format(name=path.name)
     opened = open_issues.fetch(slug)
     waiting = [issue for issue in opened or [] if str(issue.get("title", "")).startswith(title)]
