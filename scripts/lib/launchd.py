@@ -34,6 +34,16 @@ def loaded(label: str) -> bool:
     return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
 
 
+def removed_path(label: str) -> Path:
+    """The marker the unschedule command leaves for LABEL, in the OliverCode home (OLIVERCODE_HOME overrides it)."""
+    return failure_log.home_path() / "unscheduled" / label
+
+
+def is_removed(label: str) -> bool:
+    """True when the user ran LABEL's unschedule command and has not run its schedule command since, so install and health leave it off (#1609)."""
+    return removed_path(label).exists()
+
+
 def job_arguments(plist_file: Path) -> list:
     """The ProgramArguments of the job file PLIST_FILE, or [] when the file is missing, corrupt or has none."""
     try:
@@ -71,13 +81,20 @@ def job(label: str, args: list[str], log: str, **timing) -> dict:
 
 
 def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
-    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false."""
+    """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false. Removing it leaves a marker that install and
+    health read, and turning it on clears the marker (#1609)."""
     domain, path = f"gui/{os.getuid()}", plist_path(label)
     if not supported():
         return _schedule_without_launchd(on, label, build, removed)
+    marker = removed_path(label)
+    if on:
+        marker.unlink(missing_ok=True)
     subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True)
     if not on:
         path.unlink(missing_ok=True)
+        failure_log.home()  # creates the home folder private, before the marker goes in
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         print(f"Removed the {removed} ({label}).")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)

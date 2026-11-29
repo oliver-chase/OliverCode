@@ -19,7 +19,7 @@ from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import claude_settings, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
+from lib import claude_settings, cmd_ghreplay, cmd_install, health_checks, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class HomeCase(unittest.TestCase):
@@ -599,3 +599,50 @@ class TestBootstrap(unittest.TestCase):
     def test_refuses_a_non_git_directory(self):
         plain = temp_dir(self, "olivercode-nongit-")
         self.assertEqual(quiet(launcher.command_bootstrap, REPO_ROOT, plain, False)[0], 1, "must refuse a directory with no .git")
+
+
+class TestRemovedJobs(HomeCase):
+    """A job the user unscheduled stays off through install and health, and its schedule command turns it back on (#1609)."""
+
+    def setUp(self):
+        super().setUp()
+        self.run = self.enterContext(mock.patch.object(launchd.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")))
+        self.enterContext(mock.patch.object(launchd, "supported", return_value=True))
+        for module in (launchd, cmd_ghreplay):
+            self.enterContext(mock.patch.object(module, "newer_python", return_value="/usr/bin/python3"))
+        self.enterContext(mock.patch.object(cmd_install, "real_home", return_value=True))
+
+    def loaded_labels(self):
+        """The labels launchctl was asked to bootstrap since the last reset."""
+        return [Path(c.args[0][3]).stem for c in self.run.call_args_list if c.args and c.args[0][:2] == ["launchctl", "bootstrap"]]
+
+    def test_install_leaves_a_removed_job_off_and_names_the_command_that_turns_it_back_on(self):
+        quiet(maintain.schedule, False)
+        self.run.reset_mock()
+        _, out = quiet(cmd_install._schedule_jobs)
+        self.assertEqual([cmd_ghreplay.LABEL], self.loaded_labels())
+        self.assertIn("daily maintenance job is off, because you removed it. Turn it back on with `olivercode maintain --schedule`", out)
+
+    def test_health_prints_one_information_line_and_no_failure_for_a_removed_job(self):
+        quiet(maintain.schedule, False)
+        self.enterContext(mock.patch.object(health_checks, "install_linked", return_value=True))
+        self.enterContext(mock.patch.object(launchd, "loaded", side_effect=lambda label: label != maintain.LABEL))
+        result, out = quiet(health_checks._check_scheduled_jobs, self.tmp / "agents")
+        self.assertEqual(0, result[1])
+        self.assertEqual(1, out.count("[INFO]"))
+        self.assertNotIn("[FAIL]", out)
+        self.assertIn("The daily maintenance job is off, because you removed it. `olivercode maintain --schedule` turns it back on", out)
+
+    def test_the_schedule_command_turns_a_removed_job_back_on_and_later_installs_keep_it_on(self):
+        quiet(maintain.schedule, False)
+        self.assertEqual(0, quiet(maintain.command_maintain, ["--schedule"])[0])
+        self.assertFalse(launchd.is_removed(maintain.LABEL))
+        self.assertIn(maintain.LABEL, self.loaded_labels())
+        self.run.reset_mock()
+        quiet(cmd_install._schedule_jobs)
+        self.assertIn(maintain.LABEL, self.loaded_labels())
+
+    def test_a_first_install_loads_every_job_when_none_was_removed(self):
+        _, out = quiet(cmd_install._schedule_jobs)
+        self.assertEqual({cmd_ghreplay.LABEL, maintain.LABEL}, set(self.loaded_labels()))
+        self.assertNotIn("is off, because you removed it", out)
