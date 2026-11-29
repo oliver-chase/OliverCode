@@ -49,7 +49,7 @@ class CompleteStory(unittest.TestCase):
             if any("/sub_issues" in a for a in args):
                 text = "\n".join(json.dumps({"number": n, "state": state, "state_reason": reason}) for n, state, reason in subs)
             elif "--slurp" in args:
-                text = json.dumps([json.loads((FIX / comments).read_text())])
+                text = json.dumps([comments if isinstance(comments, list) else json.loads((FIX / comments).read_text())])
             elif ".body" in args:
                 text = Path(BODY).read_text()
             elif any("projectsV2" in a for a in args):
@@ -69,6 +69,37 @@ class CompleteStory(unittest.TestCase):
                        runner=runner, out=out, err=self.err, pushed=pushed, **({'live': live} if live else {}))
         out.flush()
         return code, out.buffer.getvalue().decode(), [" ".join(c) for c in calls]
+
+    @staticmethod
+    def entry(commit, who):
+        return {"body": f"Agent action\n- Agent: b\n- Role: builder\n- Commit: {commit}\n- Result: built", "author_association": who}
+
+    def test_an_outside_builder_entry_is_refused_and_nothing_changes(self):  # #1631
+        for who in ("NONE", "CONTRIBUTOR", None):  # a bot's comment carries one of these too
+            code, text, calls = self.run_it([self.entry("abc1234", who)], pushed=lambda commit, root=None: self.fail(f"{commit} is an outside commit"))
+            self.assertEqual(code, 1, who)
+            self.assertIn("has no builder entry", text)
+            self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+
+    def test_only_the_own_peoples_commit_is_checked_and_named(self):  # #1631
+        checked, named = [], []
+        def live(commits, oc, root):
+            named.extend(commits)
+            return None, f"Live: installed checkout holds {', '.join(commits)}."
+        with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
+            code, text, calls = self.run_it([self.entry("abc1234", "OWNER"), self.entry("def5678", "NONE")],
+                                            pushed=lambda commit, root=None: checked.append(commit), live=live)
+        self.assertEqual(code, 0, text)
+        self.assertEqual((["abc1234"], ["abc1234"]), (checked, named))
+        posted = next(c for c in calls if "-f body" in c)
+        self.assertIn("abc1234", posted)
+        self.assertNotIn("def5678", posted)
+
+    def test_a_builder_entry_by_each_of_the_own_people_closes_the_story_with_its_run_output(self):  # #1631
+        for who in ("OWNER", "MEMBER", "COLLABORATOR"):
+            code, text, calls = self.run_it([self.entry("abc1234", who)], extra={"closeGateFromIssue": 50}, evidence="Run output:\nOK")
+            self.assertEqual(code, 0, text)
+            self.assertTrue(any("state=closed" in c for c in calls), who)
 
     def test_a_held_graphql_share_still_comments_and_closes_and_queues_the_status(self):
         import gh_budget

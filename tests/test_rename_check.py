@@ -37,7 +37,7 @@ def close(body, root):
     def runner(args):
         text = ""
         if "--slurp" in args:
-            text = json.dumps([[{"body": BUILDER}]])
+            text = json.dumps([[{"body": BUILDER, "author_association": "OWNER"}]])
         elif ".body" in args:
             text = body
         elif any("projectsV2" in a for a in args):

@@ -2,7 +2,7 @@
 """Close a story or epic: check its builder entry or sub-issues, then move it to Complete, comment the evidence and close it.
 
 Usage: complete_story.py --story N --config CONFIG --evidence TEXT
-A story needs a builder entry and every builder commit on origin/main. An epic (an issue with sub-issues) needs no
+A story needs a builder entry by an owner, member or collaborator of the repo, and every commit such entries name on origin/main. An epic (an issue with sub-issues) needs no
 builder entry: every sub-issue closed, at least one as completed, each other one named in TEXT, and run output in TEXT.
 An open sub-issue, or a run output line starting `FAILED (`, refuses any close. On a refusal it prints the reason and
 changes nothing. On success it finds the story's project item through the REST items list, posts TEXT as a
@@ -29,7 +29,7 @@ import repo_name_guard  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
-from log_action import commit_pushed, gh_api  # noqa: E402  one gh runner for the backlog scripts
+from log_action import commit_pushed, gh_api, own_people  # noqa: E402  one gh runner and one author rule for the backlog scripts
 
 ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
@@ -277,13 +277,14 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     except (RuntimeError, ValueError) as exc:
         print(f"complete_story: cannot read #{args.story}: {exc}", file=err)
         return 1
-    roles = {a[1] for a in (parse_action(b) for b in flatten(data)) if a}
+    bodies = flatten([c for page in data for c in page if own_people(c)])  # nobody else's builder entry or commit counts (#1631)
+    roles = {a[1] for a in (parse_action(b) for b in bodies) if a}
     still_open = [f"#{s['number']}" for s in subs if s["state"] != "closed"]
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
         return 1
     if "builder" not in roles and not subs:
-        print(f"complete_story: #{args.story} has no builder entry; log one with log_action.py --role builder", file=out)
+        print(f"complete_story: #{args.story} has no builder entry by an owner, member or collaborator; log one with log_action.py --role builder", file=out)
         print(f"complete_story: #{args.story} not completed", file=out)
         return 1
     if "builder" not in roles and (reason := epic_refusal(subs, args.evidence)):
@@ -294,7 +295,8 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
               "Fix it, run the scenario again and pass the new output", file=out)
         return 1
     root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
-    for commit in builder_commits(flatten(data)):  # a story closes only on work that reached origin/main or the engine branch
+    commits = builder_commits(bodies)
+    for commit in commits:  # a story closes only on work that reached origin/main or the engine branch
         reason = pushed(commit, root)
         if reason:
             print(f"complete_story: #{args.story} not completed: {reason}", file=out)
@@ -308,7 +310,6 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         print(f"complete_story: #{args.story} not completed: {NO_RUN_OUTPUT}", file=out)
         return 1
     evidence = args.evidence
-    commits = builder_commits(flatten(data))
     if commits and is_olivercode(root):  # done means live: the installed checkout holds the work before the story closes
         reason, proof = live(commits, oc or installed_root(), root)
         if reason:
