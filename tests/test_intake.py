@@ -297,18 +297,50 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(77, saved["here"]["story"])
         self.assertNotIn("story", saved["gone"])
 
-    def test_a_bug_is_held_and_the_owner_is_told_the_key_when_its_errorEpic_is_deleted_or_closed(self):  # #1567
+    def test_a_bug_is_held_and_the_owner_is_told_the_key_when_its_errorEpic_is_deleted(self):  # #1567, #1694
         self.run_bugs("")
         self.stop("Close refused: no commit")
         for reply in (mock.Mock(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)"),
-                      mock.Mock(returncode=1, stdout="", stderr="gh: This issue was deleted (HTTP 410)"),
-                      mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")):
+                      mock.Mock(returncode=1, stdout="", stderr="gh: This issue was deleted (HTTP 410)")):
             said = []
             self.assertEqual(0, self.run_bugs("BUG\n" + BODY, gh=self.epic_gh(reply), say=said.append))
             self.assertEqual([], self.bodies)  # the story is never filed under the epic
             self.assertEqual(1, len(said))
-            self.assertIn("errorEpic #5 is closed or deleted", said[0])
+            self.assertIn("errorEpic #5 is deleted", said[0])
             self.assertIn("docs/backlog-config", said[0])
+            self.assertIn("errorEpic", said[0])
+
+    def test_a_bug_is_filed_under_a_closed_errorEpic_and_the_epic_is_not_reopened(self):  # #1694
+        self.run_bugs("")
+        self.stop("Close refused: no commit")
+        closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
+        said, reads = [], []
+        def gh(args):
+            if args[0] == "repos/o/r/issues/5":
+                reads.append(args)
+                return closed
+            return self.gh(args)
+        self.assertEqual(1, self.run_bugs("BUG\n" + BODY, gh=gh, say=said.append))
+        self.assertEqual([], said)  # no errorEpic line is printed
+        self.assertIn("Epic: #5\n", self.bodies[0])
+        self.assertFalse(any(x == "repos/o/r/issues/5" for a in self.calls for x in a))  # the epic is never written to
+        self.assertTrue(reads)
+
+    def test_a_bug_held_before_its_errorEpic_closed_is_filed_on_the_next_run(self):  # #1694
+        root = temp_dir(self)
+        (root / "docs").mkdir()
+        (root / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
+        held = {"verdict": "bug", "title": "t", "body": BODY + "\n\nEpic: #0\n", "repo": str(root)}
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {"held": held}}))
+        closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
+        def gh(args):
+            return closed if args[0] == "repos/o/r/issues/5" else self.gh(args)
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(intake, "ci_candidate", return_value=None), \
+                mock.patch.object(intake, "file_story", return_value=77):
+            self.assertEqual(1, intake.bugs(root, gh=gh, say=lambda *_: None))
+        saved = json.loads(intake.seen_path().read_text())["seen"]
+        self.assertEqual(77, saved["held"]["story"])
+        self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
 
     def test_a_bug_is_held_silently_when_its_errorEpic_cannot_be_read(self):  # #1567
         self.run_bugs("")

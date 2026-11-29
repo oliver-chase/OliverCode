@@ -401,15 +401,15 @@ def gh_api(args):
 
 
 def epic_state(slug: str, epic: int, gh=gh_api) -> str:
-    """'open' when the epic is open, 'gone' when GitHub reports it closed or deleted, else 'unreadable' (a hold or a failed read) (#1567)."""
+    """'open' or 'closed' as GitHub reports the epic, 'deleted' on HTTP 404 or 410, else 'unreadable' (a hold or a failed read) (#1567, #1694)."""
     done = gh([f"repos/{slug}/issues/{epic}"])
     if done.returncode:
-        return "gone" if any(code in str(done.stderr or "") for code in ("HTTP 404", "HTTP 410")) else "unreadable"
+        return "deleted" if any(code in str(done.stderr or "") for code in ("HTTP 404", "HTTP 410")) else "unreadable"
     try:
         state = json.loads(done.stdout).get("state")
     except (ValueError, AttributeError):
         return "unreadable"
-    return {"open": "open", "closed": "gone"}.get(state, "unreadable")
+    return state if state in ("open", "closed") else "unreadable"
 
 
 def epic_of(where: Path, root: Path, gh=gh_api) -> tuple[str, int, str] | None:
@@ -491,8 +491,8 @@ def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
     """Read the new candidates (a drain stop, red CI on staging, a hook crash) with a fresh reader and file a story for each bug or regression. Returns how many stories were filed.
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
-    A bug is held when the daily cap is spent, its repo names no errorEpic, or its errorEpic is closed or deleted. The last two are said once per repo,
-    with the key and the file (#1511, #1567). An epic that cannot be read is held and not said (#1567).
+    A bug is held when the daily cap is spent, its repo names no errorEpic, or its errorEpic is deleted. A closed epic still takes the bug (#1694).
+    The last two are said once per repo, with the key and the file (#1511, #1567). An epic that cannot be read is held and not said (#1567).
     On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
     places in OliverCode's code is filed nowhere (#1596)."""
     from check_story_format import check_body  # noqa: PLC0415
@@ -528,13 +528,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         if not maintainer and engine_checkout(where):
             return False  # held from before this install was a user's, so it waits (#1596)
         found = epic_of(where, root, gh)
-        if not found or found[2] != "open":  # held: a closed or deleted epic is said once per repo, an unreadable one is held silently (#1567)
-            gone = bool(found) and found[2] == "gone"
-            if where not in told and (gone or not isinstance(backlog_config(where).get("errorEpic"), int)):
+        if not found or found[2] not in ("open", "closed"):  # held: a deleted epic is said once per repo, an unreadable one is held silently (#1567, #1694)
+            deleted = bool(found) and found[2] == "deleted"
+            if where not in told and (deleted or not isinstance(backlog_config(where).get("errorEpic"), int)):
                 told.add(where)
                 config = where / (BACKLOG_CONFIG if (where / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
-                if gone:
-                    say(f"Bug intake has a bug to file and its errorEpic #{found[1]} is closed or deleted: set the errorEpic key, to an open epic's issue number, in {config}.")
+                if deleted:
+                    say(f"Bug intake has a bug to file and its errorEpic #{found[1]} is deleted: set the errorEpic key, to an open epic's issue number, in {config}.")
                 else:
                     say(f"Bug intake has a bug to file and no epic to file it under: add the errorEpic key, set to an epic's issue number, to {config}.")
             return False
@@ -582,9 +582,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             where = OC_ROOT if own_code(root, rest) else root
             if where == OC_ROOT and not maintainer:
                 continue  # the verdict stays recorded, so it is not read again, and no story is written for it
-            dest = destination(where, root, gh)
+            found = epic_of(where, root, gh)
             entry["repo"] = str(where)
-            entry["title"], entry["body"] = story_text(rest, c, dest[1] if dest else 0)  # #0 until the repo names an errorEpic
+            entry["title"], entry["body"] = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0)  # #0 until the repo names an errorEpic
             if check_body(entry["body"], files=True, blocker=True, root=where, fit=True, title=entry["title"]):
                 entry["verdict"] = "not a bug"  # a story that fails the format check is never filed
                 continue
