@@ -7,6 +7,7 @@ the session's token budget refuses the next call or when the caller's gate refus
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -347,11 +348,23 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
 LOG_CAP = 262144  # bytes a log grows to before it rolls (#1429)
 
 
-def roll(path: Path) -> None:
-    """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live log. A log that cannot be moved is left as it is."""
+def roll(path: Path, keep: Path | None = None) -> None:
+    """Move a log over LOG_CAP to its one backup `<name>.1`, so the next append starts a small live log. With `keep`, the backup it replaces first moves into
+    that folder under a name no later roll overwrites (#1607). A log that cannot be moved, or whose backup cannot be kept, is left as it is."""
     try:
-        if path.stat().st_size > LOG_CAP:
-            os.replace(path, path.with_name(path.name + ".1"))
+        if path.stat().st_size <= LOG_CAP:
+            return
+        backup = path.with_name(path.name + ".1")
+        if keep is None:
+            os.replace(path, backup)
+            return
+        with failure_log.locked(path):  # two writers that roll at once would push a new backup over the one just made
+            if path.stat().st_size <= LOG_CAP:
+                return
+            if backup.exists():
+                keep.mkdir(mode=0o700, exist_ok=True)
+                os.link(backup, keep / f"{path.name}.{time.time_ns()}")  # a link fails on a taken name, where a rename would overwrite it
+            os.replace(path, backup)
     except OSError:
         pass
 
@@ -369,7 +382,7 @@ def run_log_lines() -> list[str]:
 
 def logged_spend(story: str, slug: str) -> float:
     """Dollars the run log's cost rows hold for a story of repo `slug`, reader reviews included, so its spend toward BACKSTOP survives a new drain (#1481).
-    shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is forgotten; upgrade when a story is capped by either."""
+    shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is not read; upgrade when a story is capped by either."""
     total = 0.0
     for line in run_log_lines():
         try:
@@ -381,13 +394,21 @@ def logged_spend(story: str, slug: str) -> float:
     return total
 
 
+@functools.lru_cache(maxsize=None)
+def engine_commit() -> str:
+    """The commit of the OliverCode checkout this process runs, read once so a checkout that moves under a long drain never renames its code. '' when git cannot say."""
+    return gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=10).strip()
+
+
 def append_run_log(row: dict) -> None:
-    """Append one JSON row to the run log, rolling it first. A log that cannot be written never stops a loop."""
+    """Append one JSON row to the run log with the commit that wrote it, unless the row names its own, rolling the log first and keeping the older backup in
+    the backups folder (#1607). A log that cannot be written never stops a loop."""
     try:
         path = failure_log.home() / "run-log.jsonl"
-        roll(path)
+        roll(path, path.parent / "backups")
+        line = json.dumps({"commit": engine_commit(), **row})
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
+            fh.write(line + "\n")
     except OSError:
         pass
 

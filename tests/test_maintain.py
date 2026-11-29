@@ -293,6 +293,57 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.assertEqual((1, 0, 0), self.health(maintain.suite_record(0, SUITE_PASS))[0])
 
 
+class TestDailyRow(unittest.TestCase):
+    """The maintainer's daily run keeps one run-log row of what health and the suite found (#1607)."""
+
+    HEALTH = "  [OK] fine\n  [WARN] gh is signed out\n  [FAIL] a link is broken\n  [FAIL] the suite failed\n  [INFO] note\n"
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        settings = self.home / "local.json"
+        settings.write_text('{"engineBranch": "staging"}')
+        others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
+                  "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks")
+        record = maintain.suite_record(1, SUITE_FAIL)
+
+        def health():
+            print(self.HEALTH)
+            return 1
+
+        for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
+                      mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}),
+                      mock.patch.object(maintain.placement, "config"),
+                      mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
+                      mock.patch("lib.cmd_health.command_health", health)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.settings = settings
+
+    def rows(self):
+        log = self.home / "run-log.jsonl"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_one_row_holds_the_commit_each_health_failure_and_warning_and_the_suite_result(self):
+        maintain.run(True)
+        [row] = self.rows()
+        self.assertEqual(("daily", "abc123", 1, 40), (row["check"], row["commit"], row["suite_exit"], row["tests"]))
+        self.assertEqual(["a link is broken", "the suite failed"], row["health_failures"])
+        self.assertEqual(["gh is signed out"], row["health_warnings"])
+        self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_status_and_watch_read_no_daily_row(self):
+        from lib import cmd_status
+        maintain.run(True)
+        self.assertEqual([], cmd_status.run_log())
+
+    def test_a_check_only_run_and_a_users_install_write_no_row(self):
+        maintain.run(False)
+        self.settings.write_text("{}")
+        maintain.run(True)
+        self.assertEqual([], self.rows())
+
+
 class TestFailureGaps(unittest.TestCase):
     """A failing check is reported and never becomes a candidate, a story or an issue (#978, #1275)."""
 
