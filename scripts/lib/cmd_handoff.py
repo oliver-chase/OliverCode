@@ -9,6 +9,7 @@ them only when its title or pin is missing. Only regular files named PROJECT-han
 another project's handoffs and a folder that merely holds the word are left alone. Before write files anything it parses each `olivercode drain`
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
 When `read` runs in another desktop-app thread, the writing thread is recorded as retired and its archive line names its app session id, for the owner to agree to (#1612).
+With closeHandedOffChats on, a step that turns its Remote Control off comes first, and `read` starts the check in session_reap that ends its process (#1613).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log, gitfiles
+from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log, gitfiles, session_reap
 
 USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
@@ -101,7 +102,8 @@ def stored_state() -> dict:
 @contextmanager
 def thread_state():
     """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
-    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id and time `read` retired it."""
+    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time `read` retired it and
+    the time its handoff was last written."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
         state = stored_state()
@@ -269,18 +271,23 @@ def uncommitted(folder: Path) -> bool:
     return bool(gitfiles.run(folder, "status", "--porcelain", timeout=30).stdout.strip())
 
 
-def retire(writer: str, writer_app: str, folder: Path) -> list[str]:
-    """Record the writing thread as retired and return the lines that offer its archive. Nothing is recorded and no line is returned when the reader
+def retire(writer: str, writer_app: str, folder: Path, wrote: float) -> list[str]:
+    """Record the writing thread, whose handoff was last written at `wrote`, as retired, start the check that ends its process and return the lines that
+    offer its archive. Nothing is recorded and no line is returned when the reader
     is that thread, no app session is known, or an open owner-queue item names it. The owner is asked, so a refusal is final for that thread."""
     if not writer or not writer_app or writer == session() or writer_app == app_session():
         return []
     if {writer, writer_app} & {i["session"] for i in cmd_owner.open_items()}:
         return []
     with thread_state() as state:
-        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "wrote": wrote}
+    session_reap.start(writer)
     if uncommitted(folder):
         return [f"Not archived: {folder} holds uncommitted git changes, so the old thread stays open."]
-    return [f"Archive: {writer_app} is retired. Only when the owner agrees to archive it, call archive_session once for {writer_app}. "
+    remote = [f"Remote Control: only when the owner agrees to archive {writer_app}, call set_remote_control with session_id {writer_app} and enabled=false, "
+              "before the archive call. A refusal, a declined approval or a permission denial is final, and no archive call follows."]
+    return [*(remote if session_reap.enabled() else []),
+            f"Archive: {writer_app} is retired. Only when the owner agrees to archive it, call archive_session once for {writer_app}. "
             "A refusal, a declined approval or a permission denial is final, and the old thread stays."]
 
 
@@ -290,13 +297,14 @@ def read(project: str, folder: Path) -> int:
         print(f"No {project} handoff in {folder}.")
         return 1
     text = found[0].read_text(encoding="utf-8")
+    wrote = found[0].stat().st_mtime
     writer, writer_app = pending_writer(project)  # before claim_thread drops the reservation
     number, steps = claim_thread(project, session(), handoff=True)  # before the delete, so a failed save leaves the handoff for the next read
     sys.stdout.write(text)
     for path in found:  # a second one is stale, so it goes too and one handoff is never left behind
         path.unlink()
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
-    archive = retire(writer, writer_app, folder)
+    archive = retire(writer, writer_app, folder, wrote)
     print("\n".join([DETACH_STEP, *(steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']), *archive]))
     repo = drain_repo(text)
     if repo:
