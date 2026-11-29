@@ -60,6 +60,26 @@ A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name"
 
 Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It cannot see a commit run through a shell function, a variable, command substitution, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies.
 
+## Headless downloads
+
+In a headless session (`OLIVERCODE_HEADLESS` set in the hook's own process environment, so a prefix on the command cannot lift it), `scripts/hooks/policy_guard.py` denies a `curl` or `wget` that names a host outside `api.github.com` and the loopback addresses (`localhost`, `127.0.0.0/8` and `::1`). It applies in a repo with or without `.olivercode/policy.json` and in a folder outside any repo, and it reads a download inside `bash -c`, `eval` or a shell heredoc and after `do`, `then`, `if` or `while`. The reason names the host and the allowed ones, and the failure log records it. A chat is not affected.
+
+A host that cannot be read is denied too:
+
+- An address that holds a variable, a command substitution or a pattern. A variable in the path after a readable host passes, and one in the port does not
+- An input file or a config file (`-K`, `--config`, wget's `-i`, `-e`, `--input-file`, `--execute` and `--input-metalink`)
+- A proxy or an address override (`--proxy`, curl's `-x`, `--preproxy`, the `--socks` options, `--resolve`, `--connect-to`, `--dns-servers`, `--doh-url`, `--unix-socket`, `--alt-svc` and `--ipfs-gateway`)
+- A proxy variable such as `https_proxy`, or `HOME`, `CURL_HOME`, `XDG_CONFIG_HOME` or `WGETRC`, assigned anywhere on the line
+
+The rule is a pattern check with these limits:
+
+- It cannot catch a download by an interpreter such as Python or Node, by git, by `gh release download` or `gh run download`, by a package's install script, through an alias or a variable that holds the command name, or by a script the builder writes and then runs
+- A command under `xargs` or `find -exec`, inside quoted command substitution, behind a wrapper the guard does not list (such as `stdbuf`), piped or fed by a here-string into a shell, or nested more than two shells deep is not seen
+- A package install from a web address downloads from any host
+- A redirect from an allowed host is followed, and `api.github.com` serves files from any public repo
+- A proxy variable or a config file already in place before the command runs is not read
+- The guard fails open when it cannot parse a command
+
 ## Commit-message gate
 
 Git shows a commit message only to the `commit-msg` hook, so these checks are a hook of their own. The hook runs every check, prints every blocking finding together with a count and refuses once at the end. `olivercode commit-check FILE_OR_TEXT` runs the same checks on a draft message in the current repo, commits nothing, queues no card and logs no refusal, so a builder sees every finding before committing. Every repo that `sync-hooks`, `olivercode bootstrap` or `olivercode backlog-setup` manages gets the same one.

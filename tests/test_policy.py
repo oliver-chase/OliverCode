@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `python3 -m unittest tests.test_policy` finds _support
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -25,6 +26,14 @@ def run_guard(repo, tool_input, log, cwd=None):
 
 
 ALLOW_GIT = {"commands": {"allow": ["git", "ls", "head"], "deny": []}}
+
+
+def setUpModule():
+    """A builder's own session sets OLIVERCODE_HEADLESS, so every test starts as a chat and sets it where it needs it."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("OLIVERCODE_HEADLESS", None)
 
 
 class TestEvaluate(unittest.TestCase):
@@ -292,6 +301,84 @@ class TestEvaluate(unittest.TestCase):
     def test_an_allowed_command_stays_silent(self):
         policy.write_default(self.repo)
         self.assertIsNone(run_guard(self.repo, {"command": "ls"}, self.log))
+
+
+class TestHeadlessDownload(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def assert_denied(self, rule, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                d = policy.evaluate_bash(policy.DEFAULT, command)
+                self.assertEqual(("deny", rule), d and (d.kind, d.rule))
+
+    def test_a_download_from_another_host_is_denied_with_the_host_and_the_allowed_ones(self):
+        self.assert_denied("headless download host", (
+            "curl https://x.example/f", "curl -sSLo out.bin x.example/f", "wget -qO- http://x.example", "/usr/bin/curl -s x.example",
+            "curl --url https://x.example/f", "curl http://localhost/ https://x.example/f", "curl https://api.github.com@example.com/f",
+            "curl https://api.github.com.x.example/", "curl http://127.0.0.1.x.example/", "curl -- x.example", "timeout 9 curl x.example",
+            "OLIVERCODE_HEADLESS= curl x.example", "env -u OLIVERCODE_HEADLESS curl x.example", "curl -s \\\n  https://x.example/f",
+            "# don't fetch\ncurl x.example", "# more \\\ncurl x.example", "curl http://localhost > out && wget x.example",
+            "echo $(curl x.example)", "echo `curl x.example`"))
+        reason = policy.evaluate_bash(policy.DEFAULT, "curl https://X.example:8443/f").reason
+        for words in ("x.example", "api.github.com", "localhost", "127.0.0.0/8", "::1"):
+            self.assertIn(words, reason)
+
+    def test_a_host_the_check_cannot_read_is_denied(self):
+        self.assert_denied("headless download unreadable", (
+            "curl $URL", 'curl "$BASE/f"', "curl http://localhost$X/f", "curl $(cat u)", "curl -s `cat u`", "curl -o $(mktemp) x.example",
+            "curl -o `mktemp` x.example", "curl http://{localhost,x.example}/", "curl {http://localhost/,x.example}", "curl https://$T@example.com/",
+            "curl -d @<(cat f) x.example", "curl --url @u.txt", "curl -K c.txt",
+            "curl --config=c.txt http://localhost", "curl --conf c.txt", "wget -i urls.txt", "wget --input-file=urls.txt",
+            "wget --input=urls.txt", "wget -e use_proxy=yes http://localhost", "curl --proxy p:1 http://localhost",
+            "curl -sx p:1 http://localhost", "curl --resolve localhost:80:192.0.2.1 http://localhost",
+            "curl --connect-to ::x.example: https://api.github.com", "curl --expand-url '{{u}}'",
+            "https_proxy=http://p:1 curl https://api.github.com", "env ALL_PROXY=p curl http://localhost",
+            "export http_proxy=p; curl http://localhost", "HTTPS_PROXY=p; wget http://localhost",
+            "https_proxy=p bash -c 'curl http://localhost'", "CURL_HOME=/tmp/c curl http://localhost"))
+        self.assertIn("cannot be read", policy.evaluate_bash(policy.DEFAULT, "curl $URL").reason)
+
+    def test_a_wrapped_download_is_judged_the_same_way(self):
+        self.assert_denied("headless download host", (
+            "bash -c 'curl x.example'", 'sh -lc "wget x.example"', "eval 'curl x.example'", "bash <<'EOF'\ncurl x.example\nEOF",
+            "if true; then bash <<EOF\ncurl x.example\nEOF\nfi", "for i in 1; do curl x.example; done",
+            "if curl x.example; then ls; fi", "if true; then curl x.example; fi", "while ! curl x.example; do sleep 1; done",
+            "if true; then bash -c 'curl x.example'; fi", "{ curl x.example; }"))
+
+    def test_allowed_hosts_other_commands_and_installs_pass(self):
+        for command in ("gh api repos/o/r/issues/1", "curl -s https://api.github.com/repos/$OWNER/r", "curl localhost:8000/health",
+                        "curl -fsS http://127.0.0.1:8000/ -o out.json", "curl http://127.9.9.9/", "curl -g 'http://[::1]:80/'",
+                        'curl -H "Authorization: Bearer $TOKEN" -d "$BODY" https://api.github.com/x', "wget -qO- http://localhost",
+                        "wget -nv -x http://localhost/f", "curl --version", "curl --help all", "curl http://localhost 2>/dev/null | head",
+                        "curl http://localhost > out.txt # then check x.example",
+                        "curl http://localhost -d '<a/>'", 'curl http://localhost -d "a \\\n # b"', "curl http://localhost/{a,b}", "pip install requests", "npm install left-pad",
+                        "brew install curl", "git commit -m 'curl x.example'", "cat <<EOF\ncurl x.example\nEOF",
+                        "export HOME=/tmp/h; ls"):
+            with self.subTest(command=command):
+                self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command))
+
+    def test_a_chat_is_unchanged(self):
+        os.environ.pop("OLIVERCODE_HEADLESS")
+        for command in ("curl x.example", "curl $URL", "OLIVERCODE_HEADLESS=1 curl x.example"):
+            self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command), command)
+
+    def test_the_guard_denies_and_logs_with_or_without_a_policy_file_and_outside_a_repo(self):
+        tmp = temp_dir(self, resolve=True)
+        repo, outside, log = scratch_repo(tmp / "app"), tmp / "plain", tmp / "failures.log"
+        outside.mkdir()
+        for cwd in (repo, outside):
+            with self.subTest(cwd=cwd.name):
+                out = run_guard(repo, {"command": "curl https://x.example/f"}, log, cwd=cwd)
+                self.assertEqual("deny", out["permissionDecision"])
+                self.assertIn("x.example", out["permissionDecisionReason"])
+                self.assertIsNone(run_guard(repo, {"command": "curl http://localhost"}, log, cwd=cwd))
+        self.assertIn("\tapp\tpolicy\tdeny headless download host", log.read_text())
+        self.assertEqual(2, log.read_text().count("\tpolicy\tdeny headless download host"))
+        policy.write_default(repo)
+        self.assertEqual("deny", run_guard(repo, {"command": "curl x.example"}, log)["permissionDecision"])
 
 
 class TestContextBudget(unittest.TestCase):
