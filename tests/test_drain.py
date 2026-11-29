@@ -1007,7 +1007,19 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("Engine changes are the owner's", out)
         self.assertFalse(cmd_drain.cmd_dispatch.is_engine(temp_dir(self)))
-        self.assertEqual("main", cmd_drain.agent_loop.default_branch(cmd_drain.OC_ROOT))
+
+    def test_without_an_engine_branch_the_default_is_the_origin_head_of_a_clone_the_test_builds(self):  # #1628
+        """The checkout's own branch and remotes do not matter: a clone of a repo whose trunk is `trunk` has origin/HEAD `trunk`."""
+        settings = temp_dir(self) / "olivercode.local.json"
+        settings.write_text("{}")
+        src = scratch_repo(temp_dir(self) / "src", branch="trunk")
+        (src / "a.py").write_text("x")
+        git(src, "add", "a.py")
+        git(src, "commit", "-q", "-m", "init")
+        clone = temp_dir(self) / "clone"
+        git(clone.parent, "clone", "-q", str(src), str(clone))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
+            self.assertEqual("trunk", cmd_drain.agent_loop.default_branch(clone))
 
     def test_the_owners_engine_branch_allows_the_build_and_lands_it_on_staging(self):
         settings = temp_dir(self) / "olivercode.local.json"
