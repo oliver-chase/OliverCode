@@ -731,6 +731,52 @@ class TestUsageReport(unittest.TestCase):
                      "Commit gate blocks by gate: PII 1."):
             self.assertIn(want, previous)
 
+    def blocks(self, *lines):
+        (self.home / "failures.log").write_text("".join(f"{at}\t{folder}\t{gate}\twhy\n" for at, folder, gate in lines), encoding="utf-8")
+
+    def two_folders(self):
+        """Rows of one repo from its main checkout folder and its drain folder, with its origin named by one queue row and by a cost row with no folder (#1623)."""
+        queue = {"story": "run-oc-drain", "repo": "oc-drain", "slug": "acme/widgets", "stage": "queue", "commit": "aaaaaaaa11", "at": "2026-11-20T09:00:00Z"}
+        cost = {"story": "story-6", "slug": "acme/widgets", "round": 1, "input": 5, "output": 0, "commit": "aaaaaaaa11", "at": "2026-11-20T10:30:00Z"}
+        self.write("run-log.jsonl", [*self.story(1, 1, "", "widgets"), queue, *self.story(5, 20, "aaaaaaaa11", "widgets"),
+                                     *self.story(6, 20, "aaaaaaaa11", "oc-drain"), cost])
+
+    def test_a_repos_main_checkout_and_drain_folder_share_the_heading_of_its_origins_name_and_no_row_is_rewritten(self):
+        self.two_folders()
+        before = (self.home / "run-log.jsonl").read_bytes()
+        text = self.report()[1]
+        current, versions = text.split("Current period")[1].split("Previous period")[0], text.split("Versions,")[1].split("All Claude Code")[0]
+        for part in (current, versions):
+            self.assertEqual(1, part.count("widgets:"))
+            self.assertIn("Stories landed: 2.", part)
+            self.assertIn("Tokens: input 45, output 80", part)
+        self.assertNotIn("oc-drain", text)
+        self.assertEqual(before, (self.home / "run-log.jsonl").read_bytes())
+
+    def test_gate_blocks_in_a_repos_folders_and_their_worktrees_count_under_its_heading(self):
+        self.two_folders()
+        self.blocks(("2026-11-01T00:00:00Z", "x", "PII"), *(("2026-11-20T00:00:00Z", folder, "Secrets") for folder in
+                    ("widgets", "widgets-12", "widgets-base-ab_12xyz", "oc-drain", "oc-drain-7", "oc-drain-base-q0w9e8r7")))
+        current = self.report()[1].split("Current period")[1].split("Previous period")[0]
+        self.assertEqual(1, current.count("widgets:"))
+        self.assertIn("Commit gate blocks by gate: Secrets 6.", current)
+        self.assertNotIn("Other folders", current)
+
+    def test_other_folders_print_one_block_a_period_with_their_count_and_gates_and_no_name(self):
+        self.two_folders()
+        before = [("2026-11-10T00:00:00Z", "elsewhere", "PII")]
+        now = [("2026-11-20T00:00:00Z", folder, gate) for folder, gate in
+               (("scratch-one", "PII"), ("scratch-one", "Secrets"), ("hidden-two-44", "PII"), ("widgets-base-notes", "PII"))]
+        self.blocks(("2026-11-01T00:00:00Z", "oldest", "PII"), *before, *now)
+        text = self.report()[1]
+        current, previous = text.split("Current period")[1].split("Previous period")[:2]
+        previous = previous.split("Versions,")[0]
+        for part, count, gates in ((current, 3, "PII 3, Secrets 1"), (previous, 1, "PII 1")):
+            self.assertEqual(1, part.count("Other folders"))
+            self.assertIn(f"  Other folders, {count}:\n    Commit gate blocks by gate: {gates}.", part)
+        for name in ("elsewhere", "oldest", "scratch-one", "hidden-two", "widgets-base-notes"):
+            self.assertNotIn(name, text)
+
     def test_each_commit_the_rows_name_prints_the_same_figures(self):
         self.full()
         versions = self.report()[1].split("Versions,")[1].split("All Claude Code sessions")[0]

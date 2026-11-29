@@ -800,8 +800,16 @@ def gate_blocks() -> tuple[list[tuple[float, str, str]], float | None]:
     return blocks, min((at for at, _, _ in found), default=None)
 
 
+def repo_headings(rows: list[dict]) -> dict[str, str]:
+    """For each folder name that a row gives with an origin `slug`, the origin's repo name, so a repo's main checkout folder and drain folder share it (#1623)."""
+    # shortcut: two origins with one repo name share a heading, key on owner/name once one computer builds both
+    return {str(r["repo"]): str(r["slug"]).rsplit("/", 1)[-1] for r in rows if r.get("slug") and r.get("repo")}
+
+
 def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
-    """Each row with its repo's name: its own `repo`, else the repo another row gives its `slug`, else the repo of its story's latest row that names one."""
+    """Each row with its repo's heading. Its folder is its own `repo`, else the one another row gives its `slug`, else that of its story's latest row that names
+    one, and repo_headings turns the folder into the heading."""
+    headings = repo_headings(rows)
     named = {r["slug"]: r["repo"] for r in rows if r.get("slug") and r.get("repo")}
     latest, found = {}, []
     for row in rows:
@@ -809,7 +817,7 @@ def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
         repo = row.get("repo") or named.get(slug) or latest.get(story) or slug.rsplit("/", 1)[-1] or "no repo named"
         if row.get("repo"):
             latest[story] = repo
-        found.append((str(repo), row))
+        found.append((headings.get(str(repo), str(repo)), row))
     return found
 
 
@@ -941,9 +949,15 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         blocks, gate_first, gate_error, code = [], None, f"unknown, because the failure log could not be read ({err}).", 1
     tagged = tag_repos(rows)
     stories, stops = usage_stories(tagged), usage_stops(tagged)
-    known = {repo for repo, _ in tagged}
-    # a gate names the folder it ran in, and a story's worktree is its repo's name and the story number
-    blocks = [(at, m[1] if (m := re.fullmatch(r"(.+)-\d+", repo)) and m[1] in known else repo, gate) for at, repo, gate in blocks]
+    folders = {**{repo: repo for repo, _ in tagged}, **repo_headings(rows)}
+
+    def heading(folder: str) -> str:
+        """The repo heading a gate block in FOLDER counts under, or '' when it belongs to no repo the run log names. A story's worktree is its repo's folder name
+        and the story number, and a base worktree that name, `-base-` and the 8 characters mkdtemp adds."""
+        worktree = re.fullmatch(r"(.+)-(?:\d+|base-[a-z0-9_]{8})", folder)
+        return folders.get(folder) or (folders.get(worktree[1], "") if worktree else "")
+
+    blocks = [(at, heading(folder), folder, gate) for at, folder, gate in blocks]
 
     def inside(at: float, start: float, end: float) -> bool:
         return start <= at < end
@@ -953,7 +967,8 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
     out(f"Usage: the last {days} days beside the {days} days before.")
     out(f"Run log: {log_error or (f'kept from {_day(first)}.' if first else 'unknown, because no row is kept.')}")
     window = [(repo, r) for repo, r in tagged if inside(_epoch(r["at"]), *both)]
-    repos = sorted({repo for repo, _ in window} | {repo for at, repo, _ in blocks if inside(at, *both)})
+    repos = sorted({repo for repo, _ in window} | {repo for at, repo, _, _ in blocks if repo and inside(at, *both)})
+    others = [(at, folder, gate) for at, repo, folder, gate in blocks if not repo and inside(at, *both)]
     for name, start, end in periods:
         out("")
         out(f"{name}, {_day(start)} to {_day(min(end, now))}:")
@@ -965,7 +980,14 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
             out(f"  The run log covers this period from {since} only.")
         no_gates, gates_since = ("", "") if gate_error else coverage(start, end, gate_first, "failure log")
         no_gates = gate_error or no_gates
-        if not repos:
+
+        def gate_line(gates: list[str]) -> str:
+            if no_gates:
+                return f"    Commit gate blocks by gate: {no_gates}"
+            none = f"none recorded since {gates_since}" if gates_since else "none recorded"
+            return f"    Commit gate blocks by gate: {_counts(gates) or none}" + (f" (from {gates_since})." if gates and gates_since else ".")
+
+        if not repos and not others:
             out(f"  Commit gate blocks by gate: {no_gates or 'none recorded.'}")
         for repo in repos:
             out(f"  {repo}:")
@@ -977,10 +999,11 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
                         out(f"    {line}")
                 else:
                     out("    Run-log figures: unknown, no row is recorded for this repo in this period.")
-            gates = [gate for at, who, gate in blocks if who == repo and inside(at, start, end)]
-            none = f"none recorded since {gates_since}" if gates_since else "none recorded"
-            out(f"    Commit gate blocks by gate: {no_gates}" if no_gates else
-                f"    Commit gate blocks by gate: {_counts(gates) or none}" + (f" (from {gates_since})." if gates and gates_since else "."))
+            out(gate_line([gate for at, who, _, gate in blocks if who == repo and inside(at, start, end)]))
+        if others:
+            mine = [(folder, gate) for at, folder, gate in others if inside(at, start, end)]
+            out(f"  Other folders, {'count unknown' if no_gates else len({folder for folder, _ in mine})}:")
+            out(gate_line([gate for _, gate in mine]))
 
     out("")
     out("Versions, each OliverCode commit over both periods:")
