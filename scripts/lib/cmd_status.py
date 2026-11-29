@@ -7,8 +7,9 @@ landed per day and the date the count reaches zero at that pace. A flat or risin
 the latest decisions and the run-log rows to `status-digest.md` in the OliverCode home, at most DIGEST_TOKENS tokens. A new owner thread starts from that file
 alone (#892), and the session-start hook refreshes it and prints `session_lines` (#985). It calls no model.
 
-`olivercode status usage [--days N]` compares the last N days with the N days before, and each OliverCode commit the rows name, from the kept run log, the
-failure log and the Claude Code transcripts on this computer (#1608). It changes no file and makes no network or model call.
+`olivercode status usage [--days N]` compares the last N days with the N days before, and each OliverCode release the rows name, from the kept run log, the
+failure log and the Claude Code transcripts on this computer (#1608). A release is the commits on origin/main after one archive/main tag up to the next, and
+it lists each release's daily checks beside its rows (#1624). It changes no file and makes no network or model call.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, open_issues, relay, repo_state, run_lock, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, relay, repo_state, run_lock, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -617,17 +618,27 @@ def run_log() -> list[dict]:
     return _rows(agent_loop.run_log_lines())
 
 
-def _rows(lines: list[str]) -> list[dict]:
-    """The story and run rows among the run-log LINES."""
-    rows = []
+def _objects(lines: list[str]) -> list[dict]:
+    """The JSON objects among the run-log LINES, in order. A line that is not one is skipped."""
+    found = []
     for line in lines:
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and "check" not in row:
-            rows.append(row)
-    return rows
+        if isinstance(row, dict):
+            found.append(row)
+    return found
+
+
+def _rows(lines: list[str]) -> list[dict]:
+    """The story and run rows among the run-log LINES."""
+    return [row for row in _objects(lines) if "check" not in row]
+
+
+def _daily_checks(lines: list[str]) -> list[dict]:
+    """The daily check rows among the run-log LINES, which only a maintainer's daily run writes (#1607)."""
+    return [row for row in _objects(lines) if row.get("check") == "daily"]
 
 
 def _text(value, limit: int = 160) -> str:
@@ -752,8 +763,8 @@ def digest(slug: str | None, out=print, **kw) -> int:
     return 0
 
 
-def kept_rows() -> list[dict]:
-    """Every run-log row this computer keeps, oldest first: the backups a roll moved into backups/ (#1607), then the backup and the live log. Unlike run_log it
+def kept_lines() -> list[str]:
+    """Every run-log line this computer keeps, oldest first: the backups a roll moved into backups/ (#1607), then the backup and the live log. Unlike run_log it
     creates nothing, and a file that is there and cannot be read raises OSError or ValueError, so no part of the history goes missing unsaid."""
     home = failure_log.home_path()
     try:
@@ -767,7 +778,12 @@ def kept_rows() -> list[dict]:
             lines += path.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
             pass
-    return _rows(lines)
+    return lines
+
+
+def kept_rows() -> list[dict]:
+    """The story and run rows of kept_lines, oldest first (#1607)."""
+    return _rows(kept_lines())
 
 
 def _kept_failure_lines(path: Path) -> list[str]:
@@ -865,6 +881,94 @@ def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return found
 
 
+NOT_ON_MAIN = "not yet on main"  # the release key of a commit this checkout holds and origin/main does not (#1624)
+
+
+def _git(*args: str) -> list[str]:
+    """The stdout lines of `git ARGS` in the OliverCode checkout. It only reads, and a git that fails raises OSError with its message (#1624)."""
+    done = gitfiles.run(OC_ROOT, *args, timeout=60)
+    if done.returncode:
+        raise OSError(done.stderr.strip() or f"git {args[0]} failed")
+    return done.stdout.splitlines()
+
+
+def release_layout() -> dict:
+    """The releases origin/main holds (#1624). A release is the commits after one archive/main tag that origin/main holds, up to the next such tag or to its head.
+    `closings` is (closing commit, its time) of each release, oldest first; `where` maps each commit a release holds to its index in `closings`; `main` is every
+    commit origin/main holds; `why` says why no release can be told, else ''. It fetches nothing, and reads only this checkout's git."""
+    layout = {"head": "", "closings": [], "where": {}, "main": set(), "why": ""}
+    if gitfiles.run(OC_ROOT, "rev-parse", "-q", "--verify", "origin/main^{commit}", timeout=60).returncode:
+        return {**layout, "why": "unknown, because this checkout has no origin/main."}
+    try:
+        head = _git("rev-parse", "origin/main^{commit}")[0]
+        main = set(_git("rev-list", head))
+        held = []
+        for name in _git("tag", "--list", "archive/main-*"):
+            sha = _git("rev-parse", f"refs/tags/{name}^{{commit}}")[0]
+            if sha in main:
+                held.append((sha, set(_git("rev-list", sha))))
+        held.sort(key=lambda pair: len(pair[1]))  # an ancestor reaches fewer commits than its descendant, so this is their order along main
+        reach = {**dict(held), head: main}
+        bounds = [sha for sha, _ in held] + [head]
+        seen, where, closings = set(), {}, []
+        for k, sha in enumerate(bounds):
+            new = reach[sha] - seen
+            seen |= new
+            if k:  # the commits first reached at bounds[k] lie after bounds[k - 1] and up to bounds[k]: that is release k - 1
+                where.update(dict.fromkeys(new, k - 1))
+                closings.append((sha, float(_git("log", "-1", "--format=%ct", sha)[0])))
+    except (OSError, IndexError, ValueError) as err:
+        return {**layout, "why": f"unknown, because git could not read this checkout ({err})."}
+    return {"head": head, "closings": closings, "where": where, "main": main, "why": ""}
+
+
+def placed(commits: set[str], layout: dict) -> dict[str, str | None]:
+    """The release each of COMMITS falls in, as its closing commit's full sha; NOT_ON_MAIN for a commit this checkout holds that origin/main does not; None when no
+    release can be told: no origin/main, no commit or a commit this checkout lacks, or a commit that origin/main holds before its first archive/main tag (#1624)."""
+    found = {}
+    for commit in commits:
+        full = ""
+        if not layout["why"] and re.fullmatch(r"[0-9a-f]{4,40}", commit):
+            done = gitfiles.run(OC_ROOT, "rev-parse", "-q", "--verify", f"{commit}^{{commit}}", timeout=60)
+            full = done.stdout.strip() if done.returncode == 0 else ""
+        if not full:
+            found[commit] = None
+        elif full in layout["where"]:
+            found[commit] = layout["closings"][layout["where"][full]][0]
+        elif full in layout["main"]:
+            found[commit] = None
+        else:
+            found[commit] = NOT_ON_MAIN
+    return found
+
+
+def landing_commits(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """The tagged rows, where the rows of a story that landed take the commit of its landed row, so a story built across releases counts in the release of its
+    landing (#1624). The rows of an attempt that never landed keep their own commit. Each changed row is copied, and the run log is not rewritten."""
+    found, pending = [], {}
+    for repo, row in tagged:
+        key = (repo, str(row.get("story", "")).removesuffix("-review"))
+        pending.setdefault(key, []).append(len(found))
+        found.append((repo, row))
+        if row.get("stage") == "landed":
+            for i in pending.pop(key):
+                found[i] = (found[i][0], {**found[i][1], "commit": row.get("commit")})
+    return found
+
+
+def check_line(checks: list[dict]) -> str:
+    """The daily checks of one release: how many ran, how many had a failing suite, and the latest check's test count, health failure count and warning count.
+    A check that did not record a figure says unknown (#1624)."""
+    if not checks:
+        return "Daily checks: none recorded."
+    latest = max(checks, key=lambda r: _epoch(r.get("at")))
+    tests, failures, warnings = latest.get("tests"), latest.get("health_failures"), latest.get("health_warnings")
+    failing = sum(bool(r.get("suite_exit")) for r in checks)
+    return (f"Daily checks: {len(checks)} run, {failing} with a failing suite. Latest: {'unknown' if tests is None else tests} tests, "
+            f"{'unknown' if not isinstance(failures, list) else len(failures)} health failures, "
+            f"{'unknown' if not isinstance(warnings, list) else len(warnings)} warnings.")
+
+
 def _counts(names: list[str]) -> str:
     return ", ".join(f"{name} {names.count(name)}" for name in sorted(set(names), key=lambda n: (-names.count(n), n)))
 
@@ -935,10 +1039,12 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
     periods = [("Current period", now - span, now + 1), ("Previous period", now - 2 * span, now - span)]
     code = 0
     try:
-        rows = [r for r in kept_rows() if _epoch(r.get("at"))]
+        lines = kept_lines()
+        rows = [r for r in _rows(lines) if _epoch(r.get("at"))]
+        checks = _daily_checks(lines)
         log_error = ""
     except (OSError, ValueError) as err:
-        rows, log_error, code = [], f"unknown, because the run log could not be read ({err}).", 1
+        rows, checks, log_error, code = [], [], f"unknown, because the run log could not be read ({err}).", 1
     first = min((_epoch(r["at"]) for r in rows), default=None)
     try:
         blocks, gate_first = gate_blocks()
@@ -1006,22 +1112,39 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
             out(gate_line([gate for _, gate in mine]))
 
     out("")
-    out("Versions, each OliverCode commit over both periods:")
-    commits = list(dict.fromkeys(str(r.get("commit") or "") for _, r in window))
-    if not any(commits):
-        out(f"  {log_error or 'unknown, because no row in these periods names a commit.'}")
-        commits = []
-    for commit in commits:
-        mine = [(repo, r) for repo, r in window if str(r.get("commit") or "") == commit]
-        began = _day(min(_epoch(r["at"]) for _, r in mine))
-        out(f"  {'Commit ' + commit[:8] if commit else 'Commit unknown'}, rows from {began}:")
-        for repo in sorted({repo for repo, _ in mine}):
-            out(f"    {repo}:")
-            for line in repo_figures([r for who, r in mine if who == repo],
-                                     [s for s in stories if s["repo"] == repo and str(s["commit"] or "") == commit and inside(s["at"], *both)],
-                                     [r for who, r in stops if who == repo and str(r.get("commit") or "") == commit and inside(_epoch(r["at"]), *both)]):
-                out(f"      {line}")
-            out("      Commit gate blocks by gate: unknown, because the failure log names no commit.")
+    out("Releases, each OliverCode release from all kept rows (#1624):")
+    if log_error:
+        out(f"  {log_error}")
+    else:
+        layout = release_layout()
+        landed = landing_commits(tagged)
+        landed_stories, landed_stops = usage_stories(landed), usage_stops(landed)
+        placement = placed({str(r.get("commit") or "") for _, r in landed} | {str(c.get("commit") or "") for c in checks}, layout)
+        at_of = dict(layout["closings"])
+        for key in dict.fromkeys([*(sha for sha, _ in layout["closings"]), NOT_ON_MAIN, None]):
+            mine = [(repo, r) for repo, r in landed if placement[str(r.get("commit") or "")] == key]
+            mychecks = [c for c in checks if placement[str(c.get("commit") or "")] == key]
+            if not mine and not mychecks:
+                continue
+            began = _day(min(_epoch(r["at"]) for _, r in mine) if mine else min(_epoch(c.get("at")) for c in mychecks))
+            if key is None:
+                out("  Release unknown:")
+                out(f"    {layout['why'] or 'no commit, a commit this checkout lacks, or one before the first archive/main tag.'}")
+            elif key == NOT_ON_MAIN:
+                out(f"  {NOT_ON_MAIN.capitalize()}, rows from {began}:")
+            else:
+                open_end = " (origin/main head, still open)" if key == layout["head"] else ""
+                out(f"  Release closing at {key[:8]} on {_day(at_of[key])}{open_end}, rows from {began}:")
+            for repo in sorted({repo for repo, _ in mine}):
+                out(f"    {repo}:")
+                for line in repo_figures([r for who, r in mine if who == repo],
+                                         [s for s in landed_stories if s["repo"] == repo and placement[str(s["commit"] or "")] == key],
+                                         [r for who, r in landed_stops if who == repo and placement[str(r.get("commit") or "")] == key]):
+                    out(f"      {line}")
+                out("      Commit gate blocks by gate: unknown, because the failure log names no commit.")
+            out(f"    {check_line(mychecks)}")
+        if not landed and not checks:
+            out("  unknown, because no row in the kept log names a commit.")
 
     totals, chat_first, failed = usage_sessions.usage_in([(start, end) for _, start, end in periods], projects)
     out("")
