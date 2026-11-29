@@ -12,7 +12,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import failure_log, health_checks, hygiene, maintain, run_scope
+from lib import failure_log, health_checks, hygiene, maintain, run_scope, smoke_runner
 
 
 class TestRetiredJobs(Base):
@@ -472,6 +472,12 @@ class TestStateFolder(Base):
         self.assertTrue(found[0].fixed)
         self.assertFalse(stale.exists())
         self.assertTrue(held.exists())
+
+    def test_the_slot_folder_the_test_runner_holds_is_left_in_place(self):
+        """#1639: removing it would free the slots running validations hold."""
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_VALIDATE_JOBS": "2"}), smoke_runner.share():
+            self.assertEqual([], maintain.check_state(True, self.home, self.LIMITS))
+            self.assertEqual(2, smoke_runner.held(self.home / "validate-slots"))
 
     def test_output_of_a_removed_job_is_removed_and_a_live_output_stays(self):
         dead = [self.home / "idle-sessions.out", self.home / "burndown.json", self.home / "work-map-state.json", self.home / "city.html", self.home / "city-github.json"]
