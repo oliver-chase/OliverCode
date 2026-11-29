@@ -78,7 +78,8 @@ class FakeIo:
         return [i for i in self.issues if i["number"] not in self.closed]
 
     def claimed(self, i): return "claimed by b1 at 2026-01-02T03:04:05Z" if i["number"] in self.claims else ""
-    def capacity(self):
+    last_start = float("-inf")
+    def capacity(self, held):
         return self.cap.pop(0) if isinstance(self.cap, list) and len(self.cap) > 1 else (self.cap[0] if isinstance(self.cap, list) else self.cap)
     def limit(self): return 4
     def claim(self, n, size=""): pass
@@ -590,16 +591,18 @@ class DrainCase(unittest.TestCase):
 
     def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
         """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
-        idle = mock.patch.object(cmd_drain.os, "getloadavg", return_value=(0.0, 0.0, 0.0))  # a loaded machine would cap the count (#1487)
-        idle.start()
-        self.addCleanup(idle.stop)
-        with mock.patch.object(cmd_drain.local_config, "max_builders", return_value=4), \
-                mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
-            self.assertEqual(1, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity())
-            self.assertEqual(3, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=3).capacity())
-        with mock.patch.object(cmd_drain.local_config, "max_builders", return_value=4), \
-                mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
-            self.assertEqual(0, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity())
+        for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (cmd_drain.local_config, "max_builders", 4)):
+            patcher = mock.patch.object(target, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        calm = mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0))
+        calm.start()
+        self.addCleanup(calm.stop)
+        with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
+            self.assertEqual(1, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
+            self.assertEqual(3, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
+        with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
+            self.assertEqual([0, 0], [cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
@@ -690,23 +693,6 @@ class DrainCase(unittest.TestCase):
         naps = []
         quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
         self.assertEqual(([1], 1), (io.started, len(naps)))
-
-    def test_a_load_above_twice_the_cores_caps_a_run_at_one_builder(self):
-        """#1487: --parallel is capped too, a load of exactly twice the cores is normal, and a full machine stays full."""
-        for load, parallel, elsewhere, want in ((16.0, None, 0, 2), (16.1, None, 0, 1), (16.0, 3, 0, 3), (16.1, 3, 0, 1), (16.1, None, 2, 0)):
-            with mock.patch.object(cmd_drain.os, "getloadavg", return_value=(load, 0.0, 0.0)), mock.patch.object(cmd_drain.os, "cpu_count", return_value=8), \
-                    mock.patch.object(cmd_drain.local_config, "max_builders", return_value=2), \
-                    mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=elsewhere):
-                self.assertEqual(want, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=parallel).capacity(), (load, parallel, elsewhere))
-
-    def test_a_heavily_loaded_drain_builds_one_story_at_a_time_until_none_is_left(self):
-        """#1487: the load never stops the run, and a normal load fills the limit."""
-        for load, most in ((999.0, 1), (0.0, 2)):
-            io = FakeIo([issue(1), issue(2), issue(3)])
-            io.parallel, io.capacity = 2, lambda: cmd_drain.Io.capacity(io)
-            with mock.patch.object(cmd_drain.os, "getloadavg", return_value=(load, 0.0, 0.0)):
-                self.run_drain(io)
-            self.assertEqual((most, [1, 2, 3]), (max(map(len, io.beats)), sorted(io.closed)), load)
 
     def test_a_held_story_is_not_restarted_or_pushed_and_one_comment_holds_the_finding(self):
         io = FakeIo([issue(1)], builds={1: [{"done": False, "held": "scripts/a.py: no test"}]})
@@ -1060,6 +1046,127 @@ class DrainCase(unittest.TestCase):
             self.assertFalse(cmd_drain.cmd_dispatch.is_engine(cmd_drain.OC_ROOT))
             self.assertEqual("staging", cmd_drain.agent_loop.default_branch(cmd_drain.OC_ROOT))
             self.assertNotEqual("staging", cmd_drain.agent_loop.default_branch(temp_dir(self)))
+
+
+class Steered(FakeIo):
+    """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
+    capacity, parallel = cmd_drain.Io.capacity, None
+
+    def __init__(self, issues):
+        super().__init__(issues)
+        self.gates = {i["number"]: threading.Event() for i in issues}
+
+    def build(self, i, wt, note):
+        self.gates[i["number"]].wait(5)
+        return super().build(i, wt, note)
+
+
+class BuilderCount(unittest.TestCase):
+    """#1672: the builder count follows load and memory. The computer, its load, its memory pressure and the clock are faked."""
+
+    def setUp(self):
+        home = temp_dir(self)
+        self.config = home / "local.json"
+        self.config.write_text("{}")
+        self.cores, self.gb, self.load, self.level, self.clock = 8, 8, 8.0, 1, 1000.0
+        sysconf = os.sysconf
+        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}),
+                        mock.patch.object(os, "cpu_count", lambda: self.cores),
+                        mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
+                        mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
+                        mock.patch("lib.health_checks._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
+                        mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def allowed(self, held, since=10_000, parallel=None):
+        """What a drain that holds `held` builders and last started one `since` seconds ago may hold."""
+        io = cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=parallel)
+        io.last_start = self.clock - since
+        return io.capacity(held)
+
+    def drive(self, io, script):
+        """Drain on the fake clock. Each wait calls `script(starts)` and ends the builds of the stories it returns. A wait in which nothing
+        finishes moves the clock to its end. Returns (story, clock) for each start and (clock, live read) for each board read."""
+        starts, reads, real_list = [], [], io.list_open
+        io.claim = lambda n, size="": starts.append((n, self.clock))
+        io.list_open = lambda: reads.append((self.clock, getattr(io, "reread", False))) or real_list()
+
+        def waited(futures, timeout, return_when):
+            for n in script(starts):
+                io.gates[n].set()
+            done, rest = wait(futures, 0.05, return_when)
+            if not done:
+                self.clock += timeout
+            return done, rest
+
+        with mock.patch.object(cmd_drain, "wait", waited):
+            quiet(cmd_drain.drain, io, state(), sleep=lambda s: None)
+        return starts, reads
+
+    def test_a_calm_computer_reaches_four_one_builder_every_two_minutes(self):
+        io = Steered([issue(n) for n in range(1, 6)])
+        starts, reads = self.drive(io, lambda starts: io.gates if self.clock >= 2000 else ())
+        self.assertEqual([(1, 1000.0), (2, 1120.0), (3, 1240.0), (4, 1360.0)], starts[:4])
+        self.assertEqual(4, max(map(len, io.beats)))
+        self.assertGreaterEqual(starts[4][1], 2000)  # the fifth waited for a build to finish
+        self.assertEqual([1, 2, 3, 4, 5], sorted(io.closed))
+        self.assertEqual([(1000.0, False), (1120.0, False), (1240.0, True), (1360.0, False)], reads[:4])  # a start's wait forces no live read
+
+    def test_a_load_that_rises_on_the_way_up_holds_back_the_replacement_until_it_falls(self):
+        io = Steered([issue(n) for n in range(1, 5)])
+        self.load = 0.0
+
+        def script(starts):
+            if self.clock >= 3000:
+                return io.gates
+            if len(starts) < 2:
+                return ()
+            self.load = 8.1 if self.clock < 2000 else 8.0
+            return (1,)
+
+        starts, _ = self.drive(io, script)
+        self.assertEqual([(1, 1000.0), (2, 1120.0)], starts[:2])
+        self.assertGreaterEqual(starts[2][1], 2000)  # none replaced story 1 while the load stayed above the cores
+        self.assertEqual(120, starts[3][1] - starts[2][1])
+        self.assertEqual([1, 2, 3, 4], sorted(io.closed))
+
+    def test_a_busy_drain_still_builds_every_story_one_at_a_time(self):
+        io = Steered([issue(1), issue(2), issue(3)])
+        self.load, self.level = 999.0, 4
+        starts, _ = self.drive(io, lambda starts: [n for n, _ in starts])
+        self.assertEqual(([1000.0] * 3, 1, [1, 2, 3]), ([at for _, at in starts], max(map(len, io.beats)), sorted(io.closed)))
+
+    def test_builds_do_not_start_together(self):
+        self.assertEqual((1, 2), (self.allowed(1, since=119), self.allowed(1, since=120)))
+
+    def test_a_load_above_the_cores_or_low_memory_adds_none_and_stops_none_until_both_recover(self):
+        for load, level, more in ((8.0, 1, 1), (8.1, 1, 0), (0.0, 2, 0), (0.0, 4, 0)):
+            self.load, self.level = load, level
+            self.assertEqual([1 + more, 2 + more], [self.allowed(held) for held in (1, 2)], (load, level))
+
+    def test_a_drain_that_holds_none_starts_one_at_once_however_busy_the_computer_is(self):
+        self.load, self.level = 999.0, 4
+        self.assertEqual(1, self.allowed(0, since=0))
+
+    def test_a_number_given_by_hand_is_a_limit_under_the_same_rules(self):
+        self.assertEqual([1, 2, 3, 3], [self.allowed(held, parallel=3) for held in (0, 1, 2, 3)])
+        self.assertEqual(1, self.allowed(1, since=119, parallel=3))
+        self.load = 8.1
+        self.assertEqual(1, self.allowed(1, parallel=3))
+
+    def test_the_default_limit_is_four_at_most_and_a_saved_limit_wins(self):
+        self.cores, self.gb = 16, 32
+        self.assertEqual(4, cmd_drain.local_config.max_builders())
+        self.config.write_text('{"maxBuilders": 6}')
+        self.assertEqual(6, cmd_drain.local_config.max_builders())
+
+    def test_pressure_that_cannot_be_read_counts_as_normal(self):
+        for failure in (FileNotFoundError("sysctl"), subprocess.CalledProcessError(1, "sysctl")):
+            with mock.patch("lib.health_checks._sysctl_text", side_effect=failure):
+                self.assertEqual(2, self.allowed(1))
+        with mock.patch("lib.health_checks._sysctl_text", return_value=""):
+            self.assertEqual(2, self.allowed(1))
 
 
 class TestDrainClaims(unittest.TestCase):
