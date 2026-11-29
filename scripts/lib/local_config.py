@@ -30,8 +30,8 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "allowOutside": [], "allowedAuthors": [], "auditMode": None, "closeHandedOffChats": True, "deleteMergedRemoteBranches": False,
-    "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
+    "allowOutside": [], "allowedAuthors": [], "auditMode": None, "autoStartNextChat": False, "closeHandedOffChats": True,
+    "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
     "skillsRoot": None, "timeZone": "America/New_York", "voiceFile": None, "watchRoots": None,
 }
@@ -54,6 +54,18 @@ def load_local() -> dict:
 def delete_merged_remote_branches() -> bool:
     """True only when the owner set deleteMergedRemoteBranches in olivercode.local.json. The daily job lists merged origin branches and deletes them only with this."""
     return load_local().get("deleteMergedRemoteBranches") is True
+
+
+AUTO_START = "autoStartNextChat"
+
+
+def auto_start_next_chat() -> bool:
+    """True only when the user's own file saves autoStartNextChat as true, so a shipped default is never read as a yes (#1690). An unreadable file
+    is no yes."""
+    try:
+        return load_local().get(AUTO_START) is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _path(value: str | None) -> Path | None:

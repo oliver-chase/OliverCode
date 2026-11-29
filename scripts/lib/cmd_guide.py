@@ -78,6 +78,7 @@ SETTING_LINES = {
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
     "allowedAuthors": "Puts an issue or pull request by an author outside this list of GitHub logins on your owner list",
     "auditMode": "Lets an audit fix what it finds: full runs with no prompt and gated asks once first",
+    "autoStartNextChat": "Starts the next chat from a handoff on a turn you type and turns Remote Control on for it",
     "closeHandedOffChats": "Ends the process of a chat that another chat took over, after saving its uncommitted work",
     "deleteMergedRemoteBranches": "Lets the daily job delete merged story branches on origin",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",

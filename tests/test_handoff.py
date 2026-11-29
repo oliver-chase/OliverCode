@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, scratch_repo, temp_dir
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_handoff` finds _support
+from _support import REPO_ROOT, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_handoff, cmd_owner, session_reap  # noqa: E402
+from lib import cmd_drain, cmd_handoff, cmd_owner, local_config, session_reap  # noqa: E402
 
 
 def thread(session, prefix="app-"):
@@ -61,8 +62,12 @@ class Threads:
 
     def agreed(self, value=True):
         """The user's own settings file with closeHandedOffChats saved as `value`, or holding no value when None."""
+        return self.settings_file({} if value is None else {"closeHandedOffChats": value})
+
+    def settings_file(self, values):
+        """The user's own settings file holding `values`, in use for the rest of the test."""
         config = self.tmp / "local.json"
-        config.write_text(json.dumps({} if value is None else {"closeHandedOffChats": value}), encoding="utf-8")
+        config.write_text(json.dumps(values), encoding="utf-8")
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)})
         patch.start()
         self.addCleanup(patch.stop)
@@ -565,6 +570,109 @@ class Handoff(Threads, unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("olivercode handoff close [--busy ID]", out)
         self.assertIn("olivercode handoff check", out)
+
+
+class AutoStart(Threads, unittest.TestCase):
+    """#1690: with autoStartNextChat saved true the next chat starts on a typed turn and turns its own Remote Control on."""
+
+    def auto(self, value=True, **more):
+        return self.settings_file({**({} if value is None else {"autoStartNextChat": value}), **more})
+
+    def request(self, out):
+        lines = self.lines_with(out, "Request:")
+        self.assertEqual(1, len(lines), out)
+        return lines[0]
+
+    def test_a_typed_turn_starts_the_next_chat_with_no_question_and_names_the_settings_file(self):
+        config = self.auto()
+        out = self.write_draft()
+        request = self.request(out)
+        for words in (f"autoStartNextChat true in {config}, the user's settings file, records the user's request for the next chat.",
+                      "On a turn the user typed, make the start call below on that turn, with no question, no card and no words from them about a new chat, "
+                      "also while Remote Control is on.",
+                      "The app's answer decides, so a message typed in the desktop app is never held back because Remote Control is on.",
+                      "Make the start call at most once on a turn."):
+            self.assertIn(words, request)
+        for words in ("Card:", "own words asked", "on a later turn the owner types that asks"):
+            self.assertNotIn(words, out)
+        lines = out.splitlines()
+        start = self.lines_with(out, "Start:")[0]
+        self.assertEqual(lines.index(request) + 1, lines.index(start))
+        self.assertTrue(start.endswith(f"and this prompt: {cmd_handoff.read_prompt('OliverCode', self.folder)}"), start)
+
+    def test_any_other_turn_makes_no_start_call_and_keeps_working(self):
+        self.auto()
+        request = self.request(self.write_draft())
+        self.assertIn("On a turn the user did not type, such as one an automated event or another session's message began, make no start call and offer "
+                      "no card on this turn.", request)
+        self.assertIn("When you make no start call, or the app refuses the start or would only propose it, skip every step below and keep working",
+                      request)
+
+    def test_a_refused_start_is_final_for_its_turn_and_tried_again_on_each_later_typed_turn(self):
+        self.auto()
+        written = self.write_draft()
+        for out in (written, self.read_as("s2")):
+            rule = self.lines_with(out, "Refusal:")
+            self.assertEqual([f"Refusal: {cmd_handoff.AUTO_FINAL}"], rule)
+            for words in ("final for that turn: make no other call, card, tool, schedule or chat to get the same result, and keep working",
+                          "A refused start is tried again on each later turn the user types.",
+                          "declined or a permission denial answered is not made again unless the user asks for it"):
+                self.assertIn(words, rule[0])
+            self.assertNotIn("on a later turn the owner types", out)
+        self.assertIn("Skip it when this chat already started the next one, or when the user declined it or a permission denial answered it",
+                      self.request(written))
+
+    def test_the_reading_chat_gets_the_one_call_that_turns_its_remote_control_on(self):
+        config = self.auto()
+        written = self.write_draft()
+        self.assertNotIn("enabled=true", written)
+        out = self.read_as("s2")
+        self.assertEqual(1, out.count("enabled=true"))
+        line = next(line for line in self.lines_with(out, "Remote Control:") if "enabled=true" in line)
+        for words in ("call set_remote_control with session_id app-s2 and enabled=true, for this chat only.",
+                      f"autoStartNextChat true in {config}, the user's settings file, records the user's request for this call.",
+                      "If the app refuses it, would only propose it or reports Remote Control unavailable",
+                      "make no other call, card, tool, schedule or chat to get the same result",
+                      'tell the user once to turn on the Remote Control switch of the chat "OliverCode 1" in the app',
+                      "A refusal is final for this turn.", "A declined or denied call is not made again unless the user asks for it."):
+            self.assertIn(words, line)
+        lines = out.splitlines()
+        self.assertLess(lines.index(line), lines.index(self.lines_with(out, "Check:")[0]))
+        with mock.patch.object(session_reap, "WAIT", 0):
+            self.assertNotIn("enabled=true", quiet(cmd_handoff.command_handoff, ["close"])[1])
+
+    def test_a_chat_that_reads_its_own_handoff_back_turns_nothing_on(self):
+        self.auto()
+        self.write_draft()
+        self.assertNotIn("enabled=true", self.read_as("s1"))
+
+    def test_each_start_and_remote_control_call_says_what_to_do_with_no_verdict(self):
+        self.auto()
+        written = self.write_draft()
+        read = self.read_as("s2")
+        entry = {"app": "app-s1", "wrote": 0.0, "project": "OliverCode"}
+        calls = [self.request(written), *self.lines_with(read, "Remote Control:"), cmd_handoff.close_calls(entry)[0]]
+        self.assertEqual(4, len(calls), read)  # the start, Remote Control on, the asked off call and the close's off call
+        for line in calls:
+            for words in ("the classifier gave no verdict because a hook changed this call's input", "make that call once more, alone, with exactly that "
+                          "input. A second denial is final."):
+                self.assertIn(words, line)
+
+    def test_with_no_saved_yes_the_steps_are_as_before_and_none_turns_remote_control_on(self):
+        for value in (None, False, "true", 1):
+            with self.subTest(value):
+                self.auto(value)
+                written = self.write_draft()
+                out = written + self.read_as(f"reader-{value}")
+                self.assertEqual([f"Refusal: {cmd_handoff.FINAL}"] * 2, self.lines_with(out, "Refusal:"))
+                self.assertIn("own words asked for the next session", self.lines_with(written, "Card:")[0])
+                for words in ("Request:", "enabled=true", "no verdict"):
+                    self.assertNotIn(words, out)
+
+    def test_a_shipped_default_is_never_read_as_a_yes(self):
+        self.auto(None)
+        with mock.patch.dict(local_config.DEFAULTS, {"autoStartNextChat": True}):
+            self.assertNotIn("Request:", self.write_draft())
 
 
 class Check(Threads, unittest.TestCase):
