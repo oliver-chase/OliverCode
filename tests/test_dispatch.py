@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_dispatch` finds _support
+from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -428,6 +429,14 @@ class TestBriefRules(unittest.TestCase):
         self.assertIn("Reuse before you write", brief)
         self.assertIn("already exists here, is in the standard library", brief)
         self.assertIn("`shortcut: <limit>, <when to upgrade>`", brief)
+
+    def test_the_brief_asks_for_the_simplest_connected_change(self):  # #1698
+        brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
+        for ask in ("Then write the simplest version that meets every scenario",
+                    "Check what calls or reads what you change, give anything new a caller or a link",
+                    "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
+                    "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared"):
+            self.assertIn(ask, brief)
 
     def test_a_check_naming_the_whole_validation_leaves_it_to_the_runner(self):
         story = dict(STORY, body="Do the fixture thing.\n\n**Check before landing**\n- `bash scripts/validate.sh`\n\n**Next**\nmore")

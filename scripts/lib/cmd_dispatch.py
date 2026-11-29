@@ -34,8 +34,10 @@ HEADLESS_RULES = """Builder rules:
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
 - {model}. When you wait for a result, end your turn and never poll
-- Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Write the minimum only after that
-- Extend the function or file the story names, remove what the change makes dead, and add no module, command, file or config the story does not ask for
+- Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
+- Extend the function or file the story names, and add no module, command, file or config the story does not ask for
+- Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
+- Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 {check}- Report the branch and the commits
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
