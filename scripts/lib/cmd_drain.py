@@ -5,7 +5,8 @@ and never two whose stories name the same files, then drives each one run -> val
 or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
 that is gone starts no new story (#1480). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
-an end time starts no new story or restart once it has passed (#1650). Every outside effect goes through the `Io` object, so tests inject fakes and never
+an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
+while a run names a repo only that run starts its drains (#1652). Every outside effect goes through the `Io` object, so tests inject fakes and never
 touch the machine or GitHub.
 """
 
@@ -35,7 +36,9 @@ from lib.placement import config as placement_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill (#1014)
 
-USAGE = "Usage: olivercode drain REPO [--parallel N] [--foreground]"
+USAGE = ("Usage: olivercode drain REPO [--parallel N] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
+         "| olivercode drain --stop")
+MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
@@ -1267,37 +1270,69 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
     return 0
 
 
+def parse_args(argv: list[str]) -> dict | None:
+    """The options of a `drain` command, or None when it would print its use: a plain drain of one repo, a heads down run of one or more repos with
+    `--hours`, or `--stop` alone (#1652). `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
+    if argv == ["--stop"]:
+        return {"repos": [], "stop": True}
+    args, options = list(argv), {"repos": []}
+    while args:
+        arg = args.pop(0)
+        if not arg.startswith("-"):
+            options["repos"].append(arg)
+        elif arg == "--foreground":
+            options["foreground"] = True
+        elif arg not in ("--parallel", "--hours", "--cap", "--goal") or not args or args[0].startswith("--"):
+            return None
+        elif arg == "--goal":
+            options["goal"] = args.pop(0)
+        else:
+            try:
+                number = (int if arg == "--parallel" else float)(args.pop(0))
+            except ValueError:
+                return None
+            if not 0 < number <= MOST:  # also refuses nan
+                return None
+            options[arg[2:]] = number
+    if "hours" in options:
+        fits = options["repos"] and not options.keys() & {"parallel", "foreground"}
+    else:
+        fits = len(options["repos"]) == 1 and not options.keys() & {"cap", "goal"}
+    return options if fits else None
+
+
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
     """`drain REPO` runs up to the machine-wide builder limit, or N with `--parallel N` (#1055), one while the machine is heavily loaded (#1487), detached unless `--foreground` is given (#1276).
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
-    holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650)."""
-    args, parallel, rest, foreground = list(argv), None, [], False
-    while args:
-        arg = args.pop(0)
-        if arg == "--foreground":
-            foreground = True
-        elif arg == "--parallel":
-            if not args or not args[0].isdigit() or int(args[0]) < 1:
-                print(USAGE)
-                return 2
-            parallel = int(args.pop(0))
-        else:
-            rest.append(arg)
-    if len(rest) != 1 or rest[0].startswith("-"):
+    holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
+    `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
+    the run's own end-time file, which its drains and their restarts carry (#1652)."""
+    if (options := parse_args(argv)) is None:
         print(USAGE)
         return 2
-    repo = resolve_repo(rest[0])
+    from lib import cmd_headsdown  # it imports this module, so the import waits until a drain command runs
+    if "stop" in options or "hours" in options:
+        run = cmd_headsdown.Io()
+        run.spawn = spawn
+        if "stop" in options:
+            return cmd_headsdown.stop(run)
+        return cmd_headsdown.start(options["repos"], options["hours"], options.get("cap", cmd_headsdown.CAP), options.get("goal", ""), io=run)
+    name = options["repos"][0]
+    repo = resolve_repo(name)
     if repo is None:
-        print(f"Refused: {rest[0]} is not a repo with docs/backlog-config.json.")
+        print(f"Refused: {name} is not a repo with docs/backlog-config.json.")
         return 1
     if cmd_dispatch.is_engine(repo):
         print(cmd_dispatch.ENGINE_REFUSAL)
         return 1
-    if not foreground:
-        return detach(argv, repo, spawn)
     slug = slug_of(repo)
-    io, pid = io_factory(repo, slug, parallel=parallel), os.getpid()
+    if os.environ.get(END_ENV) != str(cmd_headsdown.end_path()) and any(r["slug"] == slug for r in cmd_headsdown.active(time.time()).get("repos", [])):
+        print(f"Refused: the heads down run in progress names {slug} and starts that repo's drains itself. Stop the run with `olivercode drain --stop`.")
+        return 1
+    if "foreground" not in options:
+        return detach(argv, repo, spawn)
+    io, pid = io_factory(repo, slug, parallel=options.get("parallel")), os.getpid()
     on_main = threading.current_thread() is threading.main_thread()  # signal handlers can only be set on the main thread (#1076)
     previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_on_term)} if on_main else {}
     if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays

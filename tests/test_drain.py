@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, policy, run_lock  # noqa: E402
+from lib import cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_status, policy, run_lock  # noqa: E402
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -1881,6 +1881,122 @@ class EndTime(unittest.TestCase):
 
 SHARED = "Files area: scripts/shared.py"
 GONE_LINE = "Error: 'queue' is not a valid command. Guide: olivercode guide"
+
+
+class HeadsDown(unittest.TestCase):
+    """#1652: `drain` with hours starts a heads down run, `--stop` stops it, and only the run starts drains for the repos it names."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")}).start()
+        os.environ.pop(cmd_drain.END_ENV, None)
+        self.addCleanup(mock.patch.stopall)
+        self.repos = []
+        for name in ("a", "b", "c"):
+            (root / name / "docs").mkdir(parents=True)
+            (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name}))
+            self.repos.append(str(root / name))
+        self.spawned = []
+
+    def command(self, *argv, factory=None):
+        def spawn(cmd, **kwargs):
+            self.spawned.append((cmd, kwargs))
+            return mock.Mock(pid=os.getpid())
+
+        return quiet(cmd_drain.command_drain, list(argv), factory or (lambda *a, **k: self.fail("a drain ran")), spawn=spawn)
+
+    def test_hours_start_a_run_over_the_repos_with_a_cap_of_100_dollars(self):
+        a, b, _ = self.repos
+        self.assertEqual(0, self.command(b, a, "--hours", "1.5")[0])
+        record = cmd_headsdown.read()
+        self.assertEqual((["o/b", "o/a"], 100.0, "", 5400), ([r["slug"] for r in record["repos"]], record["cap"], record["goal"], round(record["until"] - record["start"])))
+        self.assertEqual(["-m", "lib.cmd_headsdown"], self.spawned[0][0][-2:])
+
+    def test_a_run_takes_the_cap_and_goal_named(self):
+        self.assertEqual(0, self.command("--goal", "clear the P1s", self.repos[0], "--cap", "12.5", "--hours", "2")[0])
+        record = cmd_headsdown.read()
+        self.assertEqual((12.5, "clear the P1s"), (record["cap"], record["goal"]))
+
+    def test_one_repo_and_no_run_option_drains_as_before(self):
+        self.assertEqual(0, self.command(self.repos[0], "--parallel", "2")[0])
+        self.assertEqual(["drain", self.repos[0], "--parallel", "2", "--foreground"], self.spawned[0][0][-5:])
+        self.assertEqual({}, cmd_headsdown.read())
+
+    def test_stop_tells_the_run_in_progress_to_stop(self):
+        self.command(self.repos[0], "--hours", "2")
+        self.assertEqual(0, self.command("--stop")[0])
+        self.assertTrue(cmd_headsdown.stop_path().exists())
+        self.assertEqual(1, len(self.spawned))
+
+    def test_stop_with_no_run_says_so(self):
+        code, out = self.command("--stop")
+        self.assertEqual(1, code)
+        self.assertIn("No heads down run is in progress.", out)
+
+    def test_wrong_use_prints_the_use_and_starts_nothing(self):
+        a, b, _ = self.repos
+        wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"], [a, "--cap", "5"], [a, "--goal", "x"], [a, "--stop"],
+                 ["--stop", "now"], [a, "--hours"], [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
+                 [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"]]
+        wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]
+        for argv in wrong:
+            with self.subTest(argv=argv):
+                self.assertEqual((2, cmd_drain.USAGE + "\n"), self.command(*argv))
+        self.assertEqual(([], {}), (self.spawned, cmd_headsdown.read()))
+
+    def test_a_repo_the_run_names_gets_no_drain_from_anything_but_the_run(self):
+        self.command(*self.repos[:2], "--hours", "2")
+        del self.spawned[:]
+        other = Path(os.environ["OLIVERCODE_HOME"]) / "other-end"
+        for env in ({}, {cmd_drain.END_ENV: str(other)}):
+            for argv in ([self.repos[0]], [self.repos[1], "--foreground"]):
+                with self.subTest(env=env, argv=argv), mock.patch.dict(os.environ, env):
+                    code, out = self.command(*argv)
+                    self.assertEqual((1, 1), (code, out.count("\n")), out)
+                    for part in ("starts that repo's drains itself", "`olivercode drain --stop`"):
+                        self.assertIn(part, out)
+        self.assertEqual([], self.spawned)
+        self.assertFalse(run_lock.path("o/a").exists())
+
+    def test_the_runs_own_drains_and_their_restarts_pass(self):
+        self.command(self.repos[0], "--hours", "2")
+        del self.spawned[:]
+
+        def moved(io, state, sleep=None):
+            state.update(head="head0", moved="head1")
+            return 0
+
+        mine = {cmd_drain.END_ENV: str(cmd_headsdown.end_path())}
+        with mock.patch.dict(os.environ, mine), mock.patch.object(cmd_drain, "drain", side_effect=moved), mock.patch.object(cmd_drain, "notify"), \
+                mock.patch("lib.cmd_status.write_digest"):
+            self.assertEqual(0, self.command(self.repos[0], "--foreground", factory=lambda *a, **k: FakeIo([]))[0])
+        restart = self.spawned[0][1]["env"]
+        self.assertEqual(mine[cmd_drain.END_ENV], restart[cmd_drain.END_ENV])
+        with mock.patch.dict(os.environ, restart):
+            self.assertEqual(0, self.command(self.repos[0])[0])
+        self.assertEqual(2, len(self.spawned))
+
+    def test_a_repo_the_run_does_not_name_or_a_run_that_ended_refuses_nothing(self):
+        self.command(self.repos[0], "--hours", "2")
+        del self.spawned[:]
+        self.assertEqual(0, self.command(self.repos[2])[0])
+        cmd_headsdown.write({**cmd_headsdown.read(), "ended": time.time()})
+        self.assertEqual(0, self.command(self.repos[0])[0])
+        self.assertEqual(2, len(self.spawned))
+
+    def test_the_help_calls_it_heads_down_and_the_handoff_accepts_its_lines(self):
+        row, text = next(entry for entry in cli.COMMANDS if entry[0].startswith("olivercode drain "))
+        self.assertIn("--hours", row)
+        self.assertIn("heads down", text)
+        self.assertIn("heads down", cmd_drain.USAGE)
+        a, b, _ = self.repos
+        lines = f'`olivercode drain {a} {b} --hours 6 --cap 50 --goal "clear the P1s"`.\n```\nolivercode drain {a} --hours 2\nolivercode drain --stop\n```'
+        self.assertEqual([], cmd_handoff.command_errors(lines))
+        self.assertIsNone(cmd_handoff.drain_repo(lines))  # the run follows its own drains, so the next thread gets no watch line
+        self.assertEqual(b, cmd_handoff.drain_repo(f"{lines}\n`olivercode drain {b}`"))
+        errors = cmd_handoff.command_errors(f"`olivercode drain {a} {b}`\n`olivercode drain {a} no-such-repo --hours 2`")
+        self.assertEqual(2, len(errors), errors)
+        self.assertIn("names no-such-repo", errors[1])
 
 
 class StaleCode(unittest.TestCase):
