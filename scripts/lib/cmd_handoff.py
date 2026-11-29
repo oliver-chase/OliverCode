@@ -8,6 +8,7 @@ not start it without a card, the steps keep the work in the writing thread and a
 them only when its title or pin is missing. Only regular files named PROJECT-handoff-*.md count, so
 another project's handoffs and a folder that merely holds the word are left alone. Before write files anything it parses each `olivercode drain`
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
+When `read` runs in another desktop-app thread, the writing thread is recorded as retired and its archive line names its app session id, for the owner to agree to (#1612).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log
+from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log, gitfiles
 
 USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
@@ -46,25 +47,31 @@ def handoffs(project: str, folder: Path) -> list[Path]:
 
 
 def session() -> str:
+    """This thread's CLAUDE_CODE_SESSION_ID: the key the state files use. The desktop app names a thread by app_session()."""
     return os.environ.get("CLAUDE_CODE_SESSION_ID", "")
 
 
-def unpin_step(old: str) -> str:
-    """The pin call that takes the pin from session `old`, '' when its id is unknown. An open owner-queue item that names it keeps its pin."""
-    if not old:
-        return "Pin: call set_pinned for this session with pinned=false, unless `olivercode owner list` shows an open item for this session."
-    if any(i["session"] == old for i in cmd_owner.open_items()):
-        return f"Pin: an open owner-queue item names {old}, so leave it pinned."
-    return f"Pin: call set_pinned for {old} with pinned=false."
+def app_session() -> str:
+    """This thread's id in the desktop app, '' outside the app. The calls to the app name it, never session()."""
+    return os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
 
 
-def name_steps(project: str, number: int, sid: str, old: str) -> list[str]:
+def unpin_step(old: str, app: str, when: str = "") -> str:
+    """The pin call that takes the pin from the old thread, named by its app id `app` ('' when unknown); `old` is its session() key. An open
+    owner-queue item that names either id keeps the pin, and the line it gets names neither."""
+    if ({old, app} - {""}) & {i["session"] for i in cmd_owner.open_items()}:
+        return "Pin: an open owner-queue item names the old thread, so it stays pinned."
+    return f"Pin: {when}call set_pinned for {app} with pinned=false." if app else ""
+
+
+def name_steps(project: str, number: int, sid: str, old: str, old_app: str) -> list[str]:
     """The calls that give a thread its title, the pin and the Sonnet model, and take the pin from `old`, the session that held it."""
-    who = sid or "this session"
+    who = app_session() or "this session"
     steps = [f'Title: call set_session_title for {who} with "{project} {number}", keeping an "{cmd_owner.OWNER_PREFIX}" prefix in front if its current title has one.',
              f"Pin: call set_pinned for {who} with pinned=true.",
              f"Model: call set_session_model for {who} with model sonnet."]
-    return steps + [unpin_step(old)] if old and old != sid else steps
+    unpin = unpin_step(old, old_app) if old and old != sid else ""
+    return [step for step in (*steps, unpin) if step]
 
 
 def stored(name: str) -> dict:
@@ -85,53 +92,73 @@ def next_thread(project: str) -> int:
     return number
 
 
+def stored_state() -> dict:
+    """thread-sessions.json with each key a dict, {} for a key that is absent or not one."""
+    found = stored(THREAD_SESSIONS)
+    return {key: found[key] if isinstance(found.get(key), dict) else {} for key in ("sessions", "pinned", "reserved", "apps", "retired")}
+
+
 @contextmanager
 def thread_state():
-    """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS sessions."""
+    """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
+    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id and time `read` retired it."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
-        found = stored(THREAD_SESSIONS)
-        state = {key: found[key] if isinstance(found.get(key), dict) else {} for key in ("sessions", "pinned", "reserved")}
+        state = stored_state()
         yield state
-        state["sessions"] = dict(list(state["sessions"].items())[-KEEP_SESSIONS:])
+        for key in ("sessions", "apps", "retired"):
+            state[key] = dict(list(state[key].items())[-KEEP_SESSIONS:])
         failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
 
 
-def reserve_thread(project: str, writer: str) -> tuple[int, str]:
-    """The number `write` gives the next thread, held until `read` so an overwritten handoff uses no second one, and the project's pinned session.
-    The reservation names the sessions `write` takes the pin from, so `read` can tell one that took it later."""
+def reserve_thread(project: str, writer: str, writer_app: str) -> tuple[int, str, str]:
+    """The number `write` gives the next thread, held until `read` so an overwritten handoff uses no second one, and the project's pinned session
+    with its app id. The reservation names the sessions `write` takes the pin from, so `read` can tell one that took it later."""
     with thread_state() as state:
         number = state["reserved"].get(project, {}).get("number") or next_thread(project)
         old = state["pinned"].get(project, "")
+        if writer and writer_app:
+            state["apps"][writer] = writer_app
         state["reserved"][project] = {"number": number, "unpinned": [writer, old]}
-        return number, old
+        return number, old, state["apps"].get(old, "")
 
 
-def reserved_steps(project: str, number: int, sid: str, old: str, unpinned: list[str]) -> list[str]:
+def pending_writer(project: str) -> tuple[str, str]:
+    """The writer of the handoff `read` is about to take, as (session() key, app id), or ('', '') when none is reserved. Read it before
+    claim_thread drops the reservation."""
+    state = stored_state()
+    writer = next(iter(state["reserved"].get(project, {}).get("unpinned", [])), "")
+    return writer, state["apps"].get(writer, "")
+
+
+def reserved_steps(project: str, number: int, sid: str, old: str, old_app: str, unpinned: list[str]) -> list[str]:
     """For the thread that takes `write`'s number. `write`'s calls may never have been made, or its prompt was pasted into a chat by hand, so they are
     given again for a missing title or pin. A session that took the pin after `write` loses it either way."""
     later = bool(old) and old != sid and old not in unpinned
-    return ([unpin_step(old)] if later else []) + [
-        f'Thread: this one is "{project} {number}". If its title says so and it is pinned, no rename or pin step is needed. If either is missing, make these calls:',
-        *name_steps(project, number, sid, "" if later else old)]
+    head = [unpin_step(old, old_app)] if later else []
+    return [step for step in (*head, f'Thread: this one is "{project} {number}". If its title says so and it is pinned, no rename or pin step is needed. If either is missing, make these calls:',
+                              *name_steps(project, number, sid, "" if later else old, "" if later else old_app)) if step]
 
 
 def claim_thread(project: str, sid: str, handoff: bool = False) -> tuple[int, list[str]]:
     """Number session `sid` once and record it as the project's pinned one. Returns its number and the title and pin lines for it, [] for a session that
     already holds a number. `handoff` takes the number `write` reserved."""
     with thread_state() as state:
+        if sid and app_session():
+            state["apps"][sid] = app_session()
         reserved = state["reserved"].pop(project, None) if handoff else None
         held = state["sessions"].get(sid, {}).get(project)
         if held:
             return held, []
         old = state["pinned"].get(project, "")
+        old_app = state["apps"].get(old, "")
         number = reserved["number"] if reserved else next_thread(project)
         if sid:
             state["sessions"][sid] = {project: number}
             state["pinned"][project] = sid
     if reserved:
-        return number, reserved_steps(project, number, sid, old, reserved["unpinned"])
-    return number, name_steps(project, number, sid, old)
+        return number, reserved_steps(project, number, sid, old, old_app, reserved["unpinned"])
+    return number, name_steps(project, number, sid, old, old_app)
 
 
 def command_errors(text: str) -> list[str]:
@@ -197,7 +224,7 @@ def read_prompt(project: str, folder: Path) -> str:
 
 def next_thread_steps(project: str, folder: Path) -> list[str]:
     """The calls the writing thread makes to start the next one in the desktop app, with its name and the pin, and when to make none of them."""
-    number, old = reserve_thread(project, session())
+    number, old, old_app = reserve_thread(project, session(), app_session())
     background = (f"This is the next {project} thread. The last one wrote a handoff with the goal, decisions, constraints and next steps. "
                   "Read it with the command in the prompt before any other work.")
     steps = ['Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. If they did not, or the app refuses '
@@ -206,9 +233,11 @@ def next_thread_steps(project: str, folder: Path) -> list[str]:
              f"and this prompt: {read_prompt(project, folder)}",
              "Detach: call detach_session for the new session, so it sits at the top level of the sidebar and not under this one.",
              "Pin: call set_pinned for the new session with pinned=true.",
-             unpin_step(session()),
-             *([unpin_step(old)] if old and old != session() else [])]
-    return steps + ["Watch: once the new session starts, stop any `olivercode watch` this thread runs in the background, so only the new one watches the drain."]
+             unpin_step(session(), app_session(), "once the new session has started, "),
+             unpin_step(old, old_app) if old and old != session() else ""]
+    return [step for step in steps if step] + [
+        "Background: after any land or validation this thread waits on has ended, stop the background commands it runs.",
+        "Watch: once the new session starts, stop any `olivercode watch` this thread runs in the background, so only the new one watches the drain."]
 
 
 def write(project: str, draft: Path, folder: Path) -> int:
@@ -235,18 +264,40 @@ def write(project: str, draft: Path, folder: Path) -> int:
     return 0
 
 
+def uncommitted(folder: Path) -> bool:
+    """Whether `folder` is a git repo with uncommitted changes. A folder outside a repo has none."""
+    return bool(gitfiles.run(folder, "status", "--porcelain", timeout=30).stdout.strip())
+
+
+def retire(writer: str, writer_app: str, folder: Path) -> list[str]:
+    """Record the writing thread as retired and return the lines that offer its archive. Nothing is recorded and no line is returned when the reader
+    is that thread, no app session is known, or an open owner-queue item names it. The owner is asked, so a refusal is final for that thread."""
+    if not writer or not writer_app or writer == session() or writer_app == app_session():
+        return []
+    if {writer, writer_app} & {i["session"] for i in cmd_owner.open_items()}:
+        return []
+    with thread_state() as state:
+        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    if uncommitted(folder):
+        return [f"Not archived: {folder} holds uncommitted git changes, so the old thread stays open."]
+    return [f"Archive: {writer_app} is retired. Only when the owner agrees to archive it, call archive_session once for {writer_app}. "
+            "A refusal, a declined approval or a permission denial is final, and the old thread stays."]
+
+
 def read(project: str, folder: Path) -> int:
     found = handoffs(project, folder)
     if not found:
         print(f"No {project} handoff in {folder}.")
         return 1
     text = found[0].read_text(encoding="utf-8")
+    writer, writer_app = pending_writer(project)  # before claim_thread drops the reservation
     number, steps = claim_thread(project, session(), handoff=True)  # before the delete, so a failed save leaves the handoff for the next read
     sys.stdout.write(text)
     for path in found:  # a second one is stale, so it goes too and one handoff is never left behind
         path.unlink()
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
-    print("\n".join([DETACH_STEP, *(steps or [f'Thread: this one is "{project} {number}", and no new name is needed.'])]))
+    archive = retire(writer, writer_app, folder)
+    print("\n".join([DETACH_STEP, *(steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']), *archive]))
     repo = drain_repo(text)
     if repo:
         print(f"Watch: run `olivercode watch {repo} --until-exit` in the background, so this thread wakes only when the drain ends. Never use Monitor for it.")
