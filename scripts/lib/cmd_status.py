@@ -6,11 +6,16 @@ landed per day and the date the count reaches zero at that pace. A flat or risin
 `olivercode status digest [--root DIR]` writes the same board figures with the open stories in priority order, the last five landed, what waits on the owner,
 the latest decisions and the run-log rows to `status-digest.md` in the OliverCode home, at most DIGEST_TOKENS tokens. A new owner thread starts from that file
 alone (#892), and the session-start hook refreshes it and prints `session_lines` (#985). It calls no model.
+
+`olivercode status usage [--days N]` compares the last N days with the N days before, and each OliverCode commit the rows name, from the kept run log, the
+failure log and the Claude Code transcripts on this computer (#1608). It changes no file and makes no network or model call.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import statistics
 import subprocess
 import sys
@@ -18,7 +23,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, open_issues, relay, repo_state, run_lock
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, open_issues, relay, repo_state, run_lock, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -36,7 +41,24 @@ MIN_SIZED = 5  # stories of one size that must reach staging in the window befor
 PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed (#1526)
 YARDSTICK_NOTE = "API-price yardstick, not spend"  # the label on a benchmark or ceiling dollar figure
 BENCHMARKS = {"XS": (21, 0.14)}  # size -> (minutes, dollars) from the 23 Nov baseline in #1246; shortcut: only XS is measured, add a size once its baseline is set
-USAGE = "Usage: olivercode status [--root DIR] | olivercode status digest [--root DIR]"
+USAGE = "Usage: olivercode status [--root DIR] | olivercode status digest [--root DIR] | olivercode status usage [--days N]"
+MAX_DAYS = 3650  # the longest period `status usage` compares, which keeps both periods inside the dates Python can print
+STAGES = ("building", "validating", "landing")  # the stages whose time a landed story reports
+NOT_COMMIT_GATES = ("maintain", "policy", "hook-crash", "pre-push")  # failure-log names that are no commit gate's block, as is every name ending in _guard
+STOP_KINDS = (  # (pattern in a stopped row's reason, the reason `status usage` counts it under); the first match wins
+    (r"(?:Landing refused|waits in Backlog): ([a-z][a-z-]+)", r"landing refused: \1"),
+    (r"^Close refused", "close refused"),
+    (r"changed nothing in the worktree", "stuck, rounds changed nothing"),
+    (r"failed validation the same way", "stuck, validation failed the same way"),
+    (r"findings a second time|Held by the fresh reader", "held by the reader"),
+    (r"reader failed", "reader failed"),
+    (r"backstop", "spend backstop"),
+    (r"usage limit", "usage limit"),
+    (r"GitHub.*(?:hold|limit|points)", "GitHub limit"),
+    (r"crashed or timed out", "builder crashed or timed out"),
+    (r"no commit on the branch", "no commit"),
+    (r"drain was stopped", "drain stopped by hand"),
+)
 
 
 def recent(slug: str, since: datetime, runner=issue_count.gh_list) -> list[dict] | None:
@@ -188,7 +210,7 @@ def _cost(rows: list[dict]) -> float:
 
 def _tokens(rows: list[dict]) -> int:
     """The input, output, cache_read and cache_write tokens of the round rows in ROWS."""
-    return sum(int(r.get(k) or 0) for r in rows if "round" in r for k in ("input", "output", "cache_read", "cache_write"))
+    return sum(int(r.get(k) or 0) for r in rows if "round" in r for k in usage_sessions.TOKENS)
 
 
 def token_words(count: float) -> str:
@@ -222,6 +244,17 @@ def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: floa
     return (f"#{n} in {repo or slug.rsplit('/', 1)[-1]}: {stage} for {minutes(now - since)}, {minutes(now - began)} in all" + (f", {spent} so far." if spent else "."))
 
 
+def _stage_seconds(rows: list[dict]) -> dict:
+    """The seconds each of STAGES took in one story's ROWS, summed when it ran more than once: a stage's time is the `seconds` of the stage row after it. A stage
+    the rows never finished is left out."""
+    stages = [r for r in rows if r.get("stage")]
+    took = {}
+    for before, row in zip(stages, stages[1:]):
+        if before["stage"] in STAGES:
+            took[before["stage"]] = took.get(before["stage"], 0) + int(row.get("seconds") or 0)
+    return took
+
+
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
     it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing (#1291)."""
@@ -229,12 +262,8 @@ def landings(log: list[dict]) -> list[dict]:
     for story in dict.fromkeys(str(r.get("story")) for r in log if r.get("stage") == "landed"):
         rows = _story_rows(log, story, upto="landed")
         done = rows[-1]
-        took = {"building": 0, "validating": 0, "landing": 0}
-        stages = [r for r in rows if r.get("stage")]
-        for before, row in zip(stages, stages[1:]):
-            if before["stage"] in took:
-                took[before["stage"]] += int(row.get("seconds") or 0)
-        first = stages[0]
+        took = {**dict.fromkeys(STAGES, 0), **_stage_seconds(rows)}
+        first = next(r for r in rows if r.get("stage"))
         found.append({"story": story, "repo": done.get("repo", ""), "at": _epoch(done.get("at")), "build": took["building"], "check": took["validating"],
                       "land": took["landing"], "total": _epoch(done.get("at")) - _epoch(first.get("at")), "cost": _cost(rows), "tokens": _tokens(rows)})
     return sorted(found, key=lambda f: f["at"], reverse=True)
@@ -454,10 +483,10 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: i
 
 
 def tokens_per_story(rows: list[dict], log: list[dict]) -> str:
-    """The tokens the runner spent per story closed in ROWS, from the run log's input and output counts for each of those stories (#982)."""
+    """The tokens the runner spent per story closed in ROWS, from the four token counts of each of those stories' rounds in the run log (#982, #1608)."""
     spent = {}
     for entry in log:
-        spent[str(entry.get("story"))] = spent.get(str(entry.get("story")), 0) + int(entry.get("input") or 0) + int(entry.get("output") or 0)
+        spent[str(entry.get("story"))] = spent.get(str(entry.get("story")), 0) + _tokens([entry])
     counted = [spent[f"story-{r.get('number')}"] for r in landed(rows) if spent.get(f"story-{r.get('number')}")]
     if not counted:
         return f"Tokens per closed story: not recorded for the last {DAYS} days."
@@ -583,8 +612,13 @@ def digest_path() -> Path:
 def run_log() -> list[dict]:
     """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty.
     The daily check's row is left out, since it records no story or run (#1607)."""
+    return _rows(agent_loop.run_log_lines())
+
+
+def _rows(lines: list[str]) -> list[dict]:
+    """The story and run rows among the run-log LINES."""
     rows = []
-    for line in agent_loop.run_log_lines():
+    for line in lines:
         try:
             row = json.loads(line)
         except ValueError:
@@ -716,7 +750,260 @@ def digest(slug: str | None, out=print, **kw) -> int:
     return 0
 
 
+def kept_rows() -> list[dict]:
+    """Every run-log row this computer keeps, oldest first: the backups a roll moved into backups/ (#1607), then the backup and the live log. Unlike run_log it
+    creates nothing, and a file that is there and cannot be read raises OSError or ValueError, so no part of the history goes missing unsaid."""
+    home = failure_log.home_path()
+    try:
+        names = os.listdir(home / "backups")
+    except FileNotFoundError:
+        names = []
+    older = sorted((n for n in names if re.fullmatch(r"run-log\.jsonl\.\d+", n)), key=lambda n: int(n.rsplit(".", 1)[1]))
+    lines = []
+    for path in [home / "backups" / n for n in older] + [home / "run-log.jsonl.1", home / "run-log.jsonl"]:
+        try:
+            lines += path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            pass
+    return _rows(lines)
+
+
+def gate_blocks() -> tuple[list[tuple[float, str, str]], float | None]:
+    """(time, repo, gate) for each commit gate block in the failure log, and the time of its first line of any kind, None when it holds none. It creates nothing,
+    and a log that is missing or cannot be read raises OSError or ValueError."""
+    path = Path(os.environ.get("OLIVERCODE_FAILURE_LOG") or failure_log.home_path() / "failures.log")
+    lines = [line.split("\t") for line in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+    found = [(_epoch(r[0]), r[1], r[2]) for r in lines if len(r) == 4 and _epoch(r[0])]
+    blocks = [b for b in found if not b[2].endswith("_guard") and b[2] not in NOT_COMMIT_GATES]
+    return blocks, min((at for at, _, _ in found), default=None)
+
+
+def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
+    """Each row with its repo's name: its own `repo`, else the repo another row gives its `slug`, else the repo of its story's latest row that names one."""
+    named = {r["slug"]: r["repo"] for r in rows if r.get("slug") and r.get("repo")}
+    latest, found = {}, []
+    for row in rows:
+        story, slug = str(row.get("story", "")).removesuffix("-review"), str(row.get("slug") or "")
+        repo = row.get("repo") or named.get(slug) or latest.get(story) or slug.rsplit("/", 1)[-1] or "no repo named"
+        if row.get("repo"):
+            latest[story] = repo
+        found.append((str(repo), row))
+    return found
+
+
+def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
+    """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
+    the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed."""
+    waiting, found = {}, []
+    for repo, row in tagged:
+        key = (repo, str(row.get("story", "")).removesuffix("-review"))
+        waiting.setdefault(key, []).append(row)
+        if row.get("stage") != "landed":
+            continue
+        mine = waiting.pop(key)
+        stages = [r.get("stage") for r in mine]
+        # a resumed row continues a session its earlier row already counts
+        sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
+        found.append({"repo": repo, "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
+                      "chat": any(usage_sessions.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
+                      "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
+                      "stages": _stage_seconds(mine)})
+    return found
+
+
+def stop_kind(reason: str) -> str:
+    """The short reason a stopped row is counted under: its STOP_KINDS match, else the first clause of its first line."""
+    for pattern, kind in STOP_KINDS:
+        if found := re.search(pattern, reason):
+            return found.expand(kind)
+    first = re.sub(r"^Drain (?:blocked|stopped for the owner): ", "", (reason.strip().splitlines() or [""])[0])
+    return _text(re.split(r"[.:,] ", first)[0], 80) or "no reason recorded"
+
+
+def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """The first stopped row of each attempt, since one stop can log a second row that repeats it. A claim, a landing or the run's end starts a new attempt."""
+    stopped, found = set(), []
+    for repo, row in tagged:
+        key = (repo, str(row.get("story")))
+        if row.get("stage") in ("claimed", "landed"):
+            stopped.discard(key)
+        elif row.get("stage") == "run-end":
+            stopped = {k for k in stopped if k[0] != repo}
+        elif row.get("stage") == "stopped" and key not in stopped:
+            stopped.add(key)
+            found.append((repo, row))
+    return found
+
+
+def _counts(names: list[str]) -> str:
+    return ", ".join(f"{name} {names.count(name)}" for name in sorted(set(names), key=lambda n: (-names.count(n), n)))
+
+
+def token_kinds(total: dict) -> str:
+    """The four token counts of TOTAL and the share of the input side that was read from the cache."""
+    side = total["input"] + total["cache_read"] + total["cache_write"]
+    share = f"{round(100 * total['cache_read'] / side)}%" if side else "unknown"
+    return ", ".join(f"{key.replace('_', ' ')} {total[key]:,}" for key in usage_sessions.TOKENS) + f". Cache read share of input: {share}"
+
+
+def _session_totals(rows: list[dict]) -> tuple[list[dict], dict | None, int]:
+    """The session rows among ROWS, the sum of each token kind over those that recorded usage (None when none did) and how many did not. A row marked
+    usage_unknown, or with no token of any kind, records none: its zeros are a gap."""
+    sessions = [r for r in rows if "round" in r and "stage" not in r]
+    counted = [r for r in sessions if not r.get("usage_unknown") and _tokens([r])]
+    total = {key: sum(int(r.get(key) or 0) for r in counted) for key in usage_sessions.TOKENS} if counted else None
+    return sessions, total, len(sessions) - len(counted)
+
+
+def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since: str = "") -> list[str]:
+    """The run-log figures of one repo from its ROWS, the STORIES it landed and its STOPS inside a period or a commit. `since` is the first date covered when
+    the rows start part way through, so a count of none is not read as zero for the whole period. A figure with nothing to count is unknown."""
+    after = f" since {since}" if since else ""
+    if not stories:
+        lines = [f"Stories landed: none recorded{after}. Sessions per story, first-time passes and stage minutes: unknown."]
+    else:
+        run = [s for s in stories if s["whole"] and not s["chat"]]
+        built, checked = [s for s in run if s["build"]], [s for s in run if s["checked"]]
+        per = (f"{sum(s['build'] for s in built) / len(built):.1f} build and {sum(s['review'] for s in built) / len(built):.1f} review, over {len(built)}"
+               if built else "unknown")
+        first = f"{round(100 * sum(s['first'] for s in checked) / len(checked))}% of {len(checked)}" if checked else "unknown"
+        medians = []
+        for stage in STAGES:
+            took = [s["stages"][stage] for s in run if stage in s["stages"]]
+            medians.append(f"{stage} {statistics.median(took) / 60:.1f}" if took else f"{stage} unknown")
+        left = len(stories) - len(run)
+        lines = [f"Stories landed: {len(stories)}{after}." + (f" {left} built in a chat or claimed before the kept rows, left out of the next two lines." if left else ""),
+                 f"Sessions per story: {per}. Passed first time: {first}.", f"Median minutes: {', '.join(medians)}."]
+    sessions, total, gaps = _session_totals(rows)
+    lines.append(f"Tokens: {token_kinds(total)}." + (f" Unknown for {gaps} of {len(sessions)} sessions." if gaps else "")
+                 if total else "Tokens: unknown, no session usage is recorded.")
+    costs = priced(sessions)
+    lines.append(f"Reported cost: ${sum(float(r['cost_usd']) for r in costs):.2f} ({PRICE_NOTE}), from {len(costs)} of {len(sessions)} sessions."
+                 if costs else "Reported cost: unknown, no session reports one.")
+    lines.append(f"Stops by reason: {_counts([stop_kind(str(r.get('reason') or '')) for r in stops]) or 'none recorded' + after}.")
+    return lines
+
+
+def _day(at: float) -> str:
+    return local_config.local_time(at, "%Y-%m-%d")
+
+
+def coverage(start: float, end: float, first: float | None, what: str) -> tuple[str, str]:
+    """(why the period from START to END is unknown, or '', the first date covered when WHAT starts part way through it, or '')."""
+    if first is None:
+        return f"unknown, because no {what} is kept.", ""
+    if end <= first:
+        return f"unknown. The {what} starts on {_day(first)}.", ""
+    return "", _day(first) if first > start else ""
+
+
+def usage_report(days: int, now: float | None = None, out=print, projects: Path | None = None) -> int:
+    """Print the usage of the last DAYS days beside the DAYS before, then of each OliverCode commit, then of all Claude Code sessions (#1608). It reads local files
+    only. Returns 1 when a log or a transcript could not be read, so its figures are unknown."""
+    now = time.time() if now is None else now
+    span = days * 86400
+    periods = [("Current period", now - span, now + 1), ("Previous period", now - 2 * span, now - span)]
+    code = 0
+    try:
+        rows = [r for r in kept_rows() if _epoch(r.get("at"))]
+        log_error = ""
+    except (OSError, ValueError) as err:
+        rows, log_error, code = [], f"unknown, because the run log could not be read ({err}).", 1
+    first = min((_epoch(r["at"]) for r in rows), default=None)
+    try:
+        blocks, gate_first = gate_blocks()
+        gate_error = ""
+    except FileNotFoundError:
+        blocks, gate_first, gate_error = [], None, "unknown, because no failure log is kept."
+    except (OSError, ValueError) as err:
+        blocks, gate_first, gate_error, code = [], None, f"unknown, because the failure log could not be read ({err}).", 1
+    tagged = tag_repos(rows)
+    stories, stops = usage_stories(tagged), usage_stops(tagged)
+    known = {repo for repo, _ in tagged}
+    # a gate names the folder it ran in, and a story's worktree is its repo's name and the story number
+    blocks = [(at, m[1] if (m := re.fullmatch(r"(.+)-\d+", repo)) and m[1] in known else repo, gate) for at, repo, gate in blocks]
+
+    def inside(at: float, start: float, end: float) -> bool:
+        return start <= at < end
+
+    both = (periods[1][1], periods[0][2])  # from the start of the previous period to the end of the current one
+
+    out(f"Usage: the last {days} days beside the {days} days before.")
+    out(f"Run log: {log_error or (f'kept from {_day(first)}.' if first else 'unknown, because no row is kept.')}")
+    window = [(repo, r) for repo, r in tagged if inside(_epoch(r["at"]), *both)]
+    repos = sorted({repo for repo, _ in window} | {repo for at, repo, _ in blocks if inside(at, *both)})
+    for name, start, end in periods:
+        out("")
+        out(f"{name}, {_day(start)} to {_day(min(end, now))}:")
+        unknown, since = ("", "") if log_error else coverage(start, end, first, "run log")
+        unknown = log_error or unknown
+        if unknown:
+            out(f"  Run-log figures: {unknown}")
+        elif since:
+            out(f"  The run log covers this period from {since} only.")
+        no_gates, gates_since = ("", "") if gate_error else coverage(start, end, gate_first, "failure log")
+        no_gates = gate_error or no_gates
+        if not repos:
+            out(f"  Commit gate blocks by gate: {no_gates or 'none recorded.'}")
+        for repo in repos:
+            out(f"  {repo}:")
+            if not unknown:
+                mine = [r for who, r in tagged if who == repo and inside(_epoch(r["at"]), start, end)]
+                if mine:
+                    for line in repo_figures(mine, [s for s in stories if s["repo"] == repo and inside(s["at"], start, end)],
+                                             [r for who, r in stops if who == repo and inside(_epoch(r["at"]), start, end)], since):
+                        out(f"    {line}")
+                else:
+                    out("    Run-log figures: unknown, no row is recorded for this repo in this period.")
+            gates = [gate for at, who, gate in blocks if who == repo and inside(at, start, end)]
+            none = f"none recorded since {gates_since}" if gates_since else "none recorded"
+            out(f"    Commit gate blocks by gate: {no_gates}" if no_gates else
+                f"    Commit gate blocks by gate: {_counts(gates) or none}" + (f" (from {gates_since})." if gates and gates_since else "."))
+
+    out("")
+    out("Versions, each OliverCode commit over both periods:")
+    commits = list(dict.fromkeys(str(r.get("commit") or "") for _, r in window))
+    if not any(commits):
+        out(f"  {log_error or 'unknown, because no row in these periods names a commit.'}")
+        commits = []
+    for commit in commits:
+        mine = [(repo, r) for repo, r in window if str(r.get("commit") or "") == commit]
+        began = _day(min(_epoch(r["at"]) for _, r in mine))
+        out(f"  {'Commit ' + commit[:8] if commit else 'Commit unknown'}, rows from {began}:")
+        for repo in sorted({repo for repo, _ in mine}):
+            out(f"    {repo}:")
+            for line in repo_figures([r for who, r in mine if who == repo],
+                                     [s for s in stories if s["repo"] == repo and str(s["commit"] or "") == commit and inside(s["at"], *both)],
+                                     [r for who, r in stops if who == repo and str(r.get("commit") or "") == commit and inside(_epoch(r["at"]), *both)]):
+                out(f"      {line}")
+            out("      Commit gate blocks by gate: unknown, because the failure log names no commit.")
+
+    totals, chat_first, failed = usage_sessions.usage_in([(start, end) for _, start, end in periods], projects)
+    out("")
+    out("All Claude Code sessions on this computer, each message counted once, beside the runner's total:")
+    for (name, start, end), total in zip(periods, totals):
+        unknown, since = coverage(start, end, chat_first, "transcript history")
+        if failed:
+            unknown, code = f"unknown, because {failed} transcript files or folders could not be read.", 1
+        note = f" (from {since} only)" if since else ""
+        out(f"  {name}, all sessions{note}: " + (unknown or (f"{token_kinds(total)}." if any(total.values()) else "unknown, no usage is recorded.")))
+        unknown, since = (log_error, "") if log_error else coverage(start, end, first, "run log")
+        _, used, gaps = _session_totals([r for r in rows if usage_sessions.runner(r) == "drain" and inside(_epoch(r["at"]), start, end)])
+        note = f" (from {since} only)" if since else ""
+        missing = f" Unknown for {gaps} sessions." if gaps else ""
+        out(f"  {name}, runner{note}: " + (unknown or (f"{token_kinds(used)}.{missing}" if used else "unknown, no session usage is recorded.")))
+    return code
+
+
 def command_status(argv: list[str]) -> int:
+    if argv[:1] == ["usage"]:
+        rest = argv[1:]
+        if not rest:
+            return usage_report(DAYS)
+        if len(rest) == 2 and rest[0] == "--days" and re.fullmatch(r"[0-9]{1,4}", rest[1]) and 0 < int(rest[1]) <= MAX_DAYS:
+            return usage_report(int(rest[1]))
+        print(USAGE)
+        return 1
     root = Path.cwd()
     writes = argv[:1] == ["digest"]
     argv = argv[1:] if writes else argv
