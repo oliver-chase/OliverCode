@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import sys
 import time
 import unittest
@@ -184,9 +185,14 @@ class FakeDrains(cmd_headsdown.Io):
     def __init__(self, plan=None, ticks=()):
         self.clock, self.plan, self.ticks = time.time(), plan or {}, list(ticks)
         self.drains, self.runs, self.live, self.back, self.successor, self.slept = [], [], {}, {}, False, 0
+        self.holds, self.awake = [], True
 
     def now(self):
         return self.clock
+
+    def keep_awake(self, pid):
+        self.holds.append(pid)
+        return self.awake
 
     def spawn(self, argv, **kwargs):
         process = FakeProcess()
@@ -409,6 +415,95 @@ class TestHeadsDownReport(HeadsDownCase):
         io.open_stories = mock.Mock(side_effect=OSError("no network"))
         self.run_it(io, repos=self.repos[:1])
         self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
+
+
+class FakeCaffeinate:
+    """A `caffeinate` on PATH that writes its arguments to a file and exits, so the hold is seen without a Mac."""
+
+    def __init__(self, case):
+        self.dir = temp_dir(case)
+        self.seen = self.dir / "argv.txt"
+        command = self.dir / "caffeinate"
+        command.write_text(f'#!/bin/sh\necho "$@" > "{self.seen}"\n')
+        command.chmod(0o755)
+
+    def path(self):
+        return os.pathsep.join([str(self.dir), os.path.dirname(shutil.which("git"))])  # git names the repos; the fake comes first
+
+    def args(self):
+        for _ in range(100):  # the fake runs as its own process, so wait for it to write
+            if self.seen.exists() and self.seen.read_text().strip():
+                return self.seen.read_text().split()
+            time.sleep(0.05)
+        raise AssertionError("caffeinate was never run")
+
+
+class RealHold(FakeDrains):
+    """Fake drains, but the real hold: `Io.keep_awake` runs the fake caffeinate."""
+    keep_awake = cmd_headsdown.Io.keep_awake
+
+
+class TestKeepAwake(HeadsDownCase):
+    def mac(self):
+        return mock.patch.object(cmd_headsdown.sys, "platform", "darwin")
+
+    def test_a_start_holds_the_computer_awake_on_the_run_process_and_says_so(self):
+        caffeinate, io = FakeCaffeinate(self), RealHold()
+        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), self.mac():
+            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
+        record = cmd_headsdown.read()
+        self.assertEqual(0, code)
+        self.assertTrue(record["awake"])
+        self.assertEqual(["-i", "-s", "-w", str(record["pid"])], caffeinate.args())
+        self.assertIn("Sleep is prevented while it runs.", out)
+
+    def test_the_hold_stays_while_the_run_waits_and_is_taken_once(self):
+        def still(io):
+            self.assertEqual([os.getpid()], io.holds)
+            self.assertTrue(cmd_headsdown.read()["awake"])
+            return True
+
+        io = FakeDrains(ticks=[still, still])
+        self.run_it(io)
+        self.assertEqual([os.getpid()], io.holds)
+
+    def test_no_model_session_is_started_to_keep_the_hold(self):
+        caffeinate, io = FakeCaffeinate(self), RealHold()
+        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), self.mac():
+            self.start(io, hours=1)
+        self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
+        self.assertIn("-w", caffeinate.args())
+
+    def test_an_ended_run_gives_its_held_time_and_its_hold_is_tied_to_the_run_process(self):
+        io = FakeDrains({"a": [(1, 0)]})
+        record = self.run_it(io, repos=self.repos[:1])
+        self.assertEqual(round(record["ended"] - record["start"]), record["held_seconds"])
+        self.assertEqual([record["pid"]], io.holds)
+
+    def test_a_run_that_died_has_an_unknown_held_time(self):
+        io = FakeDrains()
+        self.start(io)
+        with mock.patch.object(run_lock, "pid_alive", return_value=False):
+            record = cmd_headsdown.read()
+            self.assertEqual({}, cmd_headsdown.active(io.now()))
+        self.assertEqual((None, None), (record["ended"], record["held_seconds"]))
+
+    def test_no_caffeinate_runs_on_and_says_sleep_is_not_prevented(self):
+        path = temp_dir(self)
+        (path / "git").symlink_to(shutil.which("git"))  # git is needed to name the repos; caffeinate is not on this PATH
+        with mock.patch.dict(os.environ, {"PATH": str(path)}), self.mac():
+            io = RealHold()
+            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
+        self.assertEqual((0, False, 1), (code, cmd_headsdown.read()["awake"], len(io.runs)))
+        self.assertIn("Sleep is not prevented", out)
+
+    def test_a_computer_that_is_not_a_mac_runs_on_and_says_sleep_is_not_prevented(self):
+        caffeinate, io = FakeCaffeinate(self), RealHold()
+        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), mock.patch.object(cmd_headsdown.sys, "platform", "linux"):
+            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
+        self.assertEqual((0, False), (code, cmd_headsdown.read()["awake"]))
+        self.assertFalse(caffeinate.seen.exists())
+        self.assertIn("Sleep is not prevented", out)
 
 
 class TestHeadsDownCap(HeadsDownCase):

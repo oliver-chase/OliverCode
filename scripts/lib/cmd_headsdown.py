@@ -5,6 +5,8 @@ the repos are named, which is their priority order. It follows each drain throug
 landing or after the run returned a story to Ready. A repo whose drain made neither, or that another run holds, is done. The run ends when every repo is
 done, or after the work in progress once its time or its spending cap is reached or `stop` is called. It promotes and releases nothing. The record sits in
 `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo to `headsdown/report.md` and prints its path (#1662).
+`start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
+whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
 No model call.
 """
 
@@ -12,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -86,6 +89,19 @@ class Io:
         shortcut: no step of the run returns a story yet, so this is always empty; the first step that returns one answers here."""
         return []
 
+    def keep_awake(self, pid: int) -> bool:
+        """Hold the computer awake until process `pid` exits, so the hold lasts as long as the run and no model session is started for it. False when
+        this is not a Mac, caffeinate is missing or it cannot start."""
+        command = shutil.which("caffeinate") if sys.platform == "darwin" else None
+        if not command:
+            return False
+        try:
+            subprocess.Popen([command, "-i", "-s", "-w", str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            return False
+        return True
+
 
 def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: str = "", release: str = "", io=None) -> int:
     """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. `release` is a release
@@ -122,8 +138,10 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
         with open(log / "headsdown.log", "a", encoding="utf-8") as out:
             process = io.spawn([sys.executable, "-u", "-m", "lib.cmd_headsdown"], cwd=str(OC_ROOT / "scripts"), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                                start_new_session=True)
-        write({**record, "pid": process.pid})
-    print(f"Heads down run started on {', '.join(scope)} in its own process, with a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE}). Log: {out.name}.")
+        awake = io.keep_awake(process.pid)
+        write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
+    sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: caffeinate is missing or this is not a Mac."
+    print(f"Heads down run started on {', '.join(scope)} in its own process, with a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE}). Log: {out.name}. {sleep}")
     return 0
 
 
@@ -240,6 +258,7 @@ def run(io=None) -> int:
     check_end(io, record, counted)  # the rows the last drain wrote as it ended
     record["why"] = record["why"] or ALL_DONE
     record["ended"] = io.now()
+    record["held_seconds"] = round(record["ended"] - record["start"]) if record.get("awake") else 0
     write(record)
     print(f"Heads down run ended. {record['why']}")
     try:
