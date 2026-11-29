@@ -75,6 +75,7 @@ JOBS = {
 }
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {
+    "addAllowRules": "False keeps install from adding the session tools to permissions.allow; rules an earlier install added stay",
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
     "allowedAuthors": "Puts an issue or pull request by an author outside this list of GitHub logins on your owner list",
     "auditMode": "Lets an audit fix what it finds: full runs with no prompt and gated asks once first",

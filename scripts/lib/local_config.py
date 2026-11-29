@@ -30,7 +30,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "allowOutside": [], "allowedAuthors": [], "auditMode": None, "autoStartNextChat": False, "closeHandedOffChats": True,
+    "addAllowRules": True, "allowOutside": [], "allowedAuthors": [], "auditMode": None, "autoStartNextChat": False, "closeHandedOffChats": True,
     "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
     "skillsRoot": None, "timeZone": "America/New_York", "voiceFile": None, "watchRoots": None,
@@ -133,6 +133,11 @@ def settings() -> dict:
 def setting(key: str):
     """One setting: the user's saved value, else the default a release ships, else None."""
     return settings().get(key)
+
+
+def add_allow_rules() -> bool:
+    """False only when the owner saved addAllowRules as false, so install keeps the session allow rules out (#1704). Any other value adds them."""
+    return setting("addAllowRules") is not False
 
 
 def default_builders(cores: int | None = None, mem_gb: int | None = None) -> int:
