@@ -988,6 +988,15 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("validation failed", stopped["reason"])
         self.assertNotIn("reason", claimed)
 
+    def test_a_stage_row_names_the_repo_slug_of_a_claimed_story(self):  # #1664
+        self.addCleanup(agent_loop.STORY_SLUG.pop, "s2", None)
+        agent_loop.log_stage("s2", "r", "claimed")
+        agent_loop.STORY_SLUG["s2"] = "o/r"
+        agent_loop.log_stage("s2", "r", "landed")
+        unclaimed, claimed = self.stage_rows()
+        self.assertNotIn("slug", unclaimed)
+        self.assertEqual("o/r", claimed["slug"])
+
     def test_a_routine_story_does_not_start_a_second_model_session_after_validation(self):
         run = Scripted(reply("built"))
         out = self.loop(run, [(True, "all green")], review_mode="none")

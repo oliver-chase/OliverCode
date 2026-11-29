@@ -427,7 +427,7 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     log = run_log()
     stamp = time.time()
     claims = repo_claims(live_claims(stamp), slug)
-    for line in activity(stamp, claims, log, alive(), None, next_ready(log, slug, claims), run_lock.active(slug, stamp) if slug else None, slug):
+    for line in activity(stamp, claims, log, alive(), None, next_ready(log, slug, claims), run_holders(claims, slug, stamp), slug):
         out(line)
     seen, idle, prev = len(log), 0, None
     while idle < 3:
@@ -454,36 +454,59 @@ def idle_text(open_now: int | None) -> str:
     return f"Runner idle: no story is building{count}. Start it with `olivercode drain REPO`."
 
 
-def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, holder: dict | None = None) -> tuple[list[str], list[str]]:
+def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
+    """The log rows of story N in SLUG's repo, its reader's rounds included, since two repos reuse a number (#1664). A row's repo is its slug. A row with
+    none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
+    # shortcut: a row that names no slug and no folder counts for every repo, as in logged_spend; upgrade if one repo's old round rows hide another's stall.
+    linked = {r.get("repo"): r["slug"] for r in log if r.get("stage") in ("queue", "run-end") and r.get("slug")}
+
+    def own(row: dict) -> bool:
+        folder = row.get("repo")
+        named = row.get("slug") or linked.get(folder)
+        if named:
+            return named == slug
+        return not folder or folder == slug.rsplit("/", 1)[-1]
+
+    return [r for r in log if r.get("story") in (f"story-{n}", f"story-{n}-review") and own(r)]
+
+
+def run_holders(claims: dict, slug: str, now: float) -> dict:
+    """The live run's record, or {}, for SLUG's repo and for each repo a claim in CLAIMS names, by slug (#1664)."""
+    return {repo: run_lock.active(repo, now) for repo in {slug, *(key.rpartition("#")[0] for key in claims)} if repo}
+
+
+def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, holders: dict | None = None,
+                   slug: str = "") -> tuple[list[str], list[str]]:
     """The Building lines and their warnings. One line for each story building (its stage, its time in that stage and its time in all), or the idle or running
-    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly (#987). `holder` is the live run that holds the
-    repo, if any (#1076). It reads only what it is given (#1334)."""
-    lines, warnings = [], []
+    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly (#987). A claim marked for release (#1603), or
+    whose newest stage row is landed or closed, raises no stall warning (#1664). `holders` holds each repo's live run by slug (#1076), and `slug` is the repo
+    status runs for. It reads only what it is given (#1334)."""
+    lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
-        n = key.rsplit("#", 1)[-1]
-        rows = [r for r in log if r.get("story") == f"story-{n}"]
-        progress = max([float(mine.get("at", 0))] + [_epoch(r.get("at")) for r in rows])
+        repo, _, n = key.rpartition("#")
+        rows = own_rows(log, n, repo)
+        progress = max([float(mine.get("at", 0))] + [_epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])  # a reader's round is spend only
         if not alive:
             clears = datetime.fromtimestamp(float(mine.get("at", 0)) + log_action.CLAIM_HOURS * 3600, timezone.utc)
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
-        elif (now - progress) / 60 > STALL_MINUTES:
-            warnings.append(stall_line(n, mine, int((now - progress) // 60), holder))
-        else:
-            lines.append(building_line(n, key.rsplit("#", 1)[0], float(mine.get("at", 0)), log, now))
+        elif (now - progress) / 60 <= STALL_MINUTES:
+            lines.append(building_line(n, repo, float(mine.get("at", 0)), rows, now))
+        elif not mine.get("release") and [r["stage"] for r in rows if r.get("stage")][-1:] not in (["landed"], ["closed"]):
+            warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else idle_text(open_now))
     if log and log[-1].get("stop", "") not in CLEAN_STOPS:
         story = str(log[-1].get("story", ""))
-        resume = "" if holder else f" Resume it with `olivercode dispatch {story.rsplit('-', 1)[-1]}`."
+        resume = "" if holders.get(slug) else f" Resume it with `olivercode dispatch {story.rsplit('-', 1)[-1]}`."
         warnings.append(f"Warning: the last run on {story} stopped with {log[-1].get('stop')}.{resume}")
     return lines, warnings
 
 
-def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, ready: str | None, holder: dict | None = None,
+def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
     """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
     warnings (#987). It reads only what it is given."""
-    lines, warnings = building_block(now, claims, log, alive, open_now, holder)
+    lines, warnings = building_block(now, claims, log, alive, open_now, holders, slug)
     done = landings(log)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
     lines += last_run(log, slug)
@@ -546,9 +569,8 @@ def live_lines(now: datetime, open_now: int | None, slug: str = "") -> list[str]
         log = run_log()
     except (OSError, ValueError) as err:
         return [f"Building and landed today: unknown, because the run log could not be read ({err})."]
-    holder = run_lock.active(slug, stamp) if slug else {}
     claims = live_claims(stamp)
-    building, warnings = building_block(stamp, claims, log, runner_alive(), open_now, holder)
+    building, warnings = building_block(stamp, claims, log, runner_alive(), open_now, run_holders(claims, slug, stamp), slug)
     repos = status_repos(slug, stamp)
     nexts = [next_line(next_ready(log, repo, claims), repo) for repo in repos]
     found, last = landed_today(log, stamp), landings(log)

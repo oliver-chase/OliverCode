@@ -374,14 +374,14 @@ class TestDigest(unittest.TestCase):
         """#1076: dispatch would only join the holding run's queue, so the warning names that run's kill instead."""
         claims = {"o/r#7": {"agent": "drain", "at": NOW.timestamp() - 3600}}
         log = [{"story": "story-7", "round": 1, "at": "2026-11-21T22:00:00Z"}]
-        lines = cmd_status.activity(NOW.timestamp(), claims, log, True, 1, "", {"pid": 4242, "who": "drain r"})
+        lines = cmd_status.activity(NOW.timestamp(), claims, log, True, 1, "", {"o/r": {"pid": 4242, "who": "drain r"}})
         self.assertIn("#7 holds a claim by drain with no progress for 60 minutes", lines[-1])
         self.assertIn("`kill 4242`", lines[-1])
         self.assertNotIn("dispatch", lines[-1])
 
     def test_a_last_run_that_stopped_badly_names_no_dispatch_while_a_run_holds_the_repo(self):
         log = [{"story": "story-5", "round": 3, "stop": "max_turns", "at": "2026-11-23T11:00:00Z"}]
-        lines = cmd_status.activity(NOW.timestamp(), {}, log, True, 2, "", {"pid": 4242, "who": "drain r"})
+        lines = cmd_status.activity(NOW.timestamp(), {}, log, True, 2, "", {"o/r": {"pid": 4242, "who": "drain r"}}, "o/r")
         self.assertEqual("Warning: the last run on story-5 stopped with max_turns.", lines[-1])
 
     def test_a_claim_without_a_live_runner_says_it_once_in_a_plain_sentence_with_its_clear_time(self):
@@ -412,6 +412,66 @@ class TestDigest(unittest.TestCase):
     def test_a_missing_run_log_reads_as_empty(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}):
             self.assertEqual([], cmd_status.run_log())
+
+
+class TestFinishedStoriesRaiseNoStallWarning(unittest.TestCase):  # #1664
+    CLAIM = {"agent": "drain", "at": NOW.timestamp() - 3600}
+    HOLDERS = {"o/r": {"pid": 4242, "who": "drain r"}}
+
+    def warnings(self, claims: dict, log: list[dict]) -> list[str]:
+        return cmd_status.building_block(NOW.timestamp(), claims, log, True, 1, self.HOLDERS, "o/r")[1]
+
+    def test_a_landed_or_closed_story_that_keeps_its_claim_raises_no_warning_and_names_no_kill(self):
+        for last in ("landed", "closed"):
+            log = [stage("story-7", "claimed", "09:00"), stage("story-7", last, "09:10")]
+            lines, warnings = cmd_status.building_block(NOW.timestamp(), {"o/r#7": self.CLAIM}, log, True, 1, self.HOLDERS, "o/r")
+            self.assertEqual([], warnings, last)
+            self.assertEqual(["The runner is running and no story is building."], lines, last)
+
+    def test_a_claim_waiting_on_its_release_comment_raises_no_warning(self):
+        log = [stage("story-7", "claimed", "09:00"), stage("story-7", "stopped", "09:10")]
+        self.assertEqual([], self.warnings({"o/r#7": {**self.CLAIM, "release": True}}, log))
+
+    def test_each_repos_claim_is_judged_by_its_own_repos_rows(self):
+        claims = {"o/one#7": self.CLAIM, "o/two#7": self.CLAIM}
+        by_slug = [{**stage("story-7", "building", "09:00", repo="app"), "slug": "o/two"}, {**stage("story-7", "landed", "09:10", repo="app"), "slug": "o/one"}]
+        by_link = [queue([], slug="o/two"), {**queue([], slug="o/one"), "repo": "staging"}, stage("story-7", "building", "09:00", repo="r"),
+                   stage("story-7", "claimed", "09:00", repo="two"), stage("story-7", "landed", "09:10", repo="staging")]
+        by_folder = [stage("story-7", "building", "09:00", repo="two"), stage("story-7", "landed", "09:10", repo="one")]
+        for log in (by_slug, by_link, by_folder):
+            warnings = self.warnings(claims, log)
+            self.assertEqual(1, len(warnings), warnings)
+            self.assertIn("the runner has stalled on #7", warnings[0])
+            self.assertEqual([], self.warnings({"o/one#7": self.CLAIM}, log))
+
+    def test_another_repos_landing_never_hides_a_stall(self):
+        log = [stage("story-7", "building", "09:00"), {**stage("story-7", "landed", "09:10", repo="r"), "slug": "o/other"}]
+        self.assertEqual(1, len(self.warnings({"o/r#7": self.CLAIM}, log)))
+
+    def test_a_stall_in_another_repo_names_that_repos_run_and_never_this_ones(self):
+        runs = {"o/r": {"pid": 4242}, "o/other": {"pid": 5151}}
+        for other, want in (({}, "Resume it with"), (runs["o/other"], "`kill 5151`")):
+            with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "live_claims", return_value={"o/other#7": self.CLAIM}), \
+                    mock.patch.object(cmd_status, "runner_alive", return_value=True), mock.patch.object(cmd_status, "running_slugs", return_value=[]), \
+                    mock.patch.object(cmd_status.run_lock, "active", side_effect=lambda slug, now, other=other: {"o/r": runs["o/r"], "o/other": other}[slug]):
+                warnings = [line for line in cmd_status.live_lines(NOW, 1, "o/r") if line.startswith("Warning")]
+            self.assertEqual(1, len(warnings), warnings)
+            self.assertIn(want, warnings[0])
+            self.assertNotIn("4242", warnings[0])
+
+    def test_the_building_line_counts_this_repos_review_rounds_and_no_other_repos(self):
+        claim = {"agent": "drain", "at": NOW.timestamp() - 60}
+        review = {"story": "story-7-review", "round": 1, "cost_usd": 0.5, "at": "2026-11-22T09:05:00Z", "slug": "o/r"}
+        log = [stage("story-7", "claimed", "09:00"), {"story": "story-7", "round": 1, "cost_usd": 2.0, "at": "2026-11-22T09:01:00Z"}, review,
+               {**review, "cost_usd": 4.0, "slug": "o/other"}]
+        lines = cmd_status.building_block(NOW.timestamp(), {"o/r#7": claim}, log, True, 1, self.HOLDERS, "o/r")[0]
+        self.assertIn("$2.50 (API-price equivalent, not billed) so far.", lines[0])
+
+    def test_a_story_claimed_again_after_it_landed_still_warns_when_it_stalls(self):
+        log = [stage("story-7", "landed", "08:00"), stage("story-7", "claimed", "09:00")]
+        warnings = self.warnings({"o/r#7": self.CLAIM}, log)
+        self.assertEqual(1, len(warnings), warnings)
+        self.assertIn("`kill 4242`", warnings[0])
 
 
 class TestRunnerAlive(unittest.TestCase):
