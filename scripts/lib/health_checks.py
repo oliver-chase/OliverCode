@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import re
@@ -810,6 +811,54 @@ def _check_sleep(runner=None, system: str | None = None) -> tuple[int, int, int]
         return 0, 0, 1
     print("  [OK] no sleep setting would stop work")
     return 1, 0, 0
+
+
+CLAUDE_PS_FIELDS = "pid=,etime=,user=,rss=,comm="
+
+
+def long_claude_processes(ps_text: str, user: str | None = None) -> list[tuple[str, str, int]]:
+    """(pid, running time, resident KB) for each claude process of this user that has run for a day or more, from
+    `ps -axo pid=,etime=,user=,rss=,comm=` text. Another account's processes are not this user's to report (#1618)."""
+    user = user or getpass.getuser()
+    out = []
+    for line in ps_text.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) < 5 or "-" not in parts[1] or parts[2] != user or not parts[3].isdigit() or Path(parts[4]).name != "claude":
+            continue
+        out.append((parts[0], parts[1], int(parts[3])))
+    return out
+
+
+def _memory(kb: int) -> str:
+    mb = kb / 1024
+    return f"{mb / 1024:.1f} GB" if mb >= 1024 else f"{mb:.0f} MB"
+
+
+def _ps_text() -> str:
+    return subprocess.run(["ps", "-axo", CLAUDE_PS_FIELDS], capture_output=True, text=True, timeout=20, check=True).stdout
+
+
+def _check_long_claude(runner=None, user: str | None = None) -> tuple[int, int, int]:
+    """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
+    memory and each process id with its running time and memory. Ends no process and changes no thread (#1618).
+
+    `runner` stands in for `ps` in tests, so no check here reads the live machine.
+    """
+    print("\nClaude processes:")
+    try:
+        text = (runner or _ps_text)()
+    except (OSError, subprocess.SubprocessError):
+        print("  [WARN] the process list did not answer, so Claude processes were not checked")
+        return 0, 0, 1
+    found = long_claude_processes(text, user)
+    if not found:
+        print("  [OK] no Claude process of yours has run for a day")
+        return 1, 0, 0
+    total = sum(kb for _, _, kb in found)
+    rows = "\n    ".join(f"process {pid} has run {etime}, using {_memory(kb)}" for pid, etime, kb in found)
+    print(f"  [WARN] {len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. "
+          f"Archive finished threads in the app to close them; OliverCode ends none of them.\n    {rows}")
+    return 0, 0, 1
 
 
 def _check_launcher(oc_root: Path, launcher: Path | None = None) -> tuple[int, int, int]:
