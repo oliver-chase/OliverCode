@@ -145,6 +145,43 @@ class SmokeRunner(unittest.TestCase):
         self.assertIn("boom", done.stdout)
         self.assertIn("Ran 2 tests across 2 modules, 1 failed: test_a", done.stdout)
 
+    def test_named_folders_replace_the_defaults_and_same_named_modules_keep_their_own_timings(self):
+        root = self.make("pass")
+        for folder in ("a/unit", "b/unit"):
+            (root / folder).mkdir(parents=True)
+            (root / folder / "test_same.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):  # timings are saved only to a home that exists
+            self.assertEqual(0, smoke_runner.run(root, out, folders=[root / "a" / "unit", root / "b" / "unit"]))
+            self.assertIn("Ran 2 tests across 2 modules, all passed", out.getvalue())
+            self.assertEqual({"a-unit-test_same", "b-unit-test_same"}, set(smoke_runner.load_timings(root)))
+
+    def test_a_named_folder_with_no_module_fails_and_says_where(self):
+        root = self.make("pass")
+        (root / "empty").mkdir()
+        out = io.StringIO()
+        self.assertEqual(1, smoke_runner.run(root, out, folders=[root / "empty"]))
+        self.assertIn(f"No test module found in {root / 'empty'}", out.getvalue())
+
+    def test_a_run_that_finds_no_module_fails_and_says_where_it_looked(self):
+        root = temp_dir(self, "olivercode-smoke-")
+        out = io.StringIO()
+        self.assertEqual(1, smoke_runner.run(root, out))
+        self.assertIn("No test module found in", out.getvalue())
+
+    def test_a_module_still_running_is_named_with_its_time_and_left_running(self):
+        root = self.make("import time; time.sleep(1.5)")
+        out = io.StringIO()
+        with mock.patch.object(smoke_runner, "HANG_SECONDS", 0.5):
+            self.assertEqual(0, smoke_runner.run(root, out))
+        self.assertIn("test_a has run for", out.getvalue())
+        self.assertIn("still running", out.getvalue())
+
+    def test_a_run_creates_no_olivercode_home(self):
+        root = self.make("pass")
+        self.assertEqual(0, smoke_runner.run(root, io.StringIO()))
+        self.assertFalse((root / "home").exists())
+
     def test_two_repos_keep_their_own_timings_and_worktrees_share_them(self):
         first, second = self.make("pass"), self.make("pass")
         for root in (first, second):
