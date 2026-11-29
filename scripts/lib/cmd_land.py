@@ -347,15 +347,28 @@ def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list
     return found
 
 
+def _renamed(old: tuple[str, str], new: tuple[str, str], was: set[str], made: set[str]) -> bool:
+    """Whether statement key `new` is `old` with nothing changed but words in `was` that became words in `made` (#1584). Empty sets mean equal keys."""
+    for a, b in zip(old, new):
+        if a != b:
+            x, y = re.split(r"(\w+)", a), re.split(r"(\w+)", b)
+            if len(x) != len(y) or any(p != q and not (p in was and q in made) for p, q in zip(x, y)):
+                return False
+    return True
+
+
 def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
-             deleted: dict[str, str] | None = None, added: dict[str, str] | None = None) -> list[str]:
+             before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
+             modules: tuple[set[str], set[str]] = (frozenset(), frozenset())) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
     `excused` holds the assertion lines of the declared tests the commit deletes whole. Only those the diff removes are left out of the count, and an
     added assertion with the text of one is that line moved, so it makes up for no other removal (#1484).
-    `deleted` and `added` hold the sources of the Python test files the commit deletes and of the new ones the test runner collects. A removed
-    statement that appears whole in a new one has moved: each new statement covers one removal and offsets nothing else (#1577)."""
+    `before` and `after` hold the sources of the Python test files the commit deletes or edits, as they were and as the edited ones are now, and
+    `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one has moved: each new statement
+    covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
+    still matches when only such a base name became such a new one (#1584)."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
     code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
@@ -365,18 +378,37 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
         if sign == "+" and TEST_FILE.search(path) and ASSERT.search(text) and moved[text.strip()]:
             moved[text.strip()] -= 1
             counted.add(("+", path, line))
-    new, unmatched = {}, {}
-    for path, key, numbers in _asserting(added or {}):
-        if not any(("+", path, n) in counted for n in numbers):  # the copy of a declared removal covers nothing else
-            new.setdefault(key, []).append((path, numbers))
-    for path, key, numbers in _asserting(deleted or {}):
-        if any(n in excused.get(path, ()) for n in numbers):
-            continue
-        if new.get(key):
-            to, came = new[key].pop()
+    new = [(path, key, numbers) for path, key, numbers in _asserting(added or {})
+           if not any(("+", path, n) in counted for n in numbers)]  # the copy of a declared removal covers nothing else
+    held = _asserting(before or {})
+    # a statement has left its file when the file holds it fewer times than before and the diff removes its assertion lines
+    spare = Counter((path, key) for path, key, _ in held) - Counter((path, key) for path, key, _ in _asserting(after or {}))
+    dropped = {(path, was) for path, _, sign, _, was in rows if sign == "-"}
+    removals = []
+    for path, key, numbers in held:
+        if spare[path, key] and all((path, n) in dropped and n not in excused.get(path, ()) for n in numbers):
+            spare[path, key] -= 1
+            removals.append((path, key, numbers))
+    # a copy goes only to a file still net down, so a statement edited in place takes none, and first to the file that gained the fewest
+    # assertions, a deleted one gaining none. shortcut: greedy, so two files that both gain some can contend for a copy; match them when one is refused
+    tally = Counter((path, sign) for path, line, sign, text, was in rows if ASSERT.search(text)
+                    and (was not in excused.get(path, ()) if sign == "-" else ("+", path, line) not in counted))
+    short = Counter({path: tally[path, "-"] - tally[path, "+"] for path, _ in tally})
+    removals.sort(key=lambda removal: tally[removal[0], "+"])
+    for was, made in ((set(), set()), modules):  # equal copies first, so a renamed match takes none of them
+        left = []
+        for path, key, numbers in removals:
+            hit = next((i for i, (_, other, _) in enumerate(new) if short[path] > 0 and _renamed(key, other, was, made)), None)
+            if hit is None:
+                left.append((path, key, numbers))
+                continue
+            to, _, came = new.pop(hit)
+            short[path] -= len(numbers)
             counted.update([("-", path, n) for n in numbers] + [("+", to, n) for n in came])
-        elif added:
-            unmatched.setdefault(path, []).append(" ".join(key[0].split())[:120])
+        removals = left
+    unmatched = {}
+    for path, key, _ in removals if added else []:
+        unmatched.setdefault(path, []).append(" ".join(key[0].split())[:120])
     for path, line, sign, text, was in rows:
         test = TEST_FILE.search(path)
         if sign == "+" and test and SKIP.search(text):
@@ -405,9 +437,15 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     gone, excused = _removed_whole(wt, since, declared)
     found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]
     changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
-    deleted = {p: gitfiles.run(wt, "show", f"{since}:{p}").stdout for s, p in changed if s == "D" and p.endswith(".py") and TEST_FILE.search(p)}
-    added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)} if deleted else {}
-    found += weakened(_changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout), excused, deleted, added)
+    added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)}
+    left = [(s, p) for s, p in changed if added and s != "A" and p.endswith(".py") and TEST_FILE.search(p)]  # a test can move only into a new file
+    before = {p: gitfiles.run(wt, "show", f"{since}:{p}").stdout for _, p in left}
+    after = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in left if s != "D"}
+    # shortcut: a module goes by its file's name, so a new package's folder name is none; upgrade when a move into a package is refused
+    modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
+                    for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
+    rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout)
+    found += weakened(rows, excused, before, added, after, modules)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 

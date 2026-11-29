@@ -1038,6 +1038,114 @@ class TestMovedTests(Base):
         self.assertIn("removes 1 assertion(s)", self.move({MOVE_TO: MOVE_TESTS}, body))
 
 
+RENAMED_TESTS = """import unittest
+
+import lane
+
+
+class TestLane(unittest.TestCase):
+    def test_the_lane_opens(self):
+        self.assertEqual(
+            1,
+            lane.lane())
+
+    def test_the_lane_is_named(self):
+        self.assertIn("lane", lane.__name__)
+"""
+RENAMED_TO = "extra/tests/test_track.py"
+RENAMED_MOVED = RENAMED_TESTS.replace("import lane", "import track").replace("lane.lane()", "track.lane()").replace(
+    '"lane", lane.__name__', '"track", track.__name__')
+KEPT_TEST = "\n\nclass TestStays(unittest.TestCase):\n    def test_stays(self):\n        self.assertTrue(True)\n"
+
+
+class TestMovedWithRenamedModule(Base):
+    """A test that moves to a new file and calls its module by the new name lands (#1584)."""
+
+    put, push = TestMovedTests.put, TestMovedTests.push
+
+    def setUp(self):
+        super().setUp()
+        self.body = "Files area: lane/, extra/"
+        self.put(MOVE_FROM, RENAMED_TESTS)
+        self.put("lane/lane.py", "def lane():\n    return 1\n")
+        self.push()
+
+    def move(self, files, module="extra/track.py", keep=None):
+        """The refusal of a commit that renames the lane's module to `module`, writes `files` and deletes the old test file, or leaves `keep` in it."""
+        (self.wt / "extra").mkdir(exist_ok=True)
+        git(self.wt, "mv", "lane/lane.py", module)
+        if keep is None:
+            git(self.wt, "rm", "-q", MOVE_FROM)
+        else:
+            self.put(MOVE_FROM, keep)
+        for path, text in files.items():
+            self.put(path, text)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Rename the lane (#9)")
+        return cmd_land.weakening(self.wt, "origin/main", self.body)[0]
+
+    def test_the_same_assertions_under_the_new_module_name_land(self):
+        self.assertEqual("", self.move({RENAMED_TO: RENAMED_MOVED}))
+        with mock.patch.object(cmd_land, "_validates", return_value=True):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+
+    def test_a_changed_expected_value_still_counts(self):
+        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace("            1,\n", "            2,\n")})
+        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
+        self.assertIn("unmatched in the new test files: self.assertEqual( 1, lane.lane())", refused)
+
+    def test_a_name_the_commit_creates_no_module_for_still_counts(self):
+        self.assertIn(f"{MOVE_FROM}:1 removes 2 assertion(s)", self.move({RENAMED_TO: RENAMED_MOVED.replace("track", "road")}))
+
+    def test_a_word_that_named_no_module_still_counts(self):
+        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace("self.assertIn", "track.assertIn")})
+        self.assertIn(f"{MOVE_FROM}:1 removes 1 assertion(s)", refused)
+
+    def test_a_test_moved_out_of_a_file_that_stays_is_not_counted(self):
+        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
+        self.push()
+        self.assertEqual("", self.move({RENAMED_TO: RENAMED_MOVED}, keep="import unittest\n" + KEPT_TEST))
+
+    def test_an_identical_test_moved_out_of_a_file_that_stays_is_not_counted(self):
+        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
+        self.push()
+        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS}, keep="import unittest\n" + KEPT_TEST))
+
+    def test_one_added_statement_covers_one_removal_from_a_file_that_stays(self):
+        twice = "        self.assertIn(\"lane\", lane.__name__)\n"
+        self.put(MOVE_FROM, RENAMED_TESTS + twice + KEPT_TEST)
+        self.push()
+        refused = self.move({RENAMED_TO: RENAMED_MOVED}, keep="import unittest\n" + KEPT_TEST)
+        self.assertIn("removes 1 assertion(s)", refused)
+        self.assertIn("unmatched in the new test files: self.assertIn(\"lane\", lane.__name__)", refused)
+
+    def test_a_copy_of_a_statement_that_only_changed_place_covers_no_removal(self):
+        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
+        self.push()
+        opens = RENAMED_TESTS[:RENAMED_TESTS.index("    def test_the_lane_is_named")]
+        refused = self.move({RENAMED_TO: RENAMED_MOVED.replace('self.assertIn("track", track.__name__)', "self.assertTrue(True)")},
+                            keep=KEPT_TEST + opens)
+        self.assertIn(f"{MOVE_FROM}:", refused)
+        self.assertIn("removes 1 assertion(s)", refused)
+
+    def test_a_statement_edited_in_place_takes_no_copy_from_a_moved_one(self):
+        edited = "lane/tests/test_b.py"  # sorts before the file whose tests move
+        self.put(edited, RENAMED_TESTS)
+        self.push()
+        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS, edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane')}))
+
+    def test_a_file_that_edits_one_test_and_moves_another_leaves_the_copy_to_the_file_that_moved_it(self):
+        edited = "lane/tests/test_b.py"
+        other = "        self.assertTrue(lane.lane())\n"
+        self.put(edited, RENAMED_TESTS + other + KEPT_TEST)
+        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
+        self.push()
+        keep = RENAMED_TESTS.replace('        self.assertIn("lane", lane.__name__)\n', "        pass\n") + KEPT_TEST
+        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS + other,
+                                        edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane') + KEPT_TEST}, keep=keep))
+
+
 class TestRemovalReader(unittest.TestCase):
     """The reader checks each test a story names for removal, on a routine story too (#1484)."""
 
