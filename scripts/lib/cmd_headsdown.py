@@ -2,10 +2,13 @@
 
 `start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file (#1650), in the order
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo whose drain made neither is done. A drain that ended for the usage limit or a GitHub hold is
-started again after a wait, a few times at most and within the run's time (#1666). A repo another run holds gets its drain once that run ends. The record
-names what each repo waited for. Between drains a second reviewer, one model call a story, judges the stories the run's drains
-stopped (#1655, settle_stopped.py). The run ends when every repo is done, or after the work in progress once its time or its spending cap is reached or
+landing or after the run returned a story to Ready. A repo whose drain made neither is done.
+A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
+at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
+that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
+wait, its cause and its reset.
+Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py). The run ends when every
+repo is done, or after the work in progress once its time or its spending cap is reached, the usage limit cannot be waited out or
 `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
@@ -16,23 +19,22 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped, usage_sessions
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
-WAIT_SECONDS = 1800  # before a drain that ended for the usage limit or a GitHub hold starts again (#1666)
-MOST_WAITS = 4  # such waits for one repo in a run
-LIMITED = re.compile(r"^The run stopped(?: for the usage limit|: .*GitHub.*(?:hold|limit))")  # a drain's run-end reason, as `drain` words it
-UNREAD = re.compile(r"^The run stopped: .*not (?:be )?read")  # a hold too long for the drain to wait out can show only as a failed read
+RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
+MOST_TRIES = 6  # such tries before the run gives the limit up
+LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
 TIME_REACHED = "The time was reached."
@@ -41,8 +43,10 @@ STOPPED = "The run was told to stop."
 HELD = "another run holds it"
 NO_PROGRESS = "its drain landed nothing and nothing was returned to Ready"
 ENDING = "the run is ending, so no drain starts"
-WAITS_SPENT = f"its drain ended for the usage limit or a GitHub hold again after {MOST_WAITS} waits"
-NO_TIME = "a wait for the usage limit or a GitHub hold would not end within the run's time"
+LIMIT_SPENT = f"The usage limit was still on after {MOST_TRIES} tries."
+LIMIT_LATE = "The usage limit resets after the run's end."
+NO_TIME = "The usage limit named no usable reset, and the next try would not start within the run's time."
+STILL_HELD = "the drain started after a GitHub reset landed nothing, and GitHub was held or under its reserve again"
 
 
 def folder() -> Path:
@@ -92,6 +96,7 @@ class Io:
     now = staticmethod(time.time)
     runner_alive = staticmethod(cmd_status.runner_alive)
     open_stories = staticmethod(cmd_status.board_open)
+    points = staticmethod(partial(gh_budget.points_reading, fresh=True))
 
     def settle(self, record: dict, repo: dict, may_review) -> list[int]:
         """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready (#1655). A fault in it never ends the run."""
@@ -143,7 +148,7 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
         record = {"beat": now, "start": now, "until": until, "ended": None, "why": "", "goal": goal, "release": release,
-                  "cap": cap, "spent": 0.0, "partial": False, "cap_reached": False, "repos": list(scope.values())}
+                  "cap": cap, "spent": 0.0, "partial": False, "cap_reached": False, "limit": None, "waits": [], "repos": list(scope.values())}
         log = failure_log.home() / "logs"
         log.mkdir(mode=0o700, exist_ok=True)
         agent_loop.roll(log / "headsdown.log")
@@ -199,7 +204,7 @@ def check_end(io, record: dict, counted: set) -> None:
 
 
 def may_review(io, record: dict, counted: set, pause: str) -> bool:
-    """True when one more reviewer may start: the drain did not end for the usage limit or a GitHub hold, and the run is not ending. It reads the spend
+    """True when one more reviewer may start: no usage limit or GitHub hold paused the run's last look, and the run is not ending. It reads the spend
     again and writes the record, so a run that is judging still reports itself alive."""
     record["beat"] = io.now()
     check_end(io, record, counted)
@@ -223,10 +228,10 @@ def drain_running(io, repo: dict, process, before: list[dict]) -> bool:
     return bool(run_lock.active(repo["slug"], io.now())) or io.runner_alive()
 
 
-def start_drain(io, repo: dict):
+def start_drain(io, repo: dict, flags: tuple = ()):
     """Start the repo's drain as `olivercode drain` does, with the run's end-time file, and return its process."""
     started = []
-    cmd_drain.detach([repo["path"]], Path(repo["path"]), lambda *args, **kwargs: started.append(io.spawn(*args, **kwargs)),
+    cmd_drain.detach([repo["path"], *flags], Path(repo["path"]), lambda *args, **kwargs: started.append(io.spawn(*args, **kwargs)),
                      env={**os.environ, cmd_drain.END_ENV: str(end_path())})
     return started[0]
 
@@ -236,12 +241,6 @@ def done(repo: dict, why: str) -> None:
     print(f"{repo['slug']} is done: {why}.")
 
 
-def paused(ends: list[dict]) -> str:
-    """Why the last of a drain's run-end rows says it stopped, when that was the usage limit or a GitHub hold, else ""."""
-    why = (ends[-1].get("reason") or "") if ends else ""
-    return why if LIMITED.search(why) or (UNREAD.search(why) and gh_budget.blocked_until()) else ""
-
-
 def wait(repo: dict, state: str, why: str) -> None:
     """Leave the repo in `state` with no drain, and add what it waits for to the record."""
     repo["state"], repo["why"] = state, why
@@ -249,16 +248,96 @@ def wait(repo: dict, state: str, why: str) -> None:
     print(f"{repo['slug']} waits: {why.rstrip('.')}.")
 
 
-def wait_out(io, record: dict, repo: dict, why: str) -> None:
-    """Start the repo's drain again WAIT_SECONDS from now, at most MOST_WAITS times and only when the wait ends within the run's time."""
-    resume = io.now() + WAIT_SECONDS
-    if sum(waited != HELD for waited in repo["waited"]) >= MOST_WAITS:
-        done(repo, WAITS_SPENT)
-    elif record["until"] and resume >= record["until"]:
-        done(repo, NO_TIME)
-    else:
-        repo["resume"] = resume
-        wait(repo, "paused", why)
+def landed_rows(repo: dict) -> list[dict]:
+    return [row for row in intake.run_rows() if row.get("stage") == "landed" and usage_sessions.runner(row) == "drain" and row.get("repo") == repo["name"]
+            and row.get("slug", repo["slug"]) == repo["slug"]]
+
+
+def when(at: float) -> str:
+    return local_config.local_time(at, "%b %-d at %-I:%M %p %Z")
+
+
+def note_wait(io, record: dict, repo: dict, cause: str, reset: float | None) -> None:
+    """Keep in the record what the repo's drain met and the reset it named, whether or not the run waits for it."""
+    record["waits"].append({"slug": repo["slug"], "cause": cause, "reset": reset, "at": io.now()})
+
+
+def next_try(io, record: dict) -> None:
+    """Set the next try an hour from now, and end the run's starts when that is not within its time."""
+    record["limit"]["next"] = io.now() + RETRY_SECONDS
+    if record["until"] and record["limit"]["next"] >= record["until"]:
+        record["why"] = record["why"] or NO_TIME
+
+
+def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> bool:
+    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit (#1681). A reset is usable when it is
+    after the drain's own start, and the latest one holds every repo's drain. With none, `limit` counts the tries and holds the time of the next. A try that
+    landed a story or ended for another reason lifts the wait."""
+    limit, now = record["limit"], io.now()
+    tried = bool(limit) and limit.get("try") == repo["slug"]
+    if tried:
+        limit["try"] = ""
+        if drain["lost"]:  # it tried nothing
+            limit["tries"] -= 1
+            return False
+    met = [row for row in ends if row.get("usage_limit")]
+    landed = any(row.get("landed") for row in ends)
+    if tried and (landed or not met):
+        record["limit"] = None
+    if not met:
+        return False
+    reset = max((row.get("reset", 0) for row in met), default=0)
+    reset = reset if reset > drain["started"] else None
+    note_wait(io, record, repo, LIMIT, reset)
+    if reset and record["until"] and reset >= record["until"]:
+        record["limit"], record["why"] = {"reset": reset}, record["why"] or LIMIT_LATE
+    elif reset and reset > now:
+        record["limit"] = {"reset": max(reset, (record["limit"] or {}).get("reset") or 0)}
+    elif reset:
+        if tried:  # it passed while the try ran
+            record["limit"] = None
+    elif tried and not landed:
+        if limit["tries"] >= MOST_TRIES:
+            record["why"] = record["why"] or LIMIT_SPENT
+        else:
+            next_try(io, record)
+    elif not tried and not limit:
+        record["limit"] = {"reset": None, "tries": 0, "try": ""}
+        next_try(io, record)
+    return True
+
+
+def github_reset(io) -> float:
+    """The epoch time GitHub is held until, the later of `gh_budget`'s recorded hold and the reset of a fresh points reading under the reserve, or 0."""
+    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or gh_budget.POINTS_FLOOR)
+    read = io.points() if floor > 0 else {}
+    low = read.get("remaining", floor) < floor and read.get("reset", 0) > io.now()
+    return max(gh_budget.blocked_until(), read["reset"] if low else 0)
+
+
+def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
+    """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or ready for a start."""
+    ends = [row for row in end_rows(repo) if row not in drain["before"]]
+    landed = sum(row.get("landed", 0) for row in ends)
+    repo["landed"] += landed
+    repo["stopped"] += sum(row.get("stopped", 0) for row in ends)
+    drain["lost"] = not ends and bool(run_lock.active(repo["slug"], io.now()))  # it found another drain holding the repo
+    check_end(io, record, counted)  # a cap, a stop or the time met by now stays the run's reason ahead of the limit's
+    limited = check_limit(io, record, repo, ends, drain)
+    if reset := github_reset(io):
+        note_wait(io, record, repo, HOLD, reset)
+    pause = bool(limited or reset or record["limit"])
+    returned = io.settle(record, repo, lambda: may_review(io, record, counted, pause))
+    repo["state"], repo["why"] = "waiting", ""
+    if reset and drain["after_hold"] and not landed and not drain["lost"]:
+        done(repo, STILL_HELD)
+    elif reset and record["until"] and reset >= record["until"]:
+        done(repo, f"GitHub is held until {when(reset)}, after the run's end")
+    elif reset:
+        repo["resume"] = reset
+        wait(repo, "paused", f"GitHub is held until {when(reset)}")
+    elif not limited and not landed and not returned and not run_lock.active(repo["slug"], io.now()):
+        done(repo, NO_PROGRESS)
 
 
 def run(io=None) -> int:
@@ -267,44 +346,44 @@ def run(io=None) -> int:
     with failure_log.locked(record_path()):  # `start` holds this lock until the record names this process
         record = read()
     record["pid"] = os.getpid()
-    drains: dict[str, tuple] = {}  # slug -> (the drain's process, the run-end rows there were before it started)
+    drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
     counted: set[str] = set()
     while True:
         record["beat"] = io.now()
-        check_end(io, record, counted)
-        for repo in record["repos"]:
-            slug = repo["slug"]
-            if repo["state"] == "done":
+        for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
+            if not (drain := drains.get(repo["slug"])):
                 continue
-            if slug in drains:
-                process, before = drains[slug]
-                if drain_running(io, repo, process, before):
-                    continue
-                del drains[slug]
-                ends = [row for row in end_rows(repo) if row not in before]
-                landed = sum(row.get("landed", 0) for row in ends)
-                repo["landed"] += landed
-                repo["stopped"] += sum(row.get("stopped", 0) for row in ends)
-                pause = paused(ends)
-                returned = io.settle(record, repo, lambda: may_review(io, record, counted, pause))
-                if not pause and not landed and not returned and not run_lock.active(slug, io.now()):
-                    done(repo, NO_PROGRESS)
-                    continue
-                check_end(io, record, counted)  # no restart starts on a spend or a time read before the drain ended
-                if pause and not record["why"]:
-                    wait_out(io, record, repo, pause)
-                    continue
+            if not drain_running(io, repo, drain["process"], drain["before"]):
+                del drains[repo["slug"]]
+                drain_ended(io, record, counted, repo, drain)
+            elif (record["limit"] or {}).get("try") == repo["slug"] and any(row not in drain["landings"] for row in landed_rows(repo)):
+                record["limit"] = None
+                print(f"{repo['slug']} landed a story, so the usage limit no longer holds the other repos.")
+        check_end(io, record, counted)  # no start rests on a spend or a time read before a drain ended
+        if (record["limit"] or {}).get("reset") and io.now() >= record["limit"]["reset"]:
+            record["limit"] = None
+        for repo in record["repos"]:
+            slug, limit = repo["slug"], record["limit"]
+            if repo["state"] == "done" or slug in drains:
+                continue
             held = run_lock.active(slug, io.now())
             if record["why"]:
                 done(repo, HELD if held else ENDING)
-            elif repo["state"] == "paused" and io.now() < repo["resume"]:
+            elif io.now() < repo.get("resume", 0):
                 continue
+            elif limit and (limit["reset"] or limit["try"] or io.now() < limit["next"]):
+                why = (f"the usage limit resets {when(limit['reset'])}" if limit["reset"]
+                       else "the usage limit named no usable reset, so one drain tries each hour")
+                if repo["why"] != why:
+                    wait(repo, "paused", why)
             elif held:
                 if repo["state"] != "held":
                     wait(repo, "held", HELD)
             else:
-                before = end_rows(repo)
-                drains[slug] = start_drain(io, repo), before
+                drain = {"before": end_rows(repo), "landings": landed_rows(repo), "started": io.now(), "after_hold": repo.pop("resume", None) is not None}
+                drains[slug] = {**drain, "process": start_drain(io, repo, ("--parallel", "1") if limit else ())}
+                if limit:  # the one try of this hour
+                    limit["try"], limit["tries"] = slug, limit["tries"] + 1
                 repo["state"], repo["why"], repo["starts"] = "running", "", repo["starts"] + 1
         write(record)
         if all(repo["state"] == "done" for repo in record["repos"]):
