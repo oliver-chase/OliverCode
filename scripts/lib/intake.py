@@ -443,10 +443,10 @@ VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no vali
 SLOW_RUNS = 3  # the newest counted drain validations that must each run past the budget before a repo is reported slow
 
 
-def counted_validations(rows: list[dict], name: str, slug: str) -> list[int]:
+def counted_validations(rows: list[dict], name: str, slug: str, timed: bool = False) -> list:
     """The seconds of each drain validation the run log counts for repo NAME (slug owner/name), oldest first. A story's validating row runs to its
     landing row, whose `seconds` is that validation. A reader of the story, or a landing of another story of the repo, between the two leaves it out.
-    A chat build's rows carry a runner and are never counted (#1533)."""
+    A chat build's rows carry a runner and are never counted (#1533). With `timed`, each is (seconds, the landing row's time) (#1691)."""
     waiting: dict[str, bool] = {}  # story -> True once a reader or another landing sits between its validating row and now
     counted = []
     for row in rows:
@@ -458,7 +458,8 @@ def counted_validations(rows: list[dict], name: str, slug: str) -> list[int]:
                 waiting[story] = False
             elif row.get("stage") == "landing":
                 if story in waiting and not waiting.pop(story):
-                    counted.append(int(row.get("seconds") or 0))
+                    seconds = int(row.get("seconds") or 0)
+                    counted.append((seconds, row.get("at")) if timed else seconds)
                 for other in waiting:
                     waiting[other] = True
         elif story.endswith("-review") or "review" in row:  # a reader's cost row or its verdict, matched by story and slug (#1489)
