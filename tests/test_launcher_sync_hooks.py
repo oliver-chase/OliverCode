@@ -16,6 +16,7 @@ from _fleet_case import ScratchHome
 from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, quiet
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
+RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
 VALIDATE_HEAD = (b"#!/usr/bin/env bash\nset -euo pipefail\n\nREPO_ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)\"\ncd \"$REPO_ROOT\"\n\n")
 VALIDATE_TAIL = b"# bash runs the hook whether or not its executable bit survived a copy.\nif [[ -f .githooks/pre-commit ]]; then\n  bash .githooks/pre-commit\nfi\n"
 # The block an older release wrote into validate.sh (#1315), byte for byte.
@@ -374,11 +375,72 @@ class TestSyncHooksAdopted(ScratchHome):
         self.assertEqual(0, code, out)
         self.assertEqual(before, {repo: self.files(repo) for repo in (differs, level)})
         self.assertIn(f"[NOT SYNCED] differs: the hooks in {differs} differ", out)
-        self.assertIn("Sync them with: olivercode sync-hooks", out)
+        self.assertIn("Sync with: olivercode sync-hooks", out)
         self.assertIn("level: public-variant hooks current", out)
         self.assertNotIn("level: committed", out)
         self.assertIn("listed: committed", out)
         self.hook_is(listed, "pre-commit-private")
+
+    def with_runner(self, repo, text="# an older runner\n"):
+        """Give the fake OliverCode the real runner and the repo a committed copy holding `text`."""
+        (self.oc / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        copy = repo / "scripts" / "smoke_runner.py"
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_text(text)
+        git(repo, "add", "scripts/smoke_runner.py")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add the runner")
+        return copy
+
+    def test_an_older_runner_is_updated_named_and_committed(self):
+        repo = self.repo("open")
+        cmd_fleet._install_hook_pair(repo, TEMPLATES, private_repo=False)
+        git(repo, "add", ".githooks")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add hooks")
+        copy = self.with_runner(repo)
+        code, out = self.sync(commit=True, story="acme/widgets#7")
+        self.assertEqual(0, code, out)
+        self.assertIn("[OK] open: public-variant hooks current, scripts/smoke_runner.py updated", out)
+        self.assertEqual(RUNNER.read_bytes(), copy.read_bytes())
+        self.assertIn("open: committed", out)
+        self.assertEqual(["scripts/smoke_runner.py"], git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
+        self.assertIn("Sync the managed test runner from OliverCode", git(repo, "log", "-1", "--format=%B").stdout)
+        self.assertEqual("", git(repo, "status", "--porcelain").stdout)
+        _, out = self.sync()
+        self.assertNotIn("smoke_runner", out)
+        self.assertIn("1 already current.", out)
+
+    def test_an_uncommitted_runner_edit_is_kept_and_not_committed(self):
+        repo = self.repo("open")
+        copy = self.with_runner(repo)
+        copy.write_text("# the owner's own edit\n")
+        head = git(repo, "rev-parse", "HEAD").stdout
+        _, out = self.sync(commit=True, story="acme/widgets#7")
+        self.assertIn("open: not committed, scripts/smoke_runner.py already had uncommitted changes", out)
+        self.assertEqual("# the owner's own edit\n", copy.read_text())
+        self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+
+    def test_a_repo_with_no_runner_is_given_none(self):
+        repo = self.repo("open")
+        (self.oc / "scripts" / "lib").mkdir(parents=True)
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        code, out = self.sync()
+        self.assertEqual(0, code, out)
+        self.assertFalse((repo / "scripts" / "smoke_runner.py").exists())
+        self.assertNotIn("smoke_runner", out)
+
+    def test_update_names_an_older_runner_outside_private_repos_and_leaves_it(self):
+        level, both = self.repo("level"), self.repo("both")
+        cmd_fleet._install_hook_pair(level, TEMPLATES, private_repo=False)
+        self.with_runner(level)
+        self.with_runner(both)
+        before = {repo: self.files(repo) for repo in (level, both)}
+        with mock.patch.dict(os.environ, {cmd_fleet.FROM_UPDATE_ENV: "1"}):
+            code, out = self.sync()
+        self.assertEqual(0, code, out)
+        self.assertEqual(before, {repo: self.files(repo) for repo in (level, both)})
+        self.assertIn(f"[NOT SYNCED] level: scripts/smoke_runner.py in {level} differs", out)
+        self.assertIn(f"[NOT SYNCED] both: the hooks and scripts/smoke_runner.py in {both} differ,", out)
 
     def test_update_marks_the_sync_it_starts(self):
         seen = []

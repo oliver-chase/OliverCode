@@ -76,7 +76,7 @@ scripts/olivercode sync-hooks            # writes the hooks and sets core.hooksP
 scripts/olivercode health                # hooks pass now
 ```
 
-`sync-hooks` covers each repo in `privateRepos` and each adopted repo: a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, which `bootstrap` writes (Step 6b). An adopted repo needs no list entry. A listed repo gets the private hooks, and any other gets the variant its GitHub visibility names, public when `gh` cannot read it. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP]` is one it did not govern, because it holds no `QUALITY_BASELINE.md`, runs its own hooks path, belongs to another device or is missing, and an archived one prints `skip`. The exit code does not show them, so read that list. `--commit --story REF` commits the hook files it changed and pushes nothing, so past commits and stories stay as they are.
+`sync-hooks` covers each repo in `privateRepos` and each adopted repo: a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, which `bootstrap` writes (Step 6b). An adopted repo needs no list entry. A listed repo gets the private hooks, and any other gets the variant its GitHub visibility names, public when `gh` cannot read it. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP]` is one it did not govern, because it holds no `QUALITY_BASELINE.md`, runs its own hooks path, belongs to another device or is missing, and an archived one prints `skip`. The exit code does not show them, so read that list. `--commit --story REF` commits the files it changed and pushes nothing, so past commits and stories stay as they are. In each repo it covers, it also updates a `<repo>/scripts/smoke_runner.py` the repo holds to OliverCode's copy, and it writes none into a repo without one.
 
 Give your OliverCode checkout its own board before the first commit. Run `gh auth login`, then `gh auth refresh -s project`, then `scripts/olivercode backlog-setup --apply`. The `docs/backlog-config.json` you received names the repo it came from, so the commit-msg gate skips story checks until this replaces it.
 
@@ -92,6 +92,8 @@ scripts/olivercode bootstrap <repo>
 ```
 
 The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source, and `offered` files, such as `CODEOWNERS`, are written only when you ask. Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
+
+`<repo>/scripts/smoke_runner.py` is OliverCode's parallel test runner. To use it, call `python3 scripts/smoke_runner.py` from the repo's `scripts/validate.sh`. It runs each `tests/test_*.py` and `skills/*/scripts/test_*.py` module in its own process, from that module's folder and without the machine's global or system git config, so a test that imports code from elsewhere in the repo needs that folder on `sys.path` or `PYTHONPATH`. It prints each failing module in full and exits 1. Each repository keeps its own timings in the OliverCode home. `sync-hooks` replaces the file with OliverCode's copy, so make changes in OliverCode.
 
 ## Step 7: verify with evidence
 
@@ -116,7 +118,7 @@ Sessions stop when the Mac sleeps. `olivercode health` prints one warning when `
 
 A steady copy tracks the `stable` tag, which the owner moves by hand to the last commit proven in daily use: `git fetch --tags --force && git checkout stable`. `VERSION` holds the current version (`docs/VERSIONING.md`), and `olivercode health` prints how many commits the checkout is behind its upstream.
 
-`olivercode update` pulls this checkout's tracking branch fast-forward only, re-runs install and re-syncs the hooks in `privateRepos`. A steady copy on the stable tag has no branch to pull, so update checks out the commit the tag names instead and prints the old and new versions. It writes nothing in an adopted repo outside that list, and names each one whose hooks differ with `olivercode sync-hooks`, which syncs it. A change to a tracked file, a rebase in progress or a diverged checkout is refused before anything changes, and the refusal prints a fix that needs no push. An untracked or ignored file blocks it only when the release adds a file at the same path. On a fork the tracking branch is your own `origin`, so take upstream changes explicitly:
+`olivercode update` pulls this checkout's tracking branch fast-forward only, re-runs install and re-syncs the hooks in `privateRepos`. A steady copy on the stable tag has no branch to pull, so update checks out the commit the tag names instead and prints the old and new versions. It writes nothing in an adopted repo outside that list, and names each one whose hooks or `<repo>/scripts/smoke_runner.py` differ with `olivercode sync-hooks`, which syncs it. A change to a tracked file, a rebase in progress or a diverged checkout is refused before anything changes, and the refusal prints a fix that needs no push. An untracked or ignored file blocks it only when the release adds a file at the same path. On a fork the tracking branch is your own `origin`, so take upstream changes explicitly:
 
 ```bash
 git remote add upstream <the repo you forked from>   # once

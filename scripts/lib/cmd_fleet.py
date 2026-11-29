@@ -92,6 +92,8 @@ HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # e
 MANAGED_PATHS = tuple(f".githooks/{n}" for n in HOOK_FILES)
 
 VALIDATE = "scripts/validate.sh"
+RUNNER = "scripts/smoke_runner.py"  # a repo's copy of the parallel test runner, which sync updates and never creates (#1610)
+RUNNER_SOURCE = "scripts/lib/smoke_runner.py"
 QUEUE_BLOCK_MARK = b"# managed:validate-queue"  # the first line of the block an older release wrote into validate.sh (#1315)
 
 
@@ -128,15 +130,27 @@ def _remove_queue_block(repo_path: Path) -> None:
             script.write_bytes(kept)
 
 
+def _stale_runner(oc_root: Path, repo_path: Path) -> bool:
+    """True when the repo holds a test runner that differs from OliverCode's."""
+    copy = repo_path / RUNNER
+    return copy.is_file() and copy.read_bytes() != (oc_root / RUNNER_SOURCE).read_bytes()
+
+
+def _update_runner(oc_root: Path, repo_path: Path) -> None:
+    if _stale_runner(oc_root, repo_path):
+        (repo_path / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
+
+
 def _hook_snapshot(repo_path: Path) -> dict:
-    """Each hook file's bytes and executable bit before sync runs, and whether git already saw it changed.
+    """Each synced file's bytes and executable bit before sync runs, and whether git already saw it changed.
 
     validate.sh joins the snapshot only while it holds the queue block, so a validate.sh with no block is never
     committed by sync, even when it has the owner's uncommitted edits.
 
     A path whose git status is not empty (modified, staged, deleted or untracked) differs for a reason that
     is not sync's, so the commit step leaves that repo alone."""
-    paths = MANAGED_PATHS + ((VALIDATE,) if _has_queue_block(repo_path) else ())
+    paths = (MANAGED_PATHS + ((VALIDATE,) if _has_queue_block(repo_path) else ())
+             + ((RUNNER,) if (repo_path / RUNNER).is_file() else ()))
     snap = {}
     status = gitfiles.run(repo_path, "status", "--porcelain", "--untracked-files=all", "--", *paths).stdout.splitlines()
     changed = {line[3:].split(" -> ")[-1].strip('"') for line in status}
@@ -153,7 +167,7 @@ def _has_queue_block(repo_path: Path) -> bool:
 
 
 def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None) -> None:
-    """Commit the hook files sync changed in one repo, by explicit path, and print one line about it.
+    """Commit the files sync changed in one repo, by explicit path, and print one line about it.
 
     Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged."""
     def say(text: str) -> None:
@@ -189,9 +203,10 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
     changed += already
     if not changed:
         return say("nothing to commit")
-    message = (f"Sync the managed hook files from OliverCode ({story})\n\n"
-               "The hook files in this repo now match the current OliverCode templates.\n\n"
-               "No test: managed hook files copied from OliverCode\nSize: XS\n")
+    kind = " and ".join((["hook files"] if changed != [RUNNER] else []) + (["test runner"] if RUNNER in changed else []))
+    message = (f"Sync the managed {kind} from OliverCode ({story})\n\n"
+               f"This repo now matches OliverCode's current copy of its {kind}.\n\n"
+               f"No test: managed {kind} copied from OliverCode\nSize: XS\n")
     say(commit_changes(repo_path, changed, message))
 
 
@@ -281,11 +296,13 @@ def _left_alone(name: str, root: Path, listed: bool) -> str:
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
+    A repo that holds scripts/smoke_runner.py gets OliverCode's current copy. A repo without the file is given none.
+
     An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry, and its GitHub
     visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
-    When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks differ is named.
+    When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
 
-    With commit=True each repo's changed hook files are then committed by path under `story`
+    With commit=True each repo's changed files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
     """
     if commit and not story:
@@ -312,18 +329,24 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             continue
         visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
         is_private = visibility != "public"
-        matches = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
-                   and not (root / ".githooks" / "pre-commit-private").exists() and not _has_queue_block(root))
+        hooks_match = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
+                       and not (root / ".githooks" / "pre-commit-private").exists() and not _has_queue_block(root))
+        stale_runner = _stale_runner(oc_root, root)
+        matches = hooks_match and not stale_runner
         read_only = from_update and not listed
         if read_only and not matches:
-            print(f"  [NOT SYNCED] {name}: the hooks in {root} differ, and update writes into no repo outside privateRepos. "
-                  "Sync them with: olivercode sync-hooks")
+            differ = ([] if hooks_match else ["the hooks"]) + ([RUNNER] if stale_runner else [])
+            print(f"  [NOT SYNCED] {name}: {' and '.join(differ)} in {root} differ{'s' if differ == [RUNNER] else ''}, "
+                  "and update writes into no repo outside privateRepos. Sync with: olivercode sync-hooks")
             unsynced += 1
             continue
-        line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if matches else f"{visibility}-variant hook synced, hooksPath set")
+        line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
+        if stale_runner:
+            line += f", {RUNNER} updated"
         if unread:
             line += f" (public because {unread})"
-        install = (lambda: None) if matches else (lambda: (_install_hook_pair(root, templates_dir, private_repo=is_private), _remove_queue_block(root)))
+        install = (lambda: None) if matches else (lambda: (_install_hook_pair(root, templates_dir, private_repo=is_private),
+                                                          _remove_queue_block(root), _update_runner(oc_root, root)))
         if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story):
             current += matches
             updated += not matches
@@ -337,7 +360,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
 def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
     """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
 
-    The hook sync names each adopted repo outside privateRepos whose hooks differ and writes nothing in it.
+    The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
 
     A dirty, mid-rebase or diverged checkout is refused before anything changes (update_state.py).
 
