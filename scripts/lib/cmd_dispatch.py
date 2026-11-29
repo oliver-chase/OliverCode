@@ -101,8 +101,8 @@ def file_excerpts(body: str, repo) -> str:
 
 
 def gh(args: list[str]):
-    """Run `gh`, refusing first while the shared GitHub hold is on."""
-    why = gh_budget.refusal()
+    """Run `gh`, refusing first while the shared GitHub hold is on for what the call spends: REST for `gh api` on a REST path, else GraphQL (#1603)."""
+    why = gh_budget.refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql")
     if why:
         return subprocess.CompletedProcess(args, 1, "", why)
     return subprocess.run(["gh", *args], capture_output=True, text=True)
@@ -151,9 +151,10 @@ def _claimant(story: dict, now: float) -> str:
     return "" if status == "free" else status
 
 
-def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = False) -> str:
+def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = False, owed: bool = False) -> str:
     """A claim kept in ~/.olivercode while GitHub holds the comment back: 'held by NAME' for one under CLAIM_HOURS old, else ''.
-    `write` records a claim for that agent and `clear` drops it."""
+    `write` records a claim for that agent and `clear` drops it. `owed` with `write` keeps the claim's agent and time and marks that its
+    release comment is still to be posted (#1603)."""
     path = gh_budget.home() / "dispatch-claims.json"
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
     with failure_log.locked(path):  # read, change and write are one step, so two claimers never overwrite each other
@@ -166,8 +167,11 @@ def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = F
             failure_log.write_private(path, json.dumps(claims))
             return ""
         if write:
+            mine = claims.get(key)
             claims = {k: v for k, v in claims.items() if now - float(v.get("at", 0)) < limit}
             claims[key] = {"agent": write, "at": now}
+            if owed:
+                claims[key] = {**(mine or claims[key]), "release": True}
             failure_log.write_private(path, json.dumps(claims))
             return ""
     mine = claims.get(key) or {}
