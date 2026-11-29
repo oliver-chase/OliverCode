@@ -285,6 +285,14 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertEqual(2, smoke_runner.jobs())
         with mock.patch("os.cpu_count", return_value=1):
             self.assertEqual(1, smoke_runner.jobs())
+        self.assertEqual(1, smoke_runner.jobs(1, read=lambda: 0))  # beside another run, almost no memory still runs one
+
+    def test_another_run_is_counted_once_against_the_cores_and_the_memory_bounds_the_rest(self):
+        fake_machine(self, memory=64, cores=8)
+        self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 8))  # 8 cores less the 4 another run holds
+        self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 5))  # 5 GB holds 5 processes, so the cores decide
+        self.assertEqual(3, smoke_runner.jobs(4, read=lambda: 3))  # 3 GB holds 3 processes, so memory decides
+        self.assertEqual(1, smoke_runner.jobs(8))  # every core is another run's, and each run still gets one
 
     def test_the_users_number_is_used_whatever_the_memory_and_whatever_else_runs(self):
         fake_machine(self, memory=1)
@@ -322,9 +330,9 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertIn("Test processes at once: 3, set by what other validations leave", self.run_two_modules())
         memory.return_value = 6
         with smoke_runner.share() as second:
-            self.assertEqual((1, 5), taken(second))
-            with smoke_runner.share() as nested:  # every slot is taken, and it still starts at once
-                self.assertEqual((1, 6), taken(nested))
+            self.assertEqual((3, 5), taken(second))  # the 3 cores the 5 others leave; the reading is not cut by them again
+            with smoke_runner.share() as nested:  # every core is taken, and it still starts at once
+                self.assertEqual((1, 8), taken(nested))
         memory.return_value = None
         with smoke_runner.share() as unread:
             self.assertEqual((3, 5), taken(unread))
@@ -458,11 +466,12 @@ class FreedProcessesAreUsed(unittest.TestCase):
     def test_runs_together_stay_within_the_cores_and_memory_apart_from_the_one_each_has(self):
         fake_machine(self, memory=6)
         with smoke_runner.share() as first, smoke_runner.share() as second, smoke_runner.share() as third:
-            self.assertEqual([6, 1, 1], [len(s.slots) for s in (first, second, third)])
+            # the reading already leaves out what the first run uses, so the second takes the 2 cores it leaves and the third its one
+            self.assertEqual([6, 2, 1], [len(s.slots) for s in (first, second, third)])
             first.give(2)
             for runner in (first, second, third, first):
                 runner.fill(10)
-            self.assertEqual([4, 1, 1], [len(s.slots) for s in (first, second, third)])
+            self.assertEqual([5, 2, 1], [len(s.slots) for s in (first, second, third)])
 
     def test_a_runs_own_processes_are_not_counted_twice_against_available_memory(self):
         memory = fake_machine(self, memory=6)

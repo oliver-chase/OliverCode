@@ -12,8 +12,9 @@ module, or a named folder with none, exits 1 and says where it looked. A module 
 running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
-modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the smaller of the core count and the available memory in
-whole GB, never under 2 on more than one core, and a memory read that fails leaves the core count. Each running unit holds a locked
+modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the processes other validations hold, and
+bounded by the available memory in whole GB divided by PROCESS_GB, the measured peak of one test process with its children (#1697),
+never under 2 on more than one core, and a memory read that fails leaves the core count. Each running unit holds a locked
 file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
 counts again, so it starts more at once when another runner frees processes (#1684). A number the user set stays for the whole run.
 
@@ -43,6 +44,7 @@ from pathlib import Path
 
 
 MAX_CHUNKS = 6
+PROCESS_GB = 1.0  # measured peak of one test process with its children: 0.90 GB on 29 Nov 2026, plus 0.1 GB margin (docs/GATES.md)
 HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
 HERE = Path(__file__).resolve().parent
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/
@@ -147,16 +149,16 @@ def available_gb() -> int | None:
 
 
 def jobs(others: int = 0, read=None) -> int:
-    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else what `others`, the processes other validations hold, leave of
-    the cores and the available memory in GB (`read`, else available_gb), at least 1. With no others, at least 2 on more than one
-    core."""
+    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold, bounded by
+    the available memory in GB (`read`, else available_gb) divided by PROCESS_GB, at least 1. With no others, at least 2 on more
+    than one core."""
     if asked():
         return asked()
     cores = os.cpu_count() or 4
-    memory = (read or available_gb)()
-    # shortcut: 1 GB per test process is an unmeasured starting figure, measure it when a validation still overloads a computer
-    bound = cores if memory is None else min(cores, memory)
-    return max(1, bound - others) if others else max(bound, min(2, cores))
+    free = (read or available_gb)()
+    cap = cores - others  # other validations hold their processes against the cores only, never against the memory reading
+    bound = cap if free is None else min(cap, int(free // PROCESS_GB))
+    return max(1, bound) if others else max(bound, min(2, cores))
 
 
 @contextlib.contextmanager
@@ -215,9 +217,7 @@ class Share:
         free = available_gb()
         if free is None:
             return None
-        # shortcut: each own process counts as 1 GB in use, so a drop another program causes can allow that many more for one
-        # reading; measure the processes when a validation still overloads a computer
-        self.memory = max(free, min(self.memory, free + len(self.slots)))
+        self.memory = max(free, min(self.memory, free + len(self.slots) * PROCESS_GB))
         return self.memory
 
     def fill(self, wanted: int | None = None) -> None:
@@ -245,8 +245,9 @@ class Share:
                 slot.close()
 
     def line(self) -> str:
-        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "what other validations leave" if self.others
-               else "available memory" if self.limit < (os.cpu_count() or 4) else "the core count")
+        cap = (os.cpu_count() or 4) - self.others
+        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "available memory" if self.limit < cap
+               else "what other validations leave" if self.others else "the core count")
         return f"  Test processes at once: {self.limit}, set by {why}"
 
 
