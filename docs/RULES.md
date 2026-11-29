@@ -115,6 +115,10 @@ Work ends landed or discarded and never parks on a branch. Before a session stop
 
 `olivercode backlog-setup` creates or repairs a repo's Project to the baseline.
 
+### Users and maintainers
+
+Every change works for the person who uses it and for the person who maintains its code. Using is the baseline every install gets. An install is a maintainer only when its settings name an `engineBranch`, and maintaining adds to using for the repo that person maintains. A story that changes code, a skill or a scheduled job says in its Fit line what changes for each of the two, names anything that runs only for the maintainer and says how the person it affects learns of a failure, as `skills/backlog/references/story-template.md` sets out. `docs/GATES.md` lists what runs only for a maintainer.
+
 ### CLAUDE.md
 
 `CLAUDE.md` loads into every session, so every word in it is paid on every turn. It holds only the rules a session must follow from any folder, each as a short paragraph or bullet that says what to do and when. The detail behind a rule lives in the document it names. A repo's own `CLAUDE.md` holds only what is true of that repo.
