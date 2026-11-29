@@ -165,7 +165,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print(f"  [FAIL] manifest not found: {manifest_path}")
         return 1
     manifest = json.loads(manifest_path.read_text())
-    repo_gates.hook_templates(oc_root)  # the manifest copies the built hooks
+    templates_dir = repo_gates.hook_templates(oc_root)  # the manifest copies the built hooks
 
     if not (target / ".git").exists():
         print(f"  [FAIL] {target} is not a git repository.")
@@ -196,6 +196,14 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     visibility, why = repo_visibility(target_origin)
     if why: print(f"  pre-commit: public variant written, because {why}.")
 
+    strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
+                         if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
+    losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
+    for loss in losses:
+        print(f"  [KEPT] {loss}")
+    if losses:
+        print("  [KEPT] no hook file is written. docs/GATES.md (\"Kept hooks\") says how to keep a check.")
+
     new = overwritten = kept = 0
     first_run = not (target / "QUALITY_BASELINE.md").exists()
     missing_src = []
@@ -204,6 +212,8 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         if dst_rel == ".githooks/pre-commit" and visibility != "public":
             src = src.with_name("pre-commit-private")
         dst = target / dst_rel
+        if losses and dst_rel.startswith(".githooks/"):
+            continue
         if not src.is_file():
             missing_src.append(entry["source"])
             continue

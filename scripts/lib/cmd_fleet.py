@@ -184,12 +184,13 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
         path = repo_path / rel
         now = (path.read_bytes() if path.is_file() else None, path.is_file() and os.access(path, os.X_OK))
         differs = now != (was["data"], was["exec"])
-        if differs and was["dirty"]:
+        deleted = was["dirty"] and was["data"] is None  # the owner deleted it to accept the new hook (docs/GATES.md, "Kept hooks")
+        if differs and was["dirty"] and not deleted:
             foreign.append(rel)
         elif differs:
             changed.append(rel)
-        elif was["dirty"] and path.is_file():
-            already.append(rel)  # uncommitted but already equal to the template: sync leaves it, so commit it
+        elif was["dirty"] and (path.is_file() or (deleted and rel == ".githooks/pre-commit-private")):
+            already.append(rel)  # uncommitted but already what sync leaves there, so commit it
     if foreign:  # put the owner's edits back, so a re-run asks again instead of committing the template over them
         for rel in foreign:
             path, was = repo_path / rel, before[rel]
@@ -302,6 +303,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
     When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
 
+    A repo where the sync would drop a check is kept: nothing in it is written or committed (docs/GATES.md, "Kept hooks").
+
     With commit=True each repo's changed files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
     """
@@ -310,7 +313,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         return 1
     templates_dir = repo_gates.hook_templates(oc_root)
     from_update = _run_by_update()
-    updated = current = skipped = unsynced = 0
+    updated = current = skipped = unsynced = kept = 0
     failed_repos: list[str] = []
     adopted: list[Path] = []
 
@@ -340,6 +343,18 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
                   "and update writes into no repo outside privateRepos. Sync with: olivercode sync-hooks")
             unsynced += 1
             continue
+        try:
+            losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, HOOK_FILES)
+                                             + repo_gates.stranded_hooks(root))
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"  [FAIL] {name}: {exc}")
+            failed_repos.append(name)
+            continue
+        if losses:
+            print("\n".join(f"  [KEPT] {name}: {loss}" for loss in losses))
+            print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
+            kept += 1
+            continue
         line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
         if stale_runner:
             line += f", {RUNNER} updated"
@@ -352,7 +367,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             updated += not matches
     _name_unsynced(oc_root, adopted)
 
-    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "")
+    print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -88,6 +89,55 @@ def gate_problem(root: Path) -> str:
     if not os.access(live, os.X_OK):
         return f"{live} is not executable, so git skips it"
     return ""
+
+
+# The first lines of a hook the shared source built, in this release and the older ones.
+_BUILT = re.compile(r"^# Generated (from a shared hook source|by the repo's hook generator|by OliverCode's scripts/build-hooks\.py)", re.M)
+_GATE_NAME = re.compile(r"""^[ \t]*GATE_NAME=["']?([^"'\n;]+)""", re.M)
+# Checks with no GATE_NAME of their own: the text that shows a hook holds one, and the name it is listed by.
+_MARKERS = {"SIZE-RAISE-1": "Size baseline cap", "CLOSES-CARD-1": "Closes card"}
+
+
+def _checks(text: str) -> list[str]:
+    return list(dict.fromkeys(_GATE_NAME.findall(text) + [name for marker, name in _MARKERS.items() if marker in text]))
+
+
+def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tuple[str, ...]) -> list[str]:
+    """One line for each check that replacing the repo's `.githooks` files in NAMES would drop, with the file to delete to accept it, or [].
+
+    A leftover pre-commit-private, which a sync deletes, is compared with the new pre-commit. A file the shared source did not build,
+    and a pre-commit or commit-msg that names no check, cannot be listed, so it counts as a loss too.
+    docs/GATES.md ("Kept hooks") holds the rule."""
+    live = "pre-commit-private" if private_repo else "pre-commit"
+    losses = []
+    for name in names:
+        hook = root / ".githooks" / name
+        if not os.path.lexists(hook):
+            continue
+        new = (templates_dir / (live if name.startswith("pre-commit") else name)).read_bytes()
+        old = hook.read_bytes() if hook.is_file() else None
+        if old == new:
+            continue
+        text = (old or b"").decode("utf-8", errors="replace")
+        if not _BUILT.search("\n".join(text.splitlines()[:5])) or (name != "pre-push" and not _GATE_NAME.search(text)):
+            losses.append(f"{hook} is not a hook OliverCode's shared source built with named checks, so its checks cannot be listed. "
+                          f"To accept replacing it, delete {hook}")
+            continue
+        kept = _checks(new.decode("utf-8", errors="replace"))
+        losses += [f'the check "{check}" would go, because the new hook does not hold it. To accept the loss, delete {hook}'
+                   for check in _checks(text) if check not in kept]
+    return losses
+
+
+def stranded_hooks(root: Path) -> list[str]:
+    """One line for each hook git runs today from a folder other than `.githooks`, which a sync stops by moving core.hooksPath there."""
+    shown = gitfiles.out(root, "rev-parse", "--git-path", "hooks", check=True).rstrip("\n")
+    folder = root / shown  # an absolute path replaces root
+    if folder.resolve() == (root / ".githooks").resolve() or not folder.is_dir():
+        return []
+    # A hook name holds no dot, which leaves out git's *.sample files.
+    return [f"the hook {hook} would go, because git stops running it when core.hooksPath moves to .githooks. To accept the loss, delete {hook}"
+            for hook in sorted(folder.iterdir()) if "." not in hook.name and hook.is_file() and os.access(hook, os.X_OK)]
 
 
 def _tracked(repo_root: Path, filename: str) -> bool:
