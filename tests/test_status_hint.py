@@ -1,5 +1,7 @@
 """#1000: a status-only message is blocked with the digest lines as the reason, a mixed one goes through with context, and "ask:" passes unchanged."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -34,16 +36,34 @@ FOLLOW = ("`olivercode watch REPO` prints each story's stage live with its time,
 STARTED = "Background (from the session that started this one):\nThe parser fails on an empty file.\n\nfix the parser"
 
 
+def run_in_process(case, data, **env):
+    """Call the hook's main in process on `data` as stdin and return its stdout. `env` is set for the call; stdin, the environment
+    and the output are restored after it. The exit code and error output are asserted, as the real hook's run must have them."""
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = hint.main()
+    case.assertEqual((0, ""), (code, err.getvalue()))
+    return out.getvalue()
+
+
+def run_as_process(case, data, **env):
+    """Start the real hook script as its own process on `data` and return its stdout, asserting its exit code and error output."""
+    script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
+    done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=dict(os.environ, **env))
+    case.assertEqual((0, ""), (done.returncode, done.stderr))
+    return done.stdout
+
+
 class StatusOnly(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self)
         self.digest = self.tmp / "status-digest.md"
         self.digest.write_text(DIGEST, encoding="utf-8")
 
-    def run_hook(self, prompt):
-        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-        env = dict(os.environ, OLIVERCODE_HOME=str(self.tmp))
-        return subprocess.run([sys.executable, script], input=json.dumps({"prompt": prompt}), capture_output=True, text=True, env=env)
+    def run_hook(self, prompt, process=False):
+        run = run_as_process if process else run_in_process
+        return run(self, {"prompt": prompt}, OLIVERCODE_HOME=str(self.tmp))
 
     def test_a_status_only_message_is_status_only(self):
         for prompt in ("what's building right now?", "when will it finish?", "what's the status?", "status?"):
@@ -78,7 +98,7 @@ class StatusOnly(unittest.TestCase):
     def test_a_status_only_prompt_over_a_stale_digest_goes_through(self):
         old = self.digest.stat().st_mtime - 7200
         os.utime(self.digest, (old, old))
-        out = json.loads(self.run_hook("what is building?").stdout)
+        out = json.loads(self.run_hook("what is building?"))
         self.assertNotIn("decision", out)
         self.assertIn("stale", out["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("Board:", out["hookSpecificOutput"]["additionalContext"])
@@ -89,15 +109,13 @@ class StatusOnly(unittest.TestCase):
             self.assertEqual("", hint.context(prompt, self.digest), prompt)
 
     def test_the_hook_blocks_a_status_only_message_and_adds_context_for_a_mixed_one(self):
-        status = self.run_hook("what is building?")
-        self.assertEqual(0, status.returncode)
-        blocked = json.loads(status.stdout)
+        blocked = json.loads(self.run_hook("what is building?", process=True))
         self.assertEqual("block", blocked["decision"])
         self.assertIn("Board: owner/repo: 3 open stories.", blocked["reason"])
         self.assertTrue(blocked["reason"].endswith(f"#979 P1 Stories build one at a time\n{FOLLOW}\nStart your message with `ask:` to send it to the model."), blocked["reason"])
-        self.assertIn("additionalContext", self.run_hook("what is building? and fix the parser").stdout)
-        self.assertEqual("", self.run_hook("ask: what is building?").stdout)
-        self.assertEqual("", self.run_hook("fix the parser bug").stdout)
+        self.assertIn("additionalContext", self.run_hook("what is building? and fix the parser", process=True))
+        self.assertEqual("", self.run_hook("ask: what is building?", process=True))
+        self.assertEqual("", self.run_hook("fix the parser bug", process=True))
 
 
 class NewThread(unittest.TestCase):
@@ -118,13 +136,11 @@ class NewThread(unittest.TestCase):
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID", None)  # each hook run sets the app id of its own session
 
-    def run_hook(self, prompt="we need to go back to olivercode", session="B", cwd=None, transcript="absent.jsonl"):
-        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
+    def run_hook(self, prompt="we need to go back to olivercode", session="B", cwd=None, transcript="absent.jsonl", process=False):
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd or self.tmp), "transcript_path": str(self.tmp / transcript)}
-        env = dict(os.environ, CLAUDE_CODE_HOST_SESSION_ID=f"app-{session}")
-        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env)
-        self.assertEqual((0, ""), (done.returncode, done.stderr))
-        return json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"] if done.stdout else ""
+        run = run_as_process if process else run_in_process
+        out = run(self, data, CLAUDE_CODE_HOST_SESSION_ID=f"app-{session}")
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
 
     def state(self):
         return json.loads((self.home / cmd_handoff.THREAD_SESSIONS).read_text(encoding="utf-8"))
@@ -133,7 +149,7 @@ class NewThread(unittest.TestCase):
         return json.loads((self.home / cmd_handoff.THREAD_NUMBERS).read_text(encoding="utf-8"))["OliverCode"]
 
     def test_a_chat_opened_by_hand_that_names_olivercode_is_numbered_and_pinned(self):
-        out = self.run_hook()
+        out = self.run_hook(process=True)  # the one test that starts the real script as its own process
         self.assertIn('call set_session_title for app-B with "OliverCode 9"', out)
         self.assertIn("call set_pinned for app-B with pinned=true", out)
         self.assertIn("call set_pinned for app-A with pinned=false", out)
