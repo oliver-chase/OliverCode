@@ -689,13 +689,35 @@ def _check_temp_folder(*bases: str) -> tuple[int, int, int]:
     return len(folders) - warned, 0, warned
 
 
+COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
+
+
+def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
+    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
+    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show."""
+    found = []
+    for name in COMMIT_HOOKS:
+        if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:.githooks/{name}"], capture_output=True).returncode:
+            continue  # ref holds no such hook, so there is nothing to compare
+        if not os.path.lexists(repo / ".githooks" / name):
+            found.append(f"no {name} in {repo / '.githooks'}, which {ref} holds. Restore it with `git -C \"{repo}\" checkout {ref} -- .githooks/{name}`")
+        elif subprocess.run(["git", "-C", str(repo), "diff", "--quiet", ref, "--", f".githooks/{name}", f"core/templates/project/{name}"],
+                            capture_output=True).returncode == 1:
+            found.append(f"{name} differs from {ref}, by an uncommitted edit or a checkout behind {ref}. Commit or discard the edit, then `git -C \"{repo}\" pull --ff-only`")
+    return found
+
+
 def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, templates: Path | None = None) -> str:
-    """Why git runs none of the repo's commit gates, or "" when it runs them. A repo that runs its own hooks folder passes."""
+    """Why git runs none of the repo's commit gates, or the commit hooks that differ from origin/main, or "" when both are right.
+    A repo that runs its own hooks folder passes."""
     if repo_profiles.own_hooks_path(repo):
         return ""
     if repo.resolve() == oc_root.resolve():
-        return repo_gates.gate_problem(repo)
-    return "; ".join(repo_gates.hook_problems(repo, templates or repo_gates.hook_templates(oc_root), private))
+        # The engine's hooks are symlinks into core/templates, which hook_problems cannot compare, so only the gate is read here.
+        problems = [repo_gates.gate_problem(repo)]
+    else:
+        problems = repo_gates.hook_problems(repo, templates or repo_gates.hook_templates(oc_root), private)
+    return "; ".join([p for p in problems if p] + hook_drift(repo))
 
 
 def install_linked(oc_root: Path) -> bool:
@@ -822,8 +844,9 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
             why = stopped_hook(path, oc_root, is_private, templates)
             if why:
                 fix = repo_gates.fix_command(path) if engine else "olivercode sync-hooks --commit --story N"
-                # Git runs the files on disk, so current hooks that are only uncommitted still run every gate.
-                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False)
+                # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs
+                # from origin/main is never current: it fails (#1753).
+                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not hook_drift(path)
                 gaps.append(("hooks", why, fix, current))
         granted = contract_exceptions(path, today)
         for requirement, why, fix, warn in gaps:

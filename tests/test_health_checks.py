@@ -639,6 +639,55 @@ class StaleWorktreeHook(HealthBase):
         self.assertEqual("", health.stale_hook(self.wt, base="origin/nothing"))
 
 
+class WeakenedCommitGate(HealthBase):
+    """#1753: a commit hook that is deleted, edited, or left different by a checkout behind origin/main fails health."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = scratch_repo(self.root / "app", branch="main")
+        hooks = self.repo / ".githooks"
+        hooks.mkdir()
+        for name in health.COMMIT_HOOKS:
+            (hooks / name).write_text(f"#!/bin/sh\n# {name} gate\n")
+            (hooks / name).chmod(0o755)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "Hooks (#1)")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_a_deleted_commit_msg_is_named_with_its_restore_command(self):
+        (self.repo / ".githooks" / "commit-msg").unlink()
+        found = health.hook_drift(self.repo)
+        self.assertEqual(1, len(found))
+        self.assertIn("no commit-msg", found[0])
+        self.assertIn("checkout origin/main -- .githooks/commit-msg", found[0])
+
+    def test_an_uncommitted_edit_to_a_hook_differs_from_main(self):
+        (self.repo / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        self.assertIn("pre-push differs from origin/main", " ".join(health.hook_drift(self.repo)))
+
+    def test_a_checkout_behind_main_whose_hook_changed_differs(self):
+        (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
+        git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+        self.assertIn("commit-msg differs from origin/main", " ".join(health.hook_drift(self.repo)))
+
+    def test_an_intact_gate_reports_nothing(self):
+        self.assertEqual([], health.hook_drift(self.repo))
+
+    def test_a_ref_without_hooks_or_without_origin_main_reports_nothing(self):
+        (self.repo / ".githooks" / "commit-msg").unlink()
+        self.assertEqual([], health.hook_drift(self.repo, ref="origin/nothing"))
+        git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertEqual([], health.hook_drift(self.repo))
+
+    def test_stopped_hook_fails_a_deleted_hook_and_passes_an_intact_gate(self):
+        git(self.repo, "config", "core.hooksPath", ".githooks")
+        self.assertEqual("", health.stopped_hook(self.repo, self.repo))
+        (self.repo / ".githooks" / "commit-msg").unlink()
+        self.assertIn("no commit-msg", health.stopped_hook(self.repo, self.repo))
+
+
 class AutoCompact(HealthBase):
     """After install set the window, health counts the chats summarized and the ones that grew past 250,000 tokens unsummarized (#1749)."""
 
