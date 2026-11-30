@@ -9,8 +9,10 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import re
 import unittest
+from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
@@ -18,6 +20,8 @@ backlog_setup = load_script("scripts/lib/backlog_setup.py")
 launcher = load_script("scripts/olivercode", "olivercode_launcher_setup")
 kanban = backlog_setup.kanban
 from lib import board_api  # noqa: E402
+import batch_project  # noqa: E402  -- on the path once backlog_setup loads
+import check_story_format  # noqa: E402
 
 OPTION = re.compile(r'\{(?:id:"([^"]*)",)?name:"((?:[^"\\]|\\.)*)",color:(\w+),description:"((?:[^"\\]|\\.)*)"\}')
 SET_VALUE = re.compile(r'updateProjectV2ItemFieldValue\(input:\{projectId:"([^"]+)",itemId:"([^"]+)",fieldId:"([^"]+)",'
@@ -36,6 +40,11 @@ class FakeGitHub:
         self.log = []
         self.writes = []
         self.labels = {}
+        self.issues = []  # the REST issue list, numbered from 100 so no test board item shares a number
+        self.issue_numbers = itertools.count(100)
+        self.push = True
+        self.rest_fails = False
+        self.create_fails = False
 
     def uid(self, prefix):
         return f"{prefix}{next(self.counter):04d}"
@@ -83,6 +92,8 @@ class FakeGitHub:
                 return 0, json.dumps([{"name": n} for n in self.labels]), ""
             self.labels[args[2]] = args[args.index("--color") + 1]
             return 0, "", ""
+        if args[0] == "api" and args[1] != "graphql":  # REST: the repo, its issues and the error epic's create
+            return self.rest(args, stdin)
         variables = {args[i + 1].split("=", 1)[0]: args[i + 1].split("=", 1)[1] for i in range(2, len(args) - 1, 2)}
         query = args[3].split("=", 1)[1]
         self.log.append(query)
@@ -93,10 +104,36 @@ class FakeGitHub:
         except KeyError as exc:
             return 1, json.dumps({"errors": [{"message": f"not found: {exc}"}]}), ""
 
+    def rest(self, args, stdin):
+        if "POST" in args:
+            if self.create_fails:
+                return 1, "", "HTTP 500: server error"
+            body = json.loads(stdin)
+            number = next(self.issue_numbers)
+            self.issues.append({"number": number, "title": body["title"], "body": body["body"], "state": "open",
+                                "author_association": "OWNER", "labels": []})
+            return 0, json.dumps({"number": number}), ""
+        if self.rest_fails:
+            return 1, "", "HTTP 503: unavailable"
+        path = args[-1]
+        if path.startswith("repos/") and "/issues" not in path:
+            return 0, json.dumps({"permissions": {"push": self.push}}), ""
+        return 0, json.dumps([self.issues]), ""  # --paginate --slurp: one list per page
+
     def handle(self, q, v):
         if q.startswith("mutation"):
             self.writes.append(q)
             return self.mutate(q, v)
+        if q.startswith("query{repository(owner"):  # batch_project.py's card lookups, aliased per issue
+            found = {}
+            for alias, number, what in re.findall(r"(i\d+):issue\(number:(\d+)\)\{(\w+)", q):
+                if what == "id":
+                    found[alias] = {"id": f"I_{number}"}
+                else:
+                    cards = [{"id": it["id"], "isArchived": False, "project": {"id": p["id"]}}
+                             for p in self.projects.values() for it in p["items"] if it["number"] == int(number)]
+                    found[alias] = {"projectItems": {"nodes": cards}}
+            return {"repository": found}
         if "projectsV2(" in q:
             nodes = [{"id": p["id"], "number": p["number"], "title": p["title"], "closed": p.get("closed", False)}
                      for p in self.projects.values() if v["t"].lower() in p["title"].lower()]
@@ -132,6 +169,13 @@ class FakeGitHub:
         raise KeyError(q[:60])
 
     def mutate(self, q, v):
+        if "addProjectV2ItemById" in q:  # batch_project.py adds a card for each issue, aliased
+            added = {}
+            for alias, pid, number in re.findall(r'(a\d+):addProjectV2ItemById\(input:\{projectId:"([^"]+)",contentId:"I_(\d+)"\}', q):
+                item = {"id": self.uid("PVTI_"), "title": f"issue {number}", "number": int(number), "values": {}}
+                self.projects[pid]["items"].append(item)
+                added[alias] = {"item": {"id": item["id"]}}
+            return added
         if "createProjectV2(" in q:
             project = self.add_project(title=v["t"], owner="acme")
             return {"createProjectV2": {"projectV2": {"id": project["id"], "number": project["number"], "title": project["title"]}}}
@@ -172,6 +216,10 @@ class SetupCase(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
         self.fake = FakeGitHub()
         self.lines = []
+        # The card send checks GitHub's saved rate reading; no test reads the live one.
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_setup(self, apply=True, fake=None, **kw):
         fake = fake or self.fake
@@ -488,3 +536,139 @@ class TestNextSteps(SetupCase):
     def test_no_size_step_when_every_issue_has_a_size(self):
         self.run_setup()
         self.assertNotIn("no Size yet", self.text)
+
+
+class TestErrorEpic(SetupCase):
+    """The error epic step: each scenario in story #1721."""
+    TITLE = backlog_setup.ERROR_EPIC_TITLE
+    HAND_BODY = "Priority: P1. Size: L. Work type: Epic.\n"
+
+    def add_issue(self, title, state="open", association="OWNER", body="", pull=False):
+        issue = {"number": next(self.fake.issue_numbers), "title": title, "body": body, "state": state,
+                 "author_association": association, "labels": []}
+        if pull:
+            issue["pull_request"] = {}
+        self.fake.issues.append(issue)
+        return issue["number"]
+
+    def queued_card(self, number):
+        project = next(iter(self.fake.projects.values()))
+        return self.fake.value_names(project).get(f"issue {number}")
+
+    def test_no_epic_creates_one_whose_body_passes_the_epic_check_and_queues_its_card(self):
+        self.assertEqual(0, self.run_setup())
+        number = self.config()["errorEpic"]
+        (issue,) = self.fake.issues
+        self.assertEqual((number, self.TITLE, "open"), (issue["number"], issue["title"], issue["state"]))
+        self.assertEqual([], check_story_format.check_body(issue["body"], kind="epic", title=self.TITLE))
+        self.assertEqual({"Status": "Backlog", "Work type": "Epic"}, self.queued_card(number))
+        self.assertIn(f"created the error epic #{number}", self.text)
+
+    def test_an_existing_key_in_the_tracked_or_local_config_is_kept_and_no_epic_is_looked_up(self):
+        self.seed_existing_board()
+        config = self.config()
+        config["errorEpic"] = 42
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(config))
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual(42, self.config()["errorEpic"])
+        self.assertEqual([], self.fake.issues)
+
+        (self.repo / "docs" / "backlog-config.local.json").write_text(json.dumps({"errorEpic": 43}))
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual([], self.fake.issues)
+
+    def test_the_lowest_own_issue_with_the_exact_title_is_reused_open_or_closed(self):
+        self.add_issue(self.TITLE, state="closed")
+        later = self.add_issue(self.TITLE, state="open")
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual(self.fake.issues[0]["number"], self.config()["errorEpic"])
+        self.assertEqual(["closed", "open"], [i["state"] for i in self.fake.issues])
+        self.assertNotEqual(later, self.config()["errorEpic"])
+        self.assertEqual(2, len(self.fake.issues))
+        self.assertIsNone(self.queued_card(self.fake.issues[0]["number"]))
+
+    def test_an_outsiders_issue_with_the_title_is_neither_reused_nor_named(self):
+        outsider = self.add_issue(self.TITLE, association="NONE")
+        self.assertEqual(0, self.run_setup())
+        self.assertNotEqual(outsider, self.config()["errorEpic"])
+        self.assertEqual(2, len(self.fake.issues))
+        self.assertEqual("open", self.fake.issues[0]["state"])
+
+    def test_a_pull_request_with_the_title_is_not_reused(self):
+        pull = self.add_issue(self.TITLE, pull=True)
+        self.assertEqual(0, self.run_setup())
+        self.assertNotEqual(pull, self.config()["errorEpic"])
+
+    def test_a_hand_made_open_epic_is_named_and_no_second_one_is_created(self):
+        epic = self.add_issue("Epic: Bugs to fix", body=self.HAND_BODY)
+        self.assertEqual(0, self.run_setup())
+        self.assertNotIn("errorEpic", self.config())
+        self.assertEqual(1, len(self.fake.issues))
+        self.assertEqual(1, self.text.count(f"#{epic}"))
+        self.assertIn("docs/backlog-config.json", self.text)
+
+    def test_an_outsiders_or_closed_hand_made_epic_is_not_named(self):
+        self.add_issue("Epic: Defects", association="NONE", body=self.HAND_BODY)
+        self.add_issue("Epic: Errors", state="closed", body=self.HAND_BODY)
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual(3, len(self.fake.issues))
+        self.assertIn("errorEpic", self.config())
+
+    def test_no_push_access_creates_no_issue_and_says_why(self):
+        self.fake.push = False
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual([], self.fake.issues)
+        self.assertNotIn("errorEpic", self.config())
+        self.assertIn("cannot push to acme/widgets", self.text)
+
+    def test_an_inherited_config_errorEpic_is_not_carried_over(self):
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
+            {"repoOwner": "other-owner", "repoName": "other-repo", "projectOwner": "other-owner", "projectNumber": 15,
+             "projectId": "PVT_x", "fields": {}, "errorEpic": 7}))
+        self.assertEqual(0, self.run_setup())
+        self.assertNotEqual(7, self.config()["errorEpic"])
+        self.assertEqual(1, len(self.fake.issues))
+
+    def test_a_second_run_creates_nothing_and_leaves_the_config_unchanged(self):
+        self.run_setup()
+        path = self.repo / "docs" / "backlog-config.json"
+        before = path.read_bytes()
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual(1, len(self.fake.issues))
+        self.assertEqual(before, path.read_bytes())
+
+    def test_a_dry_run_says_what_it_would_do_and_writes_nothing(self):
+        self.assertEqual(0, self.run_setup(apply=False))
+        self.assertIn("create the error epic 'Epic: Errors and repairs' in acme/widgets", self.text)
+        self.assertEqual([], self.fake.issues)
+        self.assertEqual([], self.fake.writes)
+        self.assertFalse((self.repo / "docs" / "backlog-config.json").exists())
+
+    def test_a_dry_run_with_an_existing_epic_names_its_number(self):
+        number = self.add_issue(self.TITLE)
+        self.assertEqual(0, self.run_setup(apply=False))
+        self.assertIn(f"errorEpic #{number}", self.text)
+        self.assertEqual(1, len(self.fake.issues))
+
+    def test_an_unreadable_github_writes_no_key_creates_nothing_and_keeps_the_exit_status(self):
+        self.fake.rest_fails = True
+        self.assertEqual(0, self.run_setup())
+        self.assertEqual([], self.fake.issues)
+        self.assertNotIn("errorEpic", self.config())
+        self.assertIn("did not set up the error epic", self.text)
+        self.assertIn("Run backlog-setup again", self.text)
+
+    def test_a_refused_issue_create_writes_no_key(self):
+        self.fake.create_fails = True
+        self.assertEqual(0, self.run_setup())
+        self.assertNotIn("errorEpic", self.config())
+        self.assertIn("did not set up the error epic", self.text)
+
+    def test_a_held_card_send_stays_queued_and_setup_succeeds(self):
+        with mock.patch.object(batch_project.gh_budget, "refusal", return_value="GitHub's rate limit was hit"):
+            self.assertEqual(0, self.run_setup())
+        number = self.config()["errorEpic"]
+        queued = json.loads((batch_project.gh_budget.home() / "gh-project-queue.json").read_text())
+        self.assertEqual([number], [i["number"] for job in queued for i in job["issues"]])
+        self.assertIn("is queued", self.text)
