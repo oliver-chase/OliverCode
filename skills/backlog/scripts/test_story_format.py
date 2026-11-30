@@ -1,6 +1,8 @@
 """Test the story format checker against saved bodies. No network and no gh.
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
+import contextlib
+import io
 import re
 import subprocess
 import sys
@@ -228,6 +230,56 @@ class RepeatableLine(unittest.TestCase):
         self.assertIn("`check_story_format.py` without `--new`", skill)
         example = re.findall(r"````markdown\n(.*?)````", template, re.S)[0]
         self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
+
+
+class LeftOutLine(unittest.TestCase):
+    """#1762: a new story says what a larger version would add and why it is left out."""
+
+    def unanswered(self):
+        return re.sub(r"^Left out:.*\n", "", body("story-good.body"), flags=re.M)
+
+    def test_a_new_story_without_the_line_is_refused_and_says_what_to_name(self):
+        [(part, fix)] = [p for p in sf.check_body(self.unanswered(), new=True) if p[0] == "Left out line"]
+        self.assertEqual("Left out line", part)
+        self.assertIn("what a larger version would add", fix)
+        self.assertIn("why it is left out", fix)
+
+    def test_a_line_with_an_answer_passes(self):
+        self.assertEqual([], [p for p, _ in sf.check_body(body("story-good.body"), new=True) if p == "Left out line"])
+
+    def test_a_bare_or_empty_answer_is_refused(self):
+        for line in ("Left out: none.", "Left out: nothing", "Left out:", "Left out: x"):
+            self.assertIn("Left out line", parts_of(self.unanswered() + f"\n{line}\n", new=True), line)
+
+    def test_without_new_a_story_with_no_line_is_not_reported(self):
+        self.assertNotIn("Left out line", parts_of(self.unanswered()))
+        self.assertNotIn("Left out line", parts_of(self.unanswered(), new=False))
+
+    def test_an_epic_needs_no_line(self):
+        self.assertNotIn("Left out line", parts_of(body("epic-good.body"), new=True))
+
+    def test_the_skill_asks_for_the_fewest_scenarios_and_the_line(self):
+        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("fewest scenarios that meet the request", skill)
+        self.assertIn("`Left out:` line", skill)
+
+    def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
+        import tempfile
+        from unittest import mock
+        text = with_fit(with_blocker(body("story-good.body")))
+        filed = {9: {"title": "Show the status", "body": "Files area: skills/backlog/scripts/check_story_format.py"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "body.md")
+            Path(path).write_text(text, encoding="utf-8")
+            with mock.patch.object(sf, "open_stories", return_value=filed):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    sf.main([path, "--title", "Show the status"])
+                self.assertNotIn("touches the same files", out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    sf.main([path, "--title", "Another title"])
+                self.assertIn('Open story #9 "Show the status" touches the same files', out.getvalue())
 
 
 class StoryFormat(unittest.TestCase):
