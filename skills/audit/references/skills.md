@@ -11,7 +11,10 @@ python3 scripts/check_skill_structure.py <path>            # a cited skill or fi
 python3 scripts/check_skill_structure.py --weight <path>   # files, size, description words, unreferenced and uncalled files per skill
 python3 scripts/check_skill_structure.py --routes <path>   # route rows that load more than 2,000 words for one task
 python3 scripts/check_skill_structure.py --baseline <path>  # also the mechanical baseline rules and every portability skill finding
+python3 scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
 ```
+
+`--baseline` covers the mechanical part of rules 1 (local paths and addresses), 2, 3 and 12 (the setup step), 5, 6, 8, 13 (macOS commands, local paths and cache folders), 16 and 17. Each other part of those rules, and rules 4, 7, 9 to 11, 14, 15, 19 and 20, is judged in context against the skill-creation SKILL.md.
 
 A fleet with checks of its own runs them too. Its `<repo>/.githooks/pre-commit.local` names them.
 
