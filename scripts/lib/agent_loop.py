@@ -176,12 +176,12 @@ def validate_code(cwd: str | Path, started=None) -> tuple[int, str]:
             ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
-            log_validation(cwd, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
+            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
             return TIMED_OUT, stopped
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
         if ran.returncode == 0:
             validated.record(Path(cwd))
-        log_validation(cwd, seconds, ran.returncode, tail, ran.stdout)
+        log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout)
         return ran.returncode, tail
 
 
@@ -191,11 +191,11 @@ def _story_of(cwd: str | Path) -> str:
     return f"story-{branch[1]}" if branch else ""
 
 
-def log_validation(cwd: str | Path, seconds: float, code: int, tail: str, output: str) -> None:
+def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str) -> None:
     """Append the run-log row of one validation (#1702). A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
     from lib import cmd_drain  # imported here because cmd_drain imports this module
-    row = {"check": "validation", "at": failure_log.stamp(), "seconds": int(seconds), "exit": code}
+    row = {"check": "validation", "at": failure_log.stamp(), "waited": int(waited), "seconds": int(seconds), "exit": code}
     if story := _story_of(cwd):
         row["story"] = story
     if slug := STORY_SLUG.get(row.get("story", "")) or origin_of(cwd):

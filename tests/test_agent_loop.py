@@ -125,7 +125,7 @@ class TestValidationRow(unittest.TestCase):
         self.assertRegex(row.pop("at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         row.pop("commit")
         self.assertIsInstance(row.pop("seconds"), int)
-        self.assertEqual({"check": "validation", "story": "story-17", "slug": "owner/widgets", "exit": 0, "load": 2.46, "tests": 41,
+        self.assertEqual({"check": "validation", "story": "story-17", "slug": "owner/widgets", "waited": 0, "exit": 0, "load": 2.46, "tests": 41,
                           "processes": 3, "processes_most": 6, "processes_set_by": "available memory"}, row)
 
     def test_a_failed_run_adds_its_failing_line_cut_to_300_characters_and_skips_quoted_runner_lines(self):
@@ -231,7 +231,8 @@ class TestValidationTurns(unittest.TestCase):
             quiet(agent_loop.validate_code, git_repo, lambda: started.append(self.now))
             self.assertEqual(150.0, agent_loop.STAGE_START["story-17"])  # the landing row's seconds leave the wait out
         self.assertEqual(([100.0], agent_loop.VALIDATE_TIMEOUT), (started, ran.call_args.kwargs["timeout"]))
-        self.assertEqual(7, json.loads(agent_loop.run_log_lines()[-1])["seconds"])
+        row = json.loads(agent_loop.run_log_lines()[-1])
+        self.assertEqual((100, 7), (row["waited"], row["seconds"]))
 
     def test_a_waiting_run_starts_when_the_holder_is_killed_though_its_child_lives_on(self):
         code = ("import subprocess, sys, time\nfrom lib import agent_loop\n"

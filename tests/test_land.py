@@ -44,6 +44,10 @@ def setUpModule():
     git(root / "wt", "add", "."); git(root / "wt", "commit", "-q", "-m", "Add b (#9)")
 
 
+def validation_rows():
+    return [row for row in map(json.loads, agent_loop.run_log_lines()) if row.get("check") == "validation"]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
@@ -76,7 +80,7 @@ class TestLandResumes(Base):
                 git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
                 return False
             return real(wt, log, *cmd, env=env)
-        with mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "PAUSE", 0), mock.patch.object(cmd_land, "BUDGET", 3), \
+        with mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "PAUSE", 0), mock.patch.object(cmd_land, "BUDGET", 12), \
                 mock.patch.object(cmd_land.time, "monotonic", side_effect=iter(range(100)).__next__):
             code, out = self.land()
         self.assertEqual(1, code)
@@ -407,7 +411,10 @@ class TestLand(Base):
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
         git(self.wt, "commit", "-qam", "talkative validation")
-        code, out = self.land()
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}):
+            code, out = self.land()
+            rows = validation_rows()
+        self.assertEqual([("story-9", 0, 1, "noisy-detail")] * 2, [(r["story"], r["waited"], r["exit"], r["failing_line"]) for r in rows])
         self.assertEqual(1, code)
         self.assertEqual(2, out.count("=== validate: gate 'smoke' started ==="))  # once per validation try
         self.assertNotIn("noisy-detail", out)
@@ -454,7 +461,9 @@ class TestLandChatTelemetry(Base):
         return sum(r["input"] for r in self.rows() if r["story"] == f"story-{story}" and "round" in r)
 
     def rows(self):
-        return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()] if (self.home / "run-log.jsonl").exists() else []
+        """The build's own rows, without the one the landing's validation adds."""
+        lines = (self.home / "run-log.jsonl").read_text().splitlines() if (self.home / "run-log.jsonl").exists() else []
+        return [row for row in map(json.loads, lines) if "check" not in row]
 
     def test_a_session_landing_writes_claimed_thread_subagent_and_landed_rows_with_no_cost(self):
         began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cmd_land._began(self.wt)))  # read before landing removes the worktree
@@ -557,6 +566,7 @@ class TestLandReusesAPass(Base):
         self.assertEqual(0, code, out)
         self.assertIn("RESULT pushed", out)
         validates.assert_not_called()
+        self.assertEqual([], validation_rows())
         log = (self.root / "logs" / "land-main-9.log").read_text()
         self.assertIn("passed validation at", log, "the log names the record land used")
 
@@ -568,6 +578,9 @@ class TestLandReusesAPass(Base):
         self.assertEqual(0, code, out)
         validates.assert_called_once()
         self.assertIn("RESULT pushed", out)
+        [row] = validation_rows()
+        self.assertEqual((0, False), (row["exit"], "failing_line" in row))
+        self.assertIsInstance(row["seconds"], int)
 
 
 class TestLandWaitsForATurn(Base):
@@ -608,6 +621,9 @@ class TestLandWaitsForATurn(Base):
             text = log.read()
         self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], said)
         self.assertEqual(1, text.count("is waiting"))
+        [row] = validation_rows()
+        self.assertEqual(100, row["waited"])
+        self.assertLess(row["seconds"], 100)  # the run's own time, with the wait left out
 
     def test_a_land_that_waited_fetches_and_rebases_before_it_validates(self):
         with self.waiting(self.move_main):
