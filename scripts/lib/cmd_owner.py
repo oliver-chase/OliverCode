@@ -8,6 +8,7 @@ A step is queued with the command the session ran and the error it returned, mar
 could not make, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
 remain, what happens after submit and how to check the result (#635). A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more (#1659).
+Daily maintenance closes its own lines once it no longer reports them (#1723).
 `summary` prints the open steps and what changed in the last seven days, with no model call. Standard library only.
 """
 
@@ -94,13 +95,18 @@ class _SecretCheck:
 _SECRET = _SecretCheck()
 
 
+def holds_secret(text: str) -> bool:
+    """True when `add` refuses the text as a password, card number, key or code."""
+    return bool(_SECRET.search(text))
+
+
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
         extra: dict | None = None) -> dict:
     """Queue one step. Refused unless it carries the command tried and its error, is a decision, or is prepared to its final screen
     (a tab, and what happens after submit)."""
     if not session.strip() or not step.strip():
         raise ValueError("a step needs the session and the step text")
-    if any(_SECRET.search(v) for v in (step, command, error, tab, after, check)):
+    if any(holds_secret(v) for v in (step, command, error, tab, after, check)):
         raise ValueError("a step never holds a password, card number, key or code")
     if bool(tab.strip()) != bool(after.strip()):
         raise ValueError("a prepared step carries its tab and what happens after submit together")
@@ -124,8 +130,12 @@ def close(item_id: int, reason: str = "", answer: str = "") -> None:
     _append({"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"), "reason": reason, **({"answer": answer} if answer else {})})
 
 
-# The fleet jobs #1286 removes wrote these steps, and their open items no longer describe anything the machine still does (#1246).
-REMOVED_STEPS = ("maintain health:", "maintain tidy:", "maintain branches:", "maintain suite:")
+def mark_gone(item_id: int) -> None:
+    """Record on a closed line that its problem stopped being reported, so a return of it is queued again (#1723)."""
+    _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
+
+
+# The removed fleet-sync job wrote this step, so its open items describe nothing the machine still does (#1246).
 REMOVED_BRING = re.compile(r"Bring .+ level with origin: ")
 REMOVED_REASON = "the job that wrote it was removed"
 # A repeat gate block is reported by maintain and never queued for the owner, since no owner decision settles it (#1569).
@@ -138,7 +148,7 @@ def _retire_reason(item: dict) -> str:
     step = str(item.get("step", ""))
     if step.startswith(REPORT_ONLY_STEPS):
         return REPORT_ONLY_REASON
-    if step.startswith(REMOVED_STEPS) or REMOVED_BRING.match(step):
+    if REMOVED_BRING.match(step):
         return REMOVED_REASON
     return ""
 
