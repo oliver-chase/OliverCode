@@ -402,7 +402,7 @@ class TestEveryFeatureCanBeLearned(LocalFile):
         accepted = accepted_names()
         for command, names in (("status", "digest usage --days --hours --root"), ("dispatch", "--plan --from --dry-run"),
                                ("install", "--show-allow"), ("owner", "add done --answer --session --tab --after --check --decision"),
-                               ("backlog-setup", "--apply --commit --story"), ("board", "fit sync --title --config --dry-run --schedule"),
+                               ("backlog-setup", "--apply --commit --story"), ("board", "fit --title --config"),
                                ("drain", "--stop --hours --parallel --goal"), ("wip", "save --session --to"), ("discover", "--root"),
                                ("handoff", "write close --busy"), ("guide", "tour skills design")):
             self.assertEqual(set(), set(names.split()) - accepted[command], command)
@@ -545,8 +545,7 @@ class TestCommandsByJob(unittest.TestCase):
 
     def test_a_name_says_what_a_command_gate_guard_job_or_skill_does_and_where_it_lives(self):
         for name, wants in (("land", ("Command:", "scripts/lib/cmd_land.py")), ("pii", ("Gate: PII", "docs/GATES.md")),
-                            ("commit_guard", ("Guard:", "scripts/hooks/commit_guard.py")), ("board-sweep", ("Scheduled job:", "board sync --schedule")),
-                            ("audit", ("Skill: audit", "skills/audit/SKILL.md")), ("board groom", ("Command: olivercode board", "cmd_board.py"))):
+                            ("commit_guard", ("Guard:", "scripts/hooks/commit_guard.py")),                            ("audit", ("Skill: audit", "skills/audit/SKILL.md")), ("board groom", ("Command: olivercode board", "cmd_board.py"))):
             code, text = quiet(cmd_guide.command_guide, REPO_ROOT, name)
             self.assertEqual(0, code, name)
             for want in wants:

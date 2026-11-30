@@ -61,7 +61,7 @@ COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean"),
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
-    ("Manage stories and boards", "backlog-setup · board fit · board sync · gh-limit"),
+    ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "status · status digest · owner · handoff"),
     ("Releases and documentation", "version-cut · docs-check · commit-check · guide"),
 )
@@ -75,7 +75,6 @@ WHEN_TO_USE = (
 )
 # The scheduled jobs as the README names them, each with the command `--schedule` goes on, with any argument it needs, and what it does.
 JOBS = {
-    "board-sweep": ("board sync", "Every 30 minutes, moves each closed issue's card to Complete and adds each open issue that has no card"),
     "maintain": ("maintain", "Daily, checks this machine and repairs what is safe"),
     "gh-limit": ("gh-limit", "Every 10 minutes, sends the GitHub writes queued during a rate limit"),
     "version-cut": ("version-cut --story REF", "Nightly, cuts a version from the new commits on main"),
