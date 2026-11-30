@@ -396,10 +396,105 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertFalse(cmd_install._auto_memory_added())
 
     def test_uninstall_takes_out_only_the_setting_install_added(self):
-        self.settings.write_text(json.dumps({"model": "opus"}))
+        kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
+        self.settings.write_text(json.dumps(kept))
         self.install(keeps=True)
         self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added()))
-        self.assertEqual({"model": "opus"}, self.settings_now())
+        self.assertEqual(kept, self.settings_now())
+
+
+class AutoCompactWindow(unittest.TestCase):
+    """Install sets Claude Code's autoCompactWindow where nothing sets one or turns auto-compaction off, records it, and uninstall
+    takes out only the value it set (#1749)."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.settings = self.claude / "settings.json"
+        clean = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
+        patches = (mock.patch.dict(os.environ, {**clean, "OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")}, clear=True),
+                   mock.patch.object(health_checks, "MANAGED_SETTINGS", root / "managed.json"))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def install(self) -> str:
+        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
+                mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
+                mock.patch.object(cmd_install, "_inherit_local_config"), \
+                mock.patch.object(claude_settings, "keeps_memory", return_value=False):
+            _, out = quiet(cmd_install.command_install, REPO_ROOT)
+        return out
+
+    def uninstall(self) -> None:
+        quiet(cmd_install._remove_auto_compact, self.settings)
+
+    def settings_now(self) -> dict:
+        return json.loads(self.settings.read_text())
+
+    def test_install_sets_the_window_says_how_to_change_it_and_records_it(self):
+        out = self.install()
+        self.assertEqual(183000, self.settings_now()["autoCompactWindow"])
+        self.assertIn("[SET] autoCompactWindow 183000", out)
+        self.assertIn("To change it", out)
+        record = health_checks.auto_compact_record()
+        self.assertEqual(183000, record["window"])
+        again = self.install()
+        self.assertIn("[KEPT] auto-compaction is already set (autoCompactWindow 183000)", again)
+        self.assertEqual(record, health_checks.auto_compact_record())
+
+    def test_each_choice_already_made_stays_and_one_line_names_it(self):
+        cases = (({"autoCompactWindow": 500000}, "autoCompactWindow 500000"),
+                 ({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}, 'modelSettings.claude-opus-5-5.autoCompactWindow "auto"'),
+                 ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+                 ({"env": {"DISABLE_AUTO_COMPACT": "1"}}, "DISABLE_AUTO_COMPACT"),
+                 ({"autoCompactEnabled": False}, "autoCompactEnabled false"))
+        for chosen, named in cases:
+            self.settings.write_text(json.dumps(chosen))
+            out = self.install()
+            self.assertEqual([f"  [KEPT] auto-compaction is already set ({named}), so install leaves it"],
+                             [line for line in out.splitlines() if "auto-compaction" in line])
+            after = self.settings_now()
+            self.assertEqual(chosen, {k: after[k] for k in chosen})
+            self.assertEqual(chosen.get("autoCompactWindow"), after.get("autoCompactWindow"))
+            self.assertEqual({}, health_checks.auto_compact_record())
+
+    def test_the_environment_and_the_old_global_switch_count_as_choices(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}):
+            self.assertIn("(CLAUDE_CODE_AUTO_COMPACT_WINDOW)", self.install())
+        (self.claude.parent / ".claude.json").write_text(json.dumps({"autoCompactEnabled": False}))
+        self.assertIn("(autoCompactEnabled false)", self.install())
+        self.assertNotIn("autoCompactWindow", self.settings_now())
+
+    def test_uninstall_removes_the_value_install_set(self):
+        self.settings.write_text(json.dumps({"model": "opus"}))
+        self.install()
+        self.uninstall()
+        self.assertNotIn("autoCompactWindow", self.settings_now())
+        self.assertEqual("opus", self.settings_now()["model"])
+
+    def test_uninstall_keeps_a_value_changed_since_and_one_install_never_set(self):
+        self.install()
+        self.settings.write_text(json.dumps({"autoCompactWindow": 400000}))
+        self.uninstall()
+        self.assertEqual({"autoCompactWindow": 400000}, self.settings_now())
+        (Path(os.environ["OLIVERCODE_HOME"]) / health_checks.AUTO_COMPACT_RECORD).unlink()
+        self.settings.write_text(json.dumps({"autoCompactWindow": 183000}))
+        self.uninstall()
+        self.assertEqual({"autoCompactWindow": 183000}, self.settings_now())
+
+    def test_the_uninstall_command_takes_it_out_and_deletes_a_file_install_made(self):
+        self.install()
+        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
+                mock.patch.object(cmd_install, "_trash_dir", return_value=self.claude.parent / "Trash"), \
+                mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
+                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
+            _, out = quiet(cmd_install.command_uninstall, REPO_ROOT)
+        self.assertIn("[REMOVED] autoCompactWindow 183000", out)
+        self.assertFalse(self.settings.exists())
 
 
 class RetiredCityShortcut(unittest.TestCase):
