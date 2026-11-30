@@ -4,6 +4,7 @@
 Usage:
     portability.py [repo]            # the repo rows, then the skill rows of each skill in it; exit 1 when any
     portability.py --skills [path]   # the skill rows alone, for a skill folder or any folder that holds skills
+    portability.py --staged [repo]   # the skill rows of each skill that holds a path named on standard input, as the index holds it
     portability.py --help            # prints this text
 Each blocker prints as one `kind  where  detail` row. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
 counts and file paths only: never an address, a secret value or a commit hash. A path with a space prints in double quotes. A home-path row names the account folder.
@@ -26,6 +27,8 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
 `metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
 <file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
 drops a skill row.
+`--staged` is the commit hook's run. It reads accepted rows from HEAD, and its opt-out counts when HEAD holds the line too, when HEAD does
+not hold the skill, or when the commit's only change to the skill adds the line.
 A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
@@ -33,10 +36,12 @@ shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -
 import json
 import os
 import re
+import subprocess
 import sys
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 
-from _fleet import ACCEPTED_FILE, accepted, git, is_test, read, scan_root, tracked
+from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, read, scan_root, tracked
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 HOME = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
@@ -68,6 +73,7 @@ EXAMPLE = r"\.(?:example|sample|template)"
 CONFIG_SUFFIX = r"\.(?:json|ya?ml|toml|ini|cfg|conf|env|plist|properties)"
 EXAMPLE_CONFIG = re.compile(rf"(?:^\..*|{CONFIG_SUFFIX}|config|settings|^env){EXAMPLE}$|{EXAMPLE}{CONFIG_SUFFIX}$", re.I)
 OPTED_OUT = re.compile(r"^metadata:[ \t]*\n(?:[ \t]+.*\n|\n)*?[ \t]+portable:[ \t]*([\"'])false\1", re.M)
+OPT_LINE = re.compile(r"metadata:|[ \t]+portable:[ \t]*([\"']?)(?:true|false)\1")   # the lines an opt-out edit may touch
 
 
 def identities(repo):
@@ -224,9 +230,9 @@ def setup_finding(texts):
     return f"no setup step for {names}; add a `## Setup` heading to SKILL.md with the steps for each under it"
 
 
-def skill_findings(skill, memo=None):
+def skill_findings(skill, memo=None, home=None):
     """[(kind, path in the skill, line or None, fix)] of every skill rule on one skill folder, whether or not the skill
-    opted out or a row is accepted."""
+    opted out or a row is accepted. `home` is the folder the skill sits in when `skill` is a copy of it."""
     skill, memo = Path(skill), {} if memo is None else memo
     texts = {}
     for folder, _, files in own(skill, memo):
@@ -235,7 +241,7 @@ def skill_findings(skill, memo=None):
             if name not in LOCAL_ENV and not is_test(rel) and (folder / name).is_file():
                 texts[rel] = text_of(folder / name)
     skill_md = texts.get("SKILL.md") or ""
-    inside_oc = skill.resolve().is_relative_to(OC_SKILLS.resolve())
+    inside_oc = Path(home or skill).resolve().is_relative_to(OC_SKILLS.resolve())
     skill_root = os.path.normpath(skill.resolve())
     out = {}   # a dict, so one line reports one thing once
     for rel, text in texts.items():
@@ -275,6 +281,12 @@ def skill_findings(skill, memo=None):
     return list(out)
 
 
+def opted_out(skill_md):
+    """Whether a SKILL.md's frontmatter holds the opt-out line."""
+    front = re.match(r"---\n(.*?\n)---", skill_md.replace("\r\n", "\n"), re.S)
+    return bool(front and OPTED_OUT.search(front[1]))
+
+
 def skill_scan(target):
     """(rows, opted-out skills, skills found) for each skill at or below `target`. A path prints from the repo root when
     the skill sits in the target's repo, else from the target."""
@@ -285,8 +297,7 @@ def skill_scan(target):
         root = repo_root(skill)
         shown = lambda rel: ((skill.resolve() / rel).relative_to(root) if root and root == home
                              else (skill / rel).relative_to(target)).as_posix()
-        front = re.match(r"---\n(.*?\n)---", (text_of(skill / "SKILL.md") or "").replace("\r\n", "\n"), re.S)
-        if front and OPTED_OUT.search(front[1]):
+        if opted_out(text_of(skill / "SKILL.md") or ""):
             opted.append(shown("SKILL.md"))
             continue
         kept = accepted(root) if root else set()
@@ -297,6 +308,43 @@ def skill_scan(target):
     return rows, opted, found
 
 
+def staged_scan(repo, paths):
+    """(rows, opted-out skills) for each skill of the repo that holds one of `paths`, read from the index."""
+    held = set(git(repo, "ls-files", "-z").split("\0")) - {""}
+    # The folder of the nearest SKILL.md above a path, "." for the repo's root, or None.
+    skill_of = lambda path: next((p for p in PurePosixPath(path).parents if (p / "SKILL.md").as_posix() in held), None)
+    skills = {skill_of(p) for p in paths if p} - {None}
+    changed = [c for c in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if c]
+    kept = {(k, w.strip('"')) for k, w in ACCEPTED.findall(git(repo, "show", f"HEAD:{ACCEPTED_FILE}"))}
+    rows, opted = [], []
+    for folder in sorted(skills):
+        if any(part in SKIP_DIRS or part.startswith(".") for part in folder.parts):
+            continue
+        skill_md = (folder / "SKILL.md").as_posix()
+        new = git(repo, "show", f":{skill_md}")
+        if opted_out(new):
+            in_head = git(repo, "ls-tree", "--name-only", "HEAD", "--", skill_md)
+            old = git(repo, "show", f"HEAD:{skill_md}") if in_head else ""
+            rest = lambda text: [line for line in text.splitlines() if not OPT_LINE.fullmatch(line.rstrip())]
+            if (not in_head or opted_out(old)
+                    or [c for c in changed if skill_of(c) == folder] == [skill_md] and rest(old) == rest(new)):
+                opted.append(skill_md)
+                continue
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / repo.name   # a skill at the repo's root keeps its folder name
+            files = "".join(f"{f}\0" for f in held if PurePosixPath(f).is_relative_to(folder))
+            subprocess.run(["git", "-C", str(repo), "checkout-index", f"--prefix={copy}/", "-z", "--stdin"],
+                           input=files, text=True, check=True, capture_output=True)
+            for link in [f for f in copy.rglob("*") if f.is_symlink()]:   # one that leaves the copy would read the disk
+                if not Path(os.path.realpath(link)).is_relative_to(os.path.realpath(copy)):
+                    link.unlink()
+            for kind, rel, line, fix in skill_findings(copy / folder, home=repo / folder):
+                where = (folder / rel).as_posix()
+                if (kind, where) not in kept:
+                    rows.append((kind, f"{where}:{line}" if line else where, fix))
+    return rows, opted
+
+
 def quoted(path):
     return f'"{path}"' if any(c.isspace() for c in path) else path
 
@@ -305,12 +353,16 @@ def main(argv):
     if "--help" in argv or "-h" in argv:
         print(__doc__.strip())
         return 0
-    target, skills_only = scan_root(argv[1:], Path(".")), "--skills" in argv
+    target, staged = scan_root(argv[1:], Path(".")), "--staged" in argv
+    skills_only = staged or "--skills" in argv
     rows, signals = ([], {}) if skills_only else scan(target)
-    skill_rows, opted, found = skill_scan(target)
-    if skills_only and not found:
-        print(f"portability: no SKILL.md at or below {target}", file=sys.stderr)
-        return 2
+    if staged:
+        skill_rows, opted = staged_scan(repo_root(target) or target.resolve(), sys.stdin.read().splitlines())
+    else:
+        skill_rows, opted, found = skill_scan(target)
+        if skills_only and not found:
+            print(f"portability: no SKILL.md at or below {target}", file=sys.stderr)
+            return 2
     rows += skill_rows
     for kind, where, detail in rows:
         print(f"{kind:15} {quoted(where)}  {detail}")

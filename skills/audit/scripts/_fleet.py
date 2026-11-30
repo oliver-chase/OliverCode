@@ -95,8 +95,8 @@ def accepted(repo):
 
 
 def git(repo, *args):
-    """The output of `git -C repo ...`, or "" when git fails."""
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    """The output of `git -C repo ...`, a byte that is not UTF-8 replaced, or "" when git fails."""
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
     return done.stdout if done.returncode == 0 else ""
 
 
