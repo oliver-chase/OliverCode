@@ -228,7 +228,7 @@ class TestInstall(HomeCase):
         root = self._make_checkout(self.tmp / "with space" / "checkout")
         rc, out = self._install(root)
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-        self.assertIn("[SET]", out)
+        self.assertIn("[SET] core.hooksPath", out)
 
     def test_a_folder_inside_another_repo_never_sets_that_repos_hooks_path(self):
         parent = scratch_repo(self.tmp / "parent")
@@ -249,7 +249,7 @@ class TestInstall(HomeCase):
         rc, out = self._install(root)
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
         self.assertIn("[ALREADY] core.hooksPath", out)
-        self.assertNotIn("[SET]", out)
+        self.assertNotIn("[SET] core.hooksPath", out)
 
     def test_a_file_where_the_claude_or_skills_folder_belongs_fails_and_is_left_alone(self):
         for rel in (".claude", ".claude/skills"):

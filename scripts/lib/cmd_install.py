@@ -22,7 +22,7 @@ from lib.local_config import AUTO_START, DEFAULTS, OC_ROOT, design_file, load_lo
 
 from lib import claude_settings as _claude_settings
 from lib import cmd_guide, failure_log, placement, repo_state
-from lib.health_checks import role_line
+from lib.health_checks import AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, auto_compact_record, compaction_choices, role_line
 from lib import queue_shim as _queue_shim
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -440,6 +440,36 @@ def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
     return True
 
 
+AUTO_COMPACT_WINDOW = 183_000  # Claude Code summarizes about 33,000 tokens under the window, so near 150,000 (#1749)
+
+
+def _set_auto_compact(settings_path: Path) -> None:
+    """Set the auto-compact window when nothing sets one or turns auto-compaction off, record it so uninstall takes out only that,
+    and say what was set or what already is (#1749)."""
+    if choices := compaction_choices(settings_path.parent):
+        print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
+        return
+    _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
+    (failure_log.home() / AUTO_COMPACT_RECORD).write_text(json.dumps({"window": AUTO_COMPACT_WINDOW, "at": time.time()}) + "\n")
+    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json: a long chat is summarized near 150,000 tokens. "
+          "To change it, set another number there, 100000 or more. A chat already running may need a restart.")
+
+
+def _remove_auto_compact(settings_path: Path) -> None:
+    """Take out the auto-compact window install recorded. A value changed since stays (#1749)."""
+    window = auto_compact_record().get("window")
+    if window is None:
+        return
+    try:
+        current = _claude_settings._read(settings_path)
+    except (OSError, ValueError):
+        return  # uninstall reports an unreadable file itself
+    if current.get(AUTO_COMPACT_KEY) == window:
+        del current[AUTO_COMPACT_KEY]
+        _claude_settings._write(settings_path, current)
+        print(f"  [REMOVED] {AUTO_COMPACT_KEY} {window} from ~/.claude/settings.json")
+
+
 def _prior_checkout(oc_root: Path, claude_dir: Path) -> Path | None:
     """The other checkout ~/.claude/CLAUDE.md links to, or None when the link is missing, names this checkout or names a folder that is gone."""
     link = claude_dir / "CLAUDE.md"
@@ -725,6 +755,7 @@ def command_install(oc_root: Path) -> int:
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
         if memory:
             _record_auto_memory()
+        _set_auto_compact(claude_dir / "settings.json")
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
         broken_settings = True
@@ -891,6 +922,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     print(f"  [OK] skills: {removed} link(s) removed{moved_note}, {restored} backup(s) restored")
 
     broken_settings = False
+    _remove_auto_compact(claude_dir / "settings.json")  # first, so a file left with nothing but hooks is still deleted
     try:
         result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_auto_memory_added())
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")

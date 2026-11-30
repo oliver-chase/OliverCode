@@ -13,7 +13,7 @@ from lib import queue_shim as _queue_shim
 from lib.health_checks import (
     _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_standards, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
     _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder, _check_temp_folder,
-    _check_memory_link, role_line, _check_long_claude, _check_pressure,
+    _check_memory_link, role_line, _check_long_claude, _check_pressure, _check_auto_compact,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir, load_local as _load_local
 from lib.local_config import private_repos as _private_repos
@@ -128,6 +128,7 @@ def command_health() -> int:
         else:
             t.ok("`olivercode` runs from a new shell")
     t.add(*_check_managed_hooks_only())
+    t.add(*_check_auto_compact(_claude_dir()))
     t.add(*_check_scheduled_jobs())
     otel = bool(os.environ.get("CLAUDE_CODE_ENABLE_TELEMETRY")) and any(k.startswith("OTEL_") for k in os.environ)
     print("  [INFO] Claude Code telemetry export is " + ("configured in this environment" if otel else "not configured in this environment"))

@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -636,6 +637,89 @@ class StaleWorktreeHook(HealthBase):
         git(plain, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual("", health.stale_hook(plain))
         self.assertEqual("", health.stale_hook(self.wt, base="origin/nothing"))
+
+
+class AutoCompact(HealthBase):
+    """After install set the window, health counts the chats summarized and the ones that grew past 250,000 tokens unsummarized (#1749)."""
+
+    SET_AT = 1_700_000_000  # before any file this test writes
+
+    def setUp(self):
+        super().setUp()
+        self.claude = self.root / ".claude"
+        self.claude.mkdir()
+        self.set_window(183000)
+        home = self.root / "oc-home"
+        home.mkdir()
+        self.record = home / health.AUTO_COMPACT_RECORD
+        self.record.write_text(json.dumps({"window": 183000, "at": self.SET_AT}))
+        clean = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
+        for patch in (mock.patch.dict(os.environ, {**clean, "OLIVERCODE_HOME": str(home)}, clear=True),
+                      mock.patch.object(health, "MANAGED_SETTINGS", self.root / "managed.json")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def set_window(self, window):
+        (self.claude / "settings.json").write_text(json.dumps({"autoCompactWindow": window}))
+
+    def row(self, after=60, **row):
+        stamp = datetime.fromtimestamp(self.SET_AT + after, timezone.utc).isoformat().replace("+00:00", "Z")
+        return {"timestamp": stamp, **row}
+
+    def reply(self, tokens, mid="m1", **row):
+        usage = {"input_tokens": 10, "cache_read_input_tokens": tokens - 30, "cache_creation_input_tokens": 20, "output_tokens": 999_999}
+        return self.row(type="assistant", message={"id": mid, "usage": usage, "content": "secret chat text"}, **row)
+
+    def summary(self, tokens, trigger="auto", uuid="u1", **row):
+        return self.row(type="system", subtype="compact_boundary", uuid=uuid, compactMetadata={"preTokens": tokens, "trigger": trigger}, **row)
+
+    def chat(self, name, *rows):
+        path = self.claude / "projects" / "repo" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json \"usage\"\n")
+
+    def check(self):
+        return quiet(health._check_auto_compact, self.claude)
+
+    def test_nothing_is_checked_when_install_set_no_window(self):
+        self.record.unlink()
+        self.assertEqual(((0, 0, 0), ""), self.check())
+
+    def test_no_chat_long_enough_yet(self):
+        self.chat("short", self.reply(90_000))
+        self.chat("before", self.reply(900_000, "m2", after=-60), self.summary(900_000, after=-60))
+        result, out = self.check()
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("no chat has grown long enough", out)
+        self.assertNotIn("[WARN]", out)
+
+    def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
+        self.chat("long", self.reply(149_000), self.summary(150_000), self.reply(40_000, "m2"))
+        self.chat("copy", self.summary(150_000))  # a resumed chat holds the same marker
+        result, out = self.check()
+        self.assertEqual((1, 0, 0), result)
+        self.assertIn("[OK] 1 chat(s) summarized automatically since install set autoCompactWindow 183000", out)
+        self.assertNotIn("secret", out)
+
+    def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
+        self.chat("a", self.reply(260_000, "a"), self.reply(300_000, "a2"))
+        self.chat("b", self.summary(960_000, uuid="b"))  # summarized only far past the window
+        self.chat("asked", self.summary(120_000, trigger="manual", uuid="c"))
+        self.chat("side", self.reply(400_000, "s", isSidechain=True))
+        self.chat("headless", self.reply(400_000, "h", entrypoint="sdk-cli"))
+        self.chat("repo/subagents/agent", self.reply(400_000, "g"))
+        result, out = self.check()
+        self.assertEqual((0, 0, 1), result)
+        self.assertIn("no chat has been summarized early", out)
+        self.assertIn("[WARN] 2 chat(s) passed 250,000 tokens", out)
+
+    def test_another_window_set_since_is_named_and_nothing_is_counted(self):
+        self.set_window(900000)
+        self.chat("a", self.reply(400_000))
+        result, out = self.check()
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("what is set now is autoCompactWindow 900000", out)
+        self.assertNotIn("[WARN]", out)
 
 
 class TestGhVersion(unittest.TestCase):

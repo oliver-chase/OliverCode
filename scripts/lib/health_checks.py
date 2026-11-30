@@ -1,4 +1,4 @@
-"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory files, computer memory, version, Python and launcher.
+"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory files, computer memory, chat summaries, version, Python and launcher.
 
 `health_topology.py` holds the remote and oversized-file checks, and this file re-exports them. `cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -24,6 +24,7 @@ from lib import failure_log, gitfiles, launchd
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS_FILE
+from lib.usage_sessions import TOKENS
 from lib import repo_gates, repo_profiles, repo_state, run_scope
 from lib.local_config import OC_ROOT, design_file, setting
 
@@ -271,6 +272,123 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
           f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
           "since a user cannot lift the lock")
     return 0, 0, 1
+
+
+AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
+AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
+LARGE_CONTEXT = 250_000  # tokens: with the window install sets, no chat should get this long unsummarized
+
+
+def auto_compact_record() -> dict:
+    """{"window": tokens, "at": epoch seconds} when install set the auto-compact window, else {}."""
+    try:
+        data = json.loads((failure_log.home_path() / AUTO_COMPACT_RECORD).read_text())
+        return {"window": int(data["window"]), "at": float(data["at"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def compaction_choices(claude_dir: Path) -> list[str]:
+    """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
+    the managed settings and the environment. Raises OSError or ValueError for user settings that cannot be read."""
+    def read(path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    user = _claude_settings._read(claude_dir / "settings.json")
+    both = (user, read(MANAGED_SETTINGS))
+    found = []
+    for settings in both:
+        if AUTO_COMPACT_KEY in settings:
+            found.append(f"{AUTO_COMPACT_KEY} {json.dumps(settings[AUTO_COMPACT_KEY])}")
+        models = settings.get("modelSettings")
+        found += [f"modelSettings.{name}.{AUTO_COMPACT_KEY} {json.dumps(model[AUTO_COMPACT_KEY])}"
+                  for name, model in (models.items() if isinstance(models, dict) else ())
+                  if isinstance(model, dict) and AUTO_COMPACT_KEY in model]
+    envs = [os.environ, *(s["env"] for s in both if isinstance(s.get("env"), dict))]
+    if any(e.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") for e in envs):
+        found.append("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+    found += [name for name in ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")
+              if any(str(e.get(name, "")).lower() not in ("", "0", "false", "no", "off") for e in envs)]
+    # Claude Code still reads the switch from ~/.claude.json when the settings do not name it.
+    legacy = {} if "autoCompactEnabled" in user else read(claude_dir.parent / ".claude.json")
+    if any(s.get("autoCompactEnabled") is False for s in (*both, legacy)):
+        found.append("autoCompactEnabled false")
+    return found
+
+
+def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
+    """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized) in lines written after `since`. Reads compaction markers
+    and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
+    summarized = over = 0  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
+    owner: dict[str, Path] = {}  # a resumed chat copies earlier lines into its own file, so each counts once
+    for path in sorted(projects.glob("*/*.jsonl")):
+        early = large = False
+        try:
+            if path.stat().st_mtime < since:
+                continue
+            with path.open(encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"compact_boundary"' not in line and '"usage"' not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                        if row.get("isSidechain") or row.get("entrypoint") == "sdk-cli" \
+                                or datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp() < since:
+                            continue
+                        marker = row.get("type") == "system" and row.get("subtype") == "compact_boundary"
+                        if marker:
+                            key, size = row.get("uuid"), int(row["compactMetadata"]["preTokens"])
+                        elif row.get("type") == "assistant":
+                            usage = row["message"]["usage"]
+                            key = row["message"].get("id")
+                            size = sum(int(usage.get(TOKENS[k]) or 0) for k in ("input", "cache_read", "cache_write"))
+                        else:
+                            continue
+                        if key and owner.setdefault(key, path) != path:
+                            continue
+                        large = large or size > LARGE_CONTEXT
+                        # a summary the user asked for proves nothing about the window
+                        early = early or (marker and size <= LARGE_CONTEXT and row["compactMetadata"].get("trigger") == "auto")
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+        except OSError:
+            continue
+        summarized += early
+        over += large
+    return summarized, over
+
+
+def _check_auto_compact(claude_dir: Path) -> tuple[int, int, int]:
+    """Once install set the auto-compact window: whether a chat has been summarized since, and a warning that counts the chats that
+    passed LARGE_CONTEXT with no summary (#1749). Prints counts, never chat text."""
+    record = auto_compact_record()
+    if not record:
+        return 0, 0, 0
+    print("\nChat summaries:")
+    mine = f"{AUTO_COMPACT_KEY} {record['window']}"
+    try:
+        choices = compaction_choices(claude_dir)
+    except (OSError, ValueError):
+        print("  [WARN] ~/.claude/settings.json cannot be read, so chat summaries were not checked")
+        return 0, 0, 1
+    if choices != [mine]:  # shortcut: one model's own window stops the check for every model; count by model when users set them
+        print(f"  [INFO] install set {mine}, and what is set now is {', '.join(choices) or 'no window'}, so chat summaries are not checked")
+        return 0, 0, 0
+    summarized, over = _chat_summaries(claude_dir / "projects", record["at"])
+    since = f"since install set {mine} on {date.fromtimestamp(record['at'])}"
+    if summarized:
+        print(f"  [OK] {summarized} chat(s) summarized automatically {since}")
+    elif over:
+        print(f"  [INFO] no chat has been summarized early {since}")
+    else:
+        print(f"  [INFO] no chat has grown long enough to be summarized yet {since}")
+    if over:
+        print(f"  [WARN] {over} chat(s) passed {LARGE_CONTEXT:,} tokens {since} with no summary. A chat that was already running may need a restart")
+    return int(bool(summarized) and not over), 0, int(bool(over))
 
 
 def missing_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
