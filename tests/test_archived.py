@@ -54,7 +54,7 @@ class FakeGh(unittest.TestCase):
             "FAKE_GH_ARCHIVED": "acme/old-app", "FAKE_GH_MODE": ""})
         env.start()
         self.addCleanup(env.stop)
-        repo_state.forget_said()
+        repo_state._said.clear()
         self.old = self.checkout("old-app")
         self.live = self.checkout("live-app")
 

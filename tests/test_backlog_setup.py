@@ -234,6 +234,17 @@ class SetupCase(unittest.TestCase):
     def config(self):
         return json.loads((self.repo / "docs" / "backlog-config.json").read_text())
 
+    def assert_config_matches_board(self, project):
+        """The project ID, each field ID and each option ID (with every board option present) match the live board."""
+        board = backlog_setup.read_board(backlog_setup.Api(self.fake.runner), project["id"])
+        config = self.config()
+        self.assertEqual(board["id"], config["projectId"])
+        live = {f["id"]: {o["name"]: o["id"] for o in f["options"]} for f in board["fields"]}
+        for key, entry in config["fields"].items():
+            with self.subTest(key):
+                self.assertIn(entry["id"], live)
+                self.assertEqual(live[entry["id"]], entry["options"])
+
     def seed_existing_board(self):
         project = self.fake.add_project(title="widgets")
         priority = self.fake.add_field(project, "Priority", ["P0", "P1", "P2"])
@@ -269,7 +280,7 @@ class TestNewRepo(SetupCase):
         status = self.fake.field(project, "Status")
         self.assertEqual({o["name"]: o["id"] for o in status["options"]}, config["fields"]["status"]["options"])
         self.assertEqual(["Backlog", "Ready", "In Progress", "QA", "Complete"], [o["name"] for o in status["options"]])
-        self.assertEqual([], backlog_setup.config_problems(config, backlog_setup.read_board(backlog_setup.Api(self.fake.runner), project["id"])))
+        self.assert_config_matches_board(project)
         self.assertIn("The board matches", self.text)
 
     def test_apply_installs_the_hook(self):
@@ -369,7 +380,7 @@ class TestExistingBoard(SetupCase):
         self.assertEqual({"Status": "Backlog", "Priority": "P0", "Size": "XL", "Work Type": "Epic"}, names["one"])
         self.assertEqual("Complete", names["three"]["Status"])
         self.assertIn("restored", self.text)
-        self.assertEqual([], backlog_setup.config_problems(self.config(), backlog_setup.read_board(backlog_setup.Api(self.fake.runner), project["id"])))
+        self.assert_config_matches_board(project)
 
     def test_a_restore_that_does_not_hold_exits_non_zero(self):
         self.fake.preserve_ids = False
@@ -470,8 +481,8 @@ class TestLauncher(SetupCase):
         self.assertEqual(1, self.call(str(self.repo), "--bogus")[0])
 
 
-class TestPagingAndConfigChecks(unittest.TestCase):
-    """read_items follows every page, and config_problems names each kind of mismatch."""
+class TestPaging(unittest.TestCase):
+    """read_items follows every page."""
 
     def test_read_items_reads_every_page(self):
         pages = {None: ("c1", True, 1), "c1": (None, False, 2)}
@@ -482,20 +493,6 @@ class TestPagingAndConfigChecks(unittest.TestCase):
                 return {"node": {"items": {"pageInfo": {"hasNextPage": more, "endCursor": cursor},
                                            "nodes": [{"id": f"I{n}", "content": {"number": n}}]}}}
         self.assertEqual([1, 2], [i["number"] for i in board_api.read_items(Api(), "P")])
-
-    def test_config_problems_names_each_mismatch(self):
-        board = {"id": "P", "fields": [{"id": "F", "options": [{"name": "Ready", "id": "R"}, {"name": "QA", "id": "Q"}]}]}
-        good = {"projectId": "P", "fields": {"status": {"id": "F", "options": {"Ready": "R", "QA": "Q"}}}}
-        self.assertEqual([], backlog_setup.config_problems(good, board))
-        cases = {
-            "projectId differs": {**good, "projectId": "X"},
-            "is not on the board": {**good, "fields": {"status": {"id": "G", "options": {}}}},
-            "option Ready id does not match": {**good, "fields": {"status": {"id": "F", "options": {"Ready": "Z", "QA": "Q"}}}},
-            "board option QA is missing": {**good, "fields": {"status": {"id": "F", "options": {"Ready": "R"}}}},
-        }
-        for words, config in cases.items():
-            with self.subTest(words):
-                self.assertTrue(any(words in p for p in backlog_setup.config_problems(config, board)))
 
 
 class TestWorkflows(SetupCase):
