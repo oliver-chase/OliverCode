@@ -239,8 +239,8 @@ def handoff_line(size: int, limit: int, tell: str = "Otherwise tell the owner in
     """The line that has a chat with no handoff written write one now. `tell` says what the owner hears about it."""
     return (f"This thread's context is {size:,} tokens, past {limit:,}, so each turn costs more than the work in it. Hand off now, "
             "without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints, which start the next thread "
-            "in the desktop app. Start no other session. If the app refuses to start the session or would only propose it, give large reads "
-            f"and builds to helpers, keep working and ask the owner nothing. {tell} "
+            "in the desktop app. Start no other session. If the app refuses to start the session or would only propose it, keep reads "
+            f"narrow, carry on and ask the owner nothing. {tell} "
             "The owner is never asked to start, type or approve a handoff.")
 
 

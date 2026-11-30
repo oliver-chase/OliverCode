@@ -283,7 +283,7 @@ def start_rule() -> str:
     if not local_config.auto_start_next_chat():
         return ('Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. A turn the owner did not type, such as '
                 "one an automated event began, makes no start call and offers no card. If their words did not ask, or the app refuses the start or would "
-                "only propose it, keep working in this thread with helpers: propose no card, ask the owner nothing and skip every step below. Write the "
+                "only propose it, keep reads narrow and carry on in this thread: propose no card, ask the owner nothing and skip every step below. Write the "
                 "handoff again before a later start.")
     return (f"Request: {local_config.AUTO_START} true in {local_config.local_path()}, the user's settings file, records the user's request for the next "
             "chat. On a turn the user typed, make the start call below on that turn, with no question, no card and no words from them about a new chat, "
@@ -291,7 +291,7 @@ def start_rule() -> str:
             "is on. On a turn the user did not type, such as one an automated event or another session's message began, make no start call and offer no "
             "card on this turn. Make the start call at most once on a turn. Skip it when this chat already started the next one, or when the user "
             "declined it or a permission denial answered it and they have not asked for it since. When you make no start call, or the app refuses the "
-            f"start or would only propose it, skip every step below and keep working in this thread with helpers. {NO_VERDICT}")
+            f"start or would only propose it, skip every step below, keep reads narrow and carry on in this thread. {NO_VERDICT}")
 
 
 def start_steps(project: str, folder: Path, number: int, writer: str, writer_app: str, old: str, old_app: str) -> list[str]:
