@@ -9,8 +9,8 @@ that only if it landed a story. The run waits for no reset after its end. A repo
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py), and one more call checks
 a rewrite before it replaces a body (#1657). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
-to `headsdown/report.md` and prints its path (#1662).
+reached, the usage limit cannot be waited out or `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
+to `headsdown/report.md` and prints its path (#1662), with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
 """
@@ -105,6 +105,14 @@ class Io:
         except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
             print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
             return []
+
+    def goal(self, record: dict) -> dict:
+        """Judge the run's stated goal as it ends (#1658). A fault in the check never fails the run, and the report says the goal is unknown."""
+        try:
+            return settle_stopped.goal_check(record, self.open_stories)
+        except Exception as exc:  # noqa: BLE001 -- the run has ended, so the check's fault is said in its log
+            print(f"The goal was not checked: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return {"verdict": "unknown", "evidence": f"The check failed: {type(exc).__name__}."}
 
     def keep_awake(self, pid: int) -> bool:
         """Hold the computer awake until process `pid` exits, so the hold lasts as long as the run and no model session is started for it. False when
@@ -390,6 +398,8 @@ def run(io=None) -> int:
             break
         io.sleep(CHECK_SECONDS)
     check_end(io, record, counted)  # the rows the last drain wrote as it ended
+    record["goal_check"] = io.goal(record)  # one reviewer, unless no goal, the cap or a hold stands (#1658)
+    check_end(io, record, counted)  # and the reviewer's own spend
     record["why"] = record["why"] or ALL_DONE
     record["ended"] = io.now()
     record["held_seconds"] = round(record["ended"] - record["start"]) if record.get("awake") else 0

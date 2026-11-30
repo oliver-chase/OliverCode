@@ -1344,7 +1344,17 @@ class TestRunReport(unittest.TestCase):  # #1662
         record["repos"][1]["landed"] = 4
         text = self.report(record)
         self.assertIn("The run record counts 4 landed and the run log names 1, so the count is unverified.", text)
-        self.assertIn("Goal: clear the P1s. Whether the run met it is unverified.", text)
+        self.assertIn("Goal: clear the P1s. Verdict: unknown. The goal was not checked.", text)
+
+    def test_the_goal_line_gives_the_reviewers_verdict_and_evidence_or_says_no_goal_was_stated(self):
+        met = self.record(goal="clear the P1s", goal_check={"verdict": "met", "evidence": "#5 landed the P1 fix."})
+        self.assertIn("Goal: clear the P1s. Verdict: met. #5 landed the P1 fix.", self.report(met))
+        missed = self.record(goal="clear the P1s", goal_check={"verdict": "not met", "evidence": "No commit names a P1."})
+        self.assertIn("Goal: clear the P1s. Verdict: not met. No commit names a P1.", self.report(missed))
+        capped = self.record(goal="clear the P1s", goal_check={"verdict": "unknown", "evidence": "The spending cap was reached, so no reviewer started."})
+        self.assertIn("Verdict: unknown. The spending cap was reached, so no reviewer started.", self.report(capped))
+        self.assertIn("No goal was stated.", self.report(self.record()))
+        self.assertNotIn("unverified", self.report(met))
 
     def test_where_we_need_you_gives_what_waits_and_a_recommendation_or_says_unknown(self):
         queued = [{"id": 3, "step": "Pick a plan", "story": 7, "key": "policy-stop:o/a#7"},
