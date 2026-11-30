@@ -6,7 +6,6 @@ from disk, moves .git out of a synced folder, and clears numbered sync-conflict 
 that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
 With --fix the daily run keeps one run-log row with each health failure and warning (#1732). On a maintainer's install (one whose settings name an engineBranch) it also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh, records the commit, exit code and test count for `olivercode health`, and adds them to that row.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
-Once a day `--fix` also ends each handed-off chat that is still running and quiet, after saving its work, and names each one ended or kept (session_reap, #1636).
 It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
@@ -49,7 +48,7 @@ DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP}
-REPORT_ONLY = {"blocker", "handoff", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
+REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks")
@@ -406,13 +405,6 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
             problem.removed = f"the job {label}" if problem.fixed else ""
         found.append(problem)
     return found
-
-
-def check_handed_off(fix: bool) -> list[Problem]:
-    """Each handed-off chat still running is ended by --fix once its work is saved, and each chat named or kept is listed with why (#1636)."""
-    from lib import session_reap
-    return [Problem("handoff", text, fixable=state != "kept", fixed=state == "ended", removed=text if state == "ended" else "")
-            for state, text in session_reap.sweep(fix)]
 
 
 def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
@@ -772,7 +764,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
@@ -847,7 +839,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or _hooks_queues_it(p):  # no owner decision settles a repeat gate block (#1569), a handed-off chat (#1636) or low memory (#1637)
+        elif p.step in REPORT_ONLY or _hooks_queues_it(p):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
