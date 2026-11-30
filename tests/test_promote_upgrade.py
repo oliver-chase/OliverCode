@@ -58,6 +58,7 @@ class TestPromoteUpgrade(test_land.TestPromote):
         ran = subprocess.run(["bash", str(REPO_ROOT / "scripts/qa/rehearse-upgrade.sh"), str(clone), "HEAD"], capture_output=True, text=True, timeout=600)
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertIn("Upgrade rehearsal passed", ran.stdout)
+        self.assertIn("the adopted repo is named by update, left unchanged", ran.stdout)  # the adopted repo was checked (#1729)
 
 
 class SandboxHome(unittest.TestCase):
