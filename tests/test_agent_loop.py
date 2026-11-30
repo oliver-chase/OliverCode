@@ -4,6 +4,7 @@ import functools
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
@@ -13,7 +14,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_agent_loop` finds _support
-from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -164,6 +165,123 @@ class TestValidationRow(unittest.TestCase):
         (self.home / "run-log.jsonl").mkdir()
         code, tail = self.validate("done\n", code=3)
         self.assertEqual((3, "done"), (code, tail))
+
+
+class TestValidationTurns(unittest.TestCase):
+    """#1714: a computer runs only as many validations as it has turns."""
+
+    def setUp(self):
+        self.repo, self.home, self.said, self.now = temp_dir(self), temp_dir(self), [], 0.0
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "validate.sh").write_text(f'test -n "${agent_loop.TURN_MARK}"\n')
+        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "turns", return_value=1),
+                        mock.patch.object(agent_loop.validated, "record")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
+
+    def hold(self):
+        held = agent_loop.turn(self.fail)
+        held.__enter__()
+        self.addCleanup(held.__exit__, None, None, None)
+        return functools.partial(held.__exit__, None, None, None)
+
+    def clock(self, on_sleep):
+        """agent_loop's clock, which a pause moves on 100 seconds before `on_sleep` runs."""
+        def sleep(_):
+            self.now += 100
+            self.assertLess(self.now, 1000, "the turn never came free")
+            on_sleep()
+
+        fake = mock.Mock(monotonic=lambda: self.now, sleep=sleep, time=lambda: self.now)
+        return mock.patch.object(agent_loop, "time", fake)
+
+    def test_a_second_validation_waits_for_the_first_says_so_once_and_then_runs(self):
+        release, ran, pauses = self.hold(), [], []
+
+        def pause():
+            pauses.append(len(ran))
+            if len(pauses) == 3:
+                release()
+
+        run = agent_loop.run_scope.run
+        with self.clock(pause), mock.patch.object(agent_loop.run_scope, "run", side_effect=lambda *a, **k: ran.append(1) or run(*a, **k)):
+            _, said = quiet(agent_loop.validate_code, self.repo)
+        self.assertEqual(([0, 0, 0], [1]), (pauses, ran))
+        self.assertEqual("Validation is waiting: every validation turn on this computer is held.\n", said)
+
+    def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
+        with mock.patch.object(agent_loop, "turns", return_value=2):
+            first = self.hold()
+            self.hold()
+            with self.clock(first), agent_loop.turn(lambda line, **_: self.said.append(line)) as (waited, _):
+                self.assertEqual((100, 1), (waited, len(self.said)))
+
+    def test_the_time_limit_and_the_recorded_seconds_start_at_the_turn(self):
+        git_repo = scratch_repo(self.repo, branch="story/17")
+        release, started = self.hold(), []
+
+        def run(*a, **k):
+            self.now += 7
+            return agent_loop.subprocess.CompletedProcess([], 0, "ok", None)
+
+        with self.clock(release), mock.patch.object(agent_loop.run_scope, "run", side_effect=run) as ran, \
+                mock.patch.dict(agent_loop.STAGE_START, {"story-17": 50.0}):
+            quiet(agent_loop.validate_code, git_repo, lambda: started.append(self.now))
+            self.assertEqual(150.0, agent_loop.STAGE_START["story-17"])  # the landing row's seconds leave the wait out
+        self.assertEqual(([100.0], agent_loop.VALIDATE_TIMEOUT), (started, ran.call_args.kwargs["timeout"]))
+        self.assertEqual(7, json.loads(agent_loop.run_log_lines()[-1])["seconds"])
+
+    def test_a_waiting_run_starts_when_the_holder_is_killed_though_its_child_lives_on(self):
+        code = ("import subprocess, sys, time\nfrom lib import agent_loop\n"
+                "with agent_loop.turn():\n"
+                "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL)\n"
+                "    print(child.pid, flush=True)\n    time.sleep(60)\n")
+        holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, start_new_session=True,
+                                  env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "scripts")})
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(os.killpg, holder.pid, signal.SIGKILL)
+        child = int(holder.stdout.readline())
+
+        def kill():
+            holder.kill()
+            holder.wait()
+
+        with self.clock(kill):
+            (result, said) = quiet(agent_loop.validate_code, self.repo)
+        self.assertEqual(0, result[0])
+        self.assertIn("is waiting", said)
+        os.kill(child, 0)  # still alive
+
+    def test_a_validation_inside_a_validation_takes_no_turn(self):
+        self.hold()
+        with mock.patch.dict(os.environ, {agent_loop.TURN_MARK: "1"}), self.clock(lambda: self.fail("it waited")):
+            self.assertEqual(((0, ""), ""), quiet(agent_loop.validate_code, self.repo))
+
+    def test_a_run_marks_its_environment_and_frees_its_turn_when_it_ends_or_raises(self):
+        self.assertEqual(0, agent_loop.validate_code(self.repo)[0])  # the script fails without the mark
+        with mock.patch.object(agent_loop.run_scope, "run", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            agent_loop.validate_code(self.repo)
+        self.hold()  # a turn still held would call self.fail
+
+    def test_a_home_that_cannot_be_written_runs_at_once(self):
+        blocked = self.home / "a-file"
+        blocked.write_text("")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(blocked)}), self.clock(lambda: self.fail("it waited")):
+            self.assertEqual(((0, ""), ""), quiet(agent_loop.validate_code, self.repo))
+
+
+class TestTurnCount(unittest.TestCase):
+    """#1714: one turn under 16 cores or 16 GB, else the smaller of cores and GB over 8, at most 4."""
+
+    def test_the_turns_follow_the_cores_and_the_memory(self):
+        for cores, gb, expected in ((8, 8, 1), (15, 64, 1), (64, 15, 1), (16, 16, 2), (24, 64, 3), (64, 24, 3), (32, 32, 4), (128, 512, 4)):
+            with self.subTest(cores=cores, gb=gb), mock.patch.object(agent_loop.os, "cpu_count", return_value=cores), \
+                    mock.patch.object(agent_loop.os, "sysconf", side_effect={"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": gb * 2**18}.get):
+                self.assertEqual(expected, agent_loop.turns())
+        with mock.patch.object(agent_loop.os, "cpu_count", return_value=64), mock.patch.object(agent_loop.os, "sysconf", side_effect=OSError):
+            self.assertEqual(1, agent_loop.turns())
 
 
 class TestValidationCommand(unittest.TestCase):

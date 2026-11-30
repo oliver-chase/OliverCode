@@ -71,24 +71,37 @@ def _run(wt: Path, log, *cmd: str, env: dict | None = None) -> bool:
         return False
 
 
-def _validates(wt: Path, log, say=print) -> bool:
-    """Validate up to twice, each run in a temp folder of its own and held to the runner's time limit (#1615). Every line goes to the log, and each
-    gate's start, finish and budget line also prints at that moment."""
+class _Stop(Exception):
+    """Ends a landing from inside its validation with the result word it carries."""
+
+
+def _validates(wt: Path, log, say=print, after_wait=None) -> bool:
+    """Validate up to twice, each run holding a validation turn (#1714), in a temp folder of its own and held to the runner's time limit (#1615). Every
+    line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
+    `after_wait` with the seconds, and is not needed when that returns True."""
+    def waiting(line: str, flush: bool = True) -> None:
+        log.write(line + "\n")
+        log.flush()
+        say(line, flush=flush)
+
     for _ in range(2):
-        try:
-            with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, cwd=wt, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
-                for line in proc.stdout:
-                    log.write(line)
-                    if line.startswith(PROGRESS):
-                        say(line.rstrip("\n"), flush=True)
-                code = proc.wait()
-            if proc.timed_out:
-                log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
-            elif code == 0:
+        with agent_loop.turn(waiting) as (waited, env):
+            if waited and after_wait and after_wait(waited):
                 return True
-        except OSError as exc:
-            log.write(f"validate: {exc}\n")
+            try:
+                with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                    for line in proc.stdout:
+                        log.write(line)
+                        if line.startswith(PROGRESS):
+                            say(line.rstrip("\n"), flush=True)
+                    code = proc.wait()
+                if proc.timed_out:
+                    log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
+                elif code == 0:
+                    return True
+            except OSError as exc:
+                log.write(f"validate: {exc}\n")
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
@@ -777,19 +790,15 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
     area = intake.files_area(body)
     deadline, attempt, told = time.monotonic() + BUDGET, 0, set()
     head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()  # the branch's own commits, put back when the squashed commit conflicts (#1585)
-    while attempt < TRIES or time.monotonic() < deadline:
-        if attempt >= TRIES:
-            log.write("--- main moved again, waiting to retry\n")
-            log.flush()
-            time.sleep(PAUSE)
-        attempt += 1
-        _run(wt, log, "git", "fetch", "-q", "origin")
+
+    def rebased() -> bool:
+        """Squash and rebase on the fetched base and check the commit. True when its tree has a pass on record. Raises _Stop on a refusal."""
         if not squash(wt, story, log):
-            return "squash-failed", ""
+            raise _Stop("squash-failed")
         if not _run(wt, log, "git", "rebase", f"origin/{base}"):
             _run(wt, log, "git", "rebase", "--abort")
             _run(wt, log, "git", "reset", "-q", "--keep", head)
-            return "rebase-conflict", ""
+            raise _Stop("rebase-conflict")
         # a file outside the Files area is named and still lands: refusing it made every restart repeat the edit, and the reader judges it (#1073)
         outside = [p for p in gitfiles.run(wt, "diff", "--name-only", "--no-renames", f"origin/{base}", "HEAD").stdout.splitlines()
                    if area and not intake.in_area(p, area)]
@@ -800,7 +809,7 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         refused, gone = weakening(wt, f"origin/{base}", body)
         if refused:
             log.write(refused + "\n")
-            return "weakened-test", ""
+            raise _Stop("weakened-test")
         if gone:
             names = ", ".join(gone)
             log.write(f"Removed tests that story #{story} names: {names}.\n")
@@ -809,8 +818,27 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         passed = validated.recorded_pass(tree) if tree else None  # a pass on record for this tree stands; a rebase that changed it has none (#910)
         if passed:
             log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses that record and does not validate again\n")
-        elif not _validates(wt, log):
-            return "validate-failed", ""
+        return bool(passed)
+
+    def waited(seconds: float) -> bool:
+        """After a wait for a turn, validate what the base holds now, and leave the wait out of the retry budget (#1714)."""
+        nonlocal deadline
+        deadline += seconds
+        _run(wt, log, "git", "fetch", "-q", "origin")
+        return not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD") and rebased()
+
+    while attempt < TRIES or time.monotonic() < deadline:
+        if attempt >= TRIES:
+            log.write("--- main moved again, waiting to retry\n")
+            log.flush()
+            time.sleep(PAUSE)
+        attempt += 1
+        _run(wt, log, "git", "fetch", "-q", "origin")
+        try:
+            if not rebased() and not _validates(wt, log, after_wait=waited):
+                return "validate-failed", ""
+        except _Stop as stop:
+            return stop.args[0], ""
         _run(wt, log, "git", "fetch", "-q", "origin")
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             continue
@@ -1066,12 +1094,12 @@ def promote(repo: Path, say=print) -> int:
             took = []
             for ref, label in ((f"origin/{main}", main), (head, staging)):
                 gitfiles.run(wt, "checkout", "-q", "--detach", ref)
-                began = time.monotonic()
-                passed, tail = agent_loop.validate(wt)
-                took.append(time.monotonic() - began)
+                began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
+                passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
                 if not passed:
                     say(f"Refused: {label} quick validation:\n{tail}")
                     return 1
+                took.append(time.monotonic() - began[0])
             main_s, stg_s = took
             if stg_s >= main_s * SLOWER:
                 say(f"Staging is slower than main, so nothing was promoted: {staging} took {stg_s:.0f}s and {main} took {main_s:.0f}s (limit {SLOWER}x).")
