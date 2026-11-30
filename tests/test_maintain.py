@@ -139,7 +139,7 @@ class TestMemory(Base):
     def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
         steps = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout", "check_outsiders",
                  "check_queues", "check_suite", "check_failure_gaps", "check_state", "check_run_folders", "check_hooks_path", "check_retired_jobs",
-                 "check_handed_off", "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks")
+                 "check_handed_off", "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics")
         with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in steps}), mock.patch.object(maintain.placement, "config"):
             self.levels = [2, 1, 1]
             texts = [p.text for p in maintain.run(True, health=False)]
@@ -427,7 +427,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
                   "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off", "check_memory")
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off", "check_memory", "check_epics")
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():

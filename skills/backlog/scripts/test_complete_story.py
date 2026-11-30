@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import subprocess
@@ -324,6 +325,228 @@ class CompleteStory(unittest.TestCase):
             code, _, calls = self.run_it("builder-only.json", live=lambda c, oc, root: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
             self.assertEqual(code, 0)
             self.assertTrue(any("Live: hook entry Stop wip_save.py" in c for c in calls))
+
+
+class CloseEpics(unittest.TestCase):
+    """Each finished epic closes itself, after a story close and in the daily job, through a fake gh runner (#1713)."""
+
+    CFG = {"repoOwner": "o", "repoName": "r", "projectId": "PVT_x", "projectNumber": 1, "projectOwner": "o",
+           "fields": {"status": {"id": "F1", "options": {"Complete": "OPT_DONE"}}}}
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp()).resolve()  # OC_ROOT is a resolved path too
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.issues, self.subs, self.comments, self.calls, self.refuse = {}, {}, {}, [], None
+
+    def issue(self, number, subs=(), body="Work type: Epic.", who="OWNER", labels=()):
+        """An open issue. `subs` holds (number, close reason) pairs, and a reason of "open" is an open sub-issue."""
+        self.issues[number] = {"number": number, "body": body, "author_association": who, "labels": [{"name": n} for n in labels]}
+        self.subs[number] = list(subs)
+
+    def runner(self, args):
+        self.calls.append(" ".join(args))
+        if self.refuse and self.refuse in self.calls[-1]:
+            return subprocess.CompletedProcess([], 1, "", "HTTP 403:\nrefused")
+        path = next((a for a in args if a.startswith("repos/")), "")
+        found = re.search(r"issues/(\d+)", path)
+        number, rows = int(found.group(1)) if found else 0, []
+        if "issues?state=open" in path:
+            for n, issue in self.issues.items():
+                done = sum(reason != "open" for _, reason in self.subs[n])
+                rows.append({**issue, "sub_issues_summary": {"total": len(self.subs[n]), "completed": done}})
+        elif "/sub_issues" in path:
+            rows = [{"number": n, "state": "open" if reason == "open" else "closed", "state_reason": None if reason == "open" else reason}
+                    for n, reason in self.subs[number]]
+        elif "--slurp" in args:
+            return subprocess.CompletedProcess([], 0, json.dumps([self.comments.get(number, [])]), "")
+        elif ".body" in args:
+            return subprocess.CompletedProcess([], 0, self.issues.get(number, {}).get("body", ""), "")
+        elif any("projectsV2" in a for a in args):
+            rows = [{"number": n, "id": f"PVTI_{n}", "repo": ""} for n in self.subs]
+        elif "state=closed" in args:
+            self.issues.pop(number, None)  # a closed issue leaves the open list, and its parent counts it as closed
+            for pairs in self.subs.values():
+                pairs[:] = [(n, "completed" if n == number else reason) for n, reason in pairs]
+        return subprocess.CompletedProcess([], 0, "\n".join(json.dumps(r) for r in rows), "")
+
+    def check(self, **kwargs):
+        out, err = io.StringIO(), io.StringIO()
+        closed = cs.close_epics(self.CFG, self.home, runner=self.runner, out=out, err=err, **kwargs)
+        return closed, out.getvalue(), err.getvalue()
+
+    def posted(self):
+        return [c for c in self.calls if "-f body=" in c]
+
+    def writes(self):
+        return [c for c in self.calls if "-f body=" in c or "PATCH" in c or "mutation" in c]
+
+    def close_story(self, number):
+        cfg = self.home / "docs" / "backlog-config.json"
+        cfg.parent.mkdir(exist_ok=True)
+        cfg.write_text(json.dumps(self.CFG))
+        self.comments[number] = [CompleteStory.entry("abc1234", "OWNER")]
+        out, err = io.StringIO(), io.StringIO()
+        code = cs.main(["--story", str(number), "--config", str(cfg), "--evidence", "done"], runner=self.runner, out=out, err=err,
+                       pushed=lambda commit, root=None: None)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_last_sub_story_closing_through_the_script_closes_the_epic_and_calls_no_model(self):
+        self.issue(5, [(54, "open"), (7, "completed")])
+        self.issue(54, body="Epic: #5")
+        with unittest.mock.patch.object(subprocess, "Popen", side_effect=AssertionError("no process, so no model")):
+            code, out, err = self.close_story(54)
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertIn("o/r#5 is Complete, commented, closed and archived", out)
+        comment = self.posted()[-1]
+        for wanted in ("issues/5/comments", "- #54: closed as completed", "- #7: closed as completed", "No epic scenario was run.", cs.CLOSE_MARKER):
+            self.assertIn(wanted, comment)
+
+    def test_a_list_that_still_shows_the_closed_story_as_open_holds_nothing(self):
+        self.issue(5, [(54, "completed")])
+        self.issue(54, body="Epic: #5")
+        self.subs[5] = [(54, "completed")]
+        stale = self.runner
+        def runner(args):
+            done = stale(args)
+            if any("issues?state=open" in a for a in args):
+                rows = [json.loads(line) for line in done.stdout.splitlines()]
+                rows[0]["sub_issues_summary"]["completed"] = 0
+                done.stdout = "\n".join(json.dumps(r) for r in rows)
+            return done
+        self.runner = runner
+        self.assertEqual([5], self.check(done=[54])[0])
+
+    def test_an_epic_closed_by_hand_or_merge_closes_with_the_same_comment_and_no_run_output(self):
+        self.issue(5, [(7, "completed")], body="the goal", labels=["Epic"])
+        closed, out, err = self.check()
+        self.assertEqual(([5], ""), (closed, err), out)
+        self.assertIn("- #7: closed as completed", self.posted()[0])
+
+    def test_each_dropped_sub_story_is_named_with_its_close_reason(self):
+        self.issue(5, [(7, "completed"), (8, "not_planned"), (9, "duplicate"), (10, None)])
+        self.assertEqual([5], self.check()[0])
+        for wanted in ("- #8: closed as not planned", "- #9: closed as duplicate", "- #10: closed with no reason given"):
+            self.assertIn(wanted, self.posted()[0])
+
+    def test_a_sub_issue_of_another_repo_is_not_named_as_one_of_this_repo(self):
+        text = cs.epic_evidence("o/r", [{"number": 3, "state_reason": "completed", "repository_url": "https://api.github.com/repos/o/other"},
+                                        {"number": 4, "state_reason": "completed", "repository_url": "https://api.github.com/repos/o/r"}])
+        self.assertIn("- #3 of another repo: closed", text)
+        self.assertIn("- #4: closed", text)
+
+    def test_an_epic_with_everything_dropped_stays_open_and_one_line_says_why(self):
+        self.issue(5, [(8, "not_planned"), (9, "duplicate")])
+        self.issue(6, [(7, "completed")])  # its close starts a second pass, which says nothing again
+        closed, _, err = self.check()
+        self.assertEqual([6], closed)
+        self.assertEqual("complete_story: o/r#5 stays open: no sub-issue closed as completed\n", err)
+
+    def test_an_unfinished_epic_stays_open(self):
+        self.issue(1)
+        self.issue(2, [(7, "completed"), (8, "open")])
+        self.issue(3, [(7, "completed")])
+        self.issue(30, body="Work type: Story.\nEpic: #3")
+        self.issue(4, [(7, "completed")])
+        self.issue(40, body="**Epic:** o/r#4", who="NONE")
+        self.assertEqual([], self.check()[0])
+        self.assertEqual([], self.writes())
+
+    def test_a_story_of_another_repo_in_an_epic_line_holds_nothing_here(self):
+        self.issue(3, [(7, "completed")])
+        self.issue(30, body="Epic: o/other#3")
+        self.assertEqual([3], self.check()[0])
+
+    def test_a_parent_that_is_no_epic_an_outside_epic_and_an_owner_labelled_epic_are_left_to_a_person(self):
+        done = [(7, "completed")]
+        self.issue(1, done, body="Work type: Story.")
+        self.issue(2, done, who="NONE")
+        self.issue(3, done, labels=["owner-action"])
+        self.assertEqual([], self.check()[0])
+        self.assertEqual(1, len(self.calls), self.calls)  # the one read of the open issues
+
+    def test_a_parent_epic_closes_in_the_same_pass_and_the_open_issues_are_read_once(self):
+        self.issue(1, [(2, "open")])
+        self.issue(2, [(7, "completed")], body="Work type: Epic.\nEpic: #1")
+        self.assertEqual([2, 1], self.check()[0])
+        self.assertEqual(1, sum("issues?state=open" in c for c in self.calls))
+
+    def test_an_epic_with_a_builder_entry_keeps_the_pushed_and_live_checks(self):
+        self.issue(5, [(7, "completed")])
+        self.comments[5] = [CompleteStory.entry("abc1234", "OWNER")]
+        closed, _, err = self.check(pushed=lambda commit, root=None: f"commit {commit} is not on origin/main")
+        self.assertEqual([], closed)
+        self.assertIn("o/r#5 not completed: commit abc1234 is not on origin/main", err)
+        with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
+            closed, _, err = self.check(pushed=lambda commit, root=None: None, live=lambda *a: ("the installed checkout lacks abc", None))
+            self.assertEqual([], closed)
+            self.assertIn("the installed checkout lacks abc", err)
+            self.assertEqual([], self.writes())
+            closed = self.check(pushed=lambda commit, root=None: None, live=lambda *a: (None, "Live: proof."))[0]
+        self.assertEqual([5], closed)
+        self.assertIn("Live: proof.", self.posted()[0])
+
+    def test_a_refused_read_or_write_leaves_the_story_closed_names_it_in_one_line_and_is_tried_again(self):
+        for fail in ("issues?state=open", "issues/5/sub_issues", "--slurp repos/o/r/issues/5/comments", "repos/o/r/issues/5 --jq .body",
+                     "issues/5/comments -f", "PATCH repos/o/r/issues/5 "):
+            with self.subTest(fail=fail):
+                self.issues, self.subs = {}, {}
+                self.issue(5, [(54, "open")])
+                self.issue(54, body="Epic: #5")
+                self.refuse = fail
+                code, out, err = self.close_story(54)
+                self.assertEqual(0, code, out)
+                self.assertIn("#54 is Complete", out)
+                self.assertEqual(1, len(err.splitlines()), err)
+                self.assertIn("HTTP 403: refused", err)
+                self.assertIn(5, self.issues)
+                self.refuse = None
+                self.assertEqual([5], self.check()[0])
+
+    def test_a_refused_card_write_after_the_epic_closed_is_queued_to_run_again(self):
+        self.issue(5, [(7, "completed")])
+        self.refuse = "updateProjectV2ItemFieldValue"
+        _, _, err = self.check()
+        self.assertEqual(1, len(err.splitlines()), err)
+        queued = (self.home / "gh-queue.jsonl").read_text()
+        self.assertIn("updateProjectV2ItemFieldValue", queued)
+        self.assertIn("archiveProjectV2Item", queued)
+
+    def test_the_daily_fix_run_checks_each_repo_whose_config_names_its_origin_and_no_users_olivercode_checkout(self):
+        from lib import maintain
+        def repo(name, slug, origin=None):
+            path = self.home / name
+            (path / "docs").mkdir(parents=True)
+            (path / "docs" / "backlog-config.json").write_text(json.dumps({**self.CFG, "repoName": slug}))
+            subprocess.run(["git", "init", "-q", str(path)], check=True)
+            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", f"https://github.com/o/{origin or slug}.git"], check=True)
+            return path
+        engine, mine = repo("engine", "engine"), repo("mine", "r")
+        fork, private = repo("fork", "theirs", origin="fork"), repo("private", "private")
+        self.issue(5, [(7, "completed")])
+        settings = self.home / "local.json"
+
+        def daily(fix=True, saved="{}"):
+            settings.write_text(saved)
+            self.calls.clear()
+            with unittest.mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}), \
+                    unittest.mock.patch.object(maintain, "OC_ROOT", engine), unittest.mock.patch.object(maintain.intake, "OC_ROOT", engine), \
+                    unittest.mock.patch.object(maintain, "_repos", return_value=[mine, fork]), \
+                    unittest.mock.patch.object(maintain.repo_repair, "adopted", return_value=[mine, private]), \
+                    unittest.mock.patch.object(cs, "gh_api", self.runner), unittest.mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual([], maintain.check_epics(None, fix))
+            return [c.split("repos/")[1].split("/issues")[0] for c in self.calls if "issues?state=open" in c]
+
+        self.assertEqual([], daily(fix=False))
+        self.assertEqual(["o/r", "o/private"], daily())
+        self.issue(5, [(7, "completed")])
+        self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"engineBranch": "staging"}'))
+        with unittest.mock.patch.object(maintain, "check_epics", return_value=[]) as step, \
+                unittest.mock.patch.object(maintain.placement, "config"), unittest.mock.patch.multiple(maintain, **{
+                    name: unittest.mock.Mock(return_value=[]) for name in dir(maintain) if name.startswith("check_") and name != "check_epics"}), \
+                unittest.mock.patch.object(maintain.repo_repair, "check", return_value=[]):
+            maintain.run(True, health=False)
+        self.assertTrue(step.call_args.args[1])
 
 
 class LiveCheck(unittest.TestCase):

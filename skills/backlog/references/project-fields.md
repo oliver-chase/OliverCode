@@ -34,7 +34,7 @@ gh api -X GET search/issues -f q="repo:$REPO is:issue <topic>" --jq '.items[] | 
 
 `gh project`, `gh issue` and `gh api graphql` share one 5,000-point hourly GraphQL budget across every agent on the machine. The REST commands use the core budget, so read an issue, its comments and post a comment through `gh api repos/$REPO/issues/N` (and `.../comments`). Set a story's Status, Priority, Size and Work type in one `batch_project.py` run per story, and move its card once. `olivercode gh-limit report` prints the hour's GraphQL points and REST requests as separate lines, then each by session and command. `gh api rate_limit` costs nothing. `check_board_hygiene.py` reuses a board list under 10 minutes old (`--no-cache` reads live) and stops below 500 points.
 
-## Check a parent Epic's real completion before closing
+## Check a parent Epic's real completion
 
 ```bash
 gh api graphql -f query="{ repository(owner: \"$(jq -r '.repoOwner' "$CONFIG")\", name: \"$(jq -r '.repoName' "$CONFIG")\") { issue(number: <parent>) { subIssuesSummary { total completed } } } }"

@@ -13,6 +13,7 @@ It reports health's temp folder warning without counting it as a failure, and wi
 that no process holds and where nothing changed for 3 days (#1638).
 Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
+With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
 """
 
 from __future__ import annotations
@@ -453,6 +454,29 @@ def check_outsiders(fix: bool) -> list[Problem]:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False)]
 
 
+def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """With --fix, close each finished epic (complete_story.close_epics, #1713) of each repo with a backlog config that bug intake covers and
+    each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
+    returns no problem, since each close and failed check prints its own line and the next run tries again."""
+    if not fix:
+        return []
+    import complete_story  # intake puts the backlog skill's scripts on the path
+    maintainer = bool(local_config.setting("engineBranch"))
+    checked: set[str] = set()
+    for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
+        if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
+            continue
+        try:
+            board = local_config.backlog_config(repo)
+            slug = f"{board['repoOwner']}/{board['repoName']}".lower()
+            if slug not in checked and slug == agent_loop.origin_of(repo):
+                checked.add(slug)
+                complete_story.close_epics(board, repo)
+        except Exception as exc:  # noqa: BLE001 -- one repo's epic check never stops the daily repair
+            print(f"maintain: the epic check for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return []
+
+
 def suite_record(code: int, out: str) -> dict:
     """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
     The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""
@@ -719,7 +743,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_handed_off(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}

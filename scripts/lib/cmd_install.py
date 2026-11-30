@@ -235,7 +235,8 @@ def install_jobs() -> tuple[Job, ...]:
             "a link in ~/.claude is broken, archives older sync copies, moves .git out of synced folders, downloads git files iCloud evicted, "
             "resets an absolute core.hooksPath and updates your owner queue. A fresh Claude session reads new failures and confirmed slowdowns. "
             "The job files or reopens bug stories on GitHub, files a story for a regression or comments on the open story that covers it, "
-            "and puts a line about that slowdown in your owner queue. A maintainer's install also runs OliverCode's tests",
+            "and puts a line about that slowdown in your owner queue. Closes each epic whose sub-issues are all closed. "
+            "A maintainer's install also runs OliverCode's tests",
             "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself, new failures are not filed "
             "as bugs and slowdowns are not reported"),
     )

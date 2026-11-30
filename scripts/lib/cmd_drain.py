@@ -614,6 +614,7 @@ class Io:
         done = subprocess.run([sys.executable, str(scripts / "complete_story.py"), "--story", str(n), "--config", str(config), "--evidence", evidence],
                               capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if done.returncode == 0:
+            print(done.stdout + done.stderr, end="", flush=True)  # the epic check after the close reports here (#1713)
             agent_loop.log_stage(f"story-{n}", self.repo.name, stage, reason=why if stage == "closed" else "")
             return True, ""
         return False, (done.stdout + done.stderr).strip()[-500:]
