@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, gitfiles, local_config, session_reap
+from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, local_config, session_reap
 
 USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
@@ -126,22 +126,21 @@ def next_thread(project: str) -> int:
 def stored_state() -> dict:
     """thread-sessions.json with each key a dict, {} for a key that is absent or not one."""
     found = stored(THREAD_SESSIONS)
-    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "checks", "written")
+    keys = ("sessions", "pinned", "reserved", "apps", "checks", "written")
     return {key: found[key] if isinstance(found.get(key), dict) else {} for key in keys}
 
 
 @contextmanager
 def thread_state():
     """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
-    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time it was retired and the time its
-    handoff was last written, for session_reap. `closes` is read by session_reap too and is never cut. `written` is never cut: it maps each session() key
-    that wrote a handoff to whether another chat read it, so an old chat is never taken for one that wrote none. `checks` maps each
-    reading thread's app id to what `check` needs: its project and number, the writer it took over and the calls `check` already printed."""
+    `apps` maps each session() key to its app id. `written` is never cut: it maps each session() key that wrote a handoff to whether another chat read
+    it, so an old chat is never taken for one that wrote none. `checks` maps each reading thread's app id to what `check` needs: its project and number,
+    the writer it took over and the calls `check` already printed."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
         state = stored_state()
         yield state
-        for key in ("sessions", "apps", "retired", "checks"):
+        for key in ("sessions", "apps", "checks"):
             state[key] = dict(list(state[key].items())[-KEEP_SESSIONS:])
         failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
 
@@ -286,11 +285,8 @@ def start_rule() -> str:
 
 def start_steps(project: str, folder: Path, number: int, writer: str, writer_app: str, old: str, old_app: str) -> list[str]:
     """The calls the thread `writer` makes to start thread `number` in the desktop app, with its name and the pin, and when to make none of them."""
-    saving = session_reap.enabled()
     background = (f"This is the next {project} thread. The last one wrote a handoff with the goal, decisions, constraints and next steps. "
                   "Read it with the command in the prompt before any other work.")
-    if saving:  # told before the file exists, since the old thread saves it only once its check ends (#1668)
-        background += f" The last thread's replies after its handoff are saved to {session_reap.replies_path(project)} once it ends."
     steps = [f"Refusal: {final()}",
              start_rule(),
              f'Start: call start_session with initiation "user_asked", title "{project} {number}", model sonnet, background "{background}" '
@@ -299,11 +295,10 @@ def start_steps(project: str, folder: Path, number: int, writer: str, writer_app
              "Pin: call set_pinned for the new session with pinned=true.",
              unpin_step(writer, writer_app, "once the new session has started, "),
              unpin_step(old, old_app) if old and old != writer else ""]
-    save = (f", so the check saves that reply to {session_reap.replies_path(project)}" if saving else "")
     return [step for step in steps if step] + [
         "Background: once the new session starts, stop every watch, monitor, timer, scheduled wake-up and background command this thread started, except a "
         "drain or a heads down run, which keeps running. One that runs or waits on a helper, a land or a validation stops only after that work ends. Reply "
-        f"with that work's result{save}."]
+        "with that work's result."]
 
 
 def next_thread_steps(project: str, folder: Path) -> list[str]:
@@ -356,11 +351,6 @@ def write(project: str, draft: Path, folder: Path) -> int:
     print(f"Handoff written: {target}. It is the only {project} handoff.")
     print("\n".join(next_thread_steps(project, folder)))
     return 0
-
-
-def uncommitted(folder: Path) -> bool:
-    """Whether `folder` is a git repo with uncommitted changes. A folder outside a repo has none."""
-    return bool(gitfiles.run(folder, "status", "--porcelain", timeout=30).stdout.strip())
 
 
 def title_of(app: str) -> str:

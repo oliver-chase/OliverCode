@@ -376,7 +376,7 @@ class TestNothingIsMissed(unittest.TestCase):
     def test_every_setting_the_code_reads_has_a_line(self):
         files = [p for root in ("scripts", "skills") for p in (REPO_ROOT / root).rglob("*.py") if not p.name.startswith("test_")]
         read = settings_read(files)
-        for known in ("engineBranch", "repoRoot", "watchRoots", "auditMode", "closeHandedOffChats", "schedules"):
+        for known in ("engineBranch", "repoRoot", "watchRoots", "auditMode", "schedules"):
             self.assertIn(known, read)
         missing = sorted((set(read) | set(local_config.DEFAULTS)) - set(cmd_guide.SETTING_LINES))
         self.assertEqual([], missing, f"add a line to cmd_guide.SETTING_LINES for: {', '.join(missing)}")
