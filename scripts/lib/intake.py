@@ -292,7 +292,7 @@ TASK_BRIEF = ("You are a fresh reader of one confirmed rise in the tokens a sche
               "one of: REGRESSION (you found a cause that the instructions, code or a setting can change), or NOT A BUG (the recent runs found more work, an intended "
               "change accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, one "
               "sentence>`. For NOT A BUG give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
-SLOWEST_MODULES = 5  # the saved test modules the reader of a test run rise is given
+SLOWEST_MODULES = 5  # the saved test modules a speed story and the reader of a test run rise are given
 
 
 def seen_path() -> Path:
@@ -388,8 +388,8 @@ def story_text(rest: str, candidate: dict, epic: int) -> tuple[str, str]:
     return (title.group(1).strip() if title else "Fix a failure OliverCode found")[:120], body + tail
 
 
-def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready") -> int | None:
-    """Create the issue over REST and set its card's status (Ready unless told otherwise). Returns its number, or None when it was not created."""
+def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "Ready", fields: dict | None = None) -> int | None:
+    """Create the issue over REST and set its card's status (Ready unless told otherwise) and any other FIELDS. Returns its number, or None when it was not created."""
     done = gh(["-X", "POST", f"repos/{slug}/issues", "-f", f"title={title}", "-f", f"body={body}"])
     try:
         n = int(json.loads(done.stdout)["number"]) if done.returncode == 0 else None
@@ -398,7 +398,7 @@ def file_story(slug: str, root: Path, title: str, body: str, gh, status: str = "
     if n:
         from lib import cmd_dispatch  # local import: cmd_dispatch loads the modules that import this one
         cfg = backlog_config(root)
-        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status}}]}]))
+        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status, **(fields or {})}}]}]))
     return n
 
 
@@ -488,10 +488,16 @@ def counted_validations(rows: list[dict], name: str, slug: str, timed: bool = Fa
     return counted
 
 
+def slowest_modules(root: Path) -> list[str]:
+    """Up to SLOWEST_MODULES of the test runner's saved timings of ROOT, slowest first, each as "name at 1.0s"."""
+    ranked = sorted(smoke_runner.load_timings(root).items(), key=lambda item: -item[1])[:SLOWEST_MODULES]
+    return [f"{module} at {seconds:.1f}s" for module, seconds in ranked]
+
+
 def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
-    """{"repo", "shortest", "budget", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None. The budget is the
-    repo's validationBudgetSeconds, else 300. `slowest` names the slowest test module from the test runner's saved timings, or says it is not recorded.
-    It reads the run log and the repo's files, and it files nothing and makes no model call (#1640)."""
+    """{"repo", "times", "budget", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None. The budget is the
+    repo's validationBudgetSeconds, else 300. `times` are those 3, oldest first, and `slowest` is slowest_modules (#1640).
+    It reads the run log and the repo's files, and it makes no model call."""
     try:
         cfg = backlog_config(root)
     except (OSError, ValueError):
@@ -503,9 +509,32 @@ def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
     newest = counted_validations(run_rows() if rows is None else rows, root.name, slug)[-SLOW_RUNS:]
     if len(newest) < SLOW_RUNS or min(newest) <= budget:
         return None
-    slowest = max(smoke_runner.load_timings(root).items(), key=lambda item: item[1], default=None)
-    return {"repo": root.name, "shortest": min(newest), "budget": budget,
-            "slowest": f"{slowest[0]} at {slowest[1]:.1f}s" if slowest else "not recorded"}
+    return {"repo": root.name, "times": newest, "budget": budget, "slowest": slowest_modules(root)}
+
+
+def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
+    """(title, body) of the speed story for SLOW, a slow_validation result, written with no model call (#1718). It has no Files area line, so the drain
+    names its files, and its epic is #0 until it is filed."""
+    from lib import cmd_fleet  # local import: cmd_fleet loads the modules that import this one
+    name, budget = slow["repo"], f"{slow['budget']:g}"
+    older = cmd_fleet._runner_state(OC_ROOT, root) == "older"
+    facts = [f"Budget: {budget}s.", f"The newest {SLOW_RUNS} counted drain validations, oldest first: {', '.join(f'{s}s' for s in slow['times'])}.",
+             f"Slowest test modules the test runner saved: {', '.join(slow['slowest']) or 'none recorded'}."]
+    if older:
+        facts.append(f"{cmd_fleet.RUNNER} is an older copy of OliverCode's test runner.")
+    body = (f"**As the owner**, I want {name}'s validation to run faster, so that test time comes down.\n\n"
+            "```gherkin\nFeature: Faster validation\n  Scenario: The slow parts run faster\n"
+            f"    Given each of the newest {SLOW_RUNS} drain validations ran past the {budget} second budget\n"
+            f"    When the slowest modules{' and the older test runner copy' if older else ''} named below are made to run faster\n"
+            "    Then the validation time is recorded before and after the change\n"
+            "    And every test and assertion is kept\n"
+            "    And closing the story does not require reaching the budget\n```\n\n" + "\n".join(facts) +
+            "\n\nExisting coverage checked: bug intake found no open speed story and no open slowdown story for this test run. "
+            "Second opinion skipped: bug intake wrote this from the run log with no model call.\n\n"
+            "Fit: the smallest change that speeds up the parts named, in the code that exists.\n\n"
+            "Repeatable: yes, once for each repo and budget.\n\n"
+            f"Epic: #0\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\nFound by bug intake ({sig}).\n")
+    return f"Speed up {name} validation, which runs past its {budget}s budget"[:120], body
 
 
 def repo_rows(rows: list[dict], slug: str) -> list[dict]:
@@ -627,8 +656,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
     if not series["size"]:
         across = [f"- {line}" for _, at, line in commits if before[0][0] - 3600 <= at <= new[-1][0] + 3600]
         parts.append("Every commit landed across both sets of runs:\n" + ("\n".join(across) or "none"))
-        slowest = sorted(smoke_runner.load_timings(root).items(), key=lambda item: -item[1])[:SLOWEST_MODULES]
-        parts.append("The slowest test modules the test runner saved: " + (", ".join(f"{m} at {s:.1f}s" for m, s in slowest) or "not recorded"))
+        parts.append("The slowest test modules the test runner saved: " + (", ".join(slowest_modules(root)) or "not recorded"))
     shas = sorted({str(r["commit"]) for r in rows if r.get("commit")})
     if shas and (named := gitfiles.out(OC_ROOT, "log", "--no-walk", "--ignore-missing", "--format=%h %s", *shas).strip()):
         parts.append(f"The OliverCode commits named above:\n{named}")
@@ -654,7 +682,10 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     places in OliverCode's code is filed nowhere (#1596).
     A rise (#1695) is read once until it recovers, never reopens a story and is never held: its one owner line carries the proposed fix and the story, or why
     none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read.
-    A scheduled task's rise (#1696) is read once across all repos and files no story: its line carries the proposed fix and says why."""
+    A scheduled task's rise (#1696) is read once across all repos and files no story: its line carries the proposed fix and says why.
+    Last, a repo whose validation runs past its budget (slow_validation) gets one speed story for that budget, with no reader (#1718). None is filed while
+    the slowdown check has an open story for its test run. Each such run prints one line: on stderr with the reason when the story could not be filed, and
+    nothing is recorded, so a later run tries again."""
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     maintainer = bool(setting("engineBranch"))
@@ -666,22 +697,18 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     cfg = backlog_config(root)
     slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
     rows = run_rows()
-    if slow := slow_validation(root, rows):  # said at the drain's end and files nothing (#1640)
-        say(f"{slow['repo']} validation is slow: its last {SLOW_RUNS} counted runs took at least {slow['shortest']}s against a {slow['budget']}s budget. "
-            f"The slowest part is {slow['slowest']}.")
+    over = slow_validation(root, rows)
     branch = agent_loop.default_branch(root)
     gh = gh or gh_api
     opened = open_issues.fetch(slug)
-    if opened is None:
-        return 0  # GitHub is held or unreadable, so the next run reads again
     data = read_seen()
     seen, today = data["seen"], (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d")
-    open_numbers = {i["number"] for i in opened}
+    open_numbers = {i["number"] for i in opened or []}
     filed = sum(1 for e in seen.values() if e.get("filed_on") == today)
     told: set[Path] = set()  # repos this run already asked for an errorEpic
 
-    def file_entry(sig: str, entry: dict) -> str | None:
-        """None once the entry's story is filed, else why it is not: '' while its epic cannot be read."""
+    def file_entry(sig: str, entry: dict, quiet: bool = False) -> str | None:
+        """None once the entry's story is filed, else why it is not: '' while its epic cannot be read. QUIET leaves the errorEpic line to the caller."""
         nonlocal filed
         where = Path(entry.get("repo") or root)
         if not has_backlog_config(where):
@@ -696,14 +723,14 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             config = where / (BACKLOG_CONFIG if (where / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
             why = (f"its errorEpic #{found[1]} is deleted: set the errorEpic key, to an open epic's issue number, in {config}" if deleted else
                    f"no epic to file it under: add the errorEpic key, set to an epic's issue number, to {config}")
-            if where not in told:
+            if not quiet and where not in told:
                 told.add(where)
                 say(f"Bug intake has a bug to file and {why}.")
             return why
         body = entry["body"].replace("\n\nEpic: #0\n", f"\n\nEpic: #{found[1]}\n")
         if filed >= DAILY_CAP:
             return f"the day's limit of {DAILY_CAP} filed stories is spent"
-        if not (n := file_story(found[0], where, entry["title"], body, gh)):
+        if not (n := file_story(found[0], where, entry["title"], body, gh, fields=entry.get("fields"))):
             return "GitHub did not create the issue"
         entry.update(story=n, filed_on=today, body=body)
         filed += 1
@@ -752,14 +779,60 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                         return False  # GitHub could not be read, so a later run reads the rise again
             if why is None:
                 created, entry["story"], entry["filed_on"] = True, story["story"], story["filed_on"]
+                if where == root:
+                    open_numbers.add(entry["story"])  # it covers a speed story in this same run (#1718)
+                else:
+                    entry["repo"] = str(where)  # its number is that repo's, which the speed story's check reads
                 outcome = f"Filed as story {'' if where == root else agent_loop.origin_of(where)}#{story['story']}."
             else:
                 entry["not_filed"] = why  # no body is kept, so the held loop never files it after the line has said why
                 outcome = f"No story was filed: {why}."
             queue_slowdown(slug, series, then, latest, f"{outcome} Proposed fix: {fix}")
+        if "story" not in entry:  # a story from an earlier reading may still be open, so it stays on record (#1718)
+            entry.update({k: v for k, v in seen.get(c["sig"], {}).items() if k in ("story", "repo")})
         seen[c["sig"]] = entry
         return created
 
+    def speed_story() -> bool:
+        """File the speed story OVER asks for, once for this repo and budget, and print one line. True when it was filed (#1718)."""
+        sig, rise = f"speed:{slug.lower()}:{over['budget']:g}", f"slowdown:{slug.lower()}:test run"
+        said = (f"{over['repo']} validation is slow: its last {SLOW_RUNS} counted runs took at least {min(over['times'])}s against a {over['budget']}s budget. "
+                f"The slowest part is {next(iter(over['slowest']), 'not recorded')}.")
+        covered = sig in seen or any(f"({mark})" in str(i.get("body") or "") for i in opened or [] for mark in (sig, rise))
+        why = "GitHub could not be read" if opened is None else None
+        earlier = seen.get(rise, {})
+        if not covered and not why and earlier.get("story"):
+            if "repo" not in earlier:
+                covered = earlier["story"] in open_numbers
+            else:  # filed in OliverCode's origin, whose open issues were not listed
+                state = epic_state(agent_loop.origin_of(Path(earlier["repo"])), earlier["story"], gh)
+                covered = state == "open"
+                if state == "unreadable":
+                    why = "the slowdown check's story could not be read"
+        if covered:
+            say(said)
+            return False
+        if not why:
+            title, body = speed_story_text(over, root, sig)
+            card = {"priority": "P1", "size": "S"}
+            if "Story" in cfg.get("fields", {}).get("workType", {}).get("options", {}):
+                card["workType"] = "Story"  # a field the config lacks would drop the whole card update
+            entry = {"verdict": "speed", "repo": str(root), "title": title, "body": body, "fields": card}
+            if problems := check_body(body, files=False, blocker=True, root=root, fit=True, title=title, new=True):
+                why = f"the story fails the format check ({', '.join(part for part, _ in problems)})"
+            else:
+                why = file_entry(sig, entry, quiet=True)
+            if why is None:
+                seen[sig] = entry
+                say(f"{said} Filed as speed story #{entry['story']}.")
+                return True
+        print(f"{said} No speed story was filed: {why or 'its errorEpic could not be read'}.", file=sys.stderr)
+        return False
+
+    if opened is None:  # GitHub is held or unreadable, so the next run reads again
+        if over:
+            speed_story()
+        return 0
     new = 0
     for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
         if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
@@ -826,6 +899,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 entry["verdict"] = "not a bug"  # a story that fails the format check is never filed
                 continue
             new += file_entry(c["sig"], entry) is None
+    if over:  # after the rises, so a story the slowdown check just filed covers it
+        new += speed_story()
     try:
         failure_log.write_private(seen_path(), json.dumps(data, indent=1))
     except OSError:
