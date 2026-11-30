@@ -649,6 +649,25 @@ class Io:
             return True
         return not done.returncode
 
+    def line_counts(self, sha: str) -> dict:
+        """The lines commit `sha` added and removed, in test files (the landing check's pattern) and in all other files, with binary files left out.
+        A renamed file counts only the lines that changed. {} when git cannot say, so the row records no size (#1761)."""
+        ran = gitfiles.run(self.repo, "diff-tree", "--no-commit-id", "--numstat", "-r", "-M", "-z", sha)
+        if ran.returncode:
+            return {}
+        counts = {"test_added": 0, "test_removed": 0, "other_added": 0, "other_removed": 0}
+        fields = iter(ran.stdout.split("\0"))
+        for field in filter(None, fields):
+            added, removed, path = field.split("\t", 2)
+            if not path:  # a rename's old and new paths follow as their own fields
+                next(fields)
+                path = next(fields)
+            if added != "-":  # git gives a binary file no line count
+                kind = "test" if cmd_land.TEST_FILE.search(path) else "other"
+                counts[f"{kind}_added"] += int(added)
+                counts[f"{kind}_removed"] += int(removed)
+        return counts
+
     def close_by_script(self, worktree: Path, n: int, why: str, stage: str = "landed") -> tuple[bool, str]:
         """Log the builder entry for the commit that names the story on origin's default branch, then close the story through complete_story.py
         with the landing's output as its Run output (#912). `stage` is the run log row for the close: "landed" for a build, "closed" for a story already waiting in QA (#1377). Returns (closed, the refusal when the close was not made)."""
@@ -668,7 +687,8 @@ class Io:
                               capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if done.returncode == 0:
             print(done.stdout + done.stderr, end="", flush=True)  # the epic check after the close reports here (#1713)
-            agent_loop.log_stage(f"story-{n}", self.repo.name, stage, reason=why if stage == "closed" else "")
+            size = self.line_counts(sha) if stage == "landed" else {}
+            agent_loop.log_stage(f"story-{n}", self.repo.name, stage, reason=why if stage == "closed" else "", **size)
             return True, ""
         return False, (done.stdout + done.stderr).strip()[-500:]
 
