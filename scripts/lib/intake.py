@@ -546,14 +546,17 @@ def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
              f"Slowest test modules the test runner saved: {', '.join(slow['slowest']) or 'none recorded'}."]
     if older:
         facts.append(f"{cmd_fleet.RUNNER} is an older copy of OliverCode's test runner.")
+    # a repo with Python test files gets the overlap command's list to trim from (#1765)
+    overlap = ("Tests that reach no code of their own: `olivercode overlap .` lists them. A removal is filed as its own story, with each test on a "
+               "Removes tests line, and every test and assertion is kept.\n\n") if any((root / "tests").glob("test_*.py")) else ""
     body = (f"**As the owner**, I want {name}'s validation to run faster, so that test time comes down.\n\n"
             "```gherkin\nFeature: Faster validation\n  Scenario: The slow parts run faster\n"
             f"    Given each of the newest {SLOW_RUNS} drain validations ran past the {budget} second budget\n"
             f"    When the slowest modules{' and the older test runner copy' if older else ''} named below are made to run faster\n"
             "    Then the validation time is recorded before and after the change\n"
             "    And every test and assertion is kept\n"
-            "    And closing the story does not require reaching the budget\n```\n\n" + "\n".join(facts) +
-            "\n\nExisting coverage checked: bug intake found no open speed story and no open slowdown story for this test run. "
+            "    And closing the story does not require reaching the budget\n```\n\n" + "\n".join(facts) + "\n\n" + overlap +
+            "Existing coverage checked: bug intake found no open speed story and no open slowdown story for this test run. "
             "Second opinion skipped: bug intake wrote this from the run log with no model call.\n\n"
             "Fit: the smallest change that speeds up the parts named, in the code that exists.\n\n"
             "Repeatable: yes, once for each repo and budget.\n\n"
