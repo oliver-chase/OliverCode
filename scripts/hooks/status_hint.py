@@ -22,9 +22,6 @@ No prompt is blocked for its thread's length, and the owner is never asked to st
 While the user's settings hold the auto-compact window install recorded, a chat is due to be summarized, so each 200,000 here is then 300,000 and
 each 250,000 is 350,000 (#1757).
 
-With autoStartNextChat true in the user's own file, each later prompt the user types in a chat whose handoff no other chat has read gets the start
-steps again, whatever the chat's size. Past 250,000 tokens that is the long chat's one line (#1690).
-
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
 the same folder keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
@@ -275,7 +272,7 @@ def long_thread(data: dict) -> str:
         from lib import cmd_handoff
         return (f"This thread's context is {size:,} tokens, past {force:,}, and the next chat has not started: no other chat has read this "
                 "thread's handoff. Follow the start step `olivercode handoff write` printed. Tell the user in one line that the next chat has not "
-                f"started, asking them nothing. {cmd_handoff.final()} The owner is never asked to start, type or approve a handoff.")
+                f"started, asking them nothing. {cmd_handoff.FINAL} The owner is never asked to start, type or approve a handoff.")
     marker = mark_path(f"long-thread-{session}")
     try:
         last = int(marker.read_text(encoding="utf-8"))
@@ -288,29 +285,6 @@ def long_thread(data: dict) -> str:
     if forced:
         return handoff_line(size, force, "Tell the user in one line that the handoff is not written yet, asking them nothing.")
     return handoff_line(size, long)
-
-
-def next_chat_note(data: dict) -> str:
-    """The start steps again for a prompt the user typed in the chat that wrote a handoff no chat has read, when their own file saves
-    autoStartNextChat as true, or ''. Past the force size it takes the long chat line's place, so the prompt gets one line (#1690)."""
-    session = interactive_session(data)
-    if not session or not from_owner(str(data.get("prompt") or "")):
-        return ""
-    from lib import local_config
-    if not local_config.auto_start_next_chat():
-        return ""
-    from lib import cmd_handoff  # imported only for a user with the saved value
-    steps = cmd_handoff.start_again(session)
-    if not steps:
-        return ""
-    size = context_tokens(Path(str(data.get("transcript_path") or "")))
-    force = handoff_sizes()[1]
-    forced = size >= force
-    head = f"This thread's context is {size:,} tokens, past {force:,}, and the next chat" if forced else "The next chat"
-    tell = (" If it still has not started after that, tell the user in one line, asking them nothing. The owner is never asked to start, type or "
-            "approve a handoff." if forced else "")
-    return "\n".join([f"{head} has not started: no other chat has read this thread's handoff. Follow the start step below before the turn's work.{tell}",
-                      *steps])
 
 
 def held_note(data: dict) -> str:
@@ -385,8 +359,7 @@ def main() -> int:
     # A status-only prompt over a stale digest goes through to the session instead of being answered from old figures (#1329).
     # So does one with a handed-back story to name, since a block adds no line to the chat (#1532).
     status_only = is_status_only(prompt) and not age_note(cmd_status.digest_path())
-    # read before the block, which adds no line to the chat, so a prompt due one goes through (#1682, #1690)
-    length = next_chat_note(data) or long_thread(data)
+    length = long_thread(data)  # read before the block, which adds no line to the chat, so a prompt due one goes through (#1682)
     if status_only and not length and not handed_back(data):
         # The block ends the turn, so the context beside it is never read; it keeps the #991 output shape for a status-only prompt.
         print(json.dumps({"decision": "block", "reason": block_reason(cmd_status.digest_path()),

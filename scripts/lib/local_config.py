@@ -60,15 +60,6 @@ def delete_merged_remote_branches() -> bool:
 AUTO_START = "autoStartNextChat"
 
 
-def auto_start_next_chat() -> bool:
-    """True only when the user's own file saves autoStartNextChat as true, so a shipped default is never read as a yes (#1690). An unreadable file
-    is no yes."""
-    try:
-        return load_local().get(AUTO_START) is True
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
 def _path(value: str | None) -> Path | None:
     return Path(value).expanduser() if value else None
 
