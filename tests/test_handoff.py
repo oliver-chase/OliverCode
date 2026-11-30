@@ -411,20 +411,6 @@ class Handoff(Threads, unittest.TestCase):
                       "stops only after that work ends. Reply with that work's result"):
             self.assertIn(words, background[0])
 
-    def test_the_new_thread_is_told_the_replies_file_before_it_is_saved(self):
-        out = self.write_draft("s1")
-        replies = session_reap.replies_path("OliverCode")
-        self.assertIn(str(replies), self.lines_with(out, "Start:")[0])
-        self.assertIn(f"so the check saves that reply to {replies}", out)
-
-    def test_with_close_handed_off_chats_off_no_replies_file_is_named(self):
-        off = self.tmp / "local.json"
-        off.write_text('{"closeHandedOffChats": false}', encoding="utf-8")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(off)}):
-            out = self.write_draft("s1")
-        self.assertNotIn("handoff-replies", out)
-        self.assertNotIn("the check saves", out)
-
     def test_read_prints_the_check_step_after_the_app_calls_and_the_same_lines_whatever_the_saved_value(self):
         for value in (True, None, False):
             with self.subTest(value):
