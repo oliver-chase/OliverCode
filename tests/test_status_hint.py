@@ -312,8 +312,9 @@ class LongThread(unittest.TestCase):
         self.assertIn("context is 200,000 tokens, past 200,000", out)
         self.assertIn("Hand off now, without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints, "
                       "which start the next thread in the desktop app", out)
-        self.assertIn("If the app refuses to start the session or would only propose it, give large reads and builds to helpers, "
-                      "keep working and ask the owner nothing.", out)
+        self.assertIn("If the app refuses to start the session or would only propose it, keep reads narrow, carry on and ask the owner "
+                      "nothing.", out)
+        self.assertNotIn("helper", out)
         self.assertIn("The owner is never asked to start, type or approve a handoff.", out)
         self.assertNotIn("not written yet", out)
         self.assertNotIn("Remote Control", out)

@@ -377,13 +377,14 @@ class Handoff(Threads, unittest.TestCase):
         lines = self.write_draft().splitlines()
         card = next(i for i, line in enumerate(lines) if line.startswith("Card:"))
         self.assertLess(card, next(i for i, line in enumerate(lines) if line.startswith("Start:")))
-        for words in ("refuses the start or would only propose it", "keep working in this thread", "propose no card", "ask the owner nothing",
-                      "skip every step below"):
+        for words in ("refuses the start or would only propose it", "keep reads narrow and carry on in this thread", "propose no card",
+                      "ask the owner nothing", "skip every step below"):
             self.assertIn(words, lines[card])
+        self.assertNotIn("helper", lines[card])
 
     def test_a_turn_the_owner_did_not_type_starts_nothing_and_waits_for_one_that_asks(self):
         card = self.lines_with(self.write_draft(), "Card:")[0]
-        for words in ("A turn the owner did not type", "makes no start call and offers no card", "keep working in this thread with helpers",
+        for words in ("A turn the owner did not type", "makes no start call and offers no card", "keep reads narrow and carry on in this thread",
                       "Write the handoff again before a later start."):
             self.assertIn(words, card)
         self.assertNotIn("later turn", card)  # only the Refusal line says when a refused start is tried again
@@ -639,8 +640,9 @@ class AutoStart(Threads, unittest.TestCase):
         request = self.request(self.write_draft())
         self.assertIn("On a turn the user did not type, such as one an automated event or another session's message began, make no start call and offer "
                       "no card on this turn.", request)
-        self.assertIn("When you make no start call, or the app refuses the start or would only propose it, skip every step below and keep working",
-                      request)
+        self.assertIn("When you make no start call, or the app refuses the start or would only propose it, skip every step below, keep reads narrow "
+                      "and carry on in this thread.", request)
+        self.assertNotIn("helper", request)
 
     def test_a_refused_start_is_final_for_its_turn_and_tried_again_on_each_later_typed_turn(self):
         self.auto()
