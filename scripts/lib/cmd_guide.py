@@ -89,6 +89,7 @@ SETTING_LINES = {
     "fleetRegistry": "An older release's repo list, which sync-hooks reads to name the repos it no longer reaches",
     "liveCopies": "Folders a running bot reads, each with the copy that install and update must run from",
     "maxBuilders": "How many builder sessions run at once on this machine",
+    "maxHelpers": "How many helpers one chat runs at once",
     "otherDeviceOwners": "GitHub accounts whose repos belong on another device, so cloning one here is refused",
     "otherDeviceRepos": "Repos that belong on another device, so cloning one here is refused",
     "privateRepos": "Your private repos, which get the private commit hook and health checks",

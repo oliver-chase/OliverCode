@@ -94,6 +94,21 @@ A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name"
 
 Inside Claude Code, `scripts/hooks/commit_guard.py` refuses `--no-verify` and `-n` in any form git accepts, a `core.hooksPath` override, a commit wrapped in `bash -c` or `eval`, and a `git -c alias.NAME=...` alias that commits with a hook skip. It cannot see a commit run through a shell function, a variable, command substitution, a shell alias, a configured git alias or a pipe into `sh`, where the pre-push secret scan still applies.
 
+## Helper limit
+
+In a chat, `helper_guard` in `scripts/hooks/pretool_guard.py` checks each helper start (the Agent tool) and refuses:
+
+- A forked helper (`subagent_type: "fork"`), because it copies the thread and a reviewer gets a brief and never the history
+- A start while the 1-minute load is above the core count, naming the load
+- A start while the chat already runs its limit of helpers, naming them. The limit is 1, or `maxHelpers` in `olivercode.local.json`
+
+Each chat has its own count. A session OliverCode's runner starts (`OLIVERCODE_HEADLESS`), a build or its review, is not checked. The guard has these limits:
+
+- A helper counts as ended when its transcripts say so, or after 30 minutes with no write, so one that is silent for longer no longer counts
+- Resuming a finished helper with `SendMessage` is not checked, though the resumed helper counts
+- Agents a workflow starts are not checked or counted
+- It fails open on its own error
+
 ## Headless downloads
 
 In a headless session (`OLIVERCODE_HEADLESS` set in the hook's own process environment, so a prefix on the command cannot lift it), `scripts/hooks/policy_guard.py` denies a `curl` or `wget` that names a host outside `api.github.com` and the loopback addresses (`localhost`, `127.0.0.0/8` and `::1`). It applies in a repo with or without `.olivercode/policy.json` and in a folder outside any repo, and it reads a download inside `bash -c`, `eval` or a shell heredoc and after `do`, `then`, `if` or `while`. The reason names the host and the allowed ones, and the failure log records it. A chat is not affected.

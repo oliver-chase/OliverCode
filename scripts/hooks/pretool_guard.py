@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, Monitor): the commit, archived, placement, policy and GitHub guards in one process.
+"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, Monitor, Agent): the commit, archived, placement, policy and GitHub guards in one process.
 
 One hook parses the input once per tool call and asks each guard in turn: commit_guard (a commit that would skip the repo's gates),
 archived_guard (a commit or push in a repo GitHub archived or deleted), placement_guard (a clone or worktree outside its home), main_checkout (an edit or commit in a fleet repo's main checkout), policy_guard (the repo's policy.json) and gh_guard
-(the shared GitHub budget), reset_guard (a `git reset --hard` in a main checkout or a tree with uncommitted changes), model_guard (a subagent on a model other than Sonnet that the owner never named) and watch_guard (a watch that wakes a session on every drain event).  A deny from any guard wins over an ask. When no guard has an opinion, model_guard may allow an Agent call with Sonnet added. Each guard fails open on its own bug, so
+(the shared GitHub budget), reset_guard (a `git reset --hard` in a main checkout or a tree with uncommitted changes), model_guard (a subagent on a model other than Sonnet that the owner never named), watch_guard (a watch that wakes a session on every drain event) and helper_guard, defined here (a chat's forked helper, a helper on a busy computer or one past the chat's limit).  A deny from any guard wins over an ask. When no guard has an opinion, model_guard may allow an Agent call with Sonnet added. Each guard fails open on its own bug, so
 one broken guard never disables the others and never blocks a command.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +27,12 @@ import placement_guard  # noqa: E402
 import policy_guard  # noqa: E402
 import reset_guard  # noqa: E402
 import watch_guard  # noqa: E402
-from lib import failure_log, main_checkout, policy  # noqa: E402
+from lib import failure_log, local_config, main_checkout, policy  # noqa: E402
+
+# shortcut: a helper that writes nothing for this long counts as gone, since a killed one leaves no end in the transcript; raise it if a live helper is ever
+# silent for longer.
+HELPER_QUIET = 1800
+SEE_HELPERS = "See docs/GATES.md, Helper limit."
 
 
 def _safely(check, *args):
@@ -43,6 +50,72 @@ def _found(found: list, gate: str, kind: str, why: str, cwd: Path) -> None:
     """Keep a guard's verdict and log it as that guard's trigger."""
     found.append((kind, why))
     _safely(failure_log.record, gate, why, cwd.name)
+
+
+def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
+    """The name of each helper of this chat still running: a background agent its transcripts show no end for, or a start in ALLOWED with no result yet.
+    Drops from ALLOWED each start that has a result or has gone quiet."""
+    from lib import session_reap  # loaded only for a helper start, not on every tool call
+
+    own = {p: p.stat().st_mtime for p in transcript.with_suffix("").glob("subagents/agent-*.jsonl")}
+    agents: dict = {}
+    launched: dict = {}
+    for path in [*own, transcript]:  # a helper's own starts are in its file, and the chat's file comes last so an end it records counts
+        if not path.is_file():
+            continue
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                    session_reap.track_agents(row, agents, launched)
+                    if row.get("type") == "user" and isinstance(row["message"]["content"], list):
+                        for block in row["message"]["content"]:
+                            allowed.pop(block.get("tool_use_id"), None)
+                except (ValueError, AttributeError, KeyError, TypeError):  # a line still being written, or of another shape
+                    continue
+    now = time.time()
+    wrote = {p.stem.removeprefix("agent-"): at for p, at in own.items()}
+    for call in [c for c, start in allowed.items() if now - max(start["at"], *wrote.values(), 0) >= HELPER_QUIET]:
+        del allowed[call]
+    return [f'"{name}" (agent {ident})' for ident, (name, at) in agents.items() if now - max(wrote.get(ident, 0), at) < HELPER_QUIET] \
+        + [f'"{start["name"]}"' for start in allowed.values()]
+
+
+def helper_reason(data: dict) -> str:
+    """The refusal for a chat's helper start, or an empty string. An allowed start is kept in helpers.json in the OliverCode home until the transcript
+    holds its result, because the transcript lags behind starts made together. A runner's headless session is no chat."""
+    if data.get("tool_name") not in model_guard.AGENT_TOOLS or os.environ.get("OLIVERCODE_HEADLESS"):  # model.HEADLESS_ENV
+        return ""
+    tool_input = data.get("tool_input") or {}
+    if str(tool_input.get("subagent_type") or "").lower() == "fork":
+        return ("A forked helper copies this thread. A reviewer gets a brief and never the history, so start a fresh helper with its own prompt. "
+                + SEE_HELPERS)
+    load, cores = os.getloadavg()[0], os.cpu_count() or 1
+    if load > cores:
+        return (f"The one minute load is {load:.2f} on {cores} cores, so no helper starts now. Do the work in this thread, or start it once the load "
+                f"is down. {SEE_HELPERS}")
+    session, transcript, call = (str(data.get(k) or "") for k in ("session_id", "transcript_path", "tool_use_id"))
+    if not (session and transcript and call):
+        return ""
+    state = failure_log.home() / "helpers.json"
+    with failure_log.locked(state):  # starts made together are judged one at a time
+        try:
+            saved = json.loads(state.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        now = time.time()
+        chats = {chat: kept for chat, starts in saved.items() if (kept := {c: s for c, s in starts.items() if now - s["at"] < 86400})}
+        mine = chats.setdefault(session, {})
+        mine.pop(call, None)
+        running = _helpers_running(Path(transcript), mine)
+        limit = local_config.max_helpers()
+        if len(running) < limit:
+            mine[call] = {"at": now, "name": str(tool_input.get("description") or "unnamed")}
+        failure_log.write_private(state, json.dumps(chats))
+    if len(running) < limit:
+        return ""
+    return (f"This chat's limit is {limit} helper{'' if limit == 1 else 's'} at once (maxHelpers in olivercode.local.json), and still running: "
+            f"{', '.join(running)}. Wait for a report or stop one before you start another. {SEE_HELPERS}")
 
 
 def verdicts(data: dict) -> list[tuple[str, str]]:
@@ -93,6 +166,11 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     why = _safely(memory_guard.reason, data)
     if why:
         _found(found, "memory_guard", "deny", why, cwd)
+    # An allowed helper start counts as running, so it is only asked once nothing else has refused the call.
+    if not any(kind == "deny" for kind, _ in found):
+        why = _safely(helper_reason, data)
+        if why:
+            _found(found, "helper_guard", "deny", why, cwd)
     return found
 
 
