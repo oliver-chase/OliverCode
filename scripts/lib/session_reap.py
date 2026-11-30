@@ -256,12 +256,32 @@ def idle(app: str) -> bool:
     return False
 
 
+def track_agents(row: dict, agents: dict, launched: dict) -> None:
+    """Update AGENTS, the (description, start time) of each background agent still running by its id, from one transcript row. LAUNCHED keeps each
+    description ever launched, so a resumed agent counts again."""
+    attachment = row.get("attachment") or {}
+    result = row.get("toolUseResult")
+    at = _when(row.get("timestamp")) or 0.0
+    if isinstance(result, dict):
+        if result.get("status") == "async_launched" and result.get("agentId"):
+            launched[result["agentId"]] = str(result.get("description") or "")
+            agents[result["agentId"]] = (launched[result["agentId"]], at)
+        resumed = result.get("resumedAgentId") or (result.get("pin") or {}).get("id")
+        if result.get("success") and resumed in launched:
+            agents[resumed] = (launched[resumed], at)
+        agents.pop(result.get("task_id"), None)  # TaskStop
+    for text in (row.get("content"), attachment.get("prompt"), (row.get("message") or {}).get("content")):
+        if isinstance(text, str) and text.startswith("<task-notification>"):
+            for ended in re.findall(r"<task-id>([^<]+)</task-id>", text):
+                agents.pop(ended, None)
+
+
 def read_transcript(path: Path, handed_off: float) -> tuple[float, set[str]]:
     """(the time of the last entry, the folders the chat worked in). Raises Keep when a person typed after `handed_off`, a tool call is unanswered, a
     background agent runs, or the file cannot be read."""
     calls: set[str] = set()
-    agents: set[str] = set()
-    launched: set[str] = set()
+    agents: dict = {}
+    launched: dict = {}
     folders: set[str] = set()
     last = 0.0
     try:
@@ -285,18 +305,7 @@ def read_transcript(path: Path, handed_off: float) -> tuple[float, set[str]]:
                 blocks = [b for b in content if isinstance(b, dict)] if kind in ("assistant", "user") and isinstance(content, list) else []
                 calls |= {b["id"] for b in blocks if b.get("type") == "tool_use"}
                 calls -= {b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"}
-                result = row.get("toolUseResult")
-                if isinstance(result, dict):
-                    if result.get("status") == "async_launched" and result.get("agentId"):
-                        launched.add(result["agentId"])
-                        agents.add(result["agentId"])
-                    resumed = result.get("resumedAgentId") or (result.get("pin") or {}).get("id")
-                    if result.get("success") and resumed in launched:
-                        agents.add(resumed)
-                    agents.discard(result.get("task_id"))  # TaskStop
-                for text in (row.get("content"), attachment.get("prompt"), content):
-                    if isinstance(text, str) and text.startswith("<task-notification>"):
-                        agents -= set(re.findall(r"<task-id>([^<]+)</task-id>", text))
+                track_agents(row, agents, launched)
     except (OSError, ValueError, AttributeError, KeyError, TypeError) as exc:
         raise Keep(f"its transcript cannot be read: {exc}") from exc
     if calls:

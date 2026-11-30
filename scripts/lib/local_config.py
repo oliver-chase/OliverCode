@@ -32,6 +32,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "allowedAuthors": [], "auditMode": None, "autoStartNextChat": False, "clearToolCaches": [], "closeHandedOffChats": True,
     "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
+    "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
     "skillsRoot": None, "timeZone": "America/New_York", "voiceFile": None, "watchRoots": None,
 }
@@ -158,6 +159,12 @@ def max_builders() -> int:
     if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
         return saved
     return min(default_builders(), 4)
+
+
+def max_helpers() -> int:
+    """How many helpers one chat runs at once: maxHelpers in the local file, else 1 (#1751)."""
+    saved = setting("maxHelpers")
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else 1
 
 
 DEFAULT_ZONE = "America/New_York"  # the zone local_time formats in when the local file names no timeZone (#1386)

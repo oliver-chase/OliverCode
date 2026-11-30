@@ -39,6 +39,7 @@ def quiet_guards(**replace):
     }
     patches.update({k.replace("__", "."): v for k, v in replace.items()})
     stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(pretool, "helper_reason", return_value=""))  # it reads the computer's load; test_helper_guard covers it
     for target, value in patches.items():
         module, name = target.split(".")
         stack.enter_context(mock.patch.object(getattr(pretool, module), name,
