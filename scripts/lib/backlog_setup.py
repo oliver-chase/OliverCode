@@ -34,8 +34,8 @@ WORKFLOW_URL = "https://github.com/users/{owner}/projects/{number}/workflows"
 
 
 def workflow_steps(owner: str, number: int) -> list[str]:
-    """The two built-in board workflows, which are optional because the suite keeps the board in step itself."""
-    return [f"Two built-in board workflows are optional, because filing a story adds its card, closing one sets Status to Complete and `olivercode board sync` keeps the rest in step. "
+    """The two built-in board workflows, which are optional because filing and closing a story keep the board in step."""
+    return [f"Two built-in board workflows are optional, because filing a story adds its card, and closing one sets Status to Complete. "
             f"To turn them on, open {WORKFLOW_URL.format(owner=owner, number=number)}, pick each workflow in the left list, set the value and save:",
             "  - Item closed: " + WORKFLOWS[0][1],
             "  - Auto-add to project: choose this repo and " + WORKFLOWS[1][1]]

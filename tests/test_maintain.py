@@ -48,7 +48,7 @@ class TestRetiredJobs(Base):
 
     def test_a_removed_command_stays_gone(self):
         removed = {"gap-sweep", "burndown", "sweep", "retro", "cutlist", "usage", "eval", "city", "workmap"}
-        # Split each row on spaces and `|` so the board row's `fit|sync` alternatives are each a name.
+        # Split each row on spaces and `|` so each alternative in a row is a name.
         # `status usage` is a part of `status`, and is not the removed `usage` command.
         named = {word for cmd, _ in cli.COMMANDS for word in re.findall(r"(?<![-\w])[a-z][\w-]*", cmd.replace("| usage [", "| ["))}
         self.assertEqual([], sorted(removed & named))
