@@ -108,10 +108,6 @@ def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
     return True
 
 
-def forget_said() -> None:
-    _said.clear()
-
-
 if __name__ == "__main__":
     # `repo_state.py [DIR]` prints the state of one checkout, for a quick look.
     print(archived(sys.argv[1] if len(sys.argv) > 1 else ".") or "active")

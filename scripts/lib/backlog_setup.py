@@ -129,24 +129,6 @@ def config_from_board(board: dict, owner: str, repo: str, existing: dict | None)
     return config
 
 
-def config_problems(config: dict, board: dict) -> list[str]:
-    """Differences between a config's IDs and the live board. Empty means every ID is real."""
-    problems = []
-    if config.get("projectId") != board["id"]:
-        problems.append("projectId differs from the board")
-    for key, entry in config.get("fields", {}).items():
-        live = next((f for f in board["fields"] if f["id"] == entry.get("id")), None)
-        if live is None:
-            problems.append(f"{key}: field id {entry.get('id')} is not on the board")
-            continue
-        ids = {o["name"]: o["id"] for o in live["options"]}
-        for name, oid in (entry.get("options") or {}).items():
-            if ids.get(name) != oid:
-                problems.append(f"{key}: option {name} id does not match the board")
-        problems += [f"{key}: board option {n} is missing from the config" for n in ids if n not in (entry.get("options") or {})]
-    return problems
-
-
 def write_config(path: Path, config: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

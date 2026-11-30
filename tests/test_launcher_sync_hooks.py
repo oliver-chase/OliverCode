@@ -454,7 +454,7 @@ class TestSyncHooksAdopted(ScratchHome):
             "OLIVERCODE_ARCHIVED": "on", "OLIVERCODE_LAUNCHER": str(bin_dir / "launcher")}, clear=True)
         env.start()
         self.addCleanup(env.stop)
-        cmd_fleet._repo_state.forget_said()
+        cmd_fleet._repo_state._said.clear()
 
     def repo(self, name, *, adopted=True, slug=None, path=None):
         repo = scratch_repo(self.fleet / (path or name), branch="main")
