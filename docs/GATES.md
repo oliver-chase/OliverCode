@@ -34,7 +34,7 @@ Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook
 | Gate | What it blocks | OliverCode | Adopted repo | Private variant |
 |------|---------------|:---:|:---:|:---:|
 | Secrets | API keys, tokens, JWTs and private keys in any staged file. A placeholder passes by its value, such as `EXAMPLE` or a run of `x`, or on a line that carries `secret-scan: allow` | 1 | 1 | 1 |
-| PII | Host paths, email addresses and personal data in staged code and config. Tests and files named as mocks, `*.env.example`, `.gitignore`, `docs/PII-GATE.json` and `.githooks/*` are skipped, and a repo lists files that must hold a pattern under `exempt` in `docs/PII-GATE.json`, each with a reason | 2 | 2 | — |
+| PII | Host paths, email addresses and personal data in staged code and config. Tests and files named as mocks, `*.env.example`, `.gitignore`, `docs/PII-GATE.json` and `.githooks/*` are skipped, and a repo lists files that must hold a pattern under `exempt` in `docs/PII-GATE.json`, each with a reason. A personal commit identity, and a known personal address in any file, block as "Personal addresses" says | 2 | 2 | — |
 | Owner identifiers | A staged file that names an identifier the gate derives from git and config, described below. Markdown and tests are scanned. It names the file and line, and skips where nothing can be derived | 3 | 3 | 2 |
 | Version files | A staged `VERSION` or `CHANGELOG.md`. The daily cut (`olivercode version-cut`) sets `OLIVERCODE_VERSION_CUT=1` for its own commit, and `validate.sh --tree` skips the gate because it stages nothing (`docs/VERSIONING.md`) | after 3 | after 3 | after 2 |
 
@@ -43,6 +43,28 @@ Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook
 The private variant drops the PII gate because a private repo holds personal data by design. `build-hooks.py` generates OliverCode's own hook and the two templates and never a variant repo's hook.
 
 A gate reads its config (`docs/PII-GATE.json`, `docs/IDENTIFIER-GATE.json`) from HEAD, so a commit that edits the config does not exempt itself. Bootstrap writes the public variant, which runs the PII gate, when it cannot read a repo's visibility.
+
+### Personal addresses
+
+A public repo keeps its owner's personal address out of commits and files. An address is personal when its domain has a dot, the safe pattern (`SAFE_EMAIL` in `skills/audit/scripts/portability.py`, such as a noreply or test address) misses it and no `publicAddresses` entry covers it. It is yours when it equals `user.email` or the name beside it equals `user.name`. The comparisons ignore case.
+
+| Check | Where | What it refuses |
+|-------|-------|-----------------|
+| Commit identity | PII gate, never in a tree scan | A personal committer address, and a personal author address that is yours |
+| Known addresses in files | PII gate and tree scan | A staged text file that holds a personal address found in an author or committer field of `git log --all`, or in `user.email`. Only `docs/PII-GATE.json` is skipped, no exemption applies and the output names the file alone |
+| Unpublished commits | Pre-push, beside the public `pre-commit` only | A commit that no remote-tracking ref or remote commit holds and that carries your personal author or committer address |
+
+`publicAddresses` in `docs/PII-GATE.json` lists the work or contact addresses published on purpose, each an exact address or an `@domain` entry. It is read from HEAD, so commit it first under a noreply address. It lifts these three checks only, so a file that holds such an address still needs `exempt` for the PII pattern.
+
+Limits:
+
+- A merge, a rebase, a cherry-pick and `git commit-tree` are checked at push
+- `git push --no-verify`, a merge made on GitHub, a clone without the hooks and the tagger of an annotated tag run no identity check. GitHub's email privacy settings cover its own merges
+- A personal address passes as another person's when it differs from `user.email` and its name differs from `user.name`
+- No check rewrites a commit. A push to a bare URL from a clone with no remote-tracking refs reads the whole history
+- A personal address new to the repo can still sit in an exempt file
+- Anyone who can commit can add a `publicAddresses` entry, which shows in the diff. The owner identifier gate still reads that list, so an exact entry that names the owner also needs its `localData` entry
+- A repo whose visibility could not be read has the public hook until `olivercode sync-hooks` reads it
 
 ### Kept hooks
 
@@ -110,13 +132,14 @@ A repo opts out only when its owner commits a file named `commit-msg.optout` in 
 
 ## Pre-push gates
 
-Every repo that `sync-hooks` or `olivercode bootstrap` manages gets one pre-push hook, the same for every variant. Bootstrap stamps it as a strict file, so a public repo set up from the manifest has the same push gates as a private one.
+Every repo that `sync-hooks` or `olivercode bootstrap` manages gets one pre-push hook, the same file for every variant. Bootstrap stamps it as a strict file. Only the personal address gate depends on the variant, which it reads from the `pre-commit` beside it.
 
 | Gate | What it blocks |
 |------|---------------|
 | History rewrite | A push that would rewrite an existing remote branch. `ALLOW_FORCE_PUSH=1` allows a deliberate one |
 | Secrets | A secret in any commit the push sends, including a merge resolution and a secret added and removed again inside the range |
 | WIP subject | A push that sends a commit whose subject starts with WIP. Reword the commit after validating, or save the work with `olivercode wip` |
+| Personal address | In a public repo, a push of an unpublished commit that carries your personal address ("Personal addresses") |
 | Validated on record | A push to `main` or `master` whose tree has no passing full validation under 7 days old (`olivercode validated check`). `OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1` overrides it |
 
 The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/build-hooks.py` builds them into both the commit gate and the push hook. The pre-push hook also refuses a push of any branch other than the default (`ALLOW_BRANCH_PUSH=1` overrides one command).

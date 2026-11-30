@@ -3,10 +3,12 @@
 # Generated from a shared hook source, and `olivercode sync-hooks` replaces a hand edit made here.
 # The secret patterns below are the same list the pre-commit secrets gate uses.
 # Gate 0 refuses a push to any branch but the default. Gate 1 refuses a history rewrite of an existing remote ref. Gate 2 scans every commit
-# the push sends for secrets, including a secret added and removed inside the range. Gate 3 refuses a commit whose subject starts with WIP. Gate 4 refuses a
+# the push sends for secrets, including a secret added and removed inside the range. Gate 3 refuses a commit whose subject starts with WIP. Gate 4, beside the
+# public pre-commit hook only, refuses an unpublished commit that carries your personal address. Gate 5 refuses a
 # push to the default branch (or main or master) whose tree has no passing full validation on record (olivercode validated).
 set -euo pipefail
 
+HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
@@ -29,7 +31,7 @@ VIOLATIONS=0
 
 {{SECRET_PATTERNS}}
 DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
-echo "[pre-push] Gate 0/4: only the default branch is pushed..."
+echo "[pre-push] Gate 0/5: only the default branch is pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue    # deleting a ref is the clean-up this gate wants
@@ -49,7 +51,7 @@ if [ $VIOLATIONS -gt 0 ]; then
   exit 1
 fi
 
-echo "[pre-push] Gate 1/4: force-push / history-rewrite check..."
+echo "[pre-push] Gate 1/5: force-push / history-rewrite check..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue    # deleting a ref -- nothing to check
@@ -70,7 +72,7 @@ if [ $VIOLATIONS -gt 0 ]; then
 fi
 echo "  Gate 1 passed."
 
-echo "[pre-push] Gate 2/4: Secret scan on every commit being pushed..."
+echo "[pre-push] Gate 2/5: Secret scan on every commit being pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue
@@ -98,7 +100,7 @@ if [ $VIOLATIONS -gt 0 ]; then
   exit 1
 fi
 echo "  Gate 2 passed."
-echo "[pre-push] Gate 3/4: no commit whose subject starts with WIP..."
+echo "[pre-push] Gate 3/5: no commit whose subject starts with WIP..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue
@@ -118,7 +120,51 @@ if [ $VIOLATIONS -gt 0 ]; then
   exit 1
 fi
 echo "  Gate 3 passed."
-echo "[pre-push] Gate 4/4: passing validation on record for a push to the default branch..."
+echo "[pre-push] Gate 4/5: no unpublished commit of a public repo carries your personal address..."
+if ! grep -qF 'Pre-commit hook: public repos' "$HOOK_DIR/pre-commit" 2>/dev/null; then
+  echo "  Gate 4 not needed (no public pre-commit hook beside this one)."
+else
+  # personal_rows and my_rows read tab-separated lines that start with an address and a name. pii.sh holds the
+  # same two functions, and its safe pattern is SAFE_EMAIL in the audit's portability.py.
+  # personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
+  # PUBLIC entry, an address or an @domain, covers it.
+  personal_rows() {
+    PUBLIC="$1" SAFE='noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com' awk -F'\t' '
+      BEGIN { n = split(tolower(ENVIRON["PUBLIC"]), entry, "\n"); for (i = 1; i <= n; i++) published[entry[i]] = 1 }
+      { address = tolower($1); domain = address; sub(/^.*@/, "@", domain) }
+      domain ~ /^@.*\./ && address !~ ENVIRON["SAFE"] && !(address in published) && !(domain in published)'
+  }
+  # my_rows keeps each line whose address is user.email or whose name is user.name. Git trims punctuation from the
+  # ends of a name it records, so both names are compared without it.
+  my_rows() {
+    MAIL="$(git config user.email || true)" NAME="$(git config user.name || true)" awk -F'\t' '
+      function bare(s) { gsub(/^[ .,:;"\047\\]+|[ .,:;"\047\\]+$/, "", s); return tolower(s) }
+      tolower($1) == tolower(ENVIRON["MAIL"]) || (bare($2) != "" && bare($2) == bare(ENVIRON["NAME"]))'
+  }
+  # The publicAddresses list as HEAD holds it, read as the pre-commit hook's gate_list reads it.
+  PUBLIC_ADDRESSES="$(git show HEAD:docs/PII-GATE.json 2>/dev/null | tr '\n' ' ' \
+    | sed -n 's/.*"publicAddresses"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
+    | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)"
+  # Every remote's tracking refs count, because a commit any remote holds is already published.
+  HITS="$(while read -r local_ref local_sha remote_ref remote_sha; do
+      [ -z "$local_ref" ] && continue
+      [ "$local_sha" = "$ZERO_SHA" ] && continue
+      held=""   # the commit the remote has for this ref, when this clone holds it
+      if [ "$remote_sha" != "$ZERO_SHA" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then held="$remote_sha"; fi
+      git log --format='%ae%x09%an%x09%h%x09author%n%ce%x09%cn%x09%h%x09committer' "$local_sha" --not --remotes $held -- 2>/dev/null || true
+    done <<< "$PUSH_INPUT" | personal_rows "$PUBLIC_ADDRESSES" | my_rows \
+    | awk -F'\t' '{ print "  BLOCKED: commit " $3 " carries your personal " $4 " address." }' | sort -u)"
+  if [ -n "$HITS" ]; then
+    printf '%s\n' "$HITS"
+    echo "  Fix: git config user.email <your GitHub noreply address>, then give the unpushed commits that identity:"
+    echo "  git commit --amend --no-edit sets the committer, --reset-author also sets the author, and git rebase -i -r reaches an earlier commit."
+    echo "  An address published on purpose goes under \"publicAddresses\" in docs/PII-GATE.json, committed first under a noreply address."
+    echo "PUSH BLOCKED: a personal address would be published."
+    exit 1
+  fi
+  echo "  Gate 4 passed."
+fi
+echo "[pre-push] Gate 5/5: passing validation on record for a push to the default branch..."
 GATE3_REFS=0
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
@@ -126,9 +172,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") GATE3_REFS=$((GATE3_REFS + 1)) ;; esac
 done <<< "$PUSH_INPUT"
 if [ "$GATE3_REFS" -eq 0 ]; then
-  echo "  Gate 4 not needed (no push to the default branch)."
+  echo "  Gate 5 not needed (no push to the default branch)."
 elif [ ! -x "$LAUNCHER" ]; then
-  echo "  BLOCKED: no olivercode launcher resolves, so Gate 4 cannot check for a passing validation."
+  echo "  BLOCKED: no olivercode launcher resolves, so Gate 5 cannot check for a passing validation."
   echo "  Fix: ln -sf <path to your olivercode checkout>/scripts/olivercode /usr/local/bin/olivercode"
   echo "  or: export OLIVERCODE_LAUNCHER=<path to your olivercode checkout>/scripts/olivercode"
   echo "PUSH BLOCKED: the launcher is missing."
@@ -144,7 +190,7 @@ else
     echo "PUSH BLOCKED: no passing full validation on record for the tree pushed to the default branch."
     exit 1
   fi
-  echo "  Gate 4 passed."
+  echo "  Gate 5 passed."
 fi
 echo "[pre-push] All gates passed."
 exit 0

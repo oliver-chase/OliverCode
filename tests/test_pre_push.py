@@ -1,4 +1,5 @@
-"""The pre-push hook blocks a history rewrite and a secret in any commit the push sends."""
+"""The pre-push hook blocks a history rewrite, and a secret or a personal address in any commit the push sends."""
+import json
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,8 @@ HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
 # Built at runtime so this file never holds a value the secret gates would match.
 TOKEN = "ghp_" + "a" * 36
 Z, ONES = "0" * 40, "1" * 40
+# Personal addresses, built at runtime under the reserved .example ending: mine and another person's.
+MINE, THEIRS = "pat" + "@" + "mail.example", "ada" + "@" + "post.example"
 MAIN = "refs/heads/main {sha} refs/heads/main "
 # (commits as (file, content), with None for an empty commit whose subject is the name; the ref line git hands the
 # hook; env, where None unsets; exit code, or None when only the words matter; words, where "!" must be absent).
@@ -163,6 +166,95 @@ class PrePush(unittest.TestCase):
         result = self.push("--force", "main")
         self.assertNotEqual(result.returncode, 0, result.output)
         self.assertIn("history rewrite", result.output)
+
+    def public_repo(self, variant="pre-commit"):
+        """My git settings, and the variant's pre-commit beside the push hook, not executable so only the push is checked."""
+        beside = self.work / ".git" / "hooks" / "pre-commit"
+        shutil.copy(HOOK.with_name(variant), beside)
+        beside.chmod(0o644)
+        self.git("config", "user.name", "Pat Example")
+        self.git("config", "user.email", "1+pat" + "@" + "users.noreply.github.com")
+
+    def made_by(self, role, name, address, *args):
+        """Run a git command that records NAME and ADDRESS as ROLE, and return the new commit's short hash."""
+        env = {**self.env, f"GIT_{role}_NAME": name, f"GIT_{role}_EMAIL": address}
+        subprocess.run(["git", *args], cwd=self.work, env=env, check=True, capture_output=True)
+        return self.git("rev-parse", "--short", "HEAD").stdout.strip()
+
+    def side_branch(self):
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("side.txt", "side\n")
+        self.git("checkout", "-q", "main")
+        self.commit("main.txt", "main\n")
+
+    def assertRefused(self, result, short, role):
+        self.assertNotEqual(result.returncode, 0, result.output)
+        for words in (f"commit {short} carries your personal {role} address", "git config user.email", "noreply",
+                      "unpushed commits", "publicAddresses"):
+            self.assertIn(words, result.output)
+        self.assertNotIn(MINE, result.output.lower())
+
+    def test_a_commit_that_ran_no_commit_check_is_refused_when_it_carries_my_address(self):
+        for command in (("merge", "-q", "--no-ff", "-m", "merge", "side"), ("cherry-pick", "side"),
+                        ("rebase", "-q", "side")):
+            for role, name, address in (("COMMITTER", "t", MINE), ("AUTHOR", "pat example", MINE)):
+                if role == "AUTHOR" and command[0] != "merge":
+                    continue   # a cherry-pick and a rebase keep the author
+                with self.subTest(command[0], role=role):
+                    self.setUp()
+                    self.public_repo()
+                    if role == "COMMITTER":   # mine by address here, by the name beside it for the author
+                        self.git("config", "user.email", MINE)
+                    self.side_branch()
+                    short = self.made_by(role, name, address, *command)
+                    self.assertRefused(self.push("main"), short, role.lower())
+
+    def test_another_persons_commit_is_merged_and_pushed(self):
+        self.public_repo()
+        self.git("checkout", "-q", "-b", "side")
+        self.made_by("AUTHOR", "Ada", THEIRS, "commit", "-q", "--allow-empty", "-m", "theirs")
+        self.made_by("COMMITTER", "Ada", THEIRS, "commit", "-q", "--allow-empty", "-m", "also theirs")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        result = self.push("main")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertIn("Gate 4 passed", result.output)
+
+    def test_published_commits_refuse_nothing(self):
+        self.public_repo()
+        self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "old")
+        held = self.git("rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.push("--no-verify", "main").returncode, 0)
+        self.commit("new.txt", "new\n")
+        for refspec in ("main", "HEAD:refs/heads/feat"):
+            result = self.push(refspec)
+            self.assertEqual(result.returncode, 0, result.output)
+        # A commit the remote holds counts as published with no tracking ref left.
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.git("update-ref", "-d", "refs/remotes/origin/feat")
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        code, out = self.run_hook(MAIN.format(sha=sha) + held + "\n")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_hook(MAIN.format(sha=sha) + Z + "\n")
+        self.assertNotEqual(code, 0, out)
+
+    def test_a_published_address_in_head_is_pushed(self):
+        for entry in (MINE.upper(), "@mail.example"):
+            with self.subTest(entry):
+                self.setUp()
+                self.public_repo()
+                (self.work / "docs").mkdir()
+                self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": [entry]}) + "\n")
+                self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+                result = self.push("main")
+                self.assertEqual(result.returncode, 0, result.output)
+
+    def test_a_private_repo_pushes_a_personal_address(self):
+        self.public_repo("pre-commit-private")
+        self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+        result = self.push("main")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertIn("Gate 4 not needed", result.output)
 
     def test_a_clean_push_passes(self):
         self.git("checkout", "-q", "-b", "feat")
