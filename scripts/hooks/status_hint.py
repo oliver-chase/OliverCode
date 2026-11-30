@@ -24,8 +24,8 @@ With autoStartNextChat true in the user's own file, each later prompt the user t
 steps again, whatever the chat's size. Past 250,000 tokens that is the long chat's one line (#1690).
 
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
-names a story, with its number, title and stop reason. A marker in the OliverCode home keeps it to once per item, and a status-only prompt that would
-carry such a line goes through instead of being blocked.
+names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
+the OliverCode home keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
 """
 
 from __future__ import annotations
@@ -292,11 +292,12 @@ def held_note(data: dict) -> str:
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
-    """(marker, item) for each open owner-queue story no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode chat (#1532)."""
+    """(marker, item) for each open owner-queue story or slowdown no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode
+    chat (#1532, #1695)."""
     session = interactive_session(data)
     if not session or not from_owner(str(data.get("prompt") or "")):
         return []
-    marked = ((failure_log.home() / f"owner-shown-{item['id']}", item) for item in cmd_owner.open_items() if item.get("story"))
+    marked = ((failure_log.home() / f"owner-shown-{item['id']}", item) for item in cmd_owner.open_items() if item.get("story") or item.get("slowdown"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     if not new or in_olivercode(str(data.get("cwd") or "")):
         return new[:STOPS_PER_PROMPT]
@@ -318,13 +319,16 @@ def story_title(item: dict) -> str:
 
 
 def stop_note(data: dict) -> str:
-    """One line per newly handed-back story, each marked shown, or ''."""
-    found = [(marker, item, story_title(item)) for marker, item in handed_back(data)]
+    """One line per newly handed-back story or slowdown, each marked shown, or ''."""
+    found = [(marker, item, story_title(item) if item.get("story") else "") for marker, item in handed_back(data)]
     lines = []
     for marker, item, title in found:  # marked after every title read, so a hook cut off during a read marks nothing
         try:
             marker.touch(exist_ok=False)
         except FileExistsError:  # another chat's prompt showed it first
+            continue
+        if item.get("slowdown"):
+            lines.append(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {cmd_status._text(item.get('step'), 700)}")
             continue
         reason = str(item.get("step") or "").removeprefix(f"Story #{item['story']} waits on you: ")
         named = f'"{cmd_status._text(title)}"' if title else "(title not read)"
