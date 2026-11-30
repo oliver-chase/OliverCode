@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1737,6 +1738,192 @@ class TestGoalCheck(unittest.TestCase):
                 self.assertEqual("unknown", self.check()["verdict"])
         self.reply = {"verdict": "none", "text": "usage limit"}
         self.assertEqual("unknown", self.check()["verdict"])
+
+
+class GroomIo(test_drain.SettleIo):
+    """A board for a groom: a PATCH edits the story it names, and `gh` answers each closed story's state reason."""
+
+    def __init__(self, *issues):
+        super().__init__(list(issues))
+        self.writes, self.completed, self.cards = [], {}, []
+
+    def by(self, n):
+        return next(i for i in self.issues if i["number"] == n)
+
+    def body(self, n):
+        return self.by(n)["body"]
+
+    def write(self, args):
+        self.writes.append(args)
+        n = int(args[3].rsplit("/", 1)[1])
+        for flag, pair in zip(args[4::2], args[5::2]):
+            key, _, value = pair.partition("=")
+            if key == "body":
+                self.by(n)["body"] = value
+            elif key == "state" and value == "closed":
+                self.closed.append(n)
+            elif key == "state_reason":
+                self.completed[n] = value
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def gh(self, args):
+        n = int(args[1].split("/issues/")[1])
+        return subprocess.CompletedProcess(args, 0, self.completed.get(n, "null") + "\n", "")
+
+
+class TestGroom(unittest.TestCase):
+    """#1667: one fresh reviewer grooms the backlog at a run's start and once it grows, with a fake reviewer and board."""
+
+    def setUp(self):
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
+        mock.patch.dict(agent_loop.STORY_SLUG).start()
+        self.addCleanup(mock.patch.stopall)
+        self.repo = {"name": "r", "slug": "o/r", "path": "/repo"}
+        self.record = {"start": time.time() - 60, "repos": [self.repo]}
+        self.asked, self.reply, self.said = [], "VERDICT: nothing", []
+
+    def review(self, task, cwd, session, tail, **kw):
+        self.asked.append((task, tail))
+        text = self.reply() if callable(self.reply) else self.reply
+        return {"verdict": "none", "text": "usage limit", "usage_limit": True} if text is None else {"verdict": "findings", "text": text}
+
+    def groom(self, io, may=True, findings=()):
+        return settle_stopped.groom(self.record, self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
+
+    def queued(self, n):
+        return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
+
+    def test_the_start_grooms_once_with_the_own_stories_and_the_findings(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P1."), test_drain.issue(2, "Priority: P2."))
+        self.assertTrue(self.groom(io, findings=["[fields] #2 has no Size"]))
+        ((task, tail),) = self.asked
+        self.assertIn("Story #1:", task)
+        self.assertIn("Story #2:", task)
+        self.assertIn("[fields] #2 has no Size", tail)
+        self.assertEqual(2, self.repo["groom"]["count"])
+
+    def test_a_backlog_that_grows_by_a_quarter_is_groomed_once_more_and_no_more(self):
+        io = GroomIo(*(test_drain.issue(n, "Priority: P1.") for n in range(1, 5)))
+        self.groom(io)
+        self.assertFalse(self.groom(io), "no growth, so no groom")
+        io.issues.append(test_drain.issue(5, "Priority: P1."))
+        self.assertTrue(self.groom(io), "4 grew to 5, a quarter")
+        io.issues.extend(test_drain.issue(n, "Priority: P1.") for n in range(6, 9))
+        self.assertFalse(self.groom(io), "one growth groom only, in the run")
+        self.assertEqual(2, len(self.asked))
+
+    def test_a_move_between_p1_and_p2_changes_the_body_line_and_the_card_together(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P2. Size: S. Work type: Story."))
+        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | it is next"
+        self.groom(io)
+        self.assertIn("Priority: P1.", io.body(1))
+        self.assertEqual([(1, {"priority": "P1"})], io.cards)
+        self.assertEqual([{"story": 1, "field": "Priority", "old": "P2", "new": "P1"}], self.repo["changes"])
+
+    def test_a_blocker_is_added_and_a_completed_one_is_removed(self):
+        io = GroomIo(test_drain.issue(1, "Blocked by: none.\nPriority: P1."), test_drain.issue(2, "Priority: P1."),
+                     test_drain.issue(3, "Blocked by: #4.\nPriority: P2."))
+        io.closed.append(4)
+        io.completed[4] = "completed"
+        self.reply = "VERDICT: groom\nBLOCK: #1 by #2 | it needs it\nUNBLOCK: #3 from #4 | it landed"
+        self.groom(io)
+        self.assertTrue(io.body(1).startswith("Blocked by: #2."))
+        self.assertTrue(io.body(3).startswith("Blocked by: none."))
+        self.assertEqual([{"story": 1, "field": "Blocked by", "old": "none.", "new": "#2."},
+                          {"story": 3, "field": "Blocked by", "old": "#4.", "new": "none."}], self.repo["changes"])
+
+    def test_an_exact_duplicate_repoints_its_waiting_story_then_closes_as_not_planned_with_a_comment(self):
+        shared = ("Scenario: a thing\n  Given x\n  When y\n  Then z\n"
+                  "Removes tests: test_a\nCreates: scripts/a.py\nFiles area: scripts/a.py")
+        io = GroomIo(test_drain.issue(1, shared + "\nPriority: P2."), test_drain.issue(2, shared + "\nScenario: more\n  Given q\nPriority: P1."),
+                     test_drain.issue(3, "Blocked by: #1.\nPriority: P1."))
+        self.reply = "VERDICT: groom\nDUPLICATE: #1 of #2 | identical work"
+        self.groom(io)
+        self.assertTrue(io.body(3).startswith("Blocked by: #2."))
+        self.assertIn(1, io.closed)
+        self.assertEqual("not_planned", io.completed[1])
+        ((n, text),) = io.comments
+        self.assertEqual(1, n)
+        self.assertIn("#2", text)
+        self.assertIn((1, {"status": "Complete"}), io.cards)
+
+    def test_a_duplicate_that_is_not_exact_labelled_or_higher_asks_the_owner_and_changes_nothing(self):
+        shared = "Scenario: a thing\n  Given x\nCreates: scripts/a.py\nFiles area: scripts/a.py"
+        cases = {
+            "not exact": (shared + "\nScenario: other\n  Given w", shared, ()),
+            "security": (shared + "\nPriority: P2.", shared + "\nPriority: P1.", ("security",)),
+            "higher": (shared + "\nPriority: P1.", shared + "\nPriority: P2.", ()),
+        }
+        for label, (dup, kept, labels) in cases.items():
+            with self.subTest(label):
+                self.repo.pop("groom", None)  # each case is a groom of its own, not a growth check
+                io = GroomIo(test_drain.issue(1, dup, labels=labels), test_drain.issue(2, kept))
+                self.reply = "VERDICT: groom\nDUPLICATE: #1 of #2 | same work"
+                self.groom(io)
+                self.assertEqual(([], []), (io.closed, io.writes))
+                self.assertEqual(1, len(self.queued(1)))
+                for item in self.queued(1):
+                    cmd_owner.close(item["id"], "done")
+
+    def test_anything_else_asks_the_owner_and_changes_nothing(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P0."), test_drain.issue(2, "Priority: P1."), test_drain.issue(3, "Blocked by: #2.\nPriority: P2."))
+        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | cheaper\nUNBLOCK: #3 from #2 | done"
+        self.groom(io)
+        self.assertEqual([], io.writes)
+        self.assertEqual(1, len(self.queued(1)))
+        self.assertEqual(1, len(self.queued(3)))
+
+    def test_left_alone_stories_get_no_write(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P2.", labels=("epic",)), test_drain.issue(2, "Priority: P2.", labels=("owner-action",)),
+                     test_drain.issue(3, "Priority: P2."), test_drain.issue(4, "Priority: P2.", status="In Progress"),
+                     {**test_drain.issue(5, "Priority: P2."), "author_association": "NONE"}, test_drain.issue(6, "Priority: P2."))
+        io.claims.add(3)
+        self.reply = "VERDICT: groom\n" + "\n".join(f"MOVE: #{n} to P1 | x" for n in range(1, 6))
+        self.groom(io)
+        self.assertEqual([], io.writes)
+        self.assertEqual(5, sum("left alone" in s for s in self.said))
+
+    def test_a_story_changed_since_the_reviewer_read_it_is_left_alone(self):
+        io = GroomIo(test_drain.issue(6, "Priority: P2."))
+
+        def edit():
+            io.by(6)["body"] += " edited"
+            return "VERDICT: groom\nMOVE: #6 to P1 | x"
+        self.reply = edit
+        self.groom(io)
+        self.assertEqual([], io.writes)
+        self.assertTrue(any("changed since it was read" in s for s in self.said))
+
+    def test_a_failed_groom_changes_nothing(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P2."))
+        for label, reply, may in (("no verdict", "I would move #1", True), ("usage limit", None, True),
+                                  ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False)):
+            with self.subTest(label):
+                self.repo.pop("groom", None)
+                self.reply = reply
+                self.groom(io, may=may)
+                self.assertEqual(([], []), (io.writes, io.cards))
+
+    def test_a_reply_that_names_a_private_repo_writes_and_queues_nothing(self):
+        io = GroomIo(test_drain.issue(1, "Priority: P2."))
+        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | see secretproj"
+        self.groom(io)
+        self.assertEqual(([], []), (io.writes, io.cards))
+
+    def test_a_sweep_that_fails_is_none_and_one_with_findings_lists_them(self):
+        with mock.patch.object(settle_stopped.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "gh failed")):
+            self.assertIsNone(settle_stopped.sweep_findings(self.repo))
+        out = "dims: clean.\n\n1 finding(s) (advisory):\n  - [fields] #1 has no Size\n"
+        with mock.patch.object(settle_stopped.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, out, "")):
+            self.assertEqual(["[fields] #1 has no Size"], settle_stopped.sweep_findings(self.repo))
+
+    def test_the_reply_is_parsed_line_by_line_and_a_verdict_is_required(self):
+        self.assertIsNone(settle_stopped.groom_ops("MOVE: #1 to P1 | x"))
+        self.assertEqual([], settle_stopped.groom_ops("VERDICT: nothing"))
+        ops = settle_stopped.groom_ops("VERDICT: groom\nMOVE: #1 to P1 | a\nMOVE: nonsense\nASK: #2 | Keep it? | Keep")
+        self.assertEqual([("MOVE", [1, "P1"]), ("ASK", [2])], [(o["op"], o["args"]) for o in ops])
 
 
 if __name__ == "__main__":

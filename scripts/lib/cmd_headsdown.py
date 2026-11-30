@@ -8,7 +8,8 @@ at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or it
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py), and one more call checks
-a rewrite before it replaces a body (#1657). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+a rewrite before it replaces a body (#1657). Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
+backlog (#1667, settle_stopped.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
 reached, the usage limit cannot be waited out or `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662), with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
@@ -108,6 +109,14 @@ class Io:
         except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
             print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
             return []
+
+    def groom(self, record: dict, repo: dict, may_review) -> bool:
+        """Groom the repo's backlog before the run's first drain and again once it grows by a quarter (#1667). A fault in it never ends the run."""
+        try:
+            return settle_stopped.groom(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+        except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
+            print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return False
 
     def goal(self, record: dict) -> dict:
         """Judge the run's stated goal as it ends (#1658). A fault in the check never fails the run, and the report says the goal is unknown."""
@@ -357,6 +366,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
         note_wait(io, record, repo, HOLD, reset)
     pause = bool(limited or reset or record["limit"])
     returned = io.settle(record, repo, partial(may_review, io, record, counted, pause))
+    io.groom(record, repo, partial(may_review, io, record, counted, pause))  # the backlog is groomed again once it has grown by a quarter (#1667)
     repo["state"], repo["why"] = "waiting", ""
     if reset and drain["after_hold"] and not landed and not drain["lost"]:
         done(repo, STILL_HELD)
@@ -378,6 +388,8 @@ def run(io=None) -> int:
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
     counted: set[str] = set()
     offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
+    for repo in record["repos"]:  # each repo's backlog is groomed before the first drain starts (#1667)
+        io.groom(record, repo, partial(may_review, io, record, counted, ""))
     while True:
         record["beat"] = io.now()
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met

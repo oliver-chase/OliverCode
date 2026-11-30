@@ -187,9 +187,14 @@ class FakeDrains(cmd_headsdown.Io):
         self.drains, self.runs, self.live, self.back, self.successor, self.slept = [], [], {}, {}, False, 0
         self.holds, self.awake = [], True
         self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
+        self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
 
     def now(self):
         return self.clock
+
+    def groom(self, record, repo, may_review):
+        self.grooms.append((repo["name"], len(self.drains)))
+        return False
 
     def keep_awake(self, pid):
         self.holds.append(pid)
@@ -843,6 +848,20 @@ class TestHeadsDownCap(HeadsDownCase):
         cmd_headsdown.read_spend(record, counted)
         self.assertEqual((5.0, True), (record["spent"], record["partial"]))
         self.assertLessEqual(cmd_headsdown.CHECK_SECONDS, 60)
+
+
+class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain and as each drain ends
+    def test_each_repo_is_groomed_before_any_drain_starts_and_again_when_a_drain_ends(self):
+        io = FakeDrains(plan={"a": [(1, 0)], "b": [(0, 0)]})
+        self.run_it(io)
+        before = [(name, started) for name, started in io.grooms if started == 0]
+        self.assertEqual([("a", 0), ("b", 0)], before, "every repo is groomed before its first drain, and no drain has started")
+        self.assertTrue(any(started > 0 for _, started in io.grooms[len(before):]), "a drain's end asks again, for the growth groom")
+
+    def test_starting_a_run_alone_grooms_nothing(self):
+        io = FakeDrains()
+        self.assertEqual(0, self.start(io)[0])
+        self.assertEqual([], io.grooms, "no run process is up, so no groom runs")
 
 
 if __name__ == "__main__":

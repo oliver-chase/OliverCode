@@ -70,7 +70,7 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 3. **On a question**, ask it in the chat with its recommendation and what waits on it, and follow again as the output says. The run carries on. At the end, give the report.
 4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
 
-**Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run.
+**Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run. A run's groom (#1667), before its first drain and once its backlog grows by a quarter, applies its P1/P2 moves, blocker changes and exact duplicates without asking; every other sweep still asks.
 
 ## Sweep the board
 
