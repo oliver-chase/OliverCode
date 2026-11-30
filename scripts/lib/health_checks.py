@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -277,6 +278,9 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 LARGE_CONTEXT = 250_000  # tokens: with the window install sets, no chat should get this long unsummarized
+START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
+START_SHARE = 0.4  # a median first call past this share of the compact point means a chat starts heavy (#1756)
+EARLY_CALLS = 20  # a summary by this many calls in is an early one (#1756)
 
 
 def auto_compact_record() -> dict:
@@ -291,15 +295,8 @@ def auto_compact_record() -> dict:
 def compaction_choices(claude_dir: Path) -> list[str]:
     """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
     the managed settings and the environment. Raises OSError or ValueError for user settings that cannot be read."""
-    def read(path: Path) -> dict:
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
     user = _claude_settings._read(claude_dir / "settings.json")
-    both = (user, read(MANAGED_SETTINGS))
+    both = (user, _read_json(MANAGED_SETTINGS))
     found = []
     for settings in both:
         if AUTO_COMPACT_KEY in settings:
@@ -314,19 +311,27 @@ def compaction_choices(claude_dir: Path) -> list[str]:
     found += [name for name in ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")
               if any(str(e.get(name, "")).lower() not in ("", "0", "false", "no", "off") for e in envs)]
     # Claude Code still reads the switch from ~/.claude.json when the settings do not name it.
-    legacy = {} if "autoCompactEnabled" in user else read(claude_dir.parent / ".claude.json")
+    legacy = {} if "autoCompactEnabled" in user else _read_json(claude_dir.parent / ".claude.json")
     if any(s.get("autoCompactEnabled") is False for s in (*both, legacy)):
         found.append("autoCompactEnabled false")
     return found
 
 
-def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
-    """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized) in lines written after `since`. Reads compaction markers
-    and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
-    summarized = over = 0  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
+def _read_json(path: Path) -> dict:
+    """The JSON object in `path`, or {} when it is absent, unreadable or not an object."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _chat_calls(projects: Path, since: float):
+    """(path, cwd, kind, size, trigger) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
+    with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
+    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
     owner: dict[str, Path] = {}  # a resumed chat copies earlier lines into its own file, so each counts once
     for path in sorted(projects.glob("*/*.jsonl")):
-        early = large = False
         try:
             if path.stat().st_mtime < since:
                 continue
@@ -342,24 +347,99 @@ def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
                         marker = row.get("type") == "system" and row.get("subtype") == "compact_boundary"
                         if marker:
                             key, size = row.get("uuid"), int(row["compactMetadata"]["preTokens"])
+                            kind, trigger = "summary", row["compactMetadata"].get("trigger")
                         elif row.get("type") == "assistant":
                             usage = row["message"]["usage"]
                             key = row["message"].get("id")
                             size = sum(int(usage.get(TOKENS[k]) or 0) for k in ("input", "cache_read", "cache_write"))
+                            kind, trigger = "call", None
                         else:
                             continue
                         if key and owner.setdefault(key, path) != path:
                             continue
-                        large = large or size > LARGE_CONTEXT
-                        # a summary the user asked for proves nothing about the window
-                        early = early or (marker and size <= LARGE_CONTEXT and row["compactMetadata"].get("trigger") == "auto")
+                        yield path, row.get("cwd"), kind, size, trigger
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
         except OSError:
             continue
-        summarized += early
-        over += large
-    return summarized, over
+
+
+def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
+    """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized) in lines written after `since`."""
+    early, over = set(), set()  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
+    for path, _, kind, size, trigger in _chat_calls(projects, since):
+        if size > LARGE_CONTEXT:
+            over.add(path)
+        # a summary the user asked for proves nothing about the window
+        if kind == "summary" and trigger == "auto" and size <= LARGE_CONTEXT:
+            early.add(path)
+    return len(early), len(over)
+
+
+def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | None]], int]:
+    """([(first call's tokens, cwd)] for each chat with a call after `since`, chats summarized automatically within EARLY_CALLS calls)."""
+    first: dict[Path, tuple[int, str | None]] = {}
+    calls: dict[Path, int] = {}
+    early = set()
+    for path, cwd, kind, size, trigger in _chat_calls(projects, since):
+        if kind == "call":
+            calls[path] = calls.get(path, 0) + 1
+            first.setdefault(path, (size, cwd))
+        elif trigger == "auto" and calls.get(path, 0) <= EARLY_CALLS:
+            early.add(path)
+    return list(first.values()), len(early)
+
+
+def _compact_point(claude_dir: Path) -> int | None:
+    """The auto-compact window the user's settings set, else the one install set, in tokens; None when neither is set."""
+    try:
+        value = _claude_settings._read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
+    except (OSError, ValueError):
+        value = None
+    if isinstance(value, int) and value > 0:
+        return value
+    return auto_compact_record().get("window")
+
+
+def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
+    """Names of the tool servers a chat in these folders connects: user-level ones and each folder's own in ~/.claude.json, and each
+    folder's .mcp.json. Reads only, and returns names only."""
+    def servers(data) -> dict:
+        found = data.get("mcpServers") if isinstance(data, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    config = _read_json(claude_dir.parent / ".claude.json")
+    projects = config.get("projects") if isinstance(config.get("projects"), dict) else {}
+    names = set(servers(config))
+    for cwd in cwds:
+        names |= set(servers(projects.get(cwd)))
+        names |= set(servers(_read_json(Path(cwd) / ".mcp.json")))
+    return sorted(names)
+
+
+def _check_chat_start(claude_dir: Path, since: float | None = None) -> tuple[int, int, int]:
+    """The median tokens a recent chat starts at, and a warning when it passes START_SHARE of the compact point, with the tool servers
+    that load with it (#1756). Prints counts and server names, never chat text."""
+    starts, early = _chat_starts(claude_dir / "projects", time.time() - START_WINDOW if since is None else since)
+    print("\nChat starts:")
+    if not starts:
+        print(f"  [INFO] no starting size is measured yet: no local chat in the last {START_WINDOW // 86400} days")
+        return 0, 0, 0
+    median = int(statistics.median(size for size, _ in starts))
+    print(f"  [INFO] the median chat starts at {median:,} tokens over {len(starts)} recent chat(s)")
+    if early:
+        print(f"  [INFO] {early} chat(s) summarized within their first {EARLY_CALLS} calls")
+    point = _compact_point(claude_dir)
+    if point is None:
+        return 0, 0, 0
+    if median <= START_SHARE * point:
+        print(f"  [OK] the median start is under {START_SHARE:.0%} of the {point:,}-token auto-compact point")
+        return 1, 0, 0
+    servers = _tool_servers(claude_dir, {cwd for _, cwd in starts if cwd})
+    print(f"  [WARN] the median chat starts at {median:,} tokens, past {START_SHARE:.0%} of the {point:,}-token auto-compact point, "
+          f"so it is summarized soon after it starts. Tool servers it connects: {', '.join(servers) or 'none found'}. "
+          "To turn one off for a chat, run `/mcp` in that chat and disable it there")
+    return 0, 0, 1
 
 
 def _check_auto_compact(claude_dir: Path) -> tuple[int, int, int]:

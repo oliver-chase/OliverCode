@@ -688,8 +688,8 @@ class WeakenedCommitGate(HealthBase):
         self.assertIn("no commit-msg", health.stopped_hook(self.repo, self.repo))
 
 
-class AutoCompact(HealthBase):
-    """After install set the window, health counts the chats summarized and the ones that grew past 250,000 tokens unsummarized (#1749)."""
+class Transcripts(HealthBase):
+    """Local chat transcripts written after SET_AT, for the checks that read them."""
 
     SET_AT = 1_700_000_000  # before any file this test writes
 
@@ -726,6 +726,10 @@ class AutoCompact(HealthBase):
         path = self.claude / "projects" / "repo" / f"{name}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json \"usage\"\n")
+
+
+class AutoCompact(Transcripts):
+    """After install set the window, health counts the chats summarized and the ones that grew past 250,000 tokens unsummarized (#1749)."""
 
     def check(self):
         return quiet(health._check_auto_compact, self.claude)
@@ -769,6 +773,54 @@ class AutoCompact(HealthBase):
         self.assertEqual((0, 0, 0), result)
         self.assertIn("what is set now is autoCompactWindow 900000", out)
         self.assertNotIn("[WARN]", out)
+
+
+class ChatStart(Transcripts):
+    """Health reports the median tokens a recent chat starts at, warns past 40% of the compact point and names the tool servers, and
+    counts a summary within a chat's first calls (#1756)."""
+
+    def check(self):
+        return quiet(health._check_chat_start, self.claude, self.SET_AT - 1)
+
+    def test_a_heavy_median_start_warns_with_the_point_and_the_servers(self):
+        (self.root / ".claude.json").write_text(json.dumps({"mcpServers": {"github": {}},
+                                                            "projects": {"/work/repo": {"mcpServers": {"db": {}}}}}))
+        self.chat("a", self.reply(84_000, cwd="/work/repo"), self.reply(90_000, "m2"))
+        self.chat("b", self.reply(80_000, "b", cwd="/work/repo"))
+        result, out = self.check()
+        self.assertEqual((0, 0, 1), result)
+        self.assertIn("[WARN] the median chat starts at 82,000 tokens", out)
+        self.assertIn("183,000-token auto-compact point", out)
+        self.assertIn("db, github", out)
+        self.assertIn("`/mcp`", out)
+        self.assertNotIn("secret", out)
+
+    def test_a_light_median_start_reports_no_warning(self):
+        self.chat("a", self.reply(40_000, cwd="/work/repo"))
+        self.chat("b", self.reply(50_000, "b"))
+        result, out = self.check()
+        self.assertEqual((1, 0, 0), result)
+        self.assertIn("the median chat starts at 45,000 tokens", out)
+        self.assertNotIn("[WARN]", out)
+
+    def test_a_heavy_start_with_no_compact_point_is_not_judged(self):
+        self.record.unlink()
+        (self.claude / "settings.json").write_text("{}")
+        self.chat("a", self.reply(120_000))
+        result, out = self.check()
+        self.assertEqual((0, 0, 0), result)
+        self.assertNotIn("[WARN]", out)
+
+    def test_a_summary_within_the_first_calls_is_counted(self):
+        self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
+        self.chat("late", *[self.reply(40_000, f"l{i}") for i in range(21)], self.summary(120_000, uuid="l"))
+        _, out = self.check()
+        self.assertIn("1 chat(s) summarized within their first 20 calls", out)
+
+    def test_no_transcript_says_no_starting_size_is_measured(self):
+        result, out = self.check()
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("no starting size is measured yet", out)
 
 
 class TestGhVersion(unittest.TestCase):

@@ -86,6 +86,8 @@ Give your OliverCode checkout its own board before the first commit. Run `gh aut
 
 `olivercode health` reads your local transcripts for summary markers and context sizes only. After `install` set the window, it says whether a chat has been summarized since, and warns with a count of the chats that passed 250,000 tokens with no summary. Subagents and headless runs are not counted, and the headless runs OliverCode starts without your user settings do not read the window. Health skips this check once anything else sets the window.
 
+A new chat starts with its system prompt, the rules and memory it loads, and the tool definitions of every connected server, and those fill it before you type. `olivercode health` takes the median first call of the chats from the last 7 days. Past 40% of the auto-compact point (the window your settings set, else the one `install` set), it warns with that median, the point, and the tool servers the chat connects, named only: your user-level servers and the folder's own in `~/.claude.json`, and its `.mcp.json`. To turn one off for a chat, run `/mcp` in that chat and disable it there. Health changes no setting. A chat summarized within its first 20 calls is counted in the same line.
+
 `docs/GATES.md` says when hook enforcement fails open. `olivercode health` finds it.
 
 ### Step 6b: stamp the project template into a repo
