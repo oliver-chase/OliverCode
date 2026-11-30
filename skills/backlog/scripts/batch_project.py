@@ -128,8 +128,10 @@ def mutation_updates(cfg, updates):
     return f"mutation{{{' '.join(bits)}}}"
 
 
-# GitHub's answer when a number is no issue in the repo, or its card is archived, which no retry changes.
-PERMANENT = re.compile(r"Could not resolve to an? (Issue|PullRequest)|NOT_FOUND|The item is archived and cannot be updated")
+# GitHub's answer when a number is no issue in the repo, its card is archived, or a field or card ID no longer exists
+# in the Project (#1755), which no retry changes.
+PERMANENT = re.compile(r"Could not resolve to an? (Issue|PullRequest)|Could not resolve to a node with the global id|"
+                       r"NOT_FOUND|The item is archived and cannot be updated")
 
 
 def unsent(issues, sent, dropped):
@@ -216,6 +218,7 @@ def send(cfg, runner, err=sys.stderr):
                     if isinstance(one, Held) or gh_budget.is_limit(str(one)):
                         return ((one, list(dropped.values())), keep(kept + merged[i:]))
                     if PERMANENT.search(str(one)):
+                        # shortcut: a dead field drops the issue's other fields too, upgrade once GitHub names the failing field
                         dropped[issue["number"]] = f"#{issue['number']}: {' '.join(str(one).split())}"
                     else:
                         kept.append(issue)
