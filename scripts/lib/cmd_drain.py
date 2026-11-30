@@ -6,8 +6,8 @@ or times out restarts once on the same worktree. Every other stop is commented o
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
 that is gone starts no new story (#1480). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
 an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
-while a run names a repo only that run starts its drains (#1652). Every outside effect goes through the `Io` object, so tests inject fakes and never
-touch the machine or GitHub.
+while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
+clears what runs leave (#1712). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, validated
+from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated, rank
 from lib.cmd_land import command_land
 from lib.validate_gates import PROGRESS
@@ -44,6 +44,7 @@ HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is wait
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds (#1672)
+DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder (#1712)
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
@@ -171,6 +172,29 @@ def past_end(io, state: dict, say=print) -> bool:
             state["end_unread"] = True
             say(f"The end time was not read from {path}: {exc}. The last time read, if any, still holds.")
     return "end" in state and io.now() >= state["end"]
+
+
+def clear_leftovers(io, say=print) -> None:
+    """Remove what runs leave, say what was removed, and in one line why a removal failed. A failure changes nothing else about the run (#1712)."""
+    try:
+        problems = io.clear_leftovers()
+    except Exception as exc:  # noqa: BLE001 -- a cleanup never changes a run's result
+        say(f"Cleanup failed: {' '.join(f'{type(exc).__name__}: {exc}'.split())}")
+        return
+    say(f"Cleanup removed {'; '.join(p.removed for p in problems if p.removed) or 'nothing'}.")
+    if failed := [p.text for p in problems if not p.fixed]:
+        say(f"Cleanup failed: {' '.join('; '.join(failed).split())}")
+
+
+def low_disk(io, state: dict, say=print) -> str:
+    """The free space, such as '4.2 GB', while it is under DISK_FLOOR, else "". The first time a run finds it so, the removals run once and the space
+    is read again. A read that fails counts as room (#1712)."""
+    free = io.free_space()
+    if free is not None and free < DISK_FLOOR and not state.get("disk_cleared"):
+        state["disk_cleared"] = True
+        clear_leftovers(io, say)
+        free = io.free_space()
+    return storage.readable(free) if free is not None and free < DISK_FLOOR else ""
 
 
 def limit_stop(state: dict) -> str:
@@ -393,6 +417,18 @@ class Io:
         room = (time.monotonic() - self.last_start >= START_GAP and os.getloadavg()[0] <= (os.cpu_count() or 1)
                 and (memory_pressure()[0] or 0) < LOW)
         return min(free, held + 1 if room else held)
+
+    def free_space(self) -> int | None:
+        """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read (#1712)."""
+        folder = placement_config().worktrees
+        try:  # before the first worktree the folder is missing, so its nearest parent names the disk
+            return shutil.disk_usage(next((p for p in (folder, *folder.parents) if p.exists()), folder)).free
+        except OSError:
+            return None
+
+    def clear_leftovers(self) -> list:
+        """Remove what runs leave on the disk, and return storage's problem lines (#1712)."""
+        return storage.clear_leftovers()
 
     def beat(self, building: list[int]) -> None:
         """Tell the repo's run lock which stories are building now (#992)."""
@@ -1036,7 +1072,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
     the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
     checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), or once the
-    end time has passed (#1650)."""
+    end time has passed (#1650). None starts while the disk is nearly full, and `state['disk']` then holds the free space (#1712)."""
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
     lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded (#1317)
@@ -1049,6 +1085,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     stopped = False
     hold_waited = False
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
+    low = ""  # the free space at the last pick, when a nearly full disk held it back (#1712)
     state.setdefault("head", io.code_head())  # the code this run started on (#1480)
     due = time.monotonic() + RECHECK  # when the next pick during a build or landing reads the board again
 
@@ -1232,7 +1269,13 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     reasons.pop(issue["number"], None)
                 todo.append(issue)
             state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so (#1490)
-            if todo:
+            state.pop("disk", None)  # and this one while a nearly full disk holds the picks (#1712)
+            if todo and (free := low_disk(io, state, say)):
+                state["disk"] = free
+                if not low:
+                    say(f"No builder starts: the disk that holds the worktrees has {free} free, under {storage.readable(DISK_FLOOR)}.")
+            low = state.get("disk", "")
+            if todo and not low:  # a base check writes a worktree, so a nearly full disk gets none
                 counts = len(state["closed"]), len(state.get("base", ()))
                 if checked != counts:  # the base is checked once per run and again after each landing (#1431) or story it held, then afresh (#1481)
                     base_red = io.base_failure(fresh=counts[1] > checked[1])
@@ -1250,7 +1293,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner (#1014)
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts once one has hit the usage limit (#1299) or the run is halted (#1480)
+                if low or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk (#1712), once one has hit the usage limit (#1299) or once the run is halted (#1480)
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -1273,7 +1316,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and waits < FULL_WAITS and io.capacity(0) == 0 and not state.get("limited"):
+                if todo and not started and waits < FULL_WAITS and io.capacity(0) == 0 and not low and not state.get("limited"):
                     waits += 1
                     sleep(300)
                     continue
@@ -1408,6 +1451,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
     holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
     The run-end row of a run that met a usage limit holds `usage_limit`, and `reset` in epoch seconds when one was read (#1677).
+    A run that ends without restarting reads bug intake, and one that also was not stopped and did not crash then clears what runs leave (#1712).
     `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
     the run's own end-time file, which its drains and their restarts carry (#1652)."""
     if (options := parse_args(argv)) is None:
@@ -1464,6 +1508,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                    else "The run was interrupted." if code == 130
                    else "The run crashed." if sys.exc_info()[0]
                    else f"The run stopped: {getattr(io, 'unread', '') or 'the open stories were not read'}." if code
+                   else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
                    else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
                    else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
                    else "")  # `watch --until-exit` prints it (#1490)
@@ -1478,13 +1523,18 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends (#1313)
             except Exception as exc:  # noqa: BLE001 -- a digest bug never hides the run's end
                 print(f"drain: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-            try:
-                io.find_bugs()
-            except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
-                print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+            if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both (#1712)
+                try:
+                    io.find_bugs()
+                except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
+                    print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+                if code != 130 and not sys.exc_info()[0]:  # a stopped or crashed run leaves it to the daily job
+                    clear_leftovers(io)
             landed, retry = len(state["closed"]), len(state["blocked"]) + len(state.get("base", ()))
             count = f"{landed} {'story' if landed == 1 else 'stories'} landed."
             ended = f"{limit_stop(state)} {count}" if state.get("limited") else f"Done: {count} {retry} will try again."
+            if state.get("disk"):
+                ended += f" The disk is nearly full: {state['disk']} free."
             notify(f"{ended}{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
         if code == 130:
             run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here (#1615)

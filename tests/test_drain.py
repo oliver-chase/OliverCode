@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, policy, run_lock, settle_stopped  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -98,6 +98,17 @@ class FakeIo:
         self.ci_reads = getattr(self, "ci_reads", 0) + 1
         return self.ci.pop(0) if self.ci else ""
     def validation(self): return None if self.no_validation else ["bash", "scripts/validate.sh"]
+    disk = []  # the free bytes each read returns, the last one from then on; with none the read fails, which counts as room (#1712)
+    def free_space(self):
+        return (self.disk.pop(0) if len(self.disk) > 1 else self.disk[0]) if self.disk else None
+    leftovers = []  # the problem lines the removals return, or the exception they raise
+    def clear_leftovers(self):
+        self.cleared = getattr(self, "cleared", 0) + 1
+        if isinstance(self.leftovers, Exception):
+            raise self.leftovers
+        return list(self.leftovers)
+    intakes = 0
+    def find_bugs(self): self.intakes += 1
     moves_on_land = False  # True makes each landed story move OliverCode's head (#1480)
     def code_head(self): return f"head{len(self.on_main) if self.moves_on_land else 0}"
     clock = 0.0  # the fake time an end time is compared with (#1650)
@@ -2603,6 +2614,155 @@ class StaleCode(unittest.TestCase):
         git(repo, "commit", "--allow-empty", "-qm", "base")
         with mock.patch.object(cmd_drain, "OC_ROOT", repo):
             self.assertEqual(git(repo, "rev-parse", "HEAD").stdout.strip(), io.code_head())
+
+
+GB = 1024 ** 3
+
+
+class DiskAndLeftovers(unittest.TestCase):
+    """#1712: a drain starts no builder while the disk is nearly full, and clears what runs leave when it ends. The disk and the removals are faked."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
+        mock.patch("lib.cmd_status.write_digest").start()
+        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()
+        self.notify = mock.patch.object(cmd_drain, "notify").start()
+        self.addCleanup(mock.patch.stopall)
+        self.naps, self.spawned = [], []
+
+    def command(self, io):
+        code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io, self.naps.append,
+                          exit_now=lambda code: None, spawn=lambda cmd, **kw: self.spawned.append(cmd))
+        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        return code, out, rows[-1]
+
+    def test_a_drain_that_ends_runs_the_removals_once_and_says_how_many_went(self):
+        io = FakeIo([issue(1), issue(2)])
+        io.leftovers = [maintain.Problem("run leftovers", "x", fixed=True, removed="2 old land log(s): a, b"),
+                        maintain.Problem("run folders", "x", fixed=True, removed="1 run folder(s) left by a crashed run: c")]
+        _, out, _ = self.command(io)
+        self.assertEqual((1, 1), (io.cleared, io.intakes))
+        self.assertIn("Cleanup removed 2 old land log(s): a, b; 1 run folder(s) left by a crashed run: c.\n", out)
+        self.assertNotIn("Cleanup failed", out)
+
+    def test_a_restart_reads_no_bugs_and_removes_nothing_and_the_drain_that_ends_does_both(self):
+        first = FakeIo([issue(1)])
+        first.moves_on_land = True
+        self.command(first)
+        self.assertEqual((1, 0, 0), (len(self.spawned), first.intakes, getattr(first, "cleared", 0)))
+        last = FakeIo([])
+        self.command(last)
+        self.assertEqual((1, 1, 1), (len(self.spawned), last.intakes, last.cleared))
+
+    def test_a_failed_removal_says_why_in_one_line_and_changes_no_result_or_exit_status(self):
+        for leftovers, line in ((OSError("no lsof\nhere"), "Cleanup failed: OSError: no lsof here"),
+                                ([maintain.Problem("temp sweep", "1 old test leftover(s) could not be removed: x")],
+                                 "Cleanup failed: 1 old test leftover(s) could not be removed: x")):
+            with self.subTest(line):
+                io = FakeIo([issue(1)])
+                io.leftovers = leftovers
+                code, out, row = self.command(io)
+                self.assertEqual((0, 1, 0, None), (code, row["landed"], row["stopped"], row.get("reason")))
+                self.assertEqual([line], [l for l in out.splitlines() if l.startswith("Cleanup failed")])
+                self.assertEqual("Done: 1 story landed. 0 will try again.", self.notify.call_args.args[0])
+
+    def test_a_stopped_or_crashed_drain_removes_nothing(self):
+        for stop, code in ((KeyboardInterrupt, 130), (RuntimeError, None)):
+            io = FakeIo([])
+            with self.subTest(stop.__name__), mock.patch.object(cmd_drain, "drain", side_effect=stop):
+                if code:
+                    self.assertEqual(code, self.command(io)[0])
+                else:
+                    self.assertRaises(stop, self.command, io)
+                self.assertFalse(hasattr(io, "cleared"))
+
+    def test_a_short_disk_clears_once_starts_no_builder_and_ends_naming_the_disk(self):
+        for cap in (2, 0):  # with a full machine too, it ends at once
+            with self.subTest(cap=cap):
+                io = FakeIo([issue(1), issue(2)], cap=cap)
+                io.disk = [4 * GB]
+                code, out, row = self.command(io)
+                self.assertEqual((0, [], [], 2, None), (code, io.started, self.naps, io.cleared, getattr(io, "base_checks", None)))  # at the pick and the end
+                self.assertIn("No builder starts: the disk that holds the worktrees has 4.0 GB free, under 10.0 GB.", out)
+                self.assertEqual("The run stopped: the disk is nearly full, with 4.0 GB free.", row["reason"])
+                self.assertIn("The disk is nearly full: 4.0 GB free.", self.notify.call_args.args[0])
+
+    def test_removals_that_make_room_let_the_builders_start(self):
+        io = FakeIo([issue(1)])
+        io.disk = [GB, 10 * GB]
+        _, out, row = self.command(io)
+        self.assertEqual(([1], 2, None), (io.started, io.cleared, row.get("reason")))
+        self.assertNotIn("No builder starts", out)
+        self.assertNotIn("disk", self.notify.call_args.args[0])
+
+    def test_a_disk_that_fills_during_a_build_stops_nothing_and_builders_start_again_once_space_returns(self):
+        io = FakeIo([issue(1)], cap=4)
+        free, short_reads, seen, build = [20 * GB], [], {}, io.build
+
+        def read():
+            if free[0] < cmd_drain.DISK_FLOOR:
+                short_reads.append(1)
+            return free[0]
+
+        def until(met):
+            for _ in range(500):
+                if met():
+                    return
+                time.sleep(0.01)
+
+        def held_open(i, wt, note):
+            if i["number"] == 1:
+                free[0] = GB
+                io.issues.append(issue(2))
+                until(lambda: len(short_reads) >= 4)
+                seen["short"] = list(io.started)
+                free[0] = 20 * GB
+                until(lambda: 2 in io.started)
+                seen["room"] = list(io.started)
+            return build(i, wt, note)
+
+        io.free_space, io.build = read, held_open
+        with mock.patch.object(cmd_drain, "RECHECK", 0.02):
+            _, out, st = DrainCase.run_drain(self, io)
+        self.assertEqual(([], [2]), (seen["short"], seen["room"]))  # story 1 is listed once its build ends, so story 2 built beside it
+        self.assertEqual(([1, 2], [], 1, 1), (sorted(st["closed"]), io.kept, io.cleared, out.count("No builder starts")))
+        self.assertNotIn("disk", st)
+
+    def test_a_free_space_read_that_fails_counts_as_room(self):
+        io = FakeIo([issue(1)])
+        io.free_space = cmd_drain.Io(Path("/nonexistent"), "o/r").free_space
+        with mock.patch.object(cmd_drain.shutil, "disk_usage", side_effect=OSError("gone")):
+            DrainCase.run_drain(self, io)
+        self.assertEqual(([1], False), (io.started, hasattr(io, "cleared")))
+
+    def test_the_real_read_asks_for_the_disk_that_holds_the_worktrees_before_that_folder_exists(self):
+        asked, folder = [], self.home / "repos" / "_worktrees"
+        usage = lambda path: asked.append(path) or mock.Mock(free=7)
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=folder)), mock.patch.object(cmd_drain.shutil, "disk_usage", usage):
+            io = cmd_drain.Io(Path("/nonexistent"), "o/r")
+            self.assertEqual(7, io.free_space())
+            folder.mkdir(parents=True)
+            io.free_space()
+        self.assertEqual([self.home, folder], asked)
+
+    def test_the_real_removals_are_the_daily_ones_and_clear_no_tool_cache(self):
+        calls = []
+
+        def removal(name):
+            return lambda *args: calls.append((name, *args)) or [name]
+
+        trees = self.home / "_worktrees"
+        with mock.patch.object(maintain, "sweep_test_leftovers", removal("tests")), mock.patch.object(maintain, "sweep_bare_run_folders", removal("bare")), \
+                mock.patch.object(maintain, "check_run_folders", removal("runs")), mock.patch.object(storage, "prune", removal("prune")), \
+                mock.patch.object(storage.placement, "config", return_value=mock.Mock(worktrees=trees)), \
+                mock.patch.object(storage.run_scope, "user_temp", return_value="/user-temp"), mock.patch.object(storage, "clear_tool_caches") as caches:
+            self.assertEqual(["tests", "bare", "runs", "prune"], cmd_drain.Io(Path("/nonexistent"), "o/r").clear_leftovers())
+        base = storage.run_scope.BASE
+        self.assertEqual([("tests", True, ["/user-temp", base]), ("bare", True, [base]), ("runs", True), ("prune", True, self.home / "land", trees)], calls)
+        caches.assert_not_called()
 
 
 BROKEN = "FAIL: tests/test_machine.py"
