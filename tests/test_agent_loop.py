@@ -1,8 +1,10 @@
 """The agent loop: scripts/lib/agent_loop.py, driven by a scripted Claude Code and a scripted validation."""
 
+import functools
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -11,9 +13,10 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_agent_loop` finds _support
 from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
+import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_status, intake, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_owner, cmd_status, intake, model, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -231,6 +234,241 @@ class TestRunLogKinds(unittest.TestCase):
         agent_loop.append_run_log({"story": "story-1", "round": 1, "cost_usd": 0.5})
         agent_loop.log_round("story-1", 2, "haiku", {"session_id": ""}, kind="build")
         self.assertEqual([None, None], [json.loads(line).get("session") for line in agent_loop.run_log_lines()])
+
+
+OLD_BODY = """**As the owner**, I want the thing to print its name, so that I can tell it ran.
+
+```gherkin
+Feature: Thing
+  Scenario: Runs
+    Given a thing
+    When it runs
+    Then it prints a name that nothing can know
+```
+
+Epic: #9
+Blocked by: none.
+Priority: P0. Size: S. Work type: Story.
+
+Existing coverage checked: a search for the thing found none. The second opinion agreed.
+
+**Check before landing**
+- `python3 -m unittest tests.test_thing -q`
+
+Fit: a user and a maintainer both see the name, and a failure shows in the output.
+
+Files area: scripts/thing.py
+"""
+NEW_BODY = OLD_BODY.replace("a name that nothing can know", "its file name").strip()
+
+
+def rewrite(body=NEW_BODY):
+    return {"verdict": "findings", "text": f"VERDICT: rewrite\nRECOMMENDED: Name the file.\nREASON: No build can know the name.\nNEW BODY:\n{body}"}
+
+
+def second_opinion(verdict="agree", reason="It asks no less.", **lines):
+    return test_drain.judgement(verdict, "", reason, **lines)
+
+
+class RewriteIo(test_drain.SettleIo):
+    """A SettleIo whose REST write replaces a story's body, as a fresh row, which each read of GitHub gives."""
+
+    refuse = False
+
+    def __init__(self, body=OLD_BODY, **story):
+        super().__init__([test_drain.issue(1, body, **{"status": "Backlog", **story})])
+        self.writes, self.cards = [], []
+
+    def body(self):
+        return self.issues[0]["body"]
+
+    def edit(self, **fields):
+        self.issues[0] = {**self.issues[0], **fields}
+
+    def write(self, args):
+        if not self.refuse:
+            self.writes.append(args)
+            self.edit(body=args[-1].removeprefix("body="))
+        return subprocess.CompletedProcess(args, int(self.refuse), "", "")
+
+
+class TestRewrite(unittest.TestCase):
+    """#1657: a rewrite is checked by a second fake reviewer and applied."""
+
+    setUp, stop, review, settle, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "settle", "queued"))
+
+    def judge(self, io, *replies, may=True):
+        """Stop story 1 and judge it, with the replies in the order the reviewers are asked. A callable reply runs when it is asked."""
+        left = iter(replies or (rewrite(), second_opinion()))
+        self.replies["story-1"] = lambda: (lambda said: said() if callable(said) else said)(next(left))
+        self.repo.pop("judgements", None)
+        self.asked.clear()
+        self.stop(1)
+        return self.settle(io, may)
+
+    def assertKept(self, io, body=OLD_BODY):
+        self.assertEqual((body, [], []), (io.body(), io.writes, io.cards))
+
+    def test_an_agreed_rewrite_replaces_the_body_at_any_priority_and_returns_the_story_to_ready(self):
+        for priority in ("P0", "P1", "P2"):
+            with self.subTest(priority):
+                io = RewriteIo(OLD_BODY.replace("P0", priority))
+                self.repo.pop("rewrites", None)
+                self.assertEqual([1], self.judge(io, rewrite(NEW_BODY.replace("P0", priority)), second_opinion()))
+                self.assertEqual(NEW_BODY.replace("P0", priority) + "\n", io.body())
+                self.assertEqual((1, [(1, {"status": "Ready"})], []), (len(io.writes), io.cards, self.queued()))
+                ((_, comment),) = io.comments
+                for part in (cmd_drain.JUDGED, "Reason: No build can know the name.", "Second reviewer: It asks no less."):
+                    self.assertIn(part, comment)
+                self.assertEqual([{"story": 1, "what": "Name the file."}], self.repo["rewrites"])
+                (_, task, _, first), (_, again, said, check) = self.asked
+                self.assertEqual((settle_stopped.JUDGE_BRIEF, settle_stopped.CHECK_BRIEF, 1), (first["brief"], check["brief"], check["attempts"]))
+                self.assertEqual(task, again)
+                for part in ("failed validation the same way", "No build can know the name.", "its file name"):
+                    self.assertIn(part, said)
+
+    def test_a_security_storys_body_is_unchanged_and_the_owner_gets_the_question(self):
+        io = RewriteIo(labels=["security"])
+        self.assertEqual([], self.judge(io))
+        self.assertEqual(1, len(self.asked))
+        self.assertKept(io)
+        (item,) = self.queued()
+        self.assertEqual(("settle:o/r#1", "permission", "Name the file."), (item["key"], item["category"], item["recommend"]))
+        self.assertIn("labelled security", item["step"])
+        self.assertIn("The body is unchanged, since the story is labelled security.", io.comments[0][1])
+
+    def test_a_second_reviewer_that_disagrees_or_gives_no_verdict_leaves_the_body_and_asks_the_owner(self):
+        replies = {"disagrees": second_opinion("disagree", "It asks less."), "no reply": {"verdict": "none", "text": "claude exited 1."},
+                   "no verdict": {"verdict": "findings", "text": "Looks fine."}, "no reason": second_opinion(reason=""), "a disagreement with no category": second_opinion("disagree", category="none"),
+                   "a condition": second_opinion("agree if the limit stays"), "a secret": second_opinion(reason="password: hunter2")}
+        for name, reply in replies.items():
+            with self.subTest(name):
+                cmd_owner.path().unlink(missing_ok=True)
+                io = RewriteIo()
+                self.assertEqual([], self.judge(io, rewrite(), reply))
+                self.assertKept(io)
+                self.assertEqual([("settle:o/r#1", "permission")], [(i["key"], i["category"]) for i in self.queued()])
+                self.assertNotIn("hunter2", json.dumps([io.comments, self.queued(), self.repo]))
+
+    def test_a_rewrite_that_loosens_a_gate_is_refused_by_code_and_the_comment_says_why(self):
+        def put(old, new):
+            self.assertIn(old, NEW_BODY)
+            return NEW_BODY.replace(old, new)
+
+        after_epic = lambda line: put("Epic: #9", f"Epic: #9\n{line}")
+        cases = [(put("Epic: #9", "Epic: #8"), "changes Epic"),
+                 (put("Blocked by: none.", "Blocked by: #3"), "changes Blocked by"),
+                 (put("Priority: P0", "Priority: P2"), "changes Priority"),
+                 (after_epic("Priority P2"), "changes Priority"),
+                 (put("Size: S", "Size: XS"), "changes Size"),
+                 (put("Work type: Story", "Work type: Epic"), "changes Work type"),
+                 (after_epic("Removes tests: tests/test_thing.py::test_name"), "changes Removes tests"),
+                 (after_epic("Renames: thing -> item"), "changes Renames"),
+                 (after_epic("Creates:\nscripts/other.py"), "changes Creates"),
+                 (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
+                 (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
+                 (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
+                 (put("scripts/thing.py", "scripts/thing.py, a.py, b.py, c.py, d.py, e.py"), "Files area names 6 files"),
+                 (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line")]
+        for body, why in cases:
+            with self.subTest(why):
+                io = RewriteIo()
+                self.assertEqual([], self.judge(io, rewrite(body)))
+                self.assertEqual(1, len(self.asked))
+                self.assertKept(io)
+                self.assertIn(why, io.comments[0][1])
+                self.assertEqual([], self.queued())
+
+    def test_a_check_section_that_runs_into_the_files_area_still_lets_a_path_be_added(self):
+        body = OLD_BODY.replace("Fit: a user and a maintainer both see the name, and a failure shows in the output.\n\n", "") + "Fit: both see it.\n"
+        io = RewriteIo(body)
+        self.assertEqual([1], self.judge(io, rewrite(body.replace("scripts/thing.py", "scripts/thing.py, scripts/name.py")), second_opinion()))
+
+    def test_added_owner_scope_is_refused_and_queued_under_its_category(self):
+        for verdict in ("disagree", "agree"):
+            with self.subTest(verdict):
+                cmd_owner.path().unlink(missing_ok=True)
+                io = RewriteIo()
+                self.assertEqual([], self.judge(io, rewrite(), second_opinion(verdict, "It buys a licence.", category="spending")))
+                self.assertKept(io)
+                self.assertEqual(["spending"], [item["category"] for item in self.queued()])
+        for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
+            self.assertIn(added, settle_stopped.CHECK_BRIEF)
+
+    def test_a_body_that_changed_during_the_reviews_gets_no_write(self):
+        for verdict in ("agree", "disagree"):
+            with self.subTest(verdict):
+                io = RewriteIo()
+                self.assertEqual([], self.judge(io, rewrite(), lambda: io.edit(body="Edited.") or second_opinion(verdict)))
+                self.assertEqual(("Edited.", [], [], [], []), (io.body(), io.writes, io.cards, io.comments, self.queued()))
+                self.assertIn("body changed", self.repo["judgements"]["1"]["outcome"])
+
+    def test_a_security_label_added_during_the_second_review_stops_the_rewrite(self):
+        io = RewriteIo()
+        self.assertEqual([], self.judge(io, rewrite(), lambda: io.edit(labels=[{"name": "security"}]) or second_opinion()))
+        self.assertKept(io)
+        self.assertEqual(1, len(self.queued()))
+
+    def test_a_rewritten_story_that_stops_again_is_not_rewritten_twice(self):
+        io = RewriteIo()
+        self.judge(io)
+        for new_run in (False, True):
+            if new_run:
+                self.repo = {"name": "r", "slug": "o/r"}
+                self.record["repos"] = [self.repo]
+            self.stop(1)
+            self.assertEqual([], self.settle(io))
+        self.assertEqual((2, 1, 1), (len(self.asked), len(io.writes), len(io.cards)))
+        self.assertEqual(["settle-again:o/r#1"], [i["key"] for i in self.queued()])
+
+    def test_a_spent_run_starts_no_second_reviewer_and_leaves_the_body(self):
+        io, room = RewriteIo(), iter([True, False])
+        self.replies["story-1"] = rewrite()
+        self.stop(1)
+        self.assertEqual([], settle_stopped.settle(self.record, self.repo, io, lambda: next(room), review=self.review, say=self.said.append))
+        self.assertEqual(1, len(self.asked))
+        self.assertKept(io)
+        self.assertIn("no second reviewer started", io.comments[0][1])
+
+    def test_both_calls_are_logged_toward_the_storys_spend_and_its_limit_stops_the_second(self):
+        self.addCleanup(agent_loop.SPEND.pop, "story-1", None)
+        for cost, calls in ((0.5, 2), (agent_loop.BACKSTOP, 1)):
+            with self.subTest(cost=cost):
+                mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+                run = Scripted({**reply(rewrite()["text"]), "cost_usd": cost}, {**reply(second_opinion()["text"]), "cost_usd": 0.25})
+                io = RewriteIo()
+                self.repo.pop("judgements", None)
+                self.stop(1)
+                settle_stopped.settle(self.record, self.repo, io, lambda: True, review=functools.partial(agent_loop.review, run=run), say=self.said.append)
+                self.assertEqual((calls, calls - 1), (len(run.prompts), len(io.writes)))
+                self.assertEqual(cost + 0.25 * (calls - 1), agent_loop.logged_spend("story-1", "o/r"))
+
+    def test_a_stop_only_the_owner_may_lift_gets_no_rewrite(self):
+        for name, note, row in (("saved work", f"{cmd_drain.SAVED} story/1.", {}), ("a policy ask", "", {"reason": f"{cmd_drain.POLICY}: it asked."})):
+            with self.subTest(name):
+                io = RewriteIo()
+                io.notes[1] = test_drain.said(note) if note else []
+                self.repo.pop("judgements", None)
+                self.replies["story-1"] = rewrite()
+                self.asked.clear()
+                self.stop(1, **row)
+                self.assertEqual([], self.settle(io))
+                self.assertEqual(1, len(self.asked))
+                self.assertKept(io)
+
+    def test_a_body_github_refuses_moves_no_card_and_the_story_says_so(self):
+        io = RewriteIo()
+        io.refuse = True
+        self.assertEqual([], self.judge(io))
+        self.assertKept(io)
+        self.assertIn("GitHub refused the new body", io.comments[-1][1])
+        self.assertNotIn("rewrites", self.repo)
+
+    def test_a_rewrite_needs_its_new_body_and_no_line_of_it_is_read_as_the_replys(self):
+        self.assertIsNone(settle_stopped.parse("VERDICT: rewrite\nRECOMMENDED: x\nREASON: y"))
+        self.assertIsNone(settle_stopped.parse("VERDICT: rewrite\nRECOMMENDED: x\n**NEW BODY:**\nREASON: the body's own"))
+        found = settle_stopped.parse("VERDICT: rewrite\nRECOMMENDED: x\nREASON: y\nNEW BODY:\nCATEGORY: kept\n")
+        self.assertEqual(("CATEGORY: kept", False), (found["body"], "category" in found))
 
 
 class TestExitOne(unittest.TestCase):

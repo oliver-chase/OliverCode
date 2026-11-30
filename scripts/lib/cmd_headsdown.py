@@ -7,9 +7,9 @@ A usage limit holds every repo's drain until the latest reset a drain named, and
 at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
 wait, its cause and its reset.
-Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py). The run ends when every
-repo is done, or after the work in progress once its time or its spending cap is reached, the usage limit cannot be waited out or
-`stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
+Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py), and one more call checks
+a rewrite before it replaces a body (#1657). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+reached, the usage limit cannot be waited out or `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. When the run ends it writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
