@@ -29,7 +29,6 @@ USAGE = """Usage:
   olivercode owner done ID [--answer "TEXT"]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
-OWNER_PREFIX = "Owner ·"
 
 
 def path() -> Path:

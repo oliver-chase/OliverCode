@@ -205,15 +205,12 @@ class NewThread(unittest.TestCase):
         self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
         self.assertEqual(9, self.last_number())
 
-    def test_an_open_owner_item_keeps_the_old_pin(self):
+    def test_an_open_owner_step_does_not_keep_the_old_pin_and_stays_open(self):
         cmd_owner.add("A", "approve the deploy")
         out = self.run_hook()
-        self.assertNotIn("pinned=false", out)
-        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
-        self.assertNotIn("app-A", out)
-
-    def test_the_title_call_keeps_the_owner_prefix(self):
-        self.assertIn(f'keeping an "{cmd_owner.OWNER_PREFIX}" prefix in front', self.run_hook())
+        self.assertIn("call set_pinned for app-A with pinned=false", out)
+        self.assertNotIn("stays pinned", out)
+        self.assertEqual(["approve the deploy"], [i["step"] for i in cmd_owner.open_items()])
 
     def test_a_headless_builder_and_a_message_from_another_session_are_left_alone(self):
         self.assertEqual("", self.run_hook("<cross-session-message>olivercode</cross-session-message>"))
@@ -241,13 +238,6 @@ class NewThread(unittest.TestCase):
         self.assertIn("call set_pinned for app-old with pinned=false", out)
         self.assertNotIn("for A with", out)
         self.assertEqual(({"App": 2}, "B"), (self.state()["sessions"]["B"], self.state()["pinned"]["App"]))
-
-    def test_an_open_owner_item_keeps_a_started_sessions_old_pin(self):
-        self.claim_as("old")
-        cmd_owner.add("old", "approve the deploy")
-        out = self.started()
-        self.assertNotIn("pinned=false", out)
-        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
 
     def test_a_started_session_outside_a_backlog_repo_is_only_detached(self):
         for out in (self.started(config=False), self.run_hook(STARTED, "C")):  # a repo with no config, and no repo

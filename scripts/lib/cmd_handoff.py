@@ -27,7 +27,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, session_reap
+from lib import cmd_dispatch, cmd_drain, cmd_headsdown, failure_log, session_reap
 
 USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
@@ -66,25 +66,17 @@ def app_session() -> str:
     return os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
 
 
-def owner_keeps(old: str, app: str) -> bool:
-    """Whether an open owner-queue item names the thread by its session() key `old` or its app id `app`."""
-    return bool(({old, app} - {""}) & {i["session"] for i in cmd_owner.open_items()})
-
-
-def unpin_step(old: str, app: str, when: str = "") -> str:
-    """The pin call that takes the pin from the old thread, named by its app id `app` ('' when unknown); `old` is its session() key. An open
-    owner-queue item that names either id keeps the pin, and the line it gets names neither."""
-    if owner_keeps(old, app):
-        return "Pin: an open owner-queue item names the old thread, so it stays pinned."
+def unpin_step(app: str, when: str = "") -> str:
+    """The pin call that takes the pin from the old thread, named by its app id `app` ('' when unknown)."""
     return f"Pin: {when}call set_pinned for {app} with pinned=false." if app else ""
 
 
 def name_steps(project: str, number: int, sid: str, old: str, old_app: str) -> list[str]:
     """The calls that give a thread its title and the pin, and take the pin from `old`, the session that held it."""
     who = app_session() or "this session"
-    steps = [f'Title: call set_session_title for {who} with "{project} {number}", keeping an "{cmd_owner.OWNER_PREFIX}" prefix in front if its current title has one.',
+    steps = [f'Title: call set_session_title for {who} with "{project} {number}".',
              f"Pin: call set_pinned for {who} with pinned=true."]
-    unpin = unpin_step(old, old_app) if old and old != sid else ""
+    unpin = unpin_step(old_app) if old and old != sid else ""
     return [step for step in (*steps, unpin) if step]
 
 
@@ -154,7 +146,7 @@ def reserved_steps(project: str, number: int, sid: str, old: str, old_app: str, 
     """For the thread that takes `write`'s number. `write`'s calls may never have been made, or its prompt was pasted into a chat by hand, so they are
     given again for a missing title or pin. A session that took the pin after `write` loses it either way."""
     later = bool(old) and old != sid and old not in unpinned
-    head = [unpin_step(old, old_app)] if later else []
+    head = [unpin_step(old_app)] if later else []
     return [step for step in (*head, f'Thread: this one is "{project} {number}". If its title says so and it is pinned, no rename or pin step is needed. If either is missing, make these calls:',
                               *name_steps(project, number, sid, "" if later else old, "" if later else old_app)) if step]
 
@@ -264,8 +256,8 @@ def next_thread_steps(project: str, folder: Path) -> list[str]:
              f"and this prompt: {read_prompt(project, folder)}",
              "Detach: call detach_session for the new session, so it sits at the top level of the sidebar and not under this one.",
              "Pin: call set_pinned for the new session with pinned=true.",
-             unpin_step(writer, writer_app, "once the new session has started, "),
-             unpin_step(old, old_app) if old and old != writer else ""]
+             unpin_step(writer_app, "once the new session has started, "),
+             unpin_step(old_app) if old and old != writer else ""]
     return [step for step in steps if step] + [
         "Background: once the new session starts, stop every watch, monitor, timer, scheduled wake-up and background command this thread started, except a "
         "drain or a heads down run, which keeps running. One that runs or waits on a helper, a land or a validation stops only after that work ends. Reply "
@@ -337,17 +329,15 @@ def check() -> int:
     parent = record.get("spawnedFrom")
     if isinstance(parent, dict) and parent.get("sideSession") is True and record.get("lineageDetached") is not True:
         missing.append(("detach", 'Detach: call detach_session with "self".', f"Detach on {here}"))
-    if not chosen and title.removeprefix(cmd_owner.OWNER_PREFIX).strip() != name:
+    if not chosen and title != name:
         missing.append((f"title {name}", title_call, f'Rename on {here}, to "{name}"'))
     if record.get("isStarred") is not True:
         missing.append(("pin", pin_call, f"Pin on {here}"))
-    old, old_app, last, unread = entry["writer"], entry["writer_app"], "", ""
-    if old_app and owner_keeps(old, old_app):
-        last = ", and an open owner item keeps the last chat pinned"
-    elif old_app:
+    old_app, last, unread = entry["writer_app"], "", ""
+    if old_app:
         try:
             if session_reap.newest_record(old_app).get("isStarred") is True:
-                missing.append((f"unpin {old_app}", unpin_step(old, old_app), f"Unpin on {title_of(old_app)}"))
+                missing.append((f"unpin {old_app}", unpin_step(old_app), f"Unpin on {title_of(old_app)}"))
             else:
                 last = f", and {title_of(old_app)} is unpinned"
         except session_reap.Keep as keep:
