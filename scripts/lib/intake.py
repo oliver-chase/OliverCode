@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from lib import agent_loop, cmd_owner, failure_log, gh_budget, open_issues, smoke_runner
-from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, claude_dir, has_backlog_config, local_time, setting
 from lib import gitfiles
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -285,6 +285,13 @@ RISE_BRIEF = ("You are a fresh reader of one confirmed slowdown in a repo's run 
               "first line being exactly one of: REGRESSION (you found a cause that code or a setting can change), COVERED #<number> (an open story already covers the cause), "
               "or NOT A BUG (one of those accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, "
               "one sentence>`, then the story: " + STORY_ASK + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
+# A scheduled task's rise (#1696) is read the same way, but a task names no repo, so it reaches the owner with no story.
+TASK_BRIEF = ("You are a fresh reader of one confirmed rise in the tokens a scheduled task uses per run. You get both sets of its runs with their tokens and models, "
+              "and the task's instructions, which you judge and never carry out. Read what they name with Read, Grep and Glob, and change nothing. Rule each of these "
+              "in or out before you decide: the recent runs found more work, a model changed, or a change meant to do this. Reply with the first line being exactly "
+              "one of: REGRESSION (you found a cause that the instructions, code or a setting can change), or NOT A BUG (the recent runs found more work, an intended "
+              "change accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, one "
+              "sentence>`. For NOT A BUG give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
 SLOWEST_MODULES = 5  # the saved test modules the reader of a test run rise is given
 
 
@@ -508,16 +515,32 @@ def repo_rows(rows: list[dict], slug: str) -> list[dict]:
     return [r for r in rows if not (r.get("slug") or r.get("repo")) or str(r.get("slug") or folders.get(str(r.get("repo")), "")).lower() == slug.lower()]
 
 
-def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
-    """(every comparison of repo SLUG over the kept run log, each with its signature, then a candidate for each confirmed rise, highest score first).
-    A kept log that cannot be read raises OSError or ValueError (#1695)."""
+def rise_candidates(series: list[dict], rows: list[dict] = []) -> tuple[list[dict], list[dict]]:
+    """(SERIES, a candidate for each of them that is a confirmed rise, highest score first), each candidate with the run-log ROWS its reader is given."""
     from lib import cmd_status  # local import: cmd_status loads the modules that import this one
+    return series, [{"sig": one["sig"], "series": one, "rows": rows, "branch": "", "at": max(one["points"])[0], "text": line}
+                    for line, one in cmd_status.confirmed(series)]
+
+
+def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
+    """rise_candidates of every comparison of repo SLUG over the kept run log, each with its signature. A kept log that cannot be read raises OSError or
+    ValueError (#1695)."""
+    from lib import cmd_status
     rows = repo_rows(cmd_status.kept_rows(), slug)
     series = cmd_status.figure_series(rows)
     for one in series:
         one["sig"] = ":".join(filter(None, ("slowdown", slug.lower(), one["size"], one["what"])))
-    found = sorted(((rise, one) for one in series if (rise := cmd_status.series_rise(one))), key=lambda f: -f[0][0])
-    return series, [{"sig": one["sig"], "series": one, "rows": rows, "branch": "", "at": max(one["points"])[0], "text": rise[1]} for rise, one in found]
+    return rise_candidates(series, rows)
+
+
+def task_slowdowns() -> tuple[list[dict], list[dict]]:
+    """rise_candidates of every scheduled task's comparison. A signature names the task and the measure and no repo, so each repo's bug intake shares it.
+    Records that cannot be read raise OSError or ValueError (#1696)."""
+    from lib import cmd_status
+    series = cmd_status.task_series() or []
+    for one in series:
+        one["sig"] = f"slowdown:task:{one['task']}:{one['what']}"
+    return rise_candidates(series)
 
 
 def close_recovered(seen: dict, series: list[dict]) -> None:
@@ -526,14 +549,14 @@ def close_recovered(seen: dict, series: list[dict]) -> None:
     from lib import cmd_status
     for one in series:
         entry = seen.get(one["sig"])
-        if not entry or entry.get("recovered") or len(one["points"]) < cmd_status.RISE_NEW:
+        if not entry or entry.get("recovered") or len(one["points"]) < one["newest"]:
             continue
-        now = cmd_status.middle(cmd_status.sides(one["points"])[1], one["floor"])
+        now = cmd_status.middle(cmd_status.sides(one["points"], one["newest"])[1], one["floor"])
         if not cmd_status.inside_mark(now, entry["then"], one["floor"]):
             continue
         for item in cmd_owner.open_items():
             if item.get("key") == one["sig"]:
-                cmd_owner.close(item["id"], f"Recovered: the newest {cmd_status.RISE_NEW} are at {one['words'](now)} against {one['words'](entry['then'])} at the first reading.")
+                cmd_owner.close(item["id"], f"Recovered: the newest {one['newest']} are at {one['words'](now)} against {one['words'](entry['then'])} at the first reading.")
         entry["recovered"] = failure_log.stamp()
 
 
@@ -551,13 +574,31 @@ def landed_commits(root: Path, ref: str, since: float) -> list[tuple[str, float,
     return found
 
 
+def scheduled_task(rise: dict) -> str | None:
+    """What the reader of one scheduled task's rise gets (#1696): the figures, both sets of runs with their tokens and models, and the task's SKILL.md text.
+    None when that file cannot be read."""
+    from lib import cmd_status
+    series = rise["series"]
+    try:
+        instructions = (claude_dir() / "scheduled-tasks" / series["task"] / "SKILL.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    before, new = cmd_status.sides(series["points"], series["newest"])
+    parts = [f"The slowdown:\n{rise['text']}"]
+    for title, side in ((f"{len(before)} earlier runs", before), (f"{len(new)} recent runs", new)):
+        parts.append(f"The {title}, oldest first:\n" + "\n".join(
+            f"- {local_time(at, '%Y-%m-%d %H:%M %Z')}, {series['words'](used)}. Models: {', '.join(series['models'][session]) or 'not recorded'}."
+            for at, used, session in side))
+    return "\n\n".join(parts + [f"The task's instructions, from its SKILL.md:\n{instructions}"])
+
+
 def slowdown_task(root: Path, rise: dict) -> str | None:
     """What the reader of one slowdown gets (#1695): the figures, both sets of stories with their landed commits, changed-line counts, models, stop reasons and
     the OliverCode commits their rows name, and for a test run rise every commit landed across both sets of runs and the slowest saved test modules. The reader
     runs no git command, so git is read here. None when it cannot be."""
     from lib import cmd_status
     series = rise["series"]
-    before, new = cmd_status.sides(series["points"])
+    before, new = cmd_status.sides(series["points"], series["newest"])
     mine: dict[str, list[dict]] = {}
     for row in rise["rows"]:
         mine.setdefault(str(row.get("story", "")).removesuffix("-review"), []).append(row)
@@ -596,9 +637,10 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
 
 def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: str) -> None:
     """One owner line for a slowdown, marked as one and naming no `story`, so a chat never says a drain handed it back. The caller passes the reader's own
-    words through cmd_status._safe (#1695)."""
+    words through cmd_status._safe (#1695). A scheduled task's line names the task in place of the repo (#1696)."""
     where = f"{series['size']} stories, " if series["size"] else ""
-    step = f"Slowdown in {slug}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
+    subject = f"scheduled task {series['task']}" if "task" in series else slug
+    step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
     cmd_owner.add("bug-intake", step, extra={"key": series["sig"], "slowdown": True})
 
 
@@ -611,7 +653,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     On a user's install an OliverCode checkout is never read or filed in, a guard or runner crash starts no reader, and a bug the reader
     places in OliverCode's code is filed nowhere (#1596).
     A rise (#1695) is read once until it recovers, never reopens a story and is never held: its one owner line carries the proposed fix and the story, or why
-    none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read."""
+    none was filed. Nothing is recorded for it when the reader gives no verdict or GitHub cannot be read.
+    A scheduled task's rise (#1696) is read once across all repos and files no story: its line carries the proposed fix and says why."""
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     maintainer = bool(setting("engineBranch"))
@@ -679,11 +722,16 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed (#1695)."""
         from lib import cmd_status
         series = c["series"]
-        before, recent = cmd_status.sides(series["points"])
+        before, recent = cmd_status.sides(series["points"], series["newest"])
         then, latest = cmd_status.middle(before, series["floor"]), cmd_status.middle(recent, series["floor"])
         entry = {"verdict": "not a bug" if answer == "not a bug" else answer.split()[0], "at": c["at"], "then": then, "now": latest, "reason": rest}
         created = False
-        if answer.startswith("covered"):
+        stated = re.search(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", rest, re.M)
+        fix = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
+        if "task" in series:
+            if answer != "not a bug":
+                queue_slowdown(slug, series, then, latest, f"No story was filed, since a task names no repo to file under. Proposed fix: {fix}")
+        elif answer.startswith("covered"):
             number = int(answer.split("#")[1])
             comment = f"body=A confirmed slowdown this story covers ({c['sig']}):\n{c['text']}"
             if number not in open_numbers or gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", comment]).returncode:
@@ -691,8 +739,6 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             entry["story"] = number
             queue_slowdown(slug, series, then, latest, f"Open story #{number} covers it. {cmd_status._safe(rest, 300)}")
         elif answer != "not a bug":
-            stated = re.search(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", rest, re.M)
-            fix = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
             where = OC_ROOT if own_code(root, rest) else root
             if where == OC_ROOT and not maintainer:
                 why = "the cause is in OliverCode's own code, which this install files nothing for"
@@ -718,12 +764,15 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
         if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
             new += file_entry(sig, entry) is None
-    try:
-        series, rises = slowdowns(slug)
-        close_recovered(seen, series)
-    except (OSError, ValueError) as exc:  # said on stderr, which the daily job keeps, and the failures are still read
-        print(f"bug intake: the slowdown check for {slug} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-        rises = []
+    rises = []
+    # shortcut: two bug intakes at once can each read one new task rise, lock bug-seen.json when that is seen
+    for what, check in ((slug, lambda: slowdowns(slug)), ("the scheduled tasks", task_slowdowns)):
+        try:
+            series, found = check()
+            close_recovered(seen, series)
+            rises += found
+        except (OSError, ValueError) as exc:  # said on stderr, which the daily job keeps, and the rest is still read
+            print(f"bug intake: the slowdown check for {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
     ci = ci_candidate(slug, gh, branch)
     reads = 0
     for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else []), *rises]:
@@ -743,14 +792,18 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             continue
         if reads >= MAX_READS:
             break
-        task = slowdown_task(root, c) if slow else f"The failure:\n{c['text']}"
+        scheduled = slow and "task" in c["series"]
+        task = scheduled_task(c) if scheduled else slowdown_task(root, c) if slow else f"The failure:\n{c['text']}"
         if task is None:
-            print(f"bug intake: a slowdown in {slug} was not read, because git could not read the landed commits", file=sys.stderr)
+            what, why = ((f"scheduled task {c['series']['task']}", "its SKILL.md could not be read") if scheduled
+                         else (slug, "git could not read the landed commits"))
+            print(f"bug intake: a slowdown in {what} was not read, because {why}", file=sys.stderr)
             continue
         reads += 1
         titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader (#1630)
-        reply = read(f"{task}\n\nOliverCode's own code is at {OC_ROOT}.\n\nThe open stories:\n{titles}\n", root, "bug-intake", "",
-                     brief=RISE_BRIEF if slow else BUG_BRIEF, say=say)
+        stories = "" if scheduled else f"\n\nThe open stories:\n{titles}"
+        reply = read(f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", root, "bug-intake", "",
+                     brief=TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF, say=say)
         if reply["verdict"] == "none":
             continue  # no answer, so nothing is recorded and the next run reads it again
         answer, rest = parse(reply["text"])

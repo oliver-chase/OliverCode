@@ -113,6 +113,9 @@ class Schedules(unittest.TestCase):
         (folder / "local_9.json").write_text(json.dumps({"createdAt": 9}))
         got = schedules.task_runs(self.tmp / "sessions")
         self.assertEqual([r.state for r in got["x"]], ["interrupted", "failed", "failed", "ok"])
+        (folder / "local_3.json").write_text(json.dumps({"scheduledTaskId": "x", "createdAt": 3, "completedTurns": 1, "cliSessionId": "cli-3"}))
+        last = schedules.task_runs(self.tmp / "sessions")["x"][-1]
+        self.assertEqual(("cli-3", schedules.Run(3, "ok")), (last.session, last))  # the session id is left out of comparison (#1696)
         self.assertIsNone(schedules.task_runs(self.tmp / "none"))
 
 

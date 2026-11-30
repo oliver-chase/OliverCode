@@ -16,6 +16,7 @@ from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir  # noqa: E4
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_owner, intake  # noqa: E402
+from test_status import scheduled_runs  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -845,11 +846,74 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.bugs()
         self.assertEqual([], self.prompts)
 
+    def task(self, tokens=(1000,) * 30 + (2000,) * 10, first: int = 0, skill: str | None = "Count the open tickets {daily}."):
+        """Runs of scheduled task `nightly` in this test's own home, with its SKILL.md unless SKILL is None."""
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions")}))
+        scheduled_runs(self.home, "nightly", list(tokens), first=first, model="claude-opus-5-5")
+        if skill:
+            path = self.home / ".claude" / "scheduled-tasks" / "nightly" / "SKILL.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(skill, encoding="utf-8")
+
+    TASK_FIX = "REGRESSION\nProposed fix: its instructions list every ticket twice, so list them once."
+    TASK_SIG = "slowdown:task:nightly:tokens per run"
+
+    def test_a_task_rise_reaches_one_reader_and_one_owner_line_with_the_fix_and_makes_no_story(self):  # #1696
+        self.task()
+        self.assertEqual(0, self.bugs(self.TASK_FIX, opened=[{"number": 12, "title": "An open story"}]))
+        (task, brief), = self.prompts
+        self.assertEqual(intake.TASK_BRIEF, brief)
+        for part in ("scheduled task nightly, tokens per run rose: median 2,000 tokens", "The 30 earlier runs, oldest first:", "The 10 recent runs, oldest first:",
+                     "- 2026-11-19 19:00 EST, 1,000 tokens. Models: claude-opus-5-5.", "- 2026-11-21 10:00 EST, 2,000 tokens. Models: claude-opus-5-5.",
+                     "SKILL.md:\nCount the open tickets {daily}."):
+            self.assertIn(part, task)
+        self.assertNotIn("An open story", task)
+        self.assertEqual((([], []), ["Slowdown in scheduled task nightly, tokens per run: 1,000 tokens before, 2,000 tokens now. No story was filed, since a task "
+                                     "names no repo to file under. Proposed fix: its instructions list every ticket twice, so list them once."]),
+                         ((self.calls, self.queued), self.lines()))
+        self.assertTrue(cmd_owner.open_items()[0]["slowdown"])
+
+    def test_an_explained_task_rise_makes_no_line_and_keeps_the_reason(self):  # #1696
+        self.task()
+        self.bugs("NOT A BUG\nThe recent runs found more tickets.")
+        self.assertEqual(([], []), (self.calls, self.lines()))
+        self.assertEqual("The recent runs found more tickets.", self.seen()[self.TASK_SIG]["reason"])
+
+    def test_a_task_rise_is_read_once_for_every_repo(self):  # #1696
+        self.task()
+        self.bugs(self.TASK_FIX)
+        self.bugs(self.TASK_FIX)
+        self.cfg = {"repoOwner": "o", "repoName": "other", "errorEpic": 5}
+        self.bugs(self.TASK_FIX)
+        self.assertEqual((1, 1), (len(self.prompts), len(self.lines())))
+
+    def test_a_recovered_task_rise_closes_its_line_and_a_later_one_is_read_again(self):  # #1696
+        self.task()
+        self.bugs(self.TASK_FIX)
+        self.task([1249] * 10, first=40)  # inside 1.25 times the 1,000 kept at the first reading
+        self.bugs(self.TASK_FIX)
+        self.assertEqual([], self.lines())
+        self.assertIn("Recovered: the newest 10 are at 1,249 tokens against 1,000 tokens at the first reading.", cmd_owner.items()[0]["reason"])
+        self.task([4000] * 10, first=50)
+        self.bugs(self.TASK_FIX)
+        self.assertEqual((2, 1), (len(self.prompts), len(self.lines())))
+
+    def test_a_task_whose_instructions_cannot_be_read_is_said_and_read_later(self):  # #1696
+        self.task(skill=None)
+        with mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
+            self.bugs(self.TASK_FIX)
+        self.assertIn("a slowdown in scheduled task nightly was not read, because its SKILL.md could not be read", err.getvalue())
+        self.assertEqual(([], {}), (self.prompts, self.seen()))
+
     def test_a_kept_log_that_cannot_be_read_is_said_on_stderr(self):
         (self.home / "run-log.jsonl.1").mkdir()
         with mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
             self.bugs()
         self.assertIn("the slowdown check for o/r failed", err.getvalue())
+        self.task()
+        with mock.patch.object(sys, "stderr", new_callable=io.StringIO):
+            self.bugs(self.TASK_FIX)
+        self.assertEqual(1, len(self.lines()))  # the scheduled tasks are still read
 
 
 if __name__ == "__main__":

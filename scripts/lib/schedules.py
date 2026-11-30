@@ -14,7 +14,7 @@ import json
 import plistlib
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from lib import gitfiles, launchd, repo_state
@@ -41,6 +41,7 @@ class Finding:
 class Run:
     at: float
     state: str  # "ok", "interrupted" or "failed"
+    session: str = field(default="", compare=False)  # the Claude Code session id, which names the run's transcript (#1696)
 
 
 def sessions_dir() -> Path:
@@ -153,7 +154,7 @@ def task_runs(directory: Path | None = None) -> dict[str, list[Run]] | None:
         task = session.get("scheduledTaskId") if isinstance(session, dict) else None
         state = _classify(session) if task else None
         if task and state:
-            runs.setdefault(task, []).append(Run(float(session.get("createdAt", 0)), state))
+            runs.setdefault(task, []).append(Run(float(session.get("createdAt", 0)), state, str(session.get("cliSessionId") or "")))
     for lst in runs.values():
         lst.sort(key=lambda r: r.at)
     return runs
