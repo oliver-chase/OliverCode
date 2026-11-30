@@ -5,6 +5,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import cmd_fleet, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cli, cmd_fleet, cmd_install, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 class TestRetiredJobs(Base):
@@ -29,6 +30,28 @@ class TestRetiredJobs(Base):
             self.assertTrue(maintain.check_retired_jobs(True, agents)[0].fixed)
         self.assertFalse(plist.exists())
         self.assertEqual([], maintain.check_retired_jobs(True, agents))
+
+    def test_an_installed_job_of_a_removed_command_is_unloaded_and_deleted(self):
+        agents = temp_dir(self)
+        for label in cmd_install.REMOVED_JOBS:
+            (agents / f"{label}.plist").write_text("<plist/>")
+        (agents / "com.olivercode.board-sweep.plist").write_text("<plist/>")
+        with mock.patch.object(maintain.subprocess, "run") as ran:
+            gone = maintain.check_retired_jobs(True, agents)
+        self.assertEqual(len(cmd_install.REMOVED_JOBS), len(gone))
+        self.assertEqual(["com.olivercode.board-sweep.plist"], sorted(p.name for p in agents.iterdir()))
+        self.assertEqual(len(cmd_install.REMOVED_JOBS), ran.call_count)
+        self.assertTrue(all(c.args[0][:2] == ["launchctl", "bootout"] for c in ran.call_args_list))
+        for label in ("com.olivercode.gap-sweep", "com.olivercode.burndown", "com.olivercode.sweep", "com.olivercode.lessons"):
+            self.assertIn(label, cmd_install.REMOVED_JOBS)
+
+    def test_a_removed_command_stays_gone(self):
+        removed = {"gap-sweep", "burndown", "sweep", "retro", "cutlist", "usage", "eval", "city", "workmap"}
+        # Split each row on spaces and `|` so the board row's `fit|sync` alternatives are each a name.
+        named = {word for cmd, _ in cli.COMMANDS for word in re.findall(r"(?<![-\w])[a-z][\w-]*", cmd)}
+        self.assertEqual([], sorted(removed & named))
+        done = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "retro"], capture_output=True, text=True)
+        self.assertNotEqual(0, done.returncode)
 
 
 class TestHandedOffChats(Base):
