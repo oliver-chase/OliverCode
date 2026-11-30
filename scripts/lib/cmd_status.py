@@ -8,8 +8,8 @@ the latest decisions and the run-log rows to `status-digest.md` in the OliverCod
 alone (#892), and the session-start hook refreshes it and prints `session_lines` (#985). It calls no model.
 
 `olivercode status usage [--days N | --hours N]` compares the last N days or hours with the same length before, and each OliverCode release the rows name, from
-the kept run log, the failure log and the Claude Code transcripts on this computer (#1608). It and the digest name each confirmed rise in a size's figures or a
-repo's test run (#1691). A release is the commits on origin/main after one archive/main tag up to the next, and
+the kept run log, the failure log and the Claude Code transcripts on this computer (#1608). It and the digest name each confirmed rise in a size's figures, a
+repo's test run (#1691) or a scheduled task's tokens per run (#1696). A release is the commits on origin/main after one archive/main tag up to the next, and
 it lists each release's daily checks beside its rows (#1624). It changes no file and makes no network or model call.
 
 When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
@@ -31,7 +31,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, relay, repo_state, run_lock, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, relay, repo_state, run_lock, schedules, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -56,6 +56,7 @@ SIZES = ("XS", "S", "M", "L", "XL")
 RISE_NEW, RISE_BEFORE, RISE_NEEDED = 15, 30, 30  # the newest figures, the most compared before them and the fewest a comparison needs (#1691)
 RISE_RATIO, RISE_SCORE, RISE_POINTS = 1.25, 2, 15  # a rise's least ratio of medians and rank score, and a first-time fall's least points
 RISE_STAGE_SECONDS, RISE_TEST_SECONDS = 60, 30  # the least a stage's and a test run's median must grow
+RUN_NEW, RUN_NEEDED = 10, 20  # a scheduled task's newest runs, compared with up to RISE_BEFORE before them, and the fewest with recorded tokens (#1696)
 DIGEST_RISES = 3
 NOT_COMMIT_GATES = ("maintain", "policy", "hook-crash", "pre-push")  # failure-log names that are no commit gate's block, as is every name ending in _guard
 STOP_KINDS = (  # (pattern in a stopped row's reason, the reason `status usage` counts it under); the first match wins
@@ -771,11 +772,15 @@ def build_digest(board: str, decisions: list[dict], runs: list[dict], now: datet
 
 
 def digest_rises() -> list[str]:
-    """The confirmed rises from the kept rows, or none when they cannot be read, which `status usage` then says (#1691)."""
-    try:
-        return confirmed_rises(kept_rows())[0]
-    except (OSError, ValueError):
-        return []
+    """The confirmed rises from the kept rows and the scheduled tasks, highest score first. Rows or task records that cannot be read add none, which
+    `status usage` then says (#1691, #1696)."""
+    series = []
+    for read in (lambda: figure_series(kept_rows()), lambda: task_series() or []):
+        try:
+            series += read()
+        except (OSError, ValueError):
+            pass
+    return [line for line, _ in confirmed(series)]
 
 
 def write_digest(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print,
@@ -926,10 +931,10 @@ def rank_score(new: list[float], before: list[float]) -> float:
     return (sum(ranks[v] for v in new) - n * (n + 1) / 2 - n * m / 2) / math.sqrt(variance) if variance > 0 else 0.0
 
 
-def sides(points: list) -> tuple[list, list]:
-    """(the earlier figures, the newest) of POINTS, each (landing time, figure, story): the newest RISE_NEW and at most RISE_BEFORE before them (#1691)."""
+def sides(points: list, newest: int = RISE_NEW) -> tuple[list, list]:
+    """(the earlier figures, the newest) of POINTS, each (time, figure, story or session): the NEWEST ones and at most RISE_BEFORE before them (#1691)."""
     points = sorted(points)
-    return points[-RISE_NEW - RISE_BEFORE:-RISE_NEW], points[-RISE_NEW:]
+    return points[-newest - RISE_BEFORE:-newest], points[-newest:]
 
 
 def middle(points: list, floor: float | None) -> float:
@@ -943,26 +948,26 @@ def inside_mark(now: float, then: float, floor: float | None) -> bool:
     return then - now < RISE_POINTS - 1e-9 if floor is None else now < RISE_RATIO * then or now <= then
 
 
-def _rise(points: list, what: str, floor: float | None, words) -> tuple[float, str] | None:
-    """(score, line) when the newest of POINTS, at least RISE_NEEDED of them, are confirmed worse than those before, else None. With a FLOOR a higher figure is
-    worse: its median must be RISE_RATIO times the earlier one and FLOOR above it, and WORDS says a median. With none the figures are first-time passes, 1 or 0,
+def _rise(points: list, what: str, floor: float | None, words, newest: int, ran: str) -> tuple[float, str] | None:
+    """(score, line) when the NEWEST of POINTS are confirmed worse than those before, else None. RAN says what the newest did at their times. With a FLOOR a
+    higher figure is worse: its median must be RISE_RATIO times the earlier one and FLOOR above it, and WORDS says a median. With none the figures are first-time passes, 1 or 0,
     and their share must fall RISE_POINTS points."""
-    before, new = sides(points)
+    before, new = sides(points, newest)
     newer, older = [p[1] for p in new], [p[1] for p in before]
     now, then = middle(new, floor), middle(before, floor)
     worse = not inside_mark(now, then, floor) and (floor is None or now - then >= floor)
     if floor is None:
         score = -rank_score(newer, older)
-        said = (f"{what} fell: {words(now)} of the newest {RISE_NEW} against {words(then)} of the {len(older)} before them, "
-                f"{newer.count(0)} of the {RISE_NEW} did not pass first time")
+        said = (f"{what} fell: {words(now)} of the newest {newest} against {words(then)} of the {len(older)} before them, "
+                f"{newer.count(0)} of the {newest} did not pass first time")
     else:
         score = rank_score(newer, older)
-        said = (f"{what} rose: median {words(now)} for the newest {RISE_NEW} against {words(then)} for the {len(older)} before them, "
-                f"{sum(v > then for v in newer)} of the {RISE_NEW} above the earlier median")
+        said = (f"{what} rose: median {words(now)} for the newest {newest} against {words(then)} for the {len(older)} before them, "
+                f"{sum(v > then for v in newer)} of the {newest} above the earlier median")
     if not worse or score < RISE_SCORE:
         return None
     first, last = (local_config.local_time(at, "%Y-%m-%d %H:%M %Z") for at in (new[0][0], new[-1][0]))
-    return score, f"{said}. The {RISE_NEW} landed from {first} to {last}."
+    return score, f"{said}. The {newest} {ran} from {first} to {last}."
 
 
 def _minute_words(seconds: float) -> str:
@@ -971,7 +976,8 @@ def _minute_words(seconds: float) -> str:
 
 def figure_series(rows: list[dict]) -> list[dict]:
     """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
-    runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)]} (#1691, #1695)."""
+    runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
+    compared with those before) and "needed" (the fewest a comparison takes)} (#1691, #1695)."""
     from lib import intake  # local import: bug intake calls this module (#1695)
     rows = [r for r in rows if _epoch(r.get("at"))]
     tagged = tag_repos(rows)
@@ -979,7 +985,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
     found = []
 
     def add(repo: str, size: str, what: str, floor: float | None, words, points: list) -> None:
-        found.append({"repo": repo, "size": size, "what": what, "floor": floor, "words": words, "points": points})
+        found.append({"repo": repo, "size": size, "what": what, "floor": floor, "words": words, "points": points, "newest": RISE_NEW, "needed": RISE_NEEDED})
 
     for repo, size in sorted({(s["repo"], s["size"]) for s in stories if s["size"]}, key=lambda k: (k[0], _size_rank(k[1]))):
         mine = [s for s in stories if s["repo"] == repo and s["size"] == size]
@@ -998,25 +1004,71 @@ def figure_series(rows: list[dict]) -> list[dict]:
 
 
 def series_rise(series: dict) -> tuple[float, str] | None:
-    """(score, line) when one of figure_series' comparisons is a confirmed rise, else None."""
-    if len(series["points"]) < RISE_NEEDED or not (rise := _rise(series["points"], series["what"], series["floor"], series["words"])):
+    """(score, line) when one comparison of figure_series or task_series is a confirmed rise, else None."""
+    points, task = series["points"], series.get("task")
+    if len(points) < series["needed"] or not (rise := _rise(points, series["what"], series["floor"], series["words"], series["newest"],
+                                                            "ran" if task else "landed")):
         return None
-    where = f"{series['repo']}, {series['size']} stories" if series["size"] else series["repo"]
+    where = f"scheduled task {task}" if task else f"{series['repo']}, {series['size']} stories" if series["size"] else series["repo"]
     return rise[0], f"{where}, {rise[1]}"
+
+
+def confirmed(series: list[dict]) -> list[tuple[str, dict]]:
+    """(line, comparison) for each of SERIES that is a confirmed rise, highest score first."""
+    found = [(rise, one) for one in series if (rise := series_rise(one))]
+    return [(rise[1], one) for rise, one in sorted(found, key=lambda f: -f[0][0])]
 
 
 def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
     """From the kept run-log ROWS: a line for each confirmed rise, highest score first, then a line for each repo and size, and each repo's test run, with too
     few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo (#1691)."""
-    found, short = [], {}
-    for series in figure_series(rows):
-        if (held := len(series["points"])) < RISE_NEEDED:
-            short.setdefault((series["repo"], series["size"]), []).append(f"{series['what']} ({held} held)")
-        elif rise := series_rise(series):
-            found.append(rise)
+    series, short = figure_series(rows), {}
+    for one in series:
+        if (held := len(one["points"])) < one["needed"]:
+            short.setdefault((one["repo"], one["size"]), []).append(f"{one['what']} ({held} held)")
     unknown = [f"{repo}, {size} stories: unknown for {', '.join(what)}. Each needs {RISE_NEEDED}." if size else
                f"{repo}: unknown for {what[0]}. It needs {RISE_NEEDED}." for (repo, size), what in short.items()]
-    return [line for _, line in sorted(found, key=lambda f: -f[0])], unknown
+    return [line for line, _ in confirmed(series)], unknown
+
+
+def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, list[str]]:
+    """(tokens, models) of one session's transcript and its subagents' transcripts, each message id in SEEN counted once, or (0, []) when the session's own
+    transcript records none: it is gone, cannot be read or holds no usage (#1696)."""
+    path = usage_sessions.transcript(session, projects)
+    if not path:
+        return 0, []
+    # shortcut: a subagent transcript that cannot be read adds nothing, so its run reads low; have usage_between say it failed if one is seen.
+    found = [usage_sessions.usage_between(p, 0, math.inf, seen=seen) for p in [path, *sorted(path.with_suffix("").glob("subagents/**/*.jsonl"))]]
+    totals = [sum(used[key] for key in usage_sessions.TOKENS) for used in found]
+    return (sum(totals), sorted({used["model"] for used in found if used["model"]})) if totals[0] else (0, [])
+
+
+def task_series(projects: Path | None = None) -> list[dict] | None:
+    """The comparison of each scheduled task's tokens per run, shaped as figure_series gives them, with "task" (its id) and "models" (each session's), over its
+    newest finished runs that the desktop app records. A run with no recorded tokens is left out. None when this computer has no scheduled task records (#1696)."""
+    runs = schedules.task_runs()
+    if not runs:
+        return None
+    found = []
+    for task, held in sorted(runs.items()):
+        seen, points, models = set(), [], {}
+        for run in held[-RUN_NEW - RISE_BEFORE:]:  # oldest first, so a message a resumed session copied counts in the run that made it
+            used, names = _run_usage(run.session, projects, seen)
+            if used:
+                points.append((run.at / 1000, used, run.session))  # the app records milliseconds
+                models[run.session] = names
+        found.append({"task": task, "repo": "", "size": "", "what": "tokens per run", "floor": 0, "words": token_words, "points": points, "models": models,
+                      "newest": RUN_NEW, "needed": RUN_NEEDED})
+    return found
+
+
+def task_lines(tasks: list[dict] | None) -> list[str]:
+    """What `status usage` says of the scheduled TASKS from task_series: each confirmed rise, then each task with too few runs to compare."""
+    if tasks is None:
+        return ["unknown, because this computer has no scheduled task records."]
+    short = [f"scheduled task {t['task']}: unknown for {t['what']}, because {len(t['points'])} of its newest {RUN_NEW + RISE_BEFORE} finished runs have recorded "
+             f"tokens and it needs {t['needed']}." for t in tasks if len(t["points"]) < t["needed"]]
+    return ([line for line, _ in confirmed(tasks)] or ["None."]) + short
 
 
 def stop_kind(reason: str) -> str:
@@ -1217,7 +1269,7 @@ def coverage(start: float, end: float, first: float | None, what: str, stamp=_da
 
 
 def usage_report(days: int, now: float | None = None, out=print, projects: Path | None = None, hours: int | None = None) -> int:
-    """Print the confirmed rises, then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
+    """Print the confirmed rises and the scheduled tasks' (#1696), then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
     then of all Claude Code sessions (#1608, #1691). It reads local files
     only. Returns 1 when a log or a transcript could not be read, so its figures are unknown."""
     now = time.time() if now is None else now
@@ -1264,6 +1316,14 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
     out(f"Confirmed rises, the newest {RISE_NEW} landings against up to {RISE_BEFORE} before them, from all kept rows:")
     rises, short = ([], []) if log_error else confirmed_rises(rows)
     for line in [log_error] if log_error else (rises or ["None."]) + short:
+        out(f"  {line}")
+    out("")
+    out(f"Scheduled tasks, the newest {RUN_NEW} runs against up to {RISE_BEFORE} before them, from the records on this computer:")
+    try:
+        said = task_lines(task_series(projects))
+    except (OSError, ValueError) as err:
+        said, code = [f"unknown, because the scheduled task records could not be read ({err})."], 1
+    for line in said:
         out(f"  {line}")
     window = [(repo, r) for repo, r in tagged if inside(_epoch(r["at"]), *both)]
     repos = sorted({repo for repo, _ in window} | {repo for at, repo, _, _ in blocks if repo and inside(at, *both)})

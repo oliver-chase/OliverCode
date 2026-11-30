@@ -1151,6 +1151,105 @@ class TestRises(unittest.TestCase):  # #1691
         self.assertIn("from all kept rows:\n  unknown, because the run log could not be read (", self.report())
 
 
+def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: str = "claude-sonnet-5-5"):
+    """The desktop app's session files (under HOME/sessions) and the transcripts (under HOME/.claude/projects) of runs of scheduled task TASK. Run N, from FIRST,
+    starts N hours after 2026-11-20 00:00 UTC. TOKENS gives each run's tokens, None for a run with no transcript."""
+    app, projects = home / "sessions" / "a" / "b", home / ".claude" / "projects" / "p"
+    app.mkdir(parents=True, exist_ok=True)
+    projects.mkdir(parents=True, exist_ok=True)
+    for n, used in enumerate(tokens, first):
+        at, session = datetime(2026, 11, 20, tzinfo=timezone.utc) + timedelta(hours=n), f"{task}-{n}"
+        (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
+                                                              "completedTurns": 1}))
+        if used is not None:
+            reply(projects / f"{session}.jsonl", f"m-{session}", used, model)
+
+
+def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5"):
+    """Add one assistant reply of TOKENS input tokens to the transcript at PATH."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
+                             "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
+
+
+class TestTaskRises(unittest.TestCase):  # #1696
+    """A scheduled task's tokens per run, from session files and transcripts built in a temporary home."""
+
+    LINE = ("scheduled task nightly, tokens per run rose: median 2,000 tokens for the newest 10 against 1,000 tokens for the 30 before them, 10 of the 10 above "
+            "the earlier median. The 10 ran from 2026-11-21 01:00 EST to 2026-11-21 10:00 EST.")
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.projects = self.home / ".claude" / "projects"
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.home / "oc"),
+                                                       "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions"),
+                                                       "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", scratch_repo(temp_dir(self) / "OliverCode")))
+
+    def report(self) -> str:
+        out = []
+        self.assertEqual(0, cmd_status.usage_report(7, now=NOW.timestamp(), out=out.append, projects=self.projects))
+        return "\n".join(out).split("Scheduled tasks, the newest 10 runs against up to 30 before them, from the records on this computer:\n")[1].split("\n\n")[0]
+
+    def digest(self) -> str:
+        target = self.home / "digest.md"
+        cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
+                          target=target, opened=lambda slug: [], waiting=lambda: [])
+        return target.read_text(encoding="utf-8")
+
+    def points(self, task: str = "nightly") -> list[int]:
+        return [used for _, used, _ in next(t for t in cmd_status.task_series() if t["task"] == task)["points"]]
+
+    def test_a_rise_is_named_with_both_medians_the_count_and_the_times_in_the_report_and_the_digest(self):
+        scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
+        self.assertEqual(f"  {self.LINE}", self.report())
+        self.assertIn(f"## Confirmed rises\n- {self.LINE}\n", self.digest())
+
+    def test_a_task_rise_shares_the_digests_three_lines_with_the_run_rises(self):
+        scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
+        for name in ("a", "b", "c"):
+            scheduled_runs(self.home, name, [1000] * 30 + [3000] * 10)
+        section = self.digest().split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
+        self.assertEqual(4, len(section))
+        self.assertEqual("Figures: `olivercode status usage`.", section[-1])
+
+    def test_a_rise_under_a_quarter_is_not_named_and_only_the_newest_40_runs_are_compared(self):
+        scheduled_runs(self.home, "nightly", [9000] * 10 + [1000] * 30 + [1249] * 10)
+        self.assertEqual("  None.", self.report())
+        self.assertEqual([1000] * 30 + [1249] * 10, self.points())
+        self.assertNotIn("Confirmed rises", self.digest())
+
+    def test_a_task_with_too_few_recorded_runs_reads_unknown_with_why_and_the_digest_adds_no_line(self):
+        scheduled_runs(self.home, "nightly", [1000] * 9 + [2000] * 10)
+        self.assertEqual("  None.\n  scheduled task nightly: unknown for tokens per run, because 19 of its newest 40 finished runs have recorded tokens "
+                         "and it needs 20.", self.report())
+        self.assertNotIn("nightly", self.digest())
+
+    def test_a_computer_with_no_scheduled_task_records_reads_unknown(self):
+        self.assertEqual("  unknown, because this computer has no scheduled task records.", self.report())
+        self.assertNotIn("scheduled task", self.digest())
+
+    def test_a_running_run_and_a_run_with_no_recorded_usage_are_left_out_and_never_counted_as_zero(self):
+        scheduled_runs(self.home, "nightly", [1000, None, 0, 1000])
+        scheduled_runs(self.home, "nightly", [5000], first=4)
+        running = self.home / "sessions" / "a" / "b" / "local_nightly-4.json"
+        running.write_text(json.dumps({"scheduledTaskId": "nightly", "cliSessionId": "nightly-4", "createdAt": 1}))
+        self.assertEqual([1000, 1000], self.points())
+
+    def test_a_runs_subagent_transcripts_are_added_and_each_message_counts_once(self):
+        scheduled_runs(self.home, "nightly", [1000, 1000])
+        main = self.projects / "p" / "nightly-0.jsonl"
+        child = self.projects / "p" / "nightly-0" / "subagents" / "agent-1.jsonl"
+        reply(child, "m-nightly-0", 1000)  # a copy of the main session's message
+        reply(child, "m-child", 300, "claude-haiku-5-5")
+        reply(main, "m-nightly-0", 1000)
+        reply(self.projects / "p" / "nightly-1.jsonl", "m-child", 300)  # a resumed run copies earlier messages
+        task, = cmd_status.task_series()
+        self.assertEqual([1300, 1000], [used for _, used, _ in task["points"]])
+        self.assertEqual(["claude-haiku-5-5", "claude-sonnet-5-5"], task["models"]["nightly-0"])
+
+
 class TestUsageReleases(unittest.TestCase):
     """`status usage` releases (#1624): the commits on origin/main between its archive/main tags, read from this checkout's git, with each release's daily checks."""
 
