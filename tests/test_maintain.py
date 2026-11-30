@@ -440,7 +440,7 @@ class TestCleanCloneSuite(unittest.TestCase):
 
 
 class TestDailyRow(unittest.TestCase):
-    """The maintainer's daily run keeps one run-log row of what health and the suite found (#1607)."""
+    """The daily run keeps one run-log row of what health found, and on a maintainer's install what the suite found (#1607, #1732)."""
 
     HEALTH = "  [OK] fine\n  [WARN] gh is signed out\n  [FAIL] a link is broken\n  [FAIL] the suite failed\n  [INFO] note\n"
 
@@ -485,11 +485,16 @@ class TestDailyRow(unittest.TestCase):
         maintain.run(True)
         self.assertEqual([], cmd_status.run_log())
 
-    def test_a_check_only_run_and_a_users_install_write_no_row(self):
+    def test_a_check_only_run_writes_no_row_and_a_users_run_writes_one_with_no_suite_field(self):
         maintain.run(False)
+        self.assertEqual([], self.rows())
         self.settings.write_text("{}")
         maintain.run(True)
-        self.assertEqual([], self.rows())
+        [row] = self.rows()
+        self.assertEqual(("daily", ["a link is broken", "the suite failed"], ["gh is signed out"]),
+                         (row["check"], row["health_failures"], row["health_warnings"]))
+        self.assertEqual(set(), {"suite_exit", "tests"} & set(row))
+        maintain.run_clean_clone_suite.assert_not_called()
 
 
 class RepoRepairCase(Base):

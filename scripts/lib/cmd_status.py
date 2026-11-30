@@ -10,7 +10,8 @@ alone (#892), and the session-start hook refreshes it and prints `session_lines`
 `olivercode status usage [--days N | --hours N]` compares the last N days or hours with the same length before, and each OliverCode release the rows name, from
 the kept run log, the failure log and the Claude Code transcripts on this computer (#1608). It and the digest name each confirmed rise in a size's figures, a
 repo's test run (#1691) or a scheduled task's tokens per run (#1696). A release is the commits on origin/main after one archive/main tag up to the next, and
-it lists each release's daily checks beside its rows (#1624). It changes no file and makes no network or model call.
+it lists each release's daily checks beside its rows (#1624). It also compares the user's repos with each other and names one that is far slower or costs far more,
+a line only this report holds, and prints the latest daily check, install and update (#1732). It changes no file and makes no network or model call.
 
 When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
 it once (#1662). It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
@@ -58,6 +59,9 @@ RISE_RATIO, RISE_SCORE, RISE_POINTS = 1.25, 2, 15  # a rise's least ratio of med
 RISE_STAGE_SECONDS, RISE_TEST_SECONDS = 60, 30  # the least a stage's and a test run's median must grow
 RUN_NEW, RUN_NEEDED = 10, 20  # a scheduled task's newest runs, compared with up to RISE_BEFORE before them, and the fewest with recorded tokens (#1696)
 DIGEST_RISES = 3
+BETWEEN_NEW, BETWEEN_NEEDED = 15, 10  # a repo's newest figures compared with another repo's, and the fewest it needs (#1732)
+BETWEEN_RATIO = 2  # the least ratio of a far slower repo's median to the lowest one, beside a floor and a rank score of RISE_SCORE
+BETWEEN_LAND_SECONDS, BETWEEN_TEST_SECONDS, BETWEEN_COST = 300, 60, 0.25  # the floors: the least seconds or dollars it must be above the lowest median
 NOT_COMMIT_GATES = ("maintain", "policy", "hook-crash", "pre-push")  # failure-log names that are no commit gate's block, as is every name ending in _guard
 STOP_KINDS = (  # (pattern in a stopped row's reason, the reason `status usage` counts it under); the first match wins
     (r"(?:Landing refused|waits in Backlog): ([a-z][a-z-]+)", r"landing refused: \1"),
@@ -681,7 +685,7 @@ def _rows(lines: list[str]) -> list[dict]:
 
 
 def _daily_checks(lines: list[str]) -> list[dict]:
-    """The daily check rows among the run-log LINES, which only a maintainer's daily run writes (#1607)."""
+    """The daily check rows among the run-log LINES, one for each daily run (#1607, #1732)."""
     return [row for row in _objects(lines) if row.get("check") == "daily"]
 
 
@@ -897,8 +901,8 @@ def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
 
 def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
     """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
-    the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's, and
-    `tokens` is None unless every session recorded its usage."""
+    the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's.
+    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost (#1732)."""
     waiting, found = {}, []
     for repo, row in tagged:
         key = (repo, str(row.get("story", "")).removesuffix("-review"))
@@ -909,12 +913,13 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
         stages = [r.get("stage") for r in mine]
         # a resumed row continues a session its earlier row already counts
         sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
-        _, used, gaps = _session_totals(mine)
+        calls, used, gaps = _session_totals(mine)
         found.append({"repo": repo, "story": key[1], "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
                       "chat": any(usage_sessions.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
                       "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
                       "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
-                      "tokens": sum(used.values()) if used and not gaps else None})
+                      "tokens": sum(used.values()) if used and not gaps else None,
+                      "cost": sum(float(r["cost_usd"]) for r in calls) if calls and len(priced(calls)) == len(calls) else None})
     return found
 
 
@@ -1029,6 +1034,65 @@ def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
     unknown = [f"{repo}, {size} stories: unknown for {', '.join(what)}. Each needs {RISE_NEEDED}." if size else
                f"{repo}: unknown for {what[0]}. It needs {RISE_NEEDED}." for (repo, size), what in short.items()]
     return [line for line, _ in confirmed(series)], unknown
+
+
+def repo_series(rows: list[dict]) -> list[dict]:
+    """What the repos are compared with each other by, from the kept run-log ROWS (#1732): each repo's time to land and cost per story for each size, over the
+    stories the drain built and landed, and its clean test runs over all sizes, each with its newest BETWEEN_NEW points. They are shaped as figure_series
+    gives them, and stay out of it, since bug intake and the digest read that and a comparison names two repos."""
+    rows = [r for r in rows if _epoch(r.get("at"))]
+    stories = [s for s in usage_stories(tag_repos(rows)) if s["whole"] and not s["chat"] and s["size"]]
+    measures = (("time to land", BETWEEN_LAND_SECONDS, _minute_words, lambda s: sum(s["stages"].values()) if len(s["stages"]) == len(STAGES) else None),
+                ("cost per story", BETWEEN_COST, lambda v: f"${v:.2f} ({PRICE_NOTE})", lambda s: s["cost"]))
+    found = []
+    for size in sorted({s["size"] for s in stories}, key=_size_rank):
+        for what, floor, words, figure in measures:
+            for repo in sorted({s["repo"] for s in stories if s["size"] == size}):
+                points = [(s["at"], value, s["story"]) for s in stories if (s["repo"], s["size"]) == (repo, size) and (value := figure(s)) is not None]
+                found.append({"repo": repo, "size": size, "what": what, "floor": floor, "words": words, "points": points})
+    found += [{**s, "what": "validation time", "floor": BETWEEN_TEST_SECONDS} for s in figure_series(rows) if s["what"] == "test run"]
+    return [{**one, "points": sorted(one["points"])[-BETWEEN_NEW:]} for one in found if one["points"]]
+
+
+def between_lines(rows: list[dict]) -> list[str]:
+    """What `status usage` says of the repos beside each other (#1732): a line for each repo far slower than the one with the lowest median, or None, then
+    each repo's medians with their counts, then each repo with too few figures to compare and each with no other repo to compare it with."""
+    held = repo_series(rows)
+    if not held:
+        return ["unknown, because no repo holds a figure."]
+
+    def named(one: dict) -> str:
+        return f"{one['what']} for {one['size']} stories" if one["size"] else one["what"]
+
+    def counted(one: dict) -> str:
+        return f"{len(one['points'])} {'stories' if one['size'] else 'test runs'}"
+
+    far, short = [], []
+    for name in dict.fromkeys(named(one) for one in held):
+        group = [one for one in held if named(one) == name]
+        short += [f"{one['repo']}, {name}: left out, since it holds {len(one['points'])} and needs {BETWEEN_NEEDED}."
+                  for one in group if len(one["points"]) < BETWEEN_NEEDED]
+        enough = [one for one in group if len(one["points"]) >= BETWEEN_NEEDED]
+        if len(enough) == 1:
+            short.append(f"{enough[0]['repo']}, {name}: there is no other repo to compare it with.")
+        if len(enough) < 2:
+            continue
+        floor, words = enough[0]["floor"], enough[0]["words"]
+        low = min(enough, key=lambda one: (middle(one["points"], floor), one["repo"]))
+        then = middle(low["points"], floor)
+        for one in enough:
+            now = middle(one["points"], floor)
+            # 1e-9: two dollar medians exactly a floor apart can subtract to a hair under it
+            if (now < BETWEEN_RATIO * then - 1e-9 or now - then < floor - 1e-9
+                    or rank_score([p[1] for p in one["points"]], [p[1] for p in low["points"]]) < RISE_SCORE):
+                continue
+            said = "costs far more than" if one["what"] == "cost per story" else "is far slower than"
+            dates = [p[0] for p in one["points"] + low["points"]]
+            far.append(f"{one['repo']} {said} {low['repo']} in {name}: median {words(now)} over {counted(one)} against {words(then)} over {counted(low)}, "
+                       f"from {_day(min(dates))} to {_day(max(dates))}.")
+    medians = [f"{one['repo']}, {named(one)}: median {one['words'](middle(one['points'], one['floor']))} over {counted(one)}."
+               for one in sorted(held, key=lambda one: one["repo"])]
+    return (far or ["None."]) + medians + short
 
 
 def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, list[str]]:
@@ -1170,17 +1234,42 @@ def landing_commits(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return found
 
 
+def check_figures(check: dict) -> str:
+    """'38 tests, 2 health failures, 0 warnings' for one daily check row. A row with no suite field ran no suite (#1732), and a figure it did not record
+    says unknown (#1624)."""
+    tests, failures, warnings = check.get("tests"), check.get("health_failures"), check.get("health_warnings")
+    suite = f"{'unknown' if tests is None else tests} tests" if "suite_exit" in check else "the suite was not run"
+    return (f"{suite}, {'unknown' if not isinstance(failures, list) else len(failures)} health failures, "
+            f"{'unknown' if not isinstance(warnings, list) else len(warnings)} warnings")
+
+
+def latest_lines(lines: list[str]) -> list[str]:
+    """The latest daily check, install and update among the run-log LINES, each with its date and result (#1732)."""
+    found = []
+    for kind, name in (("daily", "Daily check"), ("install", "Install"), ("update", "Update")):
+        rows = [r for r in _objects(lines) if r.get("check") == kind and _epoch(r.get("at"))]
+        if not rows:
+            found.append(f"{name}: none recorded.")
+            continue
+        row = max(rows, key=lambda r: _epoch(r["at"]))
+        if kind == "daily":
+            suite = f"the suite {'failed' if row['suite_exit'] else 'passed'}, " if "suite_exit" in row else ""
+            said = suite + check_figures(row)
+        else:
+            said = "passed" if row.get("code") == 0 else f"failed with exit {row.get('code', 'unknown')} at step {row.get('step') or 'unknown'}"
+        found.append(f"{name} on {_day(_epoch(row['at']))}: {said}.")
+    return found
+
+
 def check_line(checks: list[dict]) -> str:
     """The daily checks of one release: how many ran, how many had a failing suite, and the latest check's test count, health failure count and warning count.
     A check that did not record a figure says unknown (#1624)."""
     if not checks:
         return "Daily checks: none recorded."
     latest = max(checks, key=lambda r: _epoch(r.get("at")))
-    tests, failures, warnings = latest.get("tests"), latest.get("health_failures"), latest.get("health_warnings")
-    failing = sum(bool(r.get("suite_exit")) for r in checks)
-    return (f"Daily checks: {len(checks)} run, {failing} with a failing suite. Latest: {'unknown' if tests is None else tests} tests, "
-            f"{'unknown' if not isinstance(failures, list) else len(failures)} health failures, "
-            f"{'unknown' if not isinstance(warnings, list) else len(warnings)} warnings.")
+    ran = [r for r in checks if "suite_exit" in r]
+    suites = f"{sum(bool(r['suite_exit']) for r in ran)} with a failing suite" if ran else "none ran the suite"
+    return f"Daily checks: {len(checks)} run, {suites}. Latest: {check_figures(latest)}."
 
 
 def _counts(names: list[str]) -> str:
@@ -1269,8 +1358,8 @@ def coverage(start: float, end: float, first: float | None, what: str, stamp=_da
 
 
 def usage_report(days: int, now: float | None = None, out=print, projects: Path | None = None, hours: int | None = None) -> int:
-    """Print the confirmed rises and the scheduled tasks' (#1696), then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
-    then of all Claude Code sessions (#1608, #1691). It reads local files
+    """Print the confirmed rises, the repos beside each other (#1732) and the scheduled tasks' rises (#1696), then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
+    then of all Claude Code sessions (#1608, #1691), then the latest daily check, install and update. It reads local files
     only. Returns 1 when a log or a transcript could not be read, so its figures are unknown."""
     now = time.time() if now is None else now
     span = hours * 3600 if hours else days * 86400
@@ -1284,7 +1373,7 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         checks = _daily_checks(lines)
         log_error = ""
     except (OSError, ValueError) as err:
-        rows, checks, log_error, code = [], [], f"unknown, because the run log could not be read ({err}).", 1
+        lines, rows, checks, log_error, code = [], [], [], f"unknown, because the run log could not be read ({err}).", 1
     first = min((_epoch(r["at"]) for r in rows), default=None)
     try:
         blocks, gate_first = gate_blocks()
@@ -1316,6 +1405,11 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
     out(f"Confirmed rises, the newest {RISE_NEW} landings against up to {RISE_BEFORE} before them, from all kept rows:")
     rises, short = ([], []) if log_error else confirmed_rises(rows)
     for line in [log_error] if log_error else (rises or ["None."]) + short:
+        out(f"  {line}")
+    out("")
+    out(f"Between your repos, the newest {BETWEEN_NEW} figures of each from all kept rows. A repo is far slower, or costs far more, when its median is at least "
+        f"{BETWEEN_RATIO} times the lowest repo's, past the measure's floor and confirmed by a rank test:")
+    for line in [log_error] if log_error else between_lines(rows):
         out(f"  {line}")
     out("")
     out(f"Scheduled tasks, the newest {RUN_NEW} runs against up to {RISE_BEFORE} before them, from the records on this computer:")
@@ -1413,6 +1507,10 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         note = f" (from {since} only)" if since else ""
         missing = f" Unknown for {gaps} sessions." if gaps else ""
         out(f"  {name}, runner{note}: " + (unknown or (f"{token_kinds(used)}.{missing}" if used else "unknown, no session usage is recorded.")))
+    out("")
+    out("This computer, the latest of each from all kept rows:")
+    for line in [log_error] if log_error else latest_lines(lines):
+        out(f"  {line}")
     return code
 
 
