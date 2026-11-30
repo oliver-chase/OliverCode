@@ -467,18 +467,21 @@ def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
     return True
 
 
-AUTO_COMPACT_WINDOW = 183_000  # Claude Code summarizes about 33,000 tokens under the window, so near 150,000 (#1749)
+AUTO_COMPACT_WINDOW = 283_000  # Claude Code summarizes about 33,000 tokens under the window, so near 250,000 (#1749, #1758)
 
 
 def _set_auto_compact(settings_path: Path) -> None:
-    """Set the auto-compact window when nothing sets one or turns auto-compaction off, record it so uninstall takes out only that,
-    and say what was set or what already is (#1749)."""
-    if choices := compaction_choices(settings_path.parent):
+    """Set the auto-compact window when nothing sets one or turns auto-compaction off, or move the window install set earlier, and record
+    it so uninstall takes out only that. Any other choice stays and is named (#1749, #1758)."""
+    recorded = auto_compact_record().get("window")
+    choices = compaction_choices(settings_path.parent)
+    if choices and choices != [f"{AUTO_COMPACT_KEY} {recorded}"]:
         print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
         return
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
     (failure_log.home() / AUTO_COMPACT_RECORD).write_text(json.dumps({"window": AUTO_COMPACT_WINDOW, "at": time.time()}) + "\n")
-    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json: a long chat is summarized near 150,000 tokens. "
+    earlier = f", replacing {recorded} that install set earlier" if choices and recorded != AUTO_COMPACT_WINDOW else ""
+    print(f"  [SET] {AUTO_COMPACT_KEY} {AUTO_COMPACT_WINDOW} in ~/.claude/settings.json{earlier}: a long chat is summarized near 250,000 tokens. "
           "To change it, set another number there, 100000 or more. A chat already running may need a restart.")
 
 

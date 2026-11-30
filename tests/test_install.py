@@ -437,13 +437,36 @@ class AutoCompactWindow(unittest.TestCase):
 
     def test_install_sets_the_window_says_how_to_change_it_and_records_it(self):
         out = self.install()
-        self.assertEqual(183000, self.settings_now()["autoCompactWindow"])
-        self.assertIn("[SET] autoCompactWindow 183000", out)
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertIn("[SET] autoCompactWindow 283000", out)
+        self.assertIn("near 250,000 tokens", out)
         self.assertIn("To change it", out)
         record = health_checks.auto_compact_record()
-        self.assertEqual(183000, record["window"])
-        again = self.install()
-        self.assertIn("[KEPT] auto-compaction is already set (autoCompactWindow 183000)", again)
+        self.assertEqual(283000, record["window"])
+
+    def test_install_moves_the_window_it_set_earlier_and_records_the_new_one(self):
+        self.settings.write_text(json.dumps({"model": "opus", "autoCompactWindow": 183000}))
+        home = Path(os.environ["OLIVERCODE_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / health_checks.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 183000, "at": 1_700_000_000}))
+        out = self.install()
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual("opus", self.settings_now()["model"])
+        self.assertIn("[SET] autoCompactWindow 283000 in ~/.claude/settings.json, replacing 183000 that install set earlier", out)
+        record = health_checks.auto_compact_record()
+        self.assertEqual(283000, record["window"])
+        self.assertGreater(record["at"], 1_700_000_000)
+        self.uninstall()
+        self.assertNotIn("autoCompactWindow", self.settings_now())
+        self.assertEqual("opus", self.settings_now()["model"])
+
+    def test_a_window_changed_since_install_set_it_stays_and_the_record_does_not_move(self):
+        self.install()
+        record = health_checks.auto_compact_record()
+        self.settings.write_text(json.dumps({**self.settings_now(), "autoCompactWindow": 400000}))
+        out = self.install()
+        self.assertIn("[KEPT] auto-compaction is already set (autoCompactWindow 400000), so install leaves it", out)
+        self.assertEqual(400000, self.settings_now()["autoCompactWindow"])
         self.assertEqual(record, health_checks.auto_compact_record())
 
     def test_each_choice_already_made_stays_and_one_line_names_it(self):
@@ -493,7 +516,7 @@ class AutoCompactWindow(unittest.TestCase):
                 mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
                 mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
             _, out = quiet(cmd_install.command_uninstall, REPO_ROOT)
-        self.assertIn("[REMOVED] autoCompactWindow 183000", out)
+        self.assertIn("[REMOVED] autoCompactWindow 283000", out)
         self.assertFalse(self.settings.exists())
 
 

@@ -277,7 +277,7 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
 
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
-LARGE_CONTEXT = 250_000  # tokens: with the window install sets, no chat should get this long unsummarized
+LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
 START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
 START_SHARE = 0.4  # a median first call past this share of the compact point means a chat starts heavy (#1756)
 EARLY_CALLS = 20  # a summary by this many calls in is an early one (#1756)
