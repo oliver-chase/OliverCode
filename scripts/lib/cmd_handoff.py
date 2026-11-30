@@ -8,18 +8,11 @@ not start it without a card, the steps keep the work in the writing thread and a
 them only when its title or pin is missing. Only regular files named PROJECT-handoff-*.md count, so
 another project's handoffs and a folder that merely holds the word are left alone. Before write files anything it parses each `olivercode drain`
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
-When `read` runs in another desktop-app thread, the writing thread is recorded as retired, and with closeHandedOffChats on `read` starts the check in
-session_reap that ends its process (#1613). With no saved value, or false, `read` prints the calls that turn its Remote Control off and archive it, for the
-owner to agree to (#1612). With the user's own file holding true, which records that agreement once, `read` prints the `close` step in their place (#1669).
-`olivercode handoff close` waits for that check, judges each retired thread again and prints those two calls for the session to make. It ends no process and
-deletes nothing. `close --busy ID` prints them again after the app answered that the thread was busy.
 `read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
 While a heads down run is in progress, one line to follow it takes the place of those, and no repo of that run gets a watch (#1722).
 With autoStartNextChat true in the user's own file, `write` prints the start for each turn the user types in place of the own words rule, and `read`
 prints the call that turns Remote Control on for the reading thread (#1690).
 `write` records its session as having written a handoff, and a `read` in another session records that it was read, which the long-chat hooks go by (#1682).
-Once the check ends the old thread, it saves that thread's replies after the handoff for the next thread to read (#1668).
-Each line that names those replies tells the chat to repeat them to the user (#1722).
 `olivercode handoff check` reads the app's records of the reading thread and the writing one and prints only the detach, title and pin calls whose result
 they lack, each once (#1670).
 """
@@ -38,14 +31,12 @@ from pathlib import Path
 
 from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, gitfiles, local_config, session_reap
 
-USAGE = ("Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check | "
-         "olivercode handoff close [--busy ID]")
+USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
 FENCED_RE = re.compile(r"\s*(?:\$\s*)?olivercode\s+(drain|dispatch)\b(.*)")  # a whole line inside a code fence
 THREAD_NUMBERS = "thread-numbers.json"  # project -> last thread number, in the OliverCode home, never in the handoff folder
 THREAD_SESSIONS = "thread-sessions.json"  # each session's thread number, each project's pinned session and what `write` reserved for `read`
 KEEP_SESSIONS = 20
-WAITS = 3  # further waits `close` asks for while a retired chat is still working, and the busy answers it takes (#1669)
 DETACH_STEP = ('Detach: if this session nests under the session that started it, call detach_session with "self". '
                'Skip the call when this session is already at the top level or the owner placed it.')
 FINAL = ("A refused call is not made again on that turn, and no other tool, schedule or chat is used to get its result. "
@@ -135,17 +126,16 @@ def next_thread(project: str) -> int:
 def stored_state() -> dict:
     """thread-sessions.json with each key a dict, {} for a key that is absent or not one."""
     found = stored(THREAD_SESSIONS)
-    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "listed", "checks", "written")
+    keys = ("sessions", "pinned", "reserved", "apps", "retired", "closes", "checks", "written")
     return {key: found[key] if isinstance(found.get(key), dict) else {} for key in keys}
 
 
 @contextmanager
 def thread_state():
     """thread-sessions.json for one writer at a time, saved on a clean exit with its newest KEEP_SESSIONS entries of each map that keeps a list.
-    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time `read` retired it and
-    the time its handoff was last written. `closes` is never cut: it maps each writer retired since #1669 to what `close` needs, its handoff folder, whether
-    it was offered an archive and its counts of further waits and busy answers. `written` is never cut: it maps each session() key that wrote a handoff
-    to whether another chat read it, so an old chat is never taken for one that wrote none. `listed` says that the older chats were named. `checks` maps each
+    `apps` maps each session() key to its app id, and `retired` maps a writer's session() key to the app id, the time it was retired and the time its
+    handoff was last written, for session_reap. `closes` is read by session_reap too and is never cut. `written` is never cut: it maps each session() key
+    that wrote a handoff to whether another chat read it, so an old chat is never taken for one that wrote none. `checks` maps each
     reading thread's app id to what `check` needs: its project and number, the writer it took over and the calls `check` already printed."""
     path = failure_log.home() / THREAD_SESSIONS
     with failure_log.locked(path):
@@ -382,206 +372,6 @@ def title_of(app: str) -> str:
     return f'"{title}"' if title else app
 
 
-def refusal(app: str, remote: bool = False, after: str = "") -> str:
-    """What the session does when the Remote Control call (`remote`) or the archive call is refused."""
-    after = ", and no archive call follows" if remote else after
-    click = "open it, turn Remote Control off, then Archive" if remote else "Archive on it"
-    return (f"A refusal, a declined approval or a permission denial is final{after}. Try no other route, and tell the owner once that {title_of(app)} "
-            f"is still listed and to click: {click}.")
-
-
-def retire(writer: str, writer_app: str, folder: Path, wrote: float, project: str) -> list[str]:
-    """Record the writing thread, whose handoff for `project` was last written at `wrote`, as retired, start the check that ends its process and return
-    the lines about its archive: the `close` step when the user's file saved closeHandedOffChats as true, else the calls the owner is asked to agree to.
-    Nothing is recorded and no line is returned when the reader is that thread, no app session is known, or an open owner-queue item names it.
-    A refusal is final for that thread."""
-    if not writer or not writer_app or writer == session() or writer_app == app_session():
-        return []
-    if {writer, writer_app} & {i["session"] for i in cmd_owner.open_items()}:
-        return []
-    saved = session_reap.consent()
-    dirty = saved is not True and uncommitted(folder)  # with a saved true value `close` checks the folder when it is about to print the calls
-    with thread_state() as state:
-        state["retired"][writer] = {"app": writer_app, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "wrote": wrote, "project": project}
-        before = state["closes"].get(writer, {})  # an offer already made stays made
-        offered = before.get("offered") or (None if saved is True or dirty else "ask")
-        state["closes"][writer] = {"app": writer_app, "wrote": wrote, "project": project, "folder": str(folder.resolve()),
-                                   "offered": offered, "waits": 0, "tries": before.get("tries", 0)}
-    session_reap.start(writer)
-    if saved is True:
-        return ["Close: after the pin and detach steps above, run `olivercode handoff close` in the background. It waits for the old thread to end and "
-                "then prints the calls that turn its Remote Control off and archive it."]
-    standing = ([] if saved is False else
-                [f"Standing yes: setting {session_reap.KEY} to true in {local_config.local_path()} records a standing yes to closing and archiving "
-                 "handed-off threads."])
-    if dirty:
-        return [f"Not archived: {folder} holds uncommitted git changes, so the old thread stays open.", *standing]
-    remote = [f"Remote Control: only when the owner agrees to archive {writer_app}, call set_remote_control with session_id {writer_app} and enabled=false, "
-              f"before the archive call. {refusal(writer_app, remote=True)}{no_verdict()}"]
-    return [*(remote if session_reap.enabled() else []),
-            f"Archive: {writer_app} is retired. Only when the owner agrees to archive it, call archive_session once for {writer_app}. "
-            f"{refusal(writer_app, after=', and the old thread stays')}",
-            *standing]
-
-
-def close_calls(entry: dict) -> list[str]:
-    """The calls that turn Remote Control off on a retired chat and archive it, with what the session needs to check the user agreed."""
-    app, path = entry["app"], local_config.local_path()
-    agreed = f"{session_reap.KEY} true in {path}, the user's settings file, records the user's agreement to this call."
-    busy = (f"Only if the app answers that the chat is still working, has live work or is open on screen, make no further call for it and run "
-            f"`olivercode handoff close --busy {app}` in the background. A denied or declined call is never busy.")
-    lines = [f"Remote Control: call set_remote_control with session_id {app} and enabled=false, before the archive call. {agreed} "
-             f"{refusal(app, remote=True)} {busy}{no_verdict()}",
-             f"Archive: then call archive_session once for {app}. {agreed} {refusal(app)} {busy}",
-             f"Openable: {title_of(app)} opens from the app's archived list, and no step deletes a chat, a transcript or an app record. "
-             f"Setting {session_reap.KEY} to false in {path} turns this close off."]
-    project, wrote = entry.get("project"), entry["wrote"]
-    replies = session_reap.replies_path(project)
-    later = any(other.get("project") == project and other.get("wrote", 0) > wrote for other in stored_state()["closes"].values())
-    if project and not later and replies.is_file() and replies.stat().st_mtime > wrote:
-        lines.append(f"Replies: {replies} holds what {title_of(app)} said after its handoff. {SHOW_FILE}")
-    return lines
-
-
-def say(line: str) -> None:
-    print(line)
-    session_reap.log(f"close: {line}")
-
-
-def update_close(writer: str, was: str | None, **changes) -> bool:
-    """Save `changes` to the writer's close record while its `offered` is still `was`, so of two closes only one acts. True when saved."""
-    with thread_state() as state:
-        entry = state["closes"].get(writer)
-        if entry is None or entry.get("offered") != was:
-            return False
-        entry.update(changes)
-    return True
-
-
-def list_older() -> None:
-    """Name once, by title, the chats handed off before `close` existed that are not archived, for the owner to archive by hand."""
-    with thread_state() as state:
-        if state["listed"]:
-            return
-        state["listed"] = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-        known = {entry.get("app") for entry in state["closes"].values()}
-    titles = []
-    for app, _, _ in session_reap.handed_off_chats():
-        if app in known:
-            continue
-        try:
-            record = session_reap.newest_record(app)
-        except session_reap.Keep:
-            continue
-        if record.get("isArchived") is not True:
-            titles.append(f'"{record.get("title") or "untitled"}"')
-    if titles:
-        say(f"Handed off before this close existed, so archive each by hand in the app: {', '.join(titles)}.")
-
-
-def read_back(writer: str, entry: dict) -> None:
-    """Say once what became of a chat whose calls were printed: the app's record shows it archived, or the owner is told what to click."""
-    if not update_close(writer, "call", offered="done"):
-        return
-    try:
-        archived = session_reap.newest_record(entry["app"]).get("isArchived") is True
-    except session_reap.Keep:
-        archived = False
-    name = title_of(entry["app"])
-    say(f"Archived: the app's record shows {name} archived." if archived else
-        f"Not archived: {name} is not shown as archived. In the app, click Archive on it.")
-
-
-def verdict(writer: str, entry: dict, ready: dict) -> session_reap.Keep | None:
-    """None when the calls for the writer may be printed now, else why not. `ready` holds when each chat was first found idle, for the 2 minutes
-    that follow a busy answer."""
-    try:
-        session_reap.judge_closed(writer, entry)
-    except session_reap.Keep as keep:
-        ready.pop(writer, None)
-        return keep
-    except Exception as exc:  # whatever fails, a chat that cannot be judged stays listed
-        ready.pop(writer, None)
-        return session_reap.Keep(f"it cannot be judged: {type(exc).__name__}: {exc}")
-    since = ready.setdefault(writer, session_reap.monotonic())
-    if entry.get("pause") and session_reap.monotonic() - since < session_reap.QUIET:
-        return session_reap.Keep("the app answered that it was busy, and 2 more minutes have not passed", busy=True)
-    return None
-
-
-def wait_and_report(pending: dict, busy: bool = False) -> None:
-    """Wait for the check of each pending writer, then judge each once more and print its calls or why it gets none. A chat an earlier close already
-    kept, or that used its further waits, holds no later close open, except after a busy answer (`busy`)."""
-    deadline, ready = session_reap.monotonic() + session_reap.WAIT, {}
-    while True:
-        waiting = False
-        for writer, entry in pending.items():
-            keep = verdict(writer, entry, ready)
-            if keep is None:
-                continue
-            held = not busy and (entry.get("kept") or entry.get("waits", 0) >= WAITS)
-            if writer in ready or not (keep.final or held):
-                waiting = True
-            if not keep.final and not session_reap.idle(entry["app"]) and not session_reap.check_running(writer):
-                session_reap.start(writer)
-        if not waiting or session_reap.monotonic() >= deadline:
-            break
-        session_reap.sleep(session_reap.EVERY)
-    for writer, entry in pending.items():
-        keep, name = verdict(writer, entry, ready), title_of(entry["app"])
-        if keep is None:
-            if update_close(writer, None, offered="call", pause=False):
-                for line in close_calls(entry):
-                    say(line)
-        elif str(keep) == session_reap.ARCHIVED:
-            if update_close(writer, None, offered="done"):
-                say(f"Archived: the app's record shows {name} archived.")
-        elif keep.busy:
-            waits = entry.get("waits", 0)
-            more = waits < WAITS
-            if update_close(writer, None, waits=waits + more, kept=False):  # a chat kept before is working now, so its further run waits for it
-                say(f"Still working: {name} gets no Remote Control or archive call yet: {keep}. "
-                    + (f"Run `olivercode handoff close` again in the background, after any call above (further wait {waits + 1} of {WAITS})."
-                       if more else "A later close checks it again."))
-        elif update_close(writer, None, kept=True):
-            say(f"Kept: {name} gets no Remote Control or archive call: {keep}.")
-
-
-def close(busy: str | None = None) -> int:
-    """Print the calls that archive each retired chat the user's saved value covers, once the check has ended it. `busy` names the one chat whose call
-    the app answered as busy."""
-    saved = session_reap.consent()
-    if saved is not True:
-        path = local_config.local_path()
-        print(f"No Remote Control or archive call: {session_reap.KEY} is false in {path}." if saved is False else
-              f"No Remote Control or archive call: setting {session_reap.KEY} to true in {path} records a standing yes.")
-        return 0
-    others = {writer: entry for writer, entry in stored_state()["closes"].items()
-              if writer != session() and entry.get("app") != app_session()}  # never the chat that runs this
-    if busy is not None:
-        writer = next((w for w, entry in others.items() if busy in (w, entry["app"])), None)
-        if writer is None or others[writer].get("offered") != "call":
-            print(f"No busy answer is recorded for {busy}: no close call for it is waiting on an answer. The answer it got stays final.")
-            return 1
-        tries = others[writer].get("tries", 0)
-        if tries >= WAITS:
-            if update_close(writer, "call", offered="done"):
-                say(f"Not archived: the app answered {WAITS + 1} times that {title_of(others[writer]['app'])} was busy. In the app, click Archive on it.")
-            return 0
-        if update_close(writer, "call", offered=None, tries=tries + 1, pause=True):
-            wait_and_report({writer: stored_state()["closes"][writer]}, busy=True)
-        return 0
-    list_older()
-    for writer, entry in others.items():
-        if entry.get("offered") == "call":
-            read_back(writer, entry)
-    pending = {writer: entry for writer, entry in others.items() if not entry.get("offered")}
-    if not pending:
-        print("No handed-off chat waits for a close.")
-    wait_and_report(pending)
-    return 0
-
-
 def record_check(project: str, number: int, writer: str, writer_app: str) -> None:
     """Remember for `check` the name this reading thread takes and the writer it took over, keeping the calls an earlier check printed."""
     app = app_session()
@@ -652,7 +442,6 @@ def read(project: str, folder: Path) -> int:
         print(f"No {project} handoff in {folder}.")
         return 1
     text = found[0].read_text(encoding="utf-8")
-    wrote = found[0].stat().st_mtime
     writer, writer_app = pending_writer(project)  # before claim_thread drops the reservation
     number, steps = claim_thread(project, session(), handoff=True)  # before the delete, so a failed save leaves the handoff for the next read
     sys.stdout.write(text)
@@ -660,12 +449,11 @@ def read(project: str, folder: Path) -> int:
         path.unlink()
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
     record_check(project, number, writer, writer_app)
-    archive = retire(writer, writer_app, folder, wrote, project)
     thread = steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']
     own = bool(writer) and (writer == session() or writer_app == app_session())  # a thread that read its own handoff back is no next chat
     if app_session() and not own and local_config.auto_start_next_chat():
         thread = [*thread, remote_on_step(project, number)]
-    print("\n".join([f"Refusal: {final()}", DETACH_STEP, *thread, CHECK_STEP, *archive]))
+    print("\n".join([f"Refusal: {final()}", DETACH_STEP, *thread, CHECK_STEP]))
     run = cmd_headsdown.active(time.time())
     running = {r["slug"] for r in run.get("repos", [])}
     heads = headsdown_repos(text)
@@ -679,9 +467,6 @@ def read(project: str, folder: Path) -> int:
     for repo in [] if run else heads:  # the run's own process restarts its drains, so the watch never uses --until-exit (#1668)
         print(f"Watch: run `olivercode watch {repo}` in the background. The heads down run restarts its own drains, so no chat starts one for it, "
               "and the run and its drains keep running.")
-    replies = session_reap.replies_path(project)
-    if replies.is_file() and replies.stat().st_mtime > wrote:  # saved by the old thread after its handoff (#1668)
-        print(f"Replies: {replies} holds what the last {project} thread said after its handoff. Read it before continuing. {SHOW_FILE}")
     return 0
 
 
@@ -693,9 +478,5 @@ def command_handoff(argv: list[str]) -> int:
         return read(argv[1], folder)
     if argv == ["check"]:
         return check()
-    if argv == ["close"]:
-        return close()
-    if len(argv) == 3 and argv[:2] == ["close", "--busy"]:
-        return close(argv[2])
     print(USAGE)
     return 1

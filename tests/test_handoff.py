@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_handoff` finds _support
-from _support import REPO_ROOT, quiet, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, local_config, session_reap  # noqa: E402
@@ -207,124 +207,13 @@ class Handoff(Threads, unittest.TestCase):
         self.assertIn("One that runs or waits on a helper, a land or a validation stops only after that work ends.", background)
         self.assertEqual([], [line for line in lines if line.startswith("Watch:")])
 
-    def test_the_next_thread_retires_the_writer_and_offers_its_archive_once(self):
+    def test_read_starts_no_process_and_prints_no_remote_control_archive_or_replies_line(self):
         self.write_draft()
-        out = self.read_as("s2")
-        retired = self.state()["retired"]["s1"]
-        self.assertEqual("app-s1", retired["app"])
-        self.assertRegex(retired["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
-        self.assertEqual(1, out.count("call archive_session"))
-        self.assertIn("Archive: app-s1 is retired. Only when the owner agrees to archive it, call archive_session once for app-s1.", out)
-        self.assertIn("A refusal, a declined approval or a permission denial is final, and the old thread stays.", out)
-        self.assertNotIn("archive_session once for s1", out)
-
-    def test_remote_control_goes_off_before_the_archive_call_and_only_when_the_owner_agrees(self):
-        self.write_draft()
-        lines = self.read_as("s2").splitlines()
-        remote = next(i for i, line in enumerate(lines) if line.startswith("Remote Control:"))
-        self.assertIn("only when the owner agrees to archive app-s1, call set_remote_control with session_id app-s1 and enabled=false", lines[remote])
-        self.assertIn("A refusal, a declined approval or a permission denial is final", lines[remote])
-        self.assertTrue(lines[remote + 1].startswith("Archive: app-s1 is retired."))
-
-    def test_read_starts_the_check_for_the_retired_writer_as_its_own_process(self):
-        self.write_draft()
-        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": ""}), mock.patch.object(session_reap.subprocess, "Popen") as popen, \
-                mock.patch.object(cmd_handoff, "uncommitted", return_value=False):
-            self.read_as("s2")
-        popen.assert_called_once()
-        self.assertEqual(["-m", "lib.session_reap", "s1"], popen.call_args.args[0][1:])
-        self.assertTrue(popen.call_args.kwargs["start_new_session"])
-        self.assertIsInstance(self.state()["retired"]["s1"]["wrote"], float)
-
-    def test_no_check_starts_without_background_processes(self):
-        self.write_draft()
-        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": "1"}), mock.patch.object(session_reap.subprocess, "Popen") as popen, \
-                mock.patch.object(cmd_handoff, "uncommitted", return_value=False):  # git runs through Popen too
-            self.read_as("s2")
-        popen.assert_not_called()
-
-    def test_with_close_handed_off_chats_off_no_check_starts_and_no_step_is_added(self):
-        config = self.tmp / "local.json"
-        config.write_text('{"closeHandedOffChats": false}', encoding="utf-8")
-        self.write_draft()
-        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": "", "OLIVERCODE_LOCAL_CONFIG": str(config)}), \
-                mock.patch.object(session_reap.subprocess, "Popen") as popen, mock.patch.object(cmd_handoff, "uncommitted", return_value=False):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_NO_BACKGROUND": ""}), mock.patch.object(session_reap.subprocess, "Popen") as popen:
             out = self.read_as("s2")
         popen.assert_not_called()
-        self.assertNotIn("Remote Control", out)
-        self.assertEqual(1, out.count("call archive_session"))
-
-    def test_with_a_saved_yes_read_prints_the_close_step_after_the_pin_and_detach_steps_and_asks_nothing(self):
-        self.agreed()
-        self.write_draft()
-        lines = self.read_as("s2").splitlines()
-        close = next(i for i, line in enumerate(lines) if line.startswith("Close:"))
-        self.assertIn("run `olivercode handoff close` in the background", lines[close])
-        self.assertGreater(close, next(i for i, line in enumerate(lines) if line.startswith("Detach:")))
-        self.assertGreater(close, next(i for i, line in enumerate(lines) if line.startswith("Thread:")))
-        out = "\n".join(lines)
-        for words in ("owner agrees", "archive_session", "set_remote_control", "Standing yes"):
+        for words in ("Remote Control:", "Archive:", "Close:", "Standing yes:", "archive_session", "enabled=", "handoff close", "Replies:"):
             self.assertNotIn(words, out)
-        record = self.state()["closes"]["s1"]
-        self.assertEqual(("app-s1", str(self.folder.resolve()), None, 0, 0),
-                         (record["app"], record["folder"], record["offered"], record["waits"], record["tries"]))
-
-    def test_with_a_saved_yes_read_leaves_the_uncommitted_work_check_to_close(self):
-        self.agreed()
-        scratch_repo(self.folder)
-        self.write_draft()
-        (self.folder / "notes.txt").write_text("unsaved", encoding="utf-8")
-        out = self.read_as("s2")
-        self.assertNotIn("Not archived", out)
-        self.assertIn("Close:", out)
-
-    def test_with_no_saved_value_read_asks_as_before_starts_the_check_and_says_what_records_a_yes(self):
-        config = self.agreed(None)
-        self.write_draft()
-        with mock.patch.object(session_reap, "start") as start:
-            out = self.read_as("s2")
-        start.assert_called_once_with("s1")
-        self.assertIn("Only when the owner agrees to archive it, call archive_session once for app-s1.", out)
-        self.assertNotIn("handoff close", out)
-        self.assertEqual([f"Standing yes: setting closeHandedOffChats to true in {config} records a standing yes to closing and archiving handed-off threads."],
-                         self.lines_with(out, "Standing yes:"))
-        self.assertEqual("ask", self.state()["closes"]["s1"]["offered"])  # a line that asks is an offer
-
-    def test_with_the_value_false_read_asks_as_before_and_prints_no_close_step(self):
-        self.agreed(False)
-        self.write_draft()
-        out = self.read_as("s2")
-        self.assertIn("Only when the owner agrees to archive it", out)
-        self.assertNotIn("handoff close", out)
-        self.assertNotIn("Standing yes", out)
-
-    def test_a_chat_the_uncommitted_work_line_kept_was_offered_nothing(self):
-        scratch_repo(self.folder)
-        self.write_draft()
-        (self.folder / "notes.txt").write_text("unsaved", encoding="utf-8")
-        self.read_as("s2")
-        self.assertIsNone(self.state()["closes"]["s1"]["offered"])
-
-    def test_each_asking_call_says_a_refusal_is_final_and_what_to_tell_the_owner(self):
-        self.write_draft()
-        out = self.read_as("s2")
-        calls = self.lines_with(out, "Remote Control:") + self.lines_with(out, "Archive:")
-        self.assertEqual(2, len(calls))
-        for line in calls:
-            self.assertIn("A refusal, a declined approval or a permission denial is final", line)
-            self.assertIn("Try no other route, and tell the owner once that app-s1 is still listed and to click:", line)
-        self.assertIn("and no archive call follows", calls[0])
-
-    def test_no_step_turns_remote_control_on_or_names_the_reading_chat_in_a_call(self):
-        for value in (True, None, False):
-            with self.subTest(value):
-                self.agreed(value)
-                out = self.write_draft() + self.read_as(f"reader-{value}")
-                with mock.patch.object(session_reap, "WAIT", 0):  # no app record exists here, so close waits for nothing
-                    out += quiet(cmd_handoff.command_handoff, ["close"])[1]
-                self.assertNotIn("enabled=true", out)
-                for line in self.lines_with(out, "Remote Control:") + self.lines_with(out, "Archive:"):
-                    self.assertNotIn(f"app-reader-{value}", line)
 
     def test_a_writer_an_owner_item_names_by_either_id_stays_unpinned_and_unarchived(self):
         for n, named in enumerate(("s1", "app-s1")):
@@ -334,24 +223,7 @@ class Handoff(Threads, unittest.TestCase):
                 out = self.read_as(reader)
             self.assertNotIn("archive_session", out, named)
             self.assertNotIn("app-s1", out, named)
-            self.assertEqual({}, self.state()["retired"], named)
             self.assertIn(f"call set_pinned for app-{reader} with pinned=true", out)
-
-    def test_a_folder_with_uncommitted_changes_gets_no_archive_step_and_says_why(self):
-        scratch_repo(self.folder)
-        self.write_draft()
-        (self.folder / "notes.txt").write_text("unsaved", encoding="utf-8")
-        out = self.read_as("s2")
-        self.assertNotIn("archive_session", out)
-        self.assertIn(f"Not archived: {self.folder} holds uncommitted git changes", out)
-        self.assertEqual("app-s1", self.state()["retired"]["s1"]["app"])  # still retired, just never offered an archive here
-
-    def test_a_handoff_nobody_reads_or_only_its_writer_reads_retires_nothing(self):
-        self.write_draft()
-        self.assertEqual({}, self.state()["retired"])
-        out = self.read_as("s1")
-        self.assertNotIn("archive_session", out)
-        self.assertEqual({}, self.state()["retired"])
 
     def test_a_run_with_no_app_id_retires_nothing_and_prints_no_archive_step(self):
         draft = self.tmp / "draft.md"
@@ -362,7 +234,6 @@ class Handoff(Threads, unittest.TestCase):
             read_out = self.run_cmd("read", "OliverCode")[1]
         self.assertNotIn("call set_pinned for s1", write_out)  # no app id, so no pin call names the old thread
         self.assertNotIn("archive_session", write_out + read_out)
-        self.assertEqual({}, self.state()["retired"])
 
     def test_write_says_to_detach_the_new_session_right_after_start(self):
         self.home.mkdir()
@@ -554,38 +425,8 @@ class Handoff(Threads, unittest.TestCase):
         self.assertNotIn("handoff-replies", out)
         self.assertNotIn("the check saves", out)
 
-    def test_the_replies_file_is_named_by_read_only_once_saved_after_its_handoff(self):
-        self.write_draft("s1")
-        handoff_time = max(p.stat().st_mtime for p in self.folder.iterdir())
-        replies = session_reap.replies_path("OliverCode")
-        replies.parent.mkdir(parents=True, exist_ok=True)
-        replies.write_text("older thread's replies", encoding="utf-8")
-        os.utime(replies, (handoff_time - 60, handoff_time - 60))
-        self.assertNotIn("Replies:", self.read_as("s2"))
-        self.write_draft("s1")
-        handoff_time = max(p.stat().st_mtime for p in self.folder.iterdir())
-        os.utime(replies, (handoff_time + 60, handoff_time + 60))
-        line = self.lines_with(self.read_as("s3"), "Replies:")[0]
-        self.assertIn(f"Replies: {replies} holds what the last OliverCode thread said after its handoff.", line)
-        self.assertTrue(line.endswith(cmd_handoff.SHOW_FILE), line)
-
-    def test_the_close_tells_the_chat_to_show_the_saved_replies(self):
-        entry = {"app": "app-s1", "wrote": 0.0, "project": "OliverCode"}
-        self.assertNotIn(cmd_handoff.SHOW_FILE, "\n".join(cmd_handoff.close_calls(entry)))
-        replies = session_reap.replies_path("OliverCode")
-        replies.parent.mkdir(parents=True, exist_ok=True)
-        replies.write_text("Result", encoding="utf-8")
-        line = cmd_handoff.close_calls(entry)[-1]
-        self.assertTrue(line.startswith(f"Replies: {replies} holds what "), line)
-        self.assertTrue(line.endswith(cmd_handoff.SHOW_FILE), line)
-
-    def test_the_retired_record_names_the_project(self):
-        self.write_draft()
-        self.read_as("s2")
-        self.assertEqual("OliverCode", self.state()["retired"]["s1"]["project"])
-
-    def test_read_prints_the_check_step_after_the_app_calls_and_before_any_close_step(self):
-        for value, closing in ((True, "Close:"), (None, "Remote Control:"), (False, "Remote Control:")):
+    def test_read_prints_the_check_step_after_the_app_calls_and_the_same_lines_whatever_the_saved_value(self):
+        for value in (True, None, False):
             with self.subTest(value):
                 self.agreed(value)
                 self.write_draft()
@@ -594,17 +435,14 @@ class Handoff(Threads, unittest.TestCase):
                 self.assertIn("run `olivercode handoff check`", lines[at])
                 app_calls = [i for i, line in enumerate(lines) if line.startswith(("Detach:", "Title:", "Pin:"))]
                 self.assertTrue(app_calls and all(i < at for i in app_calls), lines)
-                later = [i for i, line in enumerate(lines) if line.startswith(("Close:", "Remote Control:", "Archive:"))]
-                self.assertTrue(all(at < i for i in later), lines)
-                if value is not False:
-                    self.assertTrue(lines[at + 1].startswith(closing), lines)
+                self.assertEqual([], [line for line in lines if line.startswith(("Close:", "Remote Control:", "Archive:", "Standing yes:"))])
 
     def test_a_bad_call_prints_the_usage(self):
         self.assertEqual(1, self.run_cmd("write", "OliverCode")[0])
-        code, out = self.run_cmd("close", "--busy")
+        code, out = self.run_cmd("close")  # the removed command
         self.assertEqual(1, code)
-        self.assertIn("olivercode handoff close [--busy ID]", out)
         self.assertIn("olivercode handoff check", out)
+        self.assertNotIn("close", out)
 
 
 class AutoStart(Threads, unittest.TestCase):
@@ -674,8 +512,6 @@ class AutoStart(Threads, unittest.TestCase):
             self.assertIn(words, line)
         lines = out.splitlines()
         self.assertLess(lines.index(line), lines.index(self.lines_with(out, "Check:")[0]))
-        with mock.patch.object(session_reap, "WAIT", 0):
-            self.assertNotIn("enabled=true", quiet(cmd_handoff.command_handoff, ["close"])[1])
 
     def test_a_chat_that_reads_its_own_handoff_back_turns_nothing_on(self):
         self.auto()
@@ -686,9 +522,8 @@ class AutoStart(Threads, unittest.TestCase):
         self.auto()
         written = self.write_draft()
         read = self.read_as("s2")
-        entry = {"app": "app-s1", "wrote": 0.0, "project": "OliverCode"}
-        calls = [self.request(written), *self.lines_with(read, "Remote Control:"), cmd_handoff.close_calls(entry)[0]]
-        self.assertEqual(4, len(calls), read)  # the start, Remote Control on, the asked off call and the close's off call
+        calls = [self.request(written), *self.lines_with(read, "Remote Control:")]
+        self.assertEqual(2, len(calls), read)  # the start and Remote Control on
         for line in calls:
             for words in ("the classifier gave no verdict because a hook changed this call's input", "make that call once more, alone, with exactly that "
                           "input. A second denial is final."):
