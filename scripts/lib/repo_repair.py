@@ -2,10 +2,11 @@
 of their managed files, permission policy and ignore rules (#1644) and the update of their hook files and test runner copy (#1645).
 
 An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
-device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded through
-maintain.fast_forward; any other checkout is left as it is and the report says why. A repo with setup gaps (health_checks._file_gaps) gets
-one repair story in Backlog under its errorEpic, and none while a story of that title is open. A recorded contract
-exception leaves its gap out of both the story and the repair.
+device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded; any other
+checkout is left as it is and the report says why. A checkout whose incoming hook files would drop a check, or cannot be compared,
+stays where it is too and gets no commit, and the report names the command that accepts the change (#1724). A repo with setup gaps
+(health_checks._file_gaps) gets one repair story in Backlog under its errorEpic, and none while a story of that title is open. A
+recorded contract exception leaves its gap out of both the story and the repair.
 
 With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
 missing permission policy and the missing ignore lines, in one commit of those paths that cites the repair story. Nothing is repaired where
@@ -21,10 +22,12 @@ daily run.
 
 from __future__ import annotations
 
+import shlex
+import tempfile
 from pathlib import Path
 from typing import Callable
 
-from lib import gitfiles, intake, local_config, open_issues, placement, repo_state
+from lib import gitfiles, intake, local_config, open_issues, placement, repo_gates, repo_state
 
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
@@ -59,23 +62,71 @@ def adopted(cfg) -> list[Path]:
     return found
 
 
-def _fast_forward(path: Path, fix: bool, problems: list) -> None:
-    """Move a clean checkout on its default branch to origin's, or with no fix only say how far behind it is."""
+def _compare(path: Path, target: str, name: str, modes: tuple[str, ...]) -> list[str]:
+    """What repo_gates.hook_losses says of the hook NAME under .githooks against the file TARGET replaces it with. Raises OSError when
+    that file cannot be read or its mode is not in MODES."""
+    other = "pre-commit" if name.startswith("pre-commit") else name  # the file hook_losses compares NAME with
+    entry = gitfiles.run(path, "ls-tree", target, "--", f".githooks/{other}", timeout=60).stdout.split()
+    if not entry or entry[0] not in modes:
+        raise OSError(f"the incoming .githooks/{other} is missing, a link or not executable")
+    blob = gitfiles.run(path, "cat-file", "blob", entry[2], timeout=60, text=False)
+    if blob.returncode:
+        raise OSError(f"the incoming .githooks/{other} cannot be read")
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / Path(other).name).write_bytes(blob.stdout)
+        return repo_gates.hook_losses(path, Path(folder), False, (name,))
+
+
+def _incoming_losses(path: Path, target: str) -> list[str]:
+    """One line for each check that moving the checkout to TARGET would drop, and for each hook file that cannot be compared (#1724)."""
+    changes = gitfiles.run(path, "diff-tree", "-r", "-z", "--no-renames", "HEAD", target, "--", ".githooks", timeout=60)
+    if changes.returncode:
+        return [f"the incoming hook files cannot be compared ({changes.stderr.strip()[:200]})"]
+    losses = []
+    fields = changes.stdout.split("\0")
+    for meta, file in zip(fields[::2], fields[1::2]):
+        old, new, _, _, status = meta.lstrip(":").split()
+        private = status == "D" and file == ".githooks/pre-commit-private"  # a leftover that pre-commit replaces
+        if status == "A":
+            continue
+        if status == "D" and not private:
+            losses.append(f"{file} would be removed")
+        elif new == "120000":
+            losses.append(f"{file} would become a link or point elsewhere, so it cannot be compared")
+        else:
+            if new == "100644" and old != new:
+                losses.append(f"{file} would stop being executable, so git would skip it")
+            try:
+                found = _compare(path, target, file.removeprefix(".githooks/"), ("100755",) if private else ("100755", "100644"))
+                losses += [line.split(". To accept ")[0] for line in found]
+            except OSError as error:
+                losses.append(f"{file} cannot be compared ({error})")
+    return list(dict.fromkeys(losses))
+
+
+def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
+    """Move a clean checkout on its default branch to origin's, or with no fix only say how far behind it is. True when it is held
+    because the incoming hooks would drop a check or cannot be compared."""
     from lib import maintain
     branch = _default_branch(path)
-    if fix:
-        behind, state, moved = maintain.fast_forward(path, fetch=True, branch=branch)
-    else:
-        behind, state = maintain.main_checkout_lag(path, fetch=True, branch=branch)
-        moved = False
+    behind, state = maintain.main_checkout_lag(path, fetch=True, branch=branch)
     if not behind:
-        return
+        return False
+    lag = f"{path.name} is {behind} commit(s) behind origin/{branch}"
     if state != "clean":
-        problems.append(maintain.Problem(STEP, f"{path.name} is {behind} commit(s) behind origin/{branch} and {state}, so it was not updated"))
-    elif moved:
-        problems.append(maintain.Problem(STEP, f"{path.name} fast-forwarded {behind} commit(s) to origin/{branch}", fixable=True, fixed=True))
+        problems.append(_problem(f"{lag} and {state}, so it was not updated"))
+        return False
+    target = gitfiles.out(path, "rev-parse", f"origin/{branch}", timeout=60).strip()  # what is compared is what is merged
+    losses = _incoming_losses(path, target)
+    accept = f"To accept it, run `git -C {shlex.quote(str(path))} pull --ff-only`"
+    problems.extend(_problem(f"{lag} and was not updated: {loss}. {accept}") for loss in losses)
+    if losses:
+        return True
+    if fix and gitfiles.run(path, "merge", "-q", "--ff-only", target, timeout=60).returncode == 0:
+        problems.append(_problem(f"{path.name} fast-forwarded {behind} commit(s) to origin/{branch}", fixable=True, fixed=True))
     else:
-        problems.append(maintain.Problem(STEP, f"{path.name} is {behind} commit(s) behind origin/{branch} and clean", fixable=True))
+        problems.append(_problem(f"{lag} and clean", fixable=True))
+    return False
 
 
 def _gaps(path: Path) -> list:
@@ -247,12 +298,13 @@ def check(cfg, fix: bool) -> list:
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
     for path in adopted(cfg):
-        _fast_forward(path, fix, problems)
+        held = _fast_forward(path, fix, problems)
         gaps = _gaps(path)
         plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed)
         if plan.due:
             gaps.append(Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)
-        _repair(path, gaps, story, fix, problems)
-        _hooks(path, plan, story, fix, problems)
+        if not held:  # a commit would stop the accepting pull from fast-forwarding
+            _repair(path, gaps, story, fix, problems)
+            _hooks(path, plan, story, fix, problems)
     return problems

@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from lib import gh_budget, repo_gates
-from lib.local_config import OC_ROOT, load_local, other_device
+from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
 from lib import gitfiles, repo_state
 
 # A builder's worktree and its dispatch claim are held this long. CLAIM_HOURS matches skills/backlog/scripts/log_action.py.
@@ -305,13 +305,21 @@ def _claimed(number: str) -> bool:
                for key, v in claims.items())
 
 
+def _runs_olivercode(path: Path) -> bool:
+    """True when PATH holds the running code or the target of the installed CLAUDE.md link, so removing it breaks the install."""
+    return inside(OC_ROOT, path) or inside(claude_dir() / "CLAUDE.md", path)
+
+
 def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -> list[str]:
-    """Lines saying what happens to each worktree: merged and clean ones are removed unless held_reason keeps them, and the rest are
-    kept and why. Remote branches merged into their repo's default branch follow, see remote_branches, unless `remote` is False."""
+    """Lines saying what happens to each worktree: merged and clean ones are removed unless OliverCode runs from them or held_reason
+    keeps them, and the rest are kept and why. Remote branches merged into their repo's default branch follow, see remote_branches,
+    unless `remote` is False."""
     cfg = cfg or config()
     lines = []
     for wt in worktrees(cfg):
-        if wt.dirty:
+        if _runs_olivercode(wt.path):
+            lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
+        elif wt.dirty:
             lines.append(f"KEEP   {wt.path} (uncommitted changes)")
         elif not wt.merged:
             lines.append(f"KEEP   {wt.path} (finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on origin/main)")

@@ -27,6 +27,10 @@ Health checks its requirements on every adopted repo, which holds `QUALITY_BASEL
 
 ## What repairs itself
 
+Daily maintenance first fast-forwards a clean checkout of each adopted repo. It stays where it is, with no setup, hook or runner commit, when the incoming commits would drop a named check from a file under `.githooks`, remove such a file, take away its executable bit, make it a link or change it so that it cannot be compared. A removed `pre-commit-private` is compared with the incoming `pre-commit`. The report names each loss and the `git -C PATH pull --ff-only` command that accepts it.
+
+`olivercode clean`, which daily maintenance also runs, keeps the worktree that holds the running OliverCode code or the target of `~/.claude/CLAUDE.md`, whatever its state.
+
 Daily maintenance (`olivercode maintain --fix`) repairs three gaps in each adopted repo except OliverCode itself, and commits the repaired files alone, citing the repo's repair story:
 
 - `managed-files`: a missing file, or one equal to an earlier shipped copy. A file that matches no shipped copy stays and the report names it, since it may hold a check the repo runs
