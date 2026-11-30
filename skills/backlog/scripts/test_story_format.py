@@ -186,6 +186,50 @@ class StorySize(unittest.TestCase):
         self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True))
 
 
+class RepeatableLine(unittest.TestCase):
+    """#1676: a new story says whether its fix applies again."""
+
+    def answered(self, line):
+        return body("story-good.body") + f"\n{line}\n"
+
+    def run_check(self, text, *flags):
+        return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
+                              input=with_fit(with_blocker(text)), capture_output=True, text=True)
+
+    def test_a_new_story_without_the_line_is_named_and_exits_1(self):
+        done = self.run_check(body("story-good.body"), "--new")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("MISSING Repeatable line. Fix:", done.stdout)
+
+    def test_yes_with_how_or_no_with_why_passes(self):
+        for line in ("Repeatable: yes, every scheduled job can call the alert.", "Repeatable: no, this repairs one corrupt file.",
+                     "**Repeatable:** Yes: the check runs on every body.", "- Repeatable: no - the old host is retired."):
+            self.assertEqual([], parts_of(self.answered(line), new=True), line)
+        self.assertEqual(0, self.run_check(self.answered("Repeatable: no, a one-off repair."), "--new").returncode)
+
+    def test_a_bare_or_missing_answer_is_refused(self):
+        for line in ("Repeatable: yes", "Repeatable: no.", "**Repeatable:** yes\n\nMore text.", "Repeatable: maybe later",
+                     "Repeatable: nothing", "Repeatable:"):
+            self.assertEqual(["Repeatable line"], parts_of(self.answered(line), new=True), line)
+
+    def test_without_new_a_body_with_no_line_is_judged_as_before(self):
+        self.assertEqual([], sf.check_body(body("story-good.body"), blocker=False, files=True, fit=False))
+        self.assertEqual(0, self.run_check(body("story-good.body")).returncode)
+
+    def test_an_epic_needs_no_line(self):
+        self.assertEqual([], parts_of(body("epic-good.body"), new=True))
+
+    def test_the_template_and_the_skill_ask_for_the_line_and_a_rewrite_leaves_new_off(self):
+        template = TEMPLATE.read_text(encoding="utf-8")
+        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
+        for text in (template, skill):
+            self.assertIn("`Repeatable:` line", text)
+            self.assertIn('--title "TITLE" --new', text)
+        self.assertIn("`check_story_format.py` without `--new`", skill)
+        example = re.findall(r"````markdown\n(.*?)````", template, re.S)[0]
+        self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
+
+
 class StoryFormat(unittest.TestCase):
     def test_a_files_area_that_names_a_folder_is_rejected_and_a_file_is_not(self):
         """#1077: a folder in the Files area holds every other story back, so filing names it; a file with no extension passes."""

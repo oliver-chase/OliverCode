@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Check that an issue body follows references/story-template.md.
 
-Usage: check_story_format.py [BODY_FILE|-] [--kind story|epic] [--title TITLE] [--offline]
+Usage: check_story_format.py [BODY_FILE|-] [--kind story|epic] [--title TITLE] [--offline] [--new]
 Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
-with it, read once through gh; `--offline` skips that read (#1274).
+with it, read once through gh; `--offline` skips that read (#1274). `--new` is for a body being filed
+for the first time and requires a story's Repeatable line (#1676).
 """
 import argparse
 import re
@@ -31,6 +32,7 @@ COVERAGE_TEXT = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:(.*)$", r
 AREA = intake.AREA  # one reader of the Files area line, shared with the filing check and the land gate (#1680)
 FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line (#1514)
 FIT_LINE = re.compile(r"^[ \t*-]*Fit:[ \t*]*\S", re.I | re.M)
+REPEATABLE_LINE = re.compile(r"^[ \t*-]*Repeatable:[ \t*]*(?:yes|no)\b[^\w\n]*\w", re.I | re.M)  # an answer and its reason
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
 ASK_TEXT = re.compile(r"\bAs (?:the|an?)\s.*?\bI want\s+(.*?)(?=,?\s*\bso that\b|\n\s*\n|\Z)", re.I | re.S)
 SCENARIO_LINE = re.compile(r"^\s*(?:Scenario(?: Outline)?:|Given\b|When\b|Then\b|And\b|But\b).*$", re.M)
@@ -187,7 +189,7 @@ def removes_form_problems(body):
             for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
 
-def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False, root=None, files=False, fit=False, title=""):
+def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
     `coverage=False` skips the Existing coverage checked line, for a scan of stories filed before it was required.
@@ -196,6 +198,7 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it (#1274).
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line and a second-opinion result on its coverage line; the command and bug intake set it.
+    `new=True` requires a story's Repeatable line; only the command's `--new` sets it, so a filed story is not judged (#1676).
     A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for (#1437).
     """
     problems = []
@@ -223,6 +226,9 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
         if covered and not SECOND_OPINION.search(covered.group(1)):
             problems.append(("Second-opinion result", "add `second opinion agreed`, `differed` or `skipped` and why to the "
                                                       "`Existing coverage checked:` line, as in " + TEMPLATE))
+    if new and kind == "Story" and not REPEATABLE_LINE.search(body):
+        problems.append(("Repeatable line", "add `Repeatable: yes, <how it applies again>` or `Repeatable: no, <why it is one time>`, "
+                                            "as in " + TEMPLATE))
     p = PRIORITY.search(body + " ")
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
@@ -265,6 +271,7 @@ def main(argv=None):
     ap.add_argument("--kind", choices=("story", "epic"), help="check as this kind; default reads Work type")
     ap.add_argument("--title", default="", help="issue title, read by the size check")
     ap.add_argument("--offline", action="store_true", help="skip the read of open stories that lists the overlaps")
+    ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable line")
     args = ap.parse_args(argv)
     try:
         body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
@@ -276,7 +283,7 @@ def main(argv=None):
         return 1
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     root = (top.stdout.strip() or None) if top.returncode == 0 else None
-    problems = check_body(body, args.kind, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title)
+    problems = check_body(body, args.kind, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
     if not args.offline and kind_of(body, args.kind) == "Story":
         try:
             problems += overlap_problems(body, open_stories(root))

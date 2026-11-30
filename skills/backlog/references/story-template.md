@@ -1,6 +1,6 @@
 # Story template
 
-Every story and epic body uses this format, and `skills/backlog/scripts/check_story_format.py` verifies it. Run `python3 scripts/check_story_format.py BODY_FILE --title "TITLE"` from this skill's folder, or pipe the body on stdin. The exit status is 1 when a part is missing, and each missing part prints with its fix.
+Every story and epic body uses this format, and `skills/backlog/scripts/check_story_format.py` verifies it. Run `python3 scripts/check_story_format.py BODY_FILE --title "TITLE" --new` from this skill's folder, or pipe the body on stdin. Leave `--new` off for a rewrite of a filed story. The exit status is 1 when a part is missing, and each missing part prints with its fix.
 
 ## The format
 
@@ -11,7 +11,7 @@ A story body has these parts, in this order:
 3. The epic link on its own line: `Epic: #<number>`, or `Epic: <owner>/<repo>#<number>` for an epic in another repo. A story then has a `Blocked by:` line: `Blocked by: none.` when it can start now, or `Blocked by: #<number>` naming the story that must land first. A story is one thin slice that one builder session finishes, and its body names no line number, since a line number goes stale at the next commit
 4. The fields on one line: `Priority: P0|P1|P2. Size: XS|S|M|L|XL. Work type: Story.`
 5. For a story, the line `Existing coverage checked:` naming the code, doc or issue you searched and what you found, so no story rebuilds something that exists. The same line gives the second-opinion result: `second opinion agreed`, `second opinion differed` with what the owner picked, or `second opinion skipped` with why
-6. For a story, a `Fit:` line answering the fit check from `SKILL.md`. It says what changes for someone who only uses the change, what changes for someone who maintains its code, names anything that runs only for the maintainer, and says how the person it affects learns of a failure. Optional detail follows, such as a re-runnable audit command for an L or XL item
+6. For a story, a `Fit:` line answering the fit check from `SKILL.md`. It says what changes for someone who only uses the change, what changes for someone who maintains its code, names anything that runs only for the maintainer, and says how the person it affects learns of a failure. Optional detail follows, such as a re-runnable audit command for an L or XL item. A new story also has a `Repeatable:` line: `yes` with how its fix applies again, or `no` with why it is one time
 7. For a story the runner builds, a last line `Files area:` naming the files it changes. It names files and never a folder, because the runner never builds two stories whose areas overlap and a folder overlaps every story that touches a file inside it
 8. Only for a story that removes tests by design, a line above `Files area:`, `Removes tests: tests/test_x.py::test_name, tests/test_y.py::ClassName::test_name`, naming each test it deletes. The landing lets a named test go only when the commit deletes the whole Python function and the `Files area:` line lists its file, and it still refuses any other removed assertion. Add `ClassName::` when two tests in a file share a name. The reader confirms each named test only checked wording or is covered by another test
 
@@ -47,6 +47,8 @@ Priority: P1. Size: S. Work type: Story.
 Existing coverage checked: a search of the repo for `backup alert` finds none. The nightly backup job exits non-zero on failure and nothing reads that status. The second opinion agreed.
 
 Fit: extends the nightly backup job with one alert script. For the owner who uses it, a failed backup sends a message the same day. For the maintainer, the change adds one script to the existing nightly job and no new schedule. Nothing runs only for the maintainer. A failure reaches the owner by that message, and a missing message means the owner checks the backup log. It is core and loads no tokens.
+
+Repeatable: yes, any other scheduled job that exits non-zero can call the same alert script.
 
 Files area: scripts/nightly_backup.sh, scripts/backup_alert.py
 ````
