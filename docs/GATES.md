@@ -38,7 +38,8 @@ Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook
 | Secrets | API keys, tokens, JWTs and private keys in any staged file. A placeholder passes by its value, such as `EXAMPLE` or a run of `x`, or on a line that carries `secret-scan: allow` | 1 | 1 | 1 |
 | PII | Host paths, email addresses and personal data in staged code and config. Tests and files named as mocks, `*.env.example`, `.gitignore`, `docs/PII-GATE.json` and `.githooks/*` are skipped, and a repo lists files that must hold a pattern under `exempt` in `docs/PII-GATE.json`, each with a reason | 2 | 2 | — |
 | Owner identifiers | A staged file that names an identifier the gate derives from git and config, described below. Markdown and tests are scanned. It names the file and line, and skips where nothing can be derived | 3 | 3 | 2 |
-| Version files | A staged `VERSION` or `CHANGELOG.md`. The daily cut (`olivercode version-cut`) sets `OLIVERCODE_VERSION_CUT=1` for its own commit, and `validate.sh --tree` skips the gate because it stages nothing (`docs/VERSIONING.md`) | after 3 | after 3 | after 2 |
+| Archive files | Backup and temporary files with extensions `.bak`, `.tmp`, `.swp`, `.swo` or trailing `~`, typically editor artifacts that should not be committed | 4 | 4 | 3 |
+| Version files | A staged `VERSION` or `CHANGELOG.md`. The daily cut (`olivercode version-cut`) sets `OLIVERCODE_VERSION_CUT=1` for its own commit, and `validate.sh --tree` skips the gate because it stages nothing (`docs/VERSIONING.md`) | after 4 | after 4 | after 3 |
 
 `sync-hooks` deploys `core/templates/project/pre-commit` to every fleet repo, and `core/templates/project/pre-commit-private` to every repo in `privateRepos` in `olivercode.local.json` and every fleet repo whose profile sets `"private": true`. A repo with its own hook declares `hookVariant: "<reason>"` in its profile (`shared/repo-profiles.json`), which makes `sync-hooks` skip it and `conform` pass it with a note.
 

@@ -42,6 +42,7 @@ TITLES = {
     "secrets": "Secrets",
     "pii": "PII",
     "owner-identifiers": "Owner identifiers",
+    "archive-files": "Archive files",
     "version-files": "Version files",
     "repo-local": "Repo-local gates",
 }
@@ -53,11 +54,11 @@ UNNUMBERED = {"version-files", "repo-local"}
 VARIANTS = {
     "core/templates/project/pre-commit": {
         "variant": "public repos",
-        "gates": ["secrets", "pii", "owner-identifiers", "version-files", "repo-local"],
+        "gates": ["secrets", "pii", "owner-identifiers", "archive-files", "version-files", "repo-local"],
     },
     "core/templates/project/pre-commit-private": {
         "variant": "private repos",
-        "gates": ["secrets", "owner-identifiers", "version-files", "repo-local"],
+        "gates": ["secrets", "owner-identifiers", "archive-files", "version-files", "repo-local"],
     },
 }
 
