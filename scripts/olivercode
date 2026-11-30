@@ -46,6 +46,7 @@ from lib.cmd_version import command_docs_check, command_version_cut  # noqa: E40
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
 from lib.cmd_limits import command_limits  # noqa: E402
+from lib.cmd_suite import command_overlap  # noqa: E402
 from lib.cmd_handoff import command_handoff  # noqa: E402
 from lib.cmd_owner import command_owner  # noqa: E402
 from lib.cmd_rule import command_rule  # noqa: E402
@@ -146,6 +147,13 @@ def main() -> int:
         return command_handoff(argv)
     if cmd == "limits":
         return command_limits(argv)
+    if cmd == "overlap":
+        _reject_extra(cmd, argv[1:])
+        if not argv:
+            print("Usage: olivercode overlap REPO")
+            return 1
+        repo = Path(argv[0]).expanduser()
+        return command_overlap(repo) if _require_dir(repo) else 1
     if cmd == "owner":
         return command_owner(argv)
     if cmd == "rule":
