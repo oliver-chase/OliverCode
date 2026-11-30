@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, model, run_scope, usage_sessions, validated
+from lib import failure_log, gitfiles, model, run_scope, smoke_runner, usage_sessions, validated
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
@@ -122,23 +122,72 @@ PROCESSES = re.compile(r"^\s*Test processes at once: (\d+), set by (.+)$", re.M)
 TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 
-def validate_code(cwd: str | Path) -> tuple[int, str]:
-    """(exit code, the end of its output, both streams merged as land logs them, so two runs of one failure compare equal (#1481)). A pass is recorded for the worktree's tree, so land reuses it and never runs the same validation again."""
+TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn (#1714)
+TURN_PAUSE = 1  # seconds between a waiting run's tries
+
+
+def turns() -> int:
+    """How many validations this computer runs at once: the smaller of its cores and its GB of memory, each divided by 8 and rounded down, from 1 to 4 (#1714)."""
+    try:
+        gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
+    except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
+        gb = 0
+    return max(1, min((os.cpu_count() or 1) // 8, gb // 8, 4))
+
+
+@contextlib.contextmanager
+def turn(say=print):
+    """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs (#1714). Yields (the seconds it waited,
+    the environment the validation runs in). While every turn is held it says so once and tries each file again, without blocking, until one is free.
+    The system frees a turn when its holder dies. A run inside another validation, or with no home to write, takes none."""
+    held = began = None
+    if TURN_MARK not in os.environ:
+        try:
+            folder = failure_log.home() / "validate-turns"
+            folder.mkdir(parents=True, exist_ok=True)
+            while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(turns()))), None)):
+                if began is None:
+                    began = time.monotonic()
+                    say("Validation is waiting: every validation turn on this computer is held.", flush=True)
+                time.sleep(TURN_PAUSE)
+        except OSError:
+            pass
+    try:
+        yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}
+    finally:
+        if held:
+            held.close()
+
+
+def validate_code(cwd: str | Path, started=None) -> tuple[int, str]:
+    """(exit code, the end of its output, both streams merged as land logs them, so two runs of one failure compare equal (#1481)). A pass is recorded for the worktree's tree, so land reuses it and never runs the same validation again.
+    The run holds a validation turn, and its time limit and seconds count from there. `started` is called at that point (#1714)."""
     command = validation_command(cwd)
     if command is None:
         return 1, NO_VALIDATION
-    began = time.monotonic()
-    try:
-        ran = run_scope.run(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
-        log_validation(cwd, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
-        return TIMED_OUT, stopped
-    seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
-    if ran.returncode == 0:
-        validated.record(Path(cwd))
-    log_validation(cwd, seconds, ran.returncode, tail, ran.stdout)
-    return ran.returncode, tail
+    with turn() as (waited, env):
+        if waited and (story := _story_of(cwd)) in STAGE_START:
+            STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
+        began = time.monotonic()
+        if started:
+            started()
+        try:
+            ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+            log_validation(cwd, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
+            return TIMED_OUT, stopped
+        seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
+        if ran.returncode == 0:
+            validated.record(Path(cwd))
+        log_validation(cwd, seconds, ran.returncode, tail, ran.stdout)
+        return ran.returncode, tail
+
+
+def _story_of(cwd: str | Path) -> str:
+    """'story-N' for a worktree on branch story/N, else ''."""
+    branch = re.fullmatch(r"story/(\d+)", gitfiles.out(cwd, "branch", "--show-current", timeout=10).strip())
+    return f"story-{branch[1]}" if branch else ""
 
 
 def log_validation(cwd: str | Path, seconds: float, code: int, tail: str, output: str) -> None:
@@ -146,8 +195,8 @@ def log_validation(cwd: str | Path, seconds: float, code: int, tail: str, output
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
     from lib import cmd_drain  # imported here because cmd_drain imports this module
     row = {"check": "validation", "at": failure_log.stamp(), "seconds": int(seconds), "exit": code}
-    if branch := re.fullmatch(r"story/(\d+)", gitfiles.out(cwd, "branch", "--show-current", timeout=10).strip()):
-        row["story"] = f"story-{branch[1]}"
+    if story := _story_of(cwd):
+        row["story"] = story
     if slug := STORY_SLUG.get(row.get("story", "")) or origin_of(cwd):
         row["slug"] = slug
     with contextlib.suppress(OSError):
@@ -162,9 +211,9 @@ def log_validation(cwd: str | Path, seconds: float, code: int, tail: str, output
     append_run_log(row)
 
 
-def validate(cwd: str | Path) -> tuple[bool, str]:
-    """(passed, the end of its output)."""
-    code, tail = validate_code(cwd)
+def validate(cwd: str | Path, started=None) -> tuple[bool, str]:
+    """(passed, the end of its output). `started` is as in validate_code."""
+    code, tail = validate_code(cwd, started)
     return code == 0, tail
 
 

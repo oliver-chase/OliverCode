@@ -234,8 +234,8 @@ class TestLandSquash(Base):
         (self.wt / "a.txt").write_text("story")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change a (#9)")
         head, real = git(self.wt, "rev-parse", "HEAD").stdout, cmd_land._validates
-        def moving(wt, log):
-            passed = real(wt, log)
+        def moving(wt, log, **kw):
+            passed = real(wt, log, **kw)
             (self.main / "a.txt").write_text("main")
             git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
             return passed
@@ -567,6 +567,78 @@ class TestLandReusesAPass(Base):
         self.assertEqual(0, code, out)
         validates.assert_called_once()
         self.assertIn("RESULT pushed", out)
+
+
+class TestLandWaitsForATurn(Base):
+    """#1714: a landing's validation takes the computer's turn, and after a wait it lands on what the base holds then."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 0.0
+        for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}), mock.patch.object(agent_loop, "turns", return_value=1)):
+            p.start(); self.addCleanup(p.stop)
+        os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
+        self.held = agent_loop.turn(self.fail)
+        self.held.__enter__()
+        self.release = lambda: self.held.__exit__(None, None, None)
+        self.addCleanup(self.release)
+        (self.wt / "scripts" / "validate.sh").write_text('ls m.txt >> "$OLIVERCODE_HOME/saw" 2>&1; echo "=== validate: gate ran ==="\n')
+        git(self.wt, "commit", "-q", "-am", "Record what is validated (#9)")
+
+    def waiting(self, on_sleep=lambda: None):
+        """The landing's clocks, which a pause for the turn moves on 100 seconds before `on_sleep` runs and the turn comes free."""
+        def sleep(_):
+            self.now += 100
+            on_sleep()
+            self.release()
+
+        fake = mock.Mock(monotonic=lambda: self.now, sleep=sleep, time=time.time)
+        return mock.patch.object(agent_loop, "time", fake)
+
+    def move_main(self, name="m.txt"):
+        (self.main / name).write_text("m")
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
+
+    def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
+        log, said = (self.root / "log").open("w+"), []
+        with log, self.waiting():
+            self.assertTrue(cmd_land._validates(self.wt, log, lambda line, **_: said.append(line)))
+            log.seek(0)
+            text = log.read()
+        self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], said)
+        self.assertEqual(1, text.count("is waiting"))
+
+    def test_a_land_that_waited_fetches_and_rebases_before_it_validates(self):
+        with self.waiting(self.move_main):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertEqual("m.txt\n", (self.root / "home" / "saw").read_text())  # one run, on a tree that holds main's new file
+
+    def test_the_wait_is_left_out_of_the_retry_budget(self):
+        real, pushes = cmd_land._run, []
+
+        def moving(wt, log, *cmd, env=None):
+            if cmd[:2] == ("git", "push") and not pushes:
+                pushes.append(cmd)
+                self.move_main("n.txt")
+                return False
+            return real(wt, log, *cmd, env=env)
+
+        with self.waiting(), mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "TRIES", 1), \
+                mock.patch.object(cmd_land, "BUDGET", 50), mock.patch.object(cmd_land, "PAUSE", 0), \
+                mock.patch.object(cmd_land.time, "monotonic", lambda: self.now):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+
+    def test_a_conflict_met_after_the_wait_ends_the_land_and_frees_the_turn(self):
+        with self.waiting(lambda: self.move_main("b.txt")):
+            code, out = self.land()
+        self.assertEqual(1, code)
+        self.assertIn("RESULT rebase-conflict", out)
+        self.assertFalse((self.root / "home" / "saw").exists())
+        with agent_loop.turn(self.fail):
+            pass
 
 
 class TestCleanup(Base):
@@ -1660,7 +1732,9 @@ class TestPromote(Base):
         git(self.main, "push", "-q", "origin", "stg:staging")
         self.results, self.labels, self.runs = [True, True, True], [], []
 
-        def validate(wt):
+        def validate(wt, started=None):
+            if started:
+                started()
             self.runs.append(True)  # one entry per validation run
             return self.results.pop(0), "gate 'tests' failed"
 
@@ -1747,6 +1821,20 @@ class TestPromote(Base):
         self.assertIn("staging took 12s", out)
         self.assertIn("main took 10s", out)
         self.assertEqual(([True, True], main, []), (self.runs, self.sha("origin/main"), self.labels))
+
+    def test_a_wait_for_a_turn_is_not_timed(self):
+        now, waits = [0], iter([0, 500, 0])
+
+        def validate(wt, started=None):
+            now[0] += next(waits)
+            if started:
+                started()
+            now[0] += 10
+            return True, ""
+
+        with mock.patch.object(cmd_land.agent_loop, "validate", side_effect=validate), mock.patch.object(cmd_land.time, "monotonic", lambda: now[0]):
+            code, out = quiet(cmd_land.promote, self.main)
+        self.assertEqual(0, code, out)
 
     def test_a_running_drain_refuses(self):
         with mock.patch.object(cmd_land.run_lock, "active", return_value={"pid": 1}):
