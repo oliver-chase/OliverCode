@@ -1090,6 +1090,24 @@ class TestLoop(unittest.TestCase):
             out = self.loop(run, [(True, "")])
         self.assertEqual((True, 1, ["s1"]), (out["done"], read.call_count, calls))
 
+    def test_a_changed_safety_file_is_read_even_after_the_fix_round_removes_it(self):  # #1760
+        def commits():
+            (self.repo / "scripts" / "lib").mkdir()
+            (self.repo / "scripts" / "lib" / "placement.py").write_text("x = 1\n")
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", "work")
+
+        def removes():
+            git(self.repo, "rm", "-q", "scripts/lib/placement.py")
+            git(self.repo, "commit", "-qm", "undo")
+
+        run, calls = self.repo_run(commits, removes)
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        out = self.loop(run, [(True, ""), (True, "")], review_mode="none")
+        self.assertEqual((["s1", "s1-review"] * 2, False), (calls, out["done"]))
+        git(self.repo, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assertTrue(agent_loop.changes_risky(self.repo))  # git cannot say, so it is read
+
     def gated(self, refused):
         """One committed round behind a gate that answers `refused`. Returns (outcome, the stubbed reader, sessions run)."""
         run, calls = self.repo_run(lambda: git(self.repo, "commit", "-qm", "work", "--allow-empty"))
@@ -1201,7 +1219,7 @@ class TestLoop(unittest.TestCase):
     def test_a_small_story_touching_landing_claims_gates_or_hooks_or_a_p0_starts_on_the_middle_model(self):
         for files, priority in ((["scripts/lib/cmd_land.py"], "P2"), (["scripts/lib/cmd_drain.py"], "P2"), (["scripts/lib/agent_loop.py", "docs/RULES.md"], "P2"),
                                 (["scripts/lib/log_action.py"], "P2"), (["skills/backlog/scripts/complete_story.py"], "P2"), (["core/hooks/guard.py"], "P2"),
-                                (["scripts/hooks/gh_guard.py"], "P2"), ([], "P0")):
+                                (["scripts/hooks/gh_guard.py"], "P2"), (["scripts/lib/policy.py"], "P2"), ([], "P0")):
             with self.subTest(files=files, priority=priority):
                 self.assertEqual("sonnet", agent_loop.route("S", files=files, priority=priority)[0])
 
@@ -1213,7 +1231,12 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("full", agent_loop.review_mode("S", files=["scripts/hooks/gh_guard.py"], priority="P2"))
         self.assertEqual("full", agent_loop.review_mode("S", priority="P0"))
         self.assertEqual("full", agent_loop.review_mode("M", files=["docs/RULES.md"], priority="P2"))
-        self.assertEqual("full", agent_loop.review_mode("S", labels=[{"name": "design"}], priority="P2"))
+        for label in ("design", "security"):
+            self.assertEqual("full", agent_loop.review_mode("XS", labels=[{"name": label}], priority="P2"))
+        for name in ("policy", "main_checkout", "placement", "repo_gates", "repo_state", "gh_budget"):
+            with self.subTest(name=name):
+                self.assertEqual("full", agent_loop.review_mode("S", files=[f"scripts/lib/{name}.py"], priority="P2"))
+        self.assertEqual("none", agent_loop.review_mode("S", files=["skills/x/policy.py"], priority="P2"))
 
     def test_the_route_names_the_rule_that_chose_the_model(self):
         self.assertEqual(("sonnet", "its Files area touches scripts/lib/agent_loop.py"), agent_loop.route("XS", files=["scripts/lib/agent_loop.py"]))

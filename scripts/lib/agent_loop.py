@@ -52,6 +52,7 @@ VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[
 READER = "sonnet"  # the least capable model that reads a commit: no story is read by anything weaker (#1015)
 RISKY_FILES = ("cmd_land.py", "cmd_drain.py", "agent_loop.py", "log_action.py", "complete_story.py")  # landing, claims, gates and the loop itself (#1026)
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
+RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "repo_gates", "repo_state", "gh_budget"))  # they decide what a guard allows (#1760)
 SYSTEM = ("When you wait for a result, end your turn and never poll: every wait re-reads the whole context. Before you commit, run every test file that imports a module you changed and fix any failure. Commit by explicit path and stop: the runner runs the repo's validation and lands the commit, so run neither. A refused call says why: "
           "change your approach and never look for a way around a gate. End with one short summary.")
 VERDICT_FIRST = "Your verdict is the first line of your reply, with no progress note before it."
@@ -287,31 +288,39 @@ def fix_brief(task: str, cwd: str | Path, tail: str) -> str:
 
 
 def risky_paths(files) -> list[str]:
-    """The Files area paths that touch landing, claims, gates or hooks (#1026): a file named in RISKY_FILES, or anything under RISKY_DIRS."""
+    """The paths that touch landing, claims, gates, hooks or what a guard allows (#1026): a file named in RISKY_FILES or RISKY_LIBS, or anything under RISKY_DIRS."""
     hits = []
     for path in files:
         name = path.rstrip("/")
-        if name.rsplit("/", 1)[-1] in RISKY_FILES or any(name == d or name.startswith(d + "/") for d in RISKY_DIRS):
+        if name in RISKY_LIBS or name.rsplit("/", 1)[-1] in RISKY_FILES or any(name == d or name.startswith(d + "/") for d in RISKY_DIRS):
             hits.append(path)
     return hits
+
+
+def changes_risky(cwd: str | Path) -> bool:
+    """True when the branch's commits change a risky path (#1760), or git cannot say. A folder with no git has nothing to land."""
+    if not (Path(cwd) / ".git").exists():
+        return False
+    ran = gitfiles.run(cwd, "diff", "--no-renames", "--name-only", "-z", f"origin/{default_branch(cwd)}...HEAD")
+    return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
 def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
     """Return the safe review lane: full for substantial or risky work, none for routine XS/S work (#1015).
 
     Every story still runs repository validation and commit gates. A fresh reader is required for medium-or-larger work,
-    design and P0 work, and changes to the runner's safety boundary. Keeping this decision here gives every runner caller
-    the same conservative policy.
+    design, security and P0 work, and changes to the runner's safety boundary. Keeping this decision here gives every runner
+    caller the same conservative policy.
     """
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
-    if size not in ("XS", "S") or "design" in names or priority == "P0" or risky_paths(files):
+    if size not in ("XS", "S") or names & {"design", "security"} or priority == "P0" or risky_paths(files):
         return "full"
     return "none"
 
 
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
     """(model, reason) a story starts on (#890, #1026). Only a story labeled design takes the largest. A story labeled security, M and L take the middle. XS and S take the
-    smallest unless their Files area touches landing, claims, gates or hooks, or their priority is P0, which take the middle. The reason names the rule."""
+    smallest unless their Files area touches a risky path, or their priority is P0, which take the middle. The reason names the rule."""
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
     if "design" in names:
         return LADDER[-1], "labeled design"
@@ -669,7 +678,8 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
     no verdict twice adds 'reader_failed' with the cause (#1489). Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
     with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read (#1299, #1677).
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records (#1026).
-    `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories.
+    `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories, which are still read when their commits
+    change a risky path (#1760).
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader (#1551)."""
     return _loop(task, cwd, session, max_turns, model_name, run, check, say, why, review_mode, repo, gate)
 
@@ -744,9 +754,10 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
         passed, tail = check(cwd)
         if passed:
             from lib import intake  # local import: intake imports this module
-            if review_mode == "none" and not intake.removed_tests(task):  # a declared test removal is read whatever the lane (#1484)
+            if review_mode == "none" and not intake.removed_tests(task) and not changes_risky(cwd):  # a declared test removal is read whatever the lane (#1484)
                 return {"done": True, "reason": "The repo's validation passes; routine story review is covered by validation and commit gates.",
                         "rounds": n, "tokens": tokens, "summary": summary}
+            review_mode = "full"  # a fix round that undoes the risky change is still read again (#1760)
             # the commit count, not an empty branch_diff: commits that cancel out would still land, so they are read, as is a count git cannot give
             if gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() == "0":
                 return {"done": True, "reason": "The repo's validation passes, and there is no commit on the branch to read.",  # done: the drain's landing step decides (#1547)

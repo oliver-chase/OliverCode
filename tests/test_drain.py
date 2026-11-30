@@ -1311,7 +1311,7 @@ class TestRealIo(unittest.TestCase):
         self.assertIn("never commit a partial story as finished", seen["brief"])
         self.assertNotIn("olivercode land WORKTREE", seen["brief"])
 
-    def read_commit(self, tests, body="", base_moves=False):
+    def read_commit(self, tests, body="", base_moves=False, size="M", labels=(), code="scripts/a.py"):
         """Build story 7, whose builder commits `tests` over a two-assertion test file and adds more code than it deletes. Returns (sessions run, outcome)."""
         repo = self.scratch()
         for folder in ("scripts", "tests"):
@@ -1334,12 +1334,13 @@ class TestRealIo(unittest.TestCase):
             sessions.append(kw["session"])
             if not kw["session"].endswith("-review"):
                 (repo / "tests" / "test_a.py").write_text(tests)
-                (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
+                (repo / code).parent.mkdir(parents=True, exist_ok=True)
+                (repo / code).write_text("x = 1\ny = 2\nz = 3\n")
                 git(repo, "add", ".")
                 git(repo, "commit", "-qm", "work (#7)")
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
-        story = issue(7, f"{body}\nSize: M\nFiles area: scripts/a.py, tests/test_a.py")  # an M story is read
+        story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
                 mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None):
             out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
@@ -1357,6 +1358,12 @@ class TestRealIo(unittest.TestCase):
     def test_removals_the_story_names_start_the_reader(self):  # #1551
         sessions, out = self.read_commit(ONE_TEST, body="Removes tests: tests/test_a.py::test_two")
         self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
+
+    def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
+        for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
+            with self.subTest(labels=labels, code=code):
+                sessions, out = self.read_commit(TWO_TESTS, size="S", labels=labels, code=code)
+                self.assertEqual((["story-7", "story-7-review"][:1 + read], True), (sessions, out["done"]))
 
     def test_the_model_follows_the_story_size(self):
         self.io.runner = reads([])
@@ -2847,6 +2854,7 @@ class NotTheStorysFailure(unittest.TestCase):
         scratch_repo(self.repo, branch="main")
         (self.repo / "scripts").mkdir(exist_ok=True)
         (self.repo / "scripts" / "validate.sh").write_text("exit 1\n")
+        mock.patch.object(cmd_drain.agent_loop, "changes_risky", return_value=False).start()  # no landing branch to diff against
         self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
 
     def build(self, base):
