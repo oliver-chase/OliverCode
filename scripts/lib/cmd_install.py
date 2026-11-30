@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlparse
 from lib import launchd
 from lib import live_copy as _live_copy
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import AUTO_START, DEFAULTS, OC_ROOT, design_file, load_local, local_path, private_repos, voice_file
+from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, voice_file
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
@@ -868,10 +868,6 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         print()
     print(OWNER_STEPS)
     print()
-    if AUTO_START not in load_local():  # the user's own file: a shipped default is no answer (#1707)
-        print(f"Ask the user once whether each next chat should start by itself with Remote Control on, and save true or false as {AUTO_START} "
-              f"in {local_path()}. Nothing is turned on until a yes is saved.")
-        print()
     at[0] = "board"
     if owner_terminal():
         board_step([("OliverCode", OC_ROOT)])

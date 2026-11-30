@@ -178,24 +178,8 @@ class InstallAsksNothing(unittest.TestCase):
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
         self.assertNotIn("designAsked", self.config.read_text() if self.config.is_file() else "")
         self.assertNotIn("Path to your own design file", out)
-
-    def test_install_with_no_saved_next_chat_answer_prints_one_step_and_writes_no_value(self):
-        for saved in (None, '{"maxBuilders": 1}'):
-            if saved:
-                self.config.write_text(saved)
-            out = self.install()
-            self.assertEqual(1, out.count("Ask the user once whether each next chat should start by itself with Remote Control on"), out)
-            self.assertIn(f"save true or false as autoStartNextChat in {self.config}. Nothing is turned on until a yes is saved.", out)
-            self.assertEqual(saved, self.config.read_text() if self.config.is_file() else None)
-
-    def test_a_saved_next_chat_answer_prints_no_step_and_stays(self):
-        for value in (True, False):
-            saved = json.dumps({"autoStartNextChat": value})
-            self.config.write_text(saved)
-            out = self.install()
-            self.assertNotIn("Ask the user once", out)
-            self.assertNotIn("autoStartNextChat", out)
-            self.assertEqual(saved, self.config.read_text())
+        self.assertNotIn("Ask the user once", out)
+        self.assertNotIn("autoStartNextChat", out)
 
     def test_a_design_file_in_the_config_is_linked_and_a_leftover_designAsked_is_tolerated(self):
         own = self.root / "mine.md"
