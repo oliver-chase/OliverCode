@@ -44,7 +44,7 @@ from pathlib import Path
 
 
 MAX_CHUNKS = 6
-PROCESS_GB = 1.0  # measured peak of one test process with its children: 0.90 GB on 29 Nov 2026, plus 0.1 GB margin (docs/GATES.md)
+PROCESS_GB = 0.5  # measured peak of one test process with its children: 0.10 GB on 29 Nov 2026, floored at 0.5 GB (docs/GATES.md)
 HANG_SECONDS = 120  # a module still running after this long is named, and again every HANG_SECONDS
 HERE = Path(__file__).resolve().parent
 ROOT = (HERE.parent if HERE.name == "lib" else HERE).parent  # the repo that holds this file, as scripts/lib/ or as scripts/

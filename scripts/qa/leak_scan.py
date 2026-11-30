@@ -51,8 +51,9 @@ def _pattern(ids: list[str]):
     return re.compile("|".join(re.escape(i) for i in ids), re.I) if ids else None
 
 
-def scan(repo: Path) -> dict:
-    """{'files': [paths], 'commits': [short hashes], 'authors': N, 'board': [paths]} for a repo."""
+def scan(repo: Path, history: bool = True) -> dict:
+    """{'files': [paths], 'commits': [short hashes], 'authors': N, 'board': [paths]} for a repo. With history=False only the
+    tracked files are read: no author line and no commit diff."""
     ids = identifiers(repo)
     pat = _pattern(ids)
     out = {"files": [], "board": [], "commits": [], "authors": 0}
@@ -62,6 +63,8 @@ def scan(repo: Path) -> dict:
         path = repo / name
         if path.is_file() and pat.search(path.read_text(encoding="utf-8", errors="ignore")):
             (out["board"] if name in BOARD_FILES else out["files"]).append(name)
+    if not history:
+        return out
     out["authors"] = len({l for l in gitfiles.out(repo, "log", "--all", "--format=%an\t%ae").splitlines()
                           if pat.search(l)})
     for entry in gitfiles.out(repo, "log", "--all", "-p", "--format=%x01%h", "--no-color").split("\x01")[1:]:
@@ -92,6 +95,7 @@ def report(result: dict) -> str:
     lines = [f"{len(result['files'])} tracked file(s) carry an owner identifier outside the board files",
              *[f"  {f}" for f in result["files"]],
              f"{len(result['commits'])} commit(s) add one outside the board files",
+             *[f"  {c}" for c in result["commits"]],
              f"{result['authors']} author identity line(s) in history name the owner"]
     if result["board"]:
         lines.append("Files that must name the board (a fork replaces them with `olivercode backlog-setup --apply`): "
