@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
-from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_owner, intake  # noqa: E402
@@ -483,20 +483,16 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
         self.sent = p.start()
         self.addCleanup(p.stop)
 
-    def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
-
     def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
         self.assertEqual("open", intake.epic_state("o/r", 5))
-        self.assertEqual([], self.stamps())
+        self.assertEqual([], recorded_writes(self.home))
         with mock.patch.object(intake, "backlog_config", return_value={}), mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
             self.assertEqual(7, intake.file_story("o/r", Path("."), "t", "b", intake.gh_api))
-        self.assertEqual(1, len(self.stamps()))
+        self.assertEqual(1, len(recorded_writes(self.home)))
         intake.gh_api(["-X", "PATCH", "repos/o/r/issues/7", "-f", "state=open"])
-        self.assertEqual(2, len(self.stamps()))
+        self.assertEqual(2, len(recorded_writes(self.home)))
         intake.gh_api(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=This failure came back"])
-        self.assertEqual(3, len(self.stamps()))
+        self.assertEqual(3, len(recorded_writes(self.home)))
 
     def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
         for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
@@ -504,8 +500,8 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
                 (self.home / "gh-writes.json").write_text(json.dumps(seeded))
                 self.sent.reset_mock()
                 intake.gh_api(["repos/o/r/issues/7/comments", "-f", "body=x"], lane=lane)
-                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
-                self.assertEqual({kind}, {type(t) for t in self.stamps()})
+                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
+                self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
 
 
 class TestSlowValidation(unittest.TestCase):

@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, run_hook, temp_dir
+from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import gh_budget  # noqa: E402
@@ -98,10 +98,6 @@ class TestWriteFigures(Isolated):
     def seed(self, stamps):
         (self.home / "gh-writes.json").write_text(json.dumps(stamps))
 
-    def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
-
     def test_the_machines_hour_is_250_and_the_second_write_is_refused_with_a_time(self):
         now = time.time()
         self.seed([now - 3550 + 14 * i for i in range(249)])  # the newest is 78 seconds old, so none is in the minute
@@ -109,7 +105,7 @@ class TestWriteFigures(Isolated):
         why = gh_budget.reserve_write(now=now)
         self.assertIn("would pass the cap of 250", why)
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
-        self.assertEqual(250, len(self.stamps()))
+        self.assertEqual(250, len(recorded_writes(self.home)))
 
     def test_the_drains_share_is_150_and_a_write_naming_no_lane_still_passes(self):
         now = time.time()
@@ -127,7 +123,7 @@ class TestWriteFigures(Isolated):
                 self.assertIn("in the last minute", why)
                 seconds = int(re.search(r"Try again in (\d+) seconds", why).group(1))
                 self.assertIn(seconds, (10, 11))  # the oldest write leaves the minute about 10 seconds from now, rounded up
-                self.assertEqual(30, len(self.stamps()))
+                self.assertEqual(30, len(recorded_writes(self.home)))
 
     def test_the_minute_passes_once_the_oldest_of_thirty_is_over_a_minute_old(self):
         now = time.time()
@@ -140,7 +136,7 @@ class TestWriteFigures(Isolated):
                 why = gh_budget.reserve_write(lane=lane, count=31)
                 self.assertIn("Send fewer writes per command", why)
                 self.assertIn("31 GitHub writes", why)
-        self.assertEqual([], self.stamps())
+        self.assertEqual([], recorded_writes(self.home))
 
     def test_a_setting_names_the_hour_the_drains_share_and_the_minute(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import gh_budget as g; "
@@ -165,10 +161,6 @@ class TestWriteFigures(Isolated):
 class TestRecordedWrites(Isolated):
     """#1692: a write that must be sent is recorded and never refused, and the next write that can be refused counts it."""
 
-    def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
-
     def seed(self, stamps):
         (self.home / "gh-writes.json").write_text(json.dumps(stamps))
 
@@ -182,24 +174,24 @@ class TestRecordedWrites(Isolated):
     def test_a_replayed_write_records_one_write_and_a_queued_read_records_none(self):
         reads = (["issue", "list"], ["api", "repos/o/r/issues/1"], ["api", "graphql", "-f", "query={viewer{login}}"])
         self.assertEqual(3, len(self.replay(*reads)))
-        self.assertEqual([], self.stamps())
+        self.assertEqual([], recorded_writes(self.home))
         for argv in (["issue", "close", "1"], ["api", "-X", "POST", "repos/o/r/issues/1/comments", "-f", "body=a GET <<EOF\n$(x)"],
                      ["api", "graphql", "-f", "query=mutation{x}"]):
             with self.subTest(argv=argv):
                 self.seed([])
                 self.replay(argv)
-                (stamp,) = self.stamps()
+                (stamp,) = recorded_writes(self.home)
                 self.assertIsInstance(stamp, float)  # no lane, so it is outside the drain's share
 
     def test_a_replayed_write_that_was_queued_by_the_drain_counts_in_its_share(self):
         self.replay(["issue", "close", "1"], lane="drain")
-        (stamp,) = self.stamps()
+        (stamp,) = recorded_writes(self.home)
         self.assertIsInstance(stamp, int)
 
     def test_nothing_is_recorded_while_the_queue_waits(self):
         gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
         self.assertEqual([], self.replay(["issue", "close", "1"]))
-        self.assertEqual([], self.stamps())
+        self.assertEqual([], recorded_writes(self.home))
 
     def test_at_the_cap_or_the_share_a_recorded_or_replayed_write_is_sent_and_recorded(self):
         for name, seeded, lane in (("cap", [time.time() - 10] * 250, ""), ("share", [int(time.time()) - 10] * 150, "drain")):
@@ -208,15 +200,15 @@ class TestRecordedWrites(Isolated):
                 self.assertTrue(gh_budget.reserve_write(lane=lane))
                 gh_budget.record_write(lane)
                 self.assertEqual(1, len(self.replay(["issue", "close", "1"], lane=lane)))
-                self.assertEqual(len(seeded) + 2, len(self.stamps()))
+                self.assertEqual(len(seeded) + 2, len(recorded_writes(self.home)))
 
     def check_first_fit(self, now, free_at, lane=""):
         """A write is refused until `free_at`, which the refusal names, and passes then."""
-        before = self.stamps()
+        before = recorded_writes(self.home)
         why = gh_budget.reserve_write(now=now, lane=lane)
         self.assertIn(f"after about {time.strftime('%H:%M', time.localtime(free_at))}", why)
         self.assertTrue(gh_budget.reserve_write(now=free_at - 1, lane=lane))
-        self.assertEqual(before, self.stamps())
+        self.assertEqual(before, recorded_writes(self.home))
         self.assertEqual("", gh_budget.reserve_write(now=free_at, lane=lane))
         return why
 
@@ -711,8 +703,7 @@ class TestEveryWriteIsCounted(Isolated):
              'gh issue comment 1 -b "two\nlines; here"  # don\'t stop\ngh issue close 2 2>&1 | cat\nn="$(gh issue create -t x)"')
 
     def recorded(self):
-        path = self.home / "gh-writes.json"
-        return len(json.loads(path.read_text())) if path.exists() else 0
+        return len(recorded_writes(self.home))
 
     def ran(self, command, cwd=""):
         """(the refusal, the writes it recorded) for one command on an empty hour."""

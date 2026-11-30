@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import git, git_env, load_script, quiet, scratch_repo, temp_dir
+from _support import git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
@@ -1645,20 +1645,16 @@ class TestLandingWritesAreCounted(Base):
         p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"check_runs": []}'))
         self.sent = p.start(); self.addCleanup(p.stop)
 
-    def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
-
     def test_a_comment_and_a_label_each_record_one_write(self):
         REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
-        self.assertEqual(1, len(self.stamps()))
+        self.assertEqual(1, len(recorded_writes(self.home)))
         cmd_land._gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
-        self.assertEqual(2, len(self.stamps()))
+        self.assertEqual(2, len(recorded_writes(self.home)))
 
     def test_a_read_records_nothing(self):
         REAL_STORY_BODY(self.wt, "9")
         cmd_land._ci_refusal("o/r", "abc1234")
-        self.assertEqual((2, []), (self.sent.call_count, self.stamps()))
+        self.assertEqual((2, []), (self.sent.call_count, recorded_writes(self.home)))
 
     def test_at_the_cap_or_the_drains_share_the_write_is_sent_and_recorded_in_its_lane(self):
         for lane, seeded, kind in (("", [time.time() - 120] * 250, float), ("drain", [int(time.time()) - 120] * 150, int)):
@@ -1666,8 +1662,8 @@ class TestLandingWritesAreCounted(Base):
                 (self.home / "gh-writes.json").write_text(json.dumps(seeded))
                 self.sent.reset_mock()
                 REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
-                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
-                self.assertEqual({kind}, {type(t) for t in self.stamps()})
+                self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
+                self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
 
 
 class TestWeakenedTests(unittest.TestCase):
