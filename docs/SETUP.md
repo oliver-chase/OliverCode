@@ -178,11 +178,21 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
   - **Older chats.** The first close lists, by title, the chats handed off before the close existed, for you to archive by hand
   - **Daily check.** Once a day, `olivercode maintain --fix` runs the process check for every handed-off chat that is still running: the retired ones, and older ones whose last handoff write another chat read. It ends each quiet one after saving its work, and the daily report names each chat it ends or keeps, with why. It adds no owner queue line and ends no process without `--fix`
   - **Off.** Set it to false and no process is ended, no reply is saved, no Remote Control call is printed and no close runs. `read` then prints only the archive call for you to agree to. `session-reap.log` in the OliverCode home says what was done or kept, why, and how many replies were saved
+- `clearToolCaches`: the tool caches the daily job may clear, any of `"npm"`, `"pip"` and `"brew"`, such as `["npm", "brew"]`. It ships empty, so no cache is cleared, because your other work shares them. See "What daily maintenance removes and reports"
 - `auditMode`: `full` or `gated`. Unset, the audit stops at its report and filed issues, and `python3 skills/audit/scripts/audit_mode.py set full|gated` stores the opt-in to fix them too
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
+
+## What daily maintenance removes and reports
+
+Beside its other repairs, `olivercode maintain --fix` handles what OliverCode's runs leave on the disk. Without `--fix` it names what it could remove, with the count and size, and removes none. An entry a process holds open or works in stays, as does a link, and when that check fails nothing is removed and the report says why.
+
+- **Removed: land logs.** `land-REPO-STORY.log` and `landSTORY.log` in the `land` folder of the OliverCode home, unchanged for 14 days. A story comment can name a log that is gone. Lock files and other names stay
+- **Removed: base worktrees.** A detached `REPO-base-` worktree in `_worktrees`, on a commit an origin branch holds and unchanged for 3 days, which git removes without force. One with any change, untracked file or local file, such as an env file, stays and is listed
+- **Reported only.** The folder and size of each of these that exists: package and tool caches, your cache folders, Claude Code scratchpads, chat transcripts, chat side notes, the log backups in the OliverCode home and the Python cache folders under `repoRoot`. A folder that cannot be read in full reads `unknown`. No line that gives a size counts as a failure or adds to your owner queue, the lines of a run without `--fix` included, and a run with no failure writes them only to `maintenance.log`
+- **Cleared only when chosen.** Name a tool in `clearToolCaches` in `olivercode.local.json`. When its cache is over 2 GB, `--fix` runs that tool's own command, `npm cache clean --force`, `python3 -m pip cache purge` or `brew cleanup`, and reports the size before and after. It reads each tool's default cache folder. It runs none while a drain, dispatch, land, validation or test run is in progress, or when the processes cannot be listed. A package install running at the same time is not detected. `brew cleanup` also removes old installed versions and keeps recent downloads, and a cleared cache is downloaded again at its next use
 
 ## What a headless run costs
 

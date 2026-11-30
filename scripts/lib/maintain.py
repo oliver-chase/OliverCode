@@ -14,6 +14,8 @@ that no process holds and where nothing changed for 3 days (#1638).
 Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
 With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
+With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
+other large folders without counting that as a failure (storage, #1671).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,7 +46,9 @@ from lib import gitfiles
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
-REPORT_ONLY = {"blocker", "handoff", "memory", "repair", TEMP_STEP}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
+STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
+UNCOUNTED = {TEMP_STEP, STORAGE_STEP}
+REPORT_ONLY = {"blocker", "handoff", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 
 
 @dataclass
@@ -601,7 +606,8 @@ def _names(paths: list[Path]) -> str:
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
     """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
     each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
-    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders (#1638)."""
+    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders (#1638), prunes what runs
+    leave, clears the chosen tool caches and reports folder sizes (#1671)."""
     from lib.health_checks import state_limits
     real = home is None
     home = home or failure_log.home()
@@ -637,6 +643,9 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
                              removed=f"the oldest lines of {len(cut)} log(s): {_names(cut)}" if cut else ""))
     if real:
         found += [*sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE]), *sweep_bare_run_folders(fix, [run_scope.BASE])]
+        from lib import storage  # here, because storage imports this module
+        cfg = placement.config()
+        found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root)]  # sizes last, after what was cleared
     return found
 
 
@@ -657,7 +666,7 @@ def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
     return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {_names(left)}", fixable=True, removed=removed)]
 
 
-def _unchanged_since(path: Path, cutoff: float) -> bool:
+def unchanged_since(path: Path, cutoff: float) -> bool:
     """True when `path` and everything under it last changed before `cutoff`. No link is followed, and a part that cannot be read counts as changed."""
     parts = [str(path)]
     try:
@@ -681,17 +690,18 @@ def _is_old(path: Path, name: re.Pattern, folders_only: bool) -> bool:
     except OSError:
         return False
     kind = stat.S_ISDIR(info.st_mode) if folders_only else not stat.S_ISLNK(info.st_mode)
-    return bool(name.fullmatch(path.name)) and kind and info.st_uid == os.getuid() and _unchanged_since(path, time.time() - OLD_SECONDS)
+    return bool(name.fullmatch(path.name)) and kind and info.st_uid == os.getuid() and unchanged_since(path, time.time() - OLD_SECONDS)
 
 
-def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
-    """The old entries of one name form in `folders` that no process holds. With `fix` each is judged again just before it is removed. When the holder
-    check fails, nothing more is removed and the problem says why."""
+def sweep(fix: bool, folders: list, what: str, ours: Callable[[Path], bool], remove: Callable[[Path], None], step: str,
+          size: Callable[[list[Path]], str] = lambda paths: "") -> list[Problem]:
+    """The entries in `folders` that `ours` accepts and no process holds. With `fix` each is judged again just before `remove` takes it. When the holder
+    check fails, nothing more is removed and the problem says why. `size` adds the entries' size to the line that names them without `fix`."""
     found: set[Path] = set()
     for folder in folders:
         with contextlib.suppress(OSError):
             found.update(Path(os.path.realpath(folder)).iterdir())
-    old = sorted(p for p in found if _is_old(p, name, folders_only))
+    old = sorted(p for p in found if ours(p))
     if not old:
         return []
     tried: list[Path] = []
@@ -700,28 +710,37 @@ def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folde
         busy = run_scope.held(old)
         old = [p for p in old if p not in busy]
         for path in old if fix else []:
-            if run_scope.held([path]) or not _is_old(path, name, folders_only):  # the age is read last, closest to the removal
+            if run_scope.held([path]) or not ours(path):
                 continue
             tried.append(path)
-            if path.is_dir() and not path.is_symlink():
-                run_scope.remove(path)
-            else:
-                with contextlib.suppress(OSError):
-                    path.unlink()
+            with contextlib.suppress(OSError):  # an entry that stays is named below
+                remove(path)
     except OSError as exc:
         why = f"{len(old) - len(tried)} {what} kept, because the check for processes that hold an entry failed: {exc}"
     if not fix:
-        text = why or (f"{len(old)} {what}: {_names(old)}" if old else "")
-        return [Problem(TEMP_SWEEP_STEP, text, fixable=True)] if text else []
+        text = why or (f"{len(old)} {what}{size(old)}: {_names(old)}" if old else "")
+        return [Problem(step, text, fixable=True)] if text else []
     left = [p for p in tried if os.path.lexists(p)]
     gone = [p for p in tried if p not in left]
     removed = f"{len(gone)} {what}: {_names(gone)}" if gone else ""
-    problems = [Problem(TEMP_SWEEP_STEP, f"{len(gone)} {what} removed: {_names(gone)}", fixable=True, fixed=True, removed=removed)] if gone else []
+    problems = [Problem(step, f"{len(gone)} {what} removed: {_names(gone)}", fixable=True, fixed=True, removed=removed)] if gone else []
     if left:
-        problems.append(Problem(TEMP_SWEEP_STEP, f"{len(left)} {what} could not be removed: {_names(left)}", fixable=True))
+        problems.append(Problem(step, f"{len(left)} {what} could not be removed: {_names(left)}", fixable=True))
     if why:
-        problems.append(Problem(TEMP_SWEEP_STEP, why, fixable=True))
+        problems.append(Problem(step, why, fixable=True))
     return problems
+
+
+def _remove_temp(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        run_scope.remove(path)
+    else:
+        path.unlink()
+
+
+def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
+    """`sweep` for the old temp entries of one name form."""
+    return sweep(fix, folders, what, lambda path: _is_old(path, name, folders_only), _remove_temp, TEMP_SWEEP_STEP)
 
 
 def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
@@ -779,7 +798,7 @@ def report(problems: list[Problem], fix: bool) -> int:
         lines.append(f"  [{state}] {p.step}: {p.text}")
         if state == "NEEDS A DECISION":
             _queue_decision(p)
-        if not p.fixed and p.step != TEMP_STEP:
+        if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
     if not problems:

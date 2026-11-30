@@ -1,0 +1,374 @@
+"""Daily maintenance prunes what runs leave and reports the rest (#1671). Every test builds its own folders and fake commands, so nothing on this computer
+is measured or removed."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
+    sys.path.insert(0, str(_folder))
+from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
+from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, run_scope, session_reap, storage  # noqa: E402
+
+DAY = 86400
+GB = 1024 ** 3
+
+
+class Case(unittest.TestCase):
+    """A HOME, OliverCode home and settings file of the test's own, and a holder check that finds nothing held."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self, resolve=True)
+        self.user, self.home = self.tmp / "user", self.tmp / "oc-home"
+        self.user.mkdir()
+        self.home.mkdir(mode=0o700)
+        self.settings = self.tmp / "local.json"
+        self.settings.write_text("{}")
+        self.patch(mock.patch.dict(os.environ, git_env(HOME=str(self.user), OLIVERCODE_HOME=str(self.home), OLIVERCODE_LOCAL_CONFIG=str(self.settings),
+                                                       OLIVERCODE_FAILURE_LOG=str(self.home / "failures.log")), clear=True))
+        self.held = self.patch(mock.patch.object(run_scope, "held", return_value=set()))
+
+    def patch(self, patcher):
+        started = patcher.start()
+        self.addCleanup(patcher.stop)
+        return started
+
+    def later(self, days):
+        """Make everything the test built `days` old."""
+        at = time.time() + days * DAY
+        self.patch(mock.patch.object(storage, "time", mock.Mock(time=lambda: at)))
+
+    def file(self, path, text="x"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+
+class Prune(Case):
+    def setUp(self):
+        super().setUp()
+        self.land, self.trees = self.home / "land", self.tmp / "_worktrees"
+        self.land.mkdir()
+        self.trees.mkdir()
+        origin = scratch_repo(self.tmp / "origin.git", bare=True, branch="main")
+        self.repo = scratch_repo(self.tmp / "shop", branch="main")
+        self.file(self.repo / ".gitignore", ".env\ncache/\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-q", "-m", "x")
+        git(self.repo, "remote", "add", "origin", str(origin))
+        git(self.repo, "push", "-q", "origin", "main")
+
+    def base(self, name="shop-base-ab_9cd0e", *add):
+        path = self.trees / name
+        git(self.repo, "worktree", "add", "-q", *(add or ("--detach",)), str(path), *(() if add else ("origin/main",)))
+        return path
+
+    def prune(self, fix=True):
+        return storage.prune(fix, self.land, self.trees)
+
+    def listed(self):
+        return git(self.repo, "worktree", "list", "--porcelain").stdout
+
+    def test_an_old_land_log_of_either_name_is_removed_and_counted(self):
+        logs = [self.file(self.land / "land-shop-12.log"), self.file(self.land / "land-my-shop-3.log"), self.file(self.land / "land14.log")]
+        self.later(15)
+        [problem] = self.prune()
+        self.assertEqual((True, "3 old land log(s) removed: land-my-shop-3.log, land-shop-12.log, land14.log"), (problem.fixed, problem.text))
+        self.assertEqual("3 old land log(s): land-my-shop-3.log, land-shop-12.log, land14.log", problem.removed)
+        self.assertFalse(any(p.exists() for p in logs))
+        self.assertEqual([], self.prune())
+
+    def test_a_young_log_another_name_a_folder_and_a_link_stay(self):
+        names = ["land-shop-12.lock", "land14.lock", "land-shop.log", "land-12.log", "land.log", "lead12.out", "handover-shop-12.md",
+                 "land-shop-12.log.1", "myland-shop-12.log"]
+        for name in names:
+            self.file(self.land / name)
+        (self.land / "land-shop-7.log").mkdir()
+        outside = self.file(self.tmp / "outside.log")
+        (self.land / "land-shop-8.log").symlink_to(outside)
+        self.later(15)
+        self.assertEqual([], self.prune())
+        self.assertEqual(sorted([*names, "land-shop-7.log", "land-shop-8.log"]), sorted(p.name for p in self.land.iterdir()))
+        self.assertTrue(outside.exists())
+
+    def test_a_log_changed_within_14_days_stays(self):
+        log = self.file(self.land / "land14.log")
+        self.later(13)
+        self.assertEqual([], self.prune())
+        self.assertTrue(log.exists())
+
+    def test_a_clean_base_worktree_on_an_origin_commit_is_removed_by_git_without_force(self):
+        tree = self.base()
+        self.file(tree / "cache" / "built", "ignored and not local")
+        self.later(4)
+        with mock.patch.object(gitfiles, "run", wraps=gitfiles.run) as ran:
+            [problem] = self.prune()
+        self.assertEqual((True, "1 base worktree(s) left behind removed: shop-base-ab_9cd0e"), (problem.fixed, problem.text))
+        self.assertFalse(tree.exists())
+        self.assertNotIn(tree.name, self.listed())
+        removals = [c.args for c in ran.call_args_list if c.args[1:3] == ("worktree", "remove")]
+        self.assertEqual([(self.repo, "worktree", "remove", str(tree))], removals)
+
+    def test_a_base_worktree_younger_than_3_days_stays(self):
+        tree = self.base()
+        self.later(2)
+        self.assertEqual([], self.prune())
+        self.assertTrue(tree.exists())
+
+    def test_a_base_worktree_with_a_change_an_untracked_file_or_a_local_file_stays(self):
+        untracked, local, changed = self.base("shop-base-aaaaaaaa"), self.base("shop-base-bbbbbbbb"), self.base("shop-base-cccccccc")
+        self.file(untracked / "notes.txt")
+        self.file(local / ".env")
+        self.file(changed / ".gitignore", "other\n")
+        self.later(4)
+        self.assertEqual([], self.prune())
+        self.assertTrue(all(p.exists() for p in (untracked, local, changed)))
+
+    def test_a_commit_no_origin_branch_holds_or_a_checked_out_branch_stays(self):
+        ahead, branch = self.base("shop-base-aaaaaaaa"), self.base("shop-base-bbbbbbbb", "-b", "story/1")
+        git(ahead, "commit", "-q", "--allow-empty", "-m", "only here")
+        self.later(4)
+        self.assertEqual([], self.prune())
+        self.assertTrue(ahead.exists() and branch.exists())
+
+    def test_any_other_name_a_plain_folder_and_a_link_stay(self):
+        others = [self.base(name) for name in ("shop-12", "other-base-aaaaaaaa", "shop-base-short", "shop-base-ABCDEFGH")]
+        plain = self.file(self.trees / "shop-base-plainone" / "file").parent
+        elsewhere = self.tmp / "elsewhere" / "shop-base-linkedto"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(elsewhere), "origin/main")
+        (self.trees / "shop-base-linklink").symlink_to(elsewhere)
+        self.later(4)
+        self.assertEqual([], self.prune())
+        self.assertTrue(all(p.exists() for p in (*others, plain, elsewhere)))
+        self.assertTrue((self.trees / "shop-base-linklink").is_symlink())
+
+    def test_a_held_entry_stays_and_one_held_just_before_its_removal_stays_too(self):
+        log, tree = self.file(self.land / "land14.log"), self.base()
+        self.later(15)
+        self.held.side_effect = lambda paths: set(paths)
+        self.assertEqual([], self.prune())
+        self.held.side_effect = lambda paths: set() if self.held.call_count % 2 else set(paths)  # free when listed, held when judged again
+        self.held.reset_mock()
+        self.assertEqual([], self.prune())
+        self.assertTrue(log.exists() and tree.exists())
+
+    def test_an_entry_changed_after_it_was_listed_stays(self):
+        tree = self.base()
+        self.later(4)
+        self.held.side_effect = lambda paths: self.file(tree / "new.txt") and set() if self.held.call_count == 2 else set()
+        self.assertEqual([], self.prune())
+        self.assertTrue(tree.exists())
+
+    def test_when_the_holder_check_fails_nothing_is_removed_and_the_report_says_why(self):
+        log, tree = self.file(self.land / "land14.log"), self.base()
+        self.later(15)
+        self.held.side_effect = OSError("lsof exited 1")
+        problems = self.prune()
+        self.assertEqual(["1 old land log(s) kept, because the check for processes that hold an entry failed: lsof exited 1",
+                          "1 base worktree(s) left behind kept, because the check for processes that hold an entry failed: lsof exited 1"],
+                         [p.text for p in problems])
+        self.assertEqual([False, False], [p.fixed for p in problems])
+        self.assertTrue(log.exists() and tree.exists())
+
+    def test_check_only_names_the_count_and_size_and_removes_nothing(self):
+        logs = [self.file(self.land / "land14.log", "x" * 1024), self.file(self.land / "land15.log", "x" * 1024)]
+        tree = self.base()
+        self.later(15)
+        old, left = self.prune(fix=False)
+        self.assertEqual((True, False, "2 old land log(s) (2.0 KB): land14.log, land15.log"), (old.fixable, old.fixed, old.text))
+        self.assertEqual(0, quiet(maintain.report, [old, left], False)[0])
+        self.assertEqual([], failure_log.entries())
+        self.assertRegex(left.text, r"^1 base worktree\(s\) left behind \([\d.]+ (B|KB)\): shop-base-ab_9cd0e$")
+        self.assertTrue(all(p.exists() for p in (*logs, tree)))
+
+    def test_a_log_that_cannot_be_removed_is_named(self):
+        self.file(self.land / "land14.log")
+        self.later(15)
+        self.land.chmod(0o500)
+        self.addCleanup(self.land.chmod, 0o700)
+        [problem] = self.prune()
+        self.assertEqual((False, "1 old land log(s) could not be removed: land14.log"), (problem.fixed, problem.text))
+
+
+class Sizes(Case):
+    def setUp(self):
+        super().setUp()
+        self.base, self.repos = self.tmp / "tmp", self.tmp / "repos"
+        self.patch(mock.patch.object(run_scope, "BASE", str(self.base)))
+
+    def test_each_folder_that_exists_is_reported_with_its_size_and_none_is_removed_counted_or_queued(self):
+        support = self.user / "Library" / "Application Support" / "Claude"
+        folders = [self.user / ".npm", storage.tool_cache("pip"), storage.tool_cache("brew"), self.user / ".cache",
+                   self.base / f"claude-{os.getuid()}", self.user / ".claude" / "projects", support / "side-session-notes", self.home / "backups"]
+        files = [self.file(folder / "kept", "x" * 2048) for folder in folders]
+        files += [self.file(self.repos / name / "__pycache__" / "a.pyc", "x" * 1024) for name in ("shop", "site")]
+        found = storage.sizes(self.repos)
+        texts = "\n".join(p.text for p in found)
+        for folder in folders:
+            self.assertRegex(texts, rf"(?m): {folder} holds [\d.]+ KB$")
+        self.assertIn(f"Python cache folders: 2 under {self.repos} hold 2.0 KB", texts)
+        self.assertNotIn(".cargo", texts)  # a folder that does not exist has no line
+        code, out = quiet(maintain.report, found, True)
+        self.assertEqual((0, ""), (code, out))
+        log = (self.home / "maintenance.log").read_text()
+        self.assertEqual(len(found), log.count("[REPORTED] storage:"))
+        self.assertEqual([], failure_log.entries())
+        self.assertEqual([], cmd_owner.items())
+        self.assertTrue(all(f.exists() for f in files))
+
+    def test_nothing_that_exists_means_no_line(self):
+        self.home.rmdir()
+        self.assertEqual([], storage.sizes(self.repos))
+
+    def test_a_folder_that_cannot_be_read_in_full_reads_unknown(self):
+        locked = self.file(self.user / ".npm" / "locked" / "file").parent
+        compiled = self.file(self.repos / "shop" / "private" / "file").parent
+        for folder in (locked, compiled):
+            folder.chmod(0)
+            self.addCleanup(folder.chmod, 0o700)
+        self.assertIsNone(storage.measure(self.user / ".npm"))
+        texts = [p.text for p in storage.sizes(self.repos)]
+        self.assertIn(f"package or tool cache: {self.user / '.npm'} holds unknown", texts)
+        self.assertIn(f"Python cache folders: 0 under {self.repos} hold unknown", texts)
+
+    def test_no_link_is_followed(self):
+        outside = self.file(self.tmp / "outside" / "big", "x" * 5000).parent
+        self.file(self.user / ".npm" / "own", "x" * 10)
+        (self.user / ".npm" / "way").symlink_to(outside)
+        self.assertLess(storage.measure(self.user / ".npm"), 5000)
+        (self.user / ".cache").symlink_to(outside)
+        self.assertIsNone(storage.measure(self.user / ".cache"))
+
+
+class ToolCaches(Case):
+    """Fake npm, python3 and brew on PATH record their arguments. npm's also empties its fake cache, as the real command would."""
+
+    def setUp(self):
+        super().setUp()
+        bin_dir, self.calls = self.tmp / "bin", self.tmp / "calls"
+        for name in ("npm", "python3", "brew"):
+            empty = f'/bin/rm "{storage.tool_cache("npm")}/big"\n' if name == "npm" else ""
+            self.file(bin_dir / name, f'#!/bin/sh\necho "{name} $*" >> "{self.calls}"\n{empty}').chmod(0o755)
+        os.environ["PATH"] = str(bin_dir)
+        self.processes()
+
+    def processes(self, *commands, error=None):
+        """The process list holds these commands, or cannot be read."""
+        rows = {n: (1, n, command.split()[0]) for n, command in enumerate(commands or ("/sbin/launchd",), 100)}
+        lines = dict(zip(rows, commands or ("/sbin/launchd",)))
+        self.patch(mock.patch.object(session_reap, "table", side_effect=error, return_value=rows))
+        self.patch(mock.patch.object(session_reap, "commands", return_value=lines))
+
+    def cache(self, tool, size=3 * GB):
+        big = self.file(storage.tool_cache(tool) / "big", "")
+        os.truncate(big, size)  # sparse: it takes no room on the disk
+        return big
+
+    def choose(self, *tools):
+        self.settings.write_text(json.dumps({"clearToolCaches": list(tools)}))
+
+    def ran(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def test_each_chosen_cache_over_2_gb_gets_its_own_command_and_the_size_before_and_after(self):
+        for tool in ("npm", "pip", "brew"):
+            self.cache(tool)
+        self.choose("npm", "pip", "brew")
+        found = storage.clear_tool_caches(True)
+        self.assertEqual(["npm cache clean --force", "python3 -m pip cache purge", "brew cleanup"], self.ran())
+        self.assertEqual("npm cache: 3.0 GB before and 0 B after `npm cache clean --force`", found[0].text)
+        self.assertEqual({maintain.STORAGE_STEP}, {p.step for p in found})
+        self.assertEqual([True] * 3, [p.fixed for p in found])
+        self.assertEqual(found[0].text, found[0].removed)
+        self.assertTrue((storage.tool_cache("pip") / "big").exists())  # only the tool deletes: the fake pip left its file
+        self.assertEqual(0, quiet(maintain.report, found, True)[0])
+
+    def test_only_a_chosen_tool_over_2_gb_is_cleared(self):
+        self.cache("npm")
+        self.cache("pip", 2 * GB)
+        self.choose("pip", "brew")
+        self.assertEqual([], storage.clear_tool_caches(True))
+        self.assertEqual([], self.ran())
+
+    def test_nothing_is_chosen_as_shipped(self):
+        for tool in ("npm", "pip", "brew"):
+            self.cache(tool)
+        self.assertEqual([], local_config.DEFAULTS["clearToolCaches"])
+        self.assertEqual([], storage.clear_tool_caches(True))
+        self.assertEqual([], self.ran())
+
+    def test_check_only_runs_no_command(self):
+        self.cache("npm")
+        self.choose("npm")
+        self.assertEqual([], storage.clear_tool_caches(False))
+        self.assertEqual([], self.ran())
+
+    def test_a_run_in_progress_stops_every_cleanup_and_the_report_says_why(self):
+        self.cache("npm")
+        self.choose("npm")
+        for command in ("/usr/bin/python3 /x/scripts/olivercode drain shop", "/usr/bin/python3 /x/scripts/olivercode dispatch 4",
+                        "/usr/bin/python3 /x/scripts/olivercode land /x/tree 4", "/bin/bash scripts/validate.sh", "/usr/bin/python3 -m unittest -q"):
+            with self.subTest(command=command):
+                self.processes(command)
+                [problem] = storage.clear_tool_caches(True)
+                self.assertRegex(problem.text, r"^npm cache of 3\.0 GB not cleared, because .+ is running \(process 100\)$")
+                self.assertEqual(maintain.STORAGE_STEP, problem.step)
+        self.assertEqual([], self.ran())
+
+    def test_an_open_claude_session_is_not_such_a_run(self):
+        self.cache("npm")
+        self.choose("npm")
+        self.processes("/usr/local/bin/claude --resume")
+        storage.clear_tool_caches(True)
+        self.assertEqual(["npm cache clean --force"], self.ran())
+
+    def test_a_process_list_that_cannot_be_read_stops_the_cleanup(self):
+        self.cache("npm")
+        self.choose("npm")
+        self.processes(error=subprocess.CalledProcessError(1, "ps"))
+        [problem] = storage.clear_tool_caches(True)
+        self.assertIn("not cleared, because the process list cannot be read", problem.text)
+        self.assertEqual([], self.ran())
+
+    def test_a_cache_whose_size_is_unknown_is_not_cleared(self):
+        locked = self.cache("npm").parent / "locked"
+        locked.mkdir(mode=0)
+        self.addCleanup(locked.chmod, 0o700)
+        self.choose("npm")
+        [problem] = storage.clear_tool_caches(True)
+        self.assertIn("is unknown", problem.text)
+        self.assertEqual([], self.ran())
+
+    def test_a_command_that_fails_is_a_failure(self):
+        self.cache("brew")
+        self.choose("brew")
+        self.file(self.tmp / "bin" / "brew", "#!/bin/sh\necho broken >&2\nexit 3\n")
+        size, problem = storage.clear_tool_caches(True)
+        self.assertEqual("brew cache: 3.0 GB before and 3.0 GB after `brew cleanup`", size.text)
+        self.assertEqual((False, "", "`brew cleanup` failed: exit 3 broken"), (problem.fixed, problem.removed, problem.text))
+        self.assertEqual(1, quiet(maintain.report, [size, problem], True)[0])
+        self.assertEqual(1, len(failure_log.entries()))
+
+
+class DailyRun(Case):
+    def test_only_a_run_with_no_home_folder_prunes_clears_and_measures(self):
+        limits = {"stateLogBytes": 0}
+        with mock.patch.object(maintain, "sweep_test_leftovers", return_value=[]), mock.patch.object(maintain, "sweep_bare_run_folders", return_value=[]), \
+                mock.patch.object(storage, "prune", return_value=[]) as prune, mock.patch.object(storage, "clear_tool_caches", return_value=[]) as clear, \
+                mock.patch.object(storage, "sizes", return_value=[]) as sizes, \
+                mock.patch.object(maintain.placement, "config", return_value=mock.Mock(root=self.tmp, worktrees=self.tmp / "_worktrees")):
+            maintain.check_state(True, self.home, limits)
+            self.assertEqual([0, 0, 0], [prune.call_count, clear.call_count, sizes.call_count])
+            maintain.check_state(True, limits=limits)
+        prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees")
+        clear.assert_called_once_with(True)
+        sizes.assert_called_once_with(self.tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()
