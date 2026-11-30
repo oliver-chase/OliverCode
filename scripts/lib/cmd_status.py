@@ -53,6 +53,7 @@ BENCHMARKS = {"XS": (21, 0.14)}  # size -> (minutes, dollars) from the 23 Nov ba
 USAGE = "Usage: olivercode status [--root DIR] | olivercode status digest [--root DIR] | olivercode status usage [--days N | --hours N]"
 MAX_DAYS = 3650  # the longest period `status usage` compares, which keeps both periods inside the dates Python can print
 STAGES = ("building", "validating", "landing")  # the stages whose time a landed story reports
+LINE_KEYS = ("test_added", "test_removed", "other_added", "other_removed")  # the changed lines a drain's landed row holds (#1761)
 SIZES = ("XS", "S", "M", "L", "XL")
 RISE_NEW, RISE_BEFORE, RISE_NEEDED = 15, 30, 30  # the newest figures, the most compared before them and the fewest a comparison needs (#1691)
 RISE_RATIO, RISE_SCORE, RISE_POINTS = 1.25, 2, 15  # a rise's least ratio of medians and rank score, and a first-time fall's least points
@@ -902,7 +903,8 @@ def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
 def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
     """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
     the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's.
-    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost (#1732)."""
+    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost (#1732). `costs` holds each session's cost,
+    None where unknown, and `lines` the landed row's LINE_KEYS, or None when it holds none (#1761)."""
     waiting, found = {}, []
     for repo, row in tagged:
         key = (repo, str(row.get("story", "")).removesuffix("-review"))
@@ -919,7 +921,9 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
                       "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
                       "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
                       "tokens": sum(used.values()) if used and not gaps else None,
-                      "cost": sum(float(r["cost_usd"]) for r in calls) if calls and len(priced(calls)) == len(calls) else None})
+                      "cost": sum(float(r["cost_usd"]) for r in calls) if calls and len(priced(calls)) == len(calls) else None,
+                      "costs": [r.get("cost_usd") for r in calls] or [None],
+                      "lines": {key: int(row[key]) for key in LINE_KEYS} if all(key in row for key in LINE_KEYS) else None})
     return found
 
 
@@ -1315,6 +1319,24 @@ def size_figures(stories: list[dict]) -> list[str]:
     return lines
 
 
+def line_figures(stories: list[dict]) -> list[str]:
+    """Work minutes (the stage minutes) and reported cost per 100 changed lines, then the lines added and removed per story, over the STORIES whose landed row
+    holds changed lines (#1761). A story claimed before the kept rows is left out too, since its minutes and cost are not whole."""
+    sized = [s for s in stories if s["whole"] and s["lines"]]
+    left = len(stories) - len(sized)
+    out = f" Left out, with no changed lines recorded or claimed before the kept rows: {left}." if left else ""  # a count of none is not printed as 0
+    total = {key: sum(s["lines"][key] for s in sized) for key in LINE_KEYS}
+    changed = sum(total.values())
+    if not changed:
+        return [f"Per 100 changed lines: unknown, no changed line is counted.{out}", "Changed lines per story: unknown, no changed line is counted."]
+    seconds = sum(sum(s["stages"].values()) for s in sized)
+    cost = _figure([c for s in sized for c in s["costs"]], lambda dollars: _dollar_words(100 * dollars / changed))
+    mean = {key: f"{value / len(sized):.1f}" for key, value in total.items()}
+    return [f"Per 100 changed lines: {100 * seconds / 60 / changed:.1f} work minutes. Reported cost ({PRICE_NOTE}): {cost}. Stories counted: {len(sized)}.{out}",
+            f"Changed lines per story, the average: test files {mean['test_added']} added and {mean['test_removed']} removed, "
+            f"other files {mean['other_added']} added and {mean['other_removed']} removed."]
+
+
 def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since: str = "") -> list[str]:
     """The run-log figures of one repo from its ROWS, the STORIES it landed and its STOPS inside a period or a commit. `since` is the first date covered when
     the rows start part way through, so a count of none is not read as zero for the whole period. A figure with nothing to count is unknown."""
@@ -1336,6 +1358,7 @@ def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since
     costs = priced(sessions)
     lines.append(f"Reported cost: ${sum(float(r['cost_usd']) for r in costs):.2f} ({PRICE_NOTE}), from {len(costs)} of {len(sessions)} sessions."
                  if costs else "Reported cost: unknown, no session reports one.")
+    lines += line_figures(stories)
     lines.append(f"Stops by reason: {_counts([stop_kind(str(r.get('reason') or '')) for r in stops]) or 'none recorded' + after}.")
     return lines
 

@@ -1768,7 +1768,17 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual("" if status == "Backlog" else "overlap", reader.parked_for(n))  # an earlier parking returns no refused story to Ready
 
     def test_a_close_that_succeeds_appends_the_landed_row_and_a_refused_close_does_not(self):
-        git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
+        (self.repo / "tests").mkdir()
+        (self.repo / "old.py").write_text("a\nb\nc\n")
+        (self.repo / "moved.py").write_text("d\ne\nf\n")
+        git(self.repo, "add", "old.py", "moved.py")
+        git(self.repo, "commit", "-qm", "Before")
+        (self.repo / "old.py").write_text("a\nB\nc\nd\n")  # 2 added, 1 removed
+        (self.repo / "tests" / "test_é thing.py").write_text("one\ntwo\nthree\n")
+        (self.repo / "logo.bin").write_bytes(b"\0\1\n\2\n")
+        git(self.repo, "mv", "moved.py", "renamed.py")
+        git(self.repo, "add", "old.py", "tests", "logo.bin")
+        git(self.repo, "commit", "-qm", "Fix the thing (#7)")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         real_run = subprocess.run
         for code, expected in ((1, []), (0, ["landed"])):
@@ -1778,6 +1788,9 @@ class TestRealIo(unittest.TestCase):
                 self.io.close_by_script(self.repo, 7, "pushed")
             log = Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl"
             self.assertEqual(expected, [json.loads(l)["stage"] for l in log.read_text().splitlines()] if log.exists() else [])
+        row = json.loads(log.read_text())  # #1761
+        wanted = {"test_added": 3, "test_removed": 0, "other_added": 2, "other_removed": 1}  # the binary file and the rename add no line
+        self.assertEqual(wanted, {key: row.get(key) for key in wanted})
 
     def test_a_graphql_hold_lets_a_stopped_story_comment_and_release_over_rest(self):  # #1603
         cmd_drain.gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})

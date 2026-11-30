@@ -773,7 +773,9 @@ class TestUsageReport(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
-    def story(self, n: int, day: int, commit: str, repo: str = "r", cost: float | None = 0.5, again: bool = False) -> list[dict]:
+    SIZE = {"test_added": 20, "test_removed": 5, "other_added": 20, "other_removed": 5}
+
+    def story(self, n: int, day: int, commit: str, repo: str = "r", cost: float | None = 0.5, again: bool = False, size: dict | None = None) -> list[dict]:
         def row(name: str, minute: int, seconds: int = 0, **extra):
             return {"commit": commit, "story": f"story-{n}", "repo": repo, "stage": name, "at": f"2026-11-{day:02d}T10:{minute:02d}:00Z", "seconds": seconds, **extra}
 
@@ -783,7 +785,7 @@ class TestUsageReport(unittest.TestCase):
 
         retry = [row("validating", 5, 240), row("building", 6, 60)] if again else []
         return [row("claimed", 0), row("building", 0), session("", 4), *retry, row("validating", 7, 120), session("-review", 8), row("landing", 9, 60),
-                row("landed", 10, 30)]
+                row("landed", 10, 30, **(size or {}))]
 
     def transcript(self, name: str, *messages):
         folder = self.projects / "secret-client-folder"
@@ -801,7 +803,7 @@ class TestUsageReport(unittest.TestCase):
         self.write("backups/run-log.jsonl.5", self.story(1, 1, "aaaaaaaa11"))
         self.write("run-log.jsonl.1", self.story(2, 10, "aaaaaaaa11", again=True))
         stop = {"commit": "bbbbbbbb22", "story": "story-4", "repo": "r", "at": "2026-11-20T11:00:00Z", "stage": "stopped"}
-        self.write("run-log.jsonl", self.story(3, 20, "bbbbbbbb22") + [{**stop, "reason": "Landing refused: weakened-test"},
+        self.write("run-log.jsonl", self.story(3, 20, "bbbbbbbb22", size=self.SIZE) + [{**stop, "reason": "Landing refused: weakened-test"},
                                                                        {**stop, "reason": "Drain blocked: Landing failed: again"},
                                                                        {"check": "daily", "commit": "cccccccc33", "at": "2026-11-20T12:00:00Z"}])
         (self.home / "failures.log").write_text("".join(f"{at}\t{repo}\t{gate}\twhy\n" for at, repo, gate in (
@@ -817,12 +819,22 @@ class TestUsageReport(unittest.TestCase):
                      "Median minutes: building 2.0, validating 1.0, landing 0.5.",
                      "Tokens: input 20, output 40, cache read 120, cache write 60. Cache read share of input: 60%.",
                      "Reported cost: $1.00 (API-price equivalent, not billed), from 2 of 2 sessions.", "Stops by reason: landing refused: weakened-test 1.",
-                     "Commit gate blocks by gate: Commit message 1."):
+                     "Commit gate blocks by gate: Commit message 1.",
+                     "Per 100 changed lines: 7.0 work minutes. Reported cost (API-price equivalent, not billed): $2.00. Stories counted: 1.\n",
+                     "Changed lines per story, the average: test files 20.0 added and 5.0 removed, other files 20.0 added and 5.0 removed."):
             self.assertIn(want, current)
         self.assertNotIn("r-3", text)
         for want in ("Passed first time: 0% of 1.", "Median minutes: building 6.0, validating 2.0, landing 0.5.", "Stops by reason: none recorded.",
-                     "Commit gate blocks by gate: PII 1."):
+                     "Commit gate blocks by gate: PII 1.", "Per 100 changed lines: unknown, no changed line is counted. "
+                     "Left out, with no changed lines recorded or claimed before the kept rows: 1."):
             self.assertIn(want, previous)
+        unpriced = self.story(5, 20, "", size={**self.SIZE, "test_added": 70})
+        unpriced[2]["cost_usd"] = None  # #1761: one session of a counted story reports no cost
+        stories = cmd_status.usage_stories(cmd_status.tag_repos(self.story(3, 20, "", size=self.SIZE) + unpriced + self.story(6, 20, "")))
+        self.assertEqual(["Per 100 changed lines: 4.7 work minutes. Reported cost (API-price equivalent, not billed): $1.00 (partial). Stories counted: 2. "
+                          "Left out, with no changed lines recorded or claimed before the kept rows: 1.",
+                          "Changed lines per story, the average: test files 45.0 added and 5.0 removed, other files 20.0 added and 5.0 removed."],
+                         cmd_status.line_figures(stories))
 
     def blocks(self, *lines):
         (self.home / "failures.log").write_text("".join(f"{at}\t{folder}\t{gate}\twhy\n" for at, folder, gate in lines), encoding="utf-8")
