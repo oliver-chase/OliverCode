@@ -29,14 +29,14 @@ PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourna
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com", re.I)
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
-QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", ".mailmap", "COPYING"}
+QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
 # done_check.py reads the accepted rows from this file, so it names each accepted address by design.
 
 
 def identities(repo):
     """{(name, address): commits} over every author and committer in all history."""
     seen = {}
-    for line in git(repo, "log", "--all", "--format=%aN%x09%aE%n%cN%x09%cE").splitlines():
+    for line in git(repo, "log", "--all", "--format=%an%x09%ae%n%cn%x09%ce").splitlines():
         if "\t" in line:
             key = tuple(line.split("\t", 1))
             seen[key] = seen.get(key, 0) + 1
@@ -57,7 +57,7 @@ def scan(repo):
     personal = {a for (_, a) in people if a and not SAFE_EMAIL.search(a)}
     if personal:
         entries = sum(n for (_, a), n in people.items() if a in personal)
-        rows.append(("personal-email", f"{len(personal)}-addresses", f"{entries} author or committer entries; use a noreply address and a .mailmap"))
+        rows.append(("personal-email", f"{len(personal)}-addresses", f"{entries} author or committer entries; use a noreply address"))
     needles = personal | {nm for (nm, _) in people if len(nm) >= 5 and " " in nm}
     for f, t in texts.items():
         if Path(f).name in QUIET or f == ACCEPTED_FILE:

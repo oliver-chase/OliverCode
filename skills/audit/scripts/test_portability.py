@@ -68,6 +68,13 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("personal-email", got)
         self.assertIn("owner-identity", got)
 
+    def test_a_mailmap_does_not_hide_a_personal_address(self):
+        personal = "pat" + AT + "mail.example"
+        root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".mailmap": f"Pat Example <{NOREPLY}> <{personal}>\n"},
+                    email=personal)
+        rows = [r[1:] for r in portability.scan(root)[0] if r[0] == "personal-email"]
+        self.assertEqual([("1-addresses", "2 author or committer entries; use a noreply address")], rows)
+
     def test_the_accepted_rows_file_may_name_an_address_and_no_other_file_may(self):
         quiet = repo({"README.md": "# T\n", "LICENSE": "x\n", "docs/AUDIT-ACCEPTED.md": f"Accepted: personal-email {PERSONAL} - kept\n"})
         self.assertNotIn("owner-identity", kinds(quiet))
