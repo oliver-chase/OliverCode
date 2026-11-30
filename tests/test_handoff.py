@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, session_reap  # noqa: E402
+from lib import cmd_drain, cmd_handoff, cmd_headsdown, session_reap  # noqa: E402
 
 
 def thread(session, prefix="app-"):
@@ -226,16 +226,6 @@ class Handoff(Threads, unittest.TestCase):
         for words in ("Remote Control:", "Archive:", "Close:", "Standing yes:", "archive_session", "enabled=", "handoff close", "Replies:"):
             self.assertNotIn(words, out)
 
-    def test_a_writer_an_owner_item_names_by_either_id_stays_unpinned_and_unarchived(self):
-        for n, named in enumerate(("s1", "app-s1")):
-            reader = f"reader{n}"  # each pass needs a thread that has no number yet
-            with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": named, "status": "open"}]):
-                self.write_draft()
-                out = self.read_as(reader)
-            self.assertNotIn("archive_session", out, named)
-            self.assertNotIn("app-s1", out, named)
-            self.assertIn(f"call set_pinned for app-{reader} with pinned=true", out)
-
     def test_a_run_with_no_app_id_retires_nothing_and_prints_no_archive_step(self):
         draft = self.tmp / "draft.md"
         draft.write_text("Next steps: read the board.", encoding="utf-8")
@@ -326,12 +316,6 @@ class Handoff(Threads, unittest.TestCase):
         self.assertIn("call set_pinned for app-s1 with pinned=false", out)
         self.assertIn("call set_pinned for app-newer with pinned=false", out)
 
-    def test_the_old_thread_unpins_itself_unless_the_owner_queue_names_it(self):
-        with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": "s1", "status": "open"}]):
-            out = self.write_draft()
-        self.assertNotIn("pinned=false", out)
-        self.assertIn("an open owner-queue item names the old thread, so it stays pinned", out)
-
     def test_a_thread_write_did_not_name_is_pinned_in_place_of_the_old_one(self):
         self.claim("s1")
         self.put("OliverCode-handoff-2026-11-26.md")
@@ -345,9 +329,8 @@ class Handoff(Threads, unittest.TestCase):
         self.put("OliverCode-handoff-2026-11-26.md", "continue here")
         with mock.patch.dict(os.environ, thread("s2")):
             _, out = self.run_cmd("read", "OliverCode")
-        self.assertIn('call set_session_title for app-s2 with "OliverCode 3"', out)
+        self.assertIn('call set_session_title for app-s2 with "OliverCode 3".', out)  # the title names only the project and number
         self.assertNotIn("for s2 with", out)  # the app id, never the session key, names the thread
-        self.assertIn("Owner ·", out)
         self.assertEqual({"OliverCode": 3}, json.loads((self.home / cmd_handoff.THREAD_NUMBERS).read_text(encoding="utf-8")))
 
     def test_the_number_wraps_after_ten(self):
@@ -513,10 +496,6 @@ class Check(Threads, unittest.TestCase):
                     self.assertIn(words, line)
                 self.assertIn("a call that was already refused or declined is never made again", out)
 
-    def test_check_keeps_a_title_that_has_the_owner_prefix(self):
-        self.taken_over(title=f"{cmd_owner.OWNER_PREFIX} OliverCode 1")
-        self.assertNotIn("set_session_title", self.check())
-
     def test_a_title_the_owner_set_is_never_renamed(self):
         self.taken_over(title="My own name", titleSource="user", isStarred=False)
         out = self.check()
@@ -526,12 +505,6 @@ class Check(Threads, unittest.TestCase):
     def test_check_says_all_done_in_one_line_with_no_call(self):
         self.taken_over()
         self.assertEqual(['Checked: "OliverCode 1" is top level, is named and is pinned, and "Old chat" is unpinned.'], self.check().splitlines())
-        self.taken_over({"isStarred": True})
-        with mock.patch.object(cmd_owner, "open_items", return_value=[{"session": "s1", "status": "open"}]):
-            lines = self.check().splitlines()
-        self.assertEqual(1, len(lines), lines)
-        self.assertIn("an open owner item keeps the last chat pinned", lines[0])
-        self.assertNotIn("call ", lines[0])
 
     def test_check_asks_once_then_tells_the_owner_what_to_click(self):
         self.taken_over({"isStarred": True}, title="New chat", isStarred=False, **self.NESTED)
