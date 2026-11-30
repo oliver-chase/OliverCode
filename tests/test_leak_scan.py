@@ -2,6 +2,7 @@
 
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
@@ -43,7 +44,9 @@ class TestLeakScan(unittest.TestCase):
     def test_a_leak_added_inside_a_diff_hunk_counts_as_a_commit_hit(self):
         (self.repo / "clean.md").write_text("line one\nline two\nwrote to zebulon-quartz here\n")
         commit_as(self.repo, "Other Person", "other" + chr(64) + "elsewhere.test", "Add a leak")
-        self.assertIn(git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip(), leak_scan.scan(self.repo)["commits"])
+        head = git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        self.assertIn(head, leak_scan.scan(self.repo)["commits"])
+        self.assertIn(head, leak_scan.report(leak_scan.scan(self.repo)))  # the command names the commit
 
     def test_the_release_is_one_commit_with_a_neutral_author(self):
         dest = temp_dir(self) / "out"
@@ -54,7 +57,9 @@ class TestLeakScan(unittest.TestCase):
     def test_this_repo_has_no_hit_in_a_tracked_file(self):
         if not leak_scan.identifiers(REPO_ROOT):
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
-        result = leak_scan.scan(REPO_ROOT)
+        with mock.patch.object(leak_scan.gitfiles, "out", wraps=leak_scan.gitfiles.out) as read:
+            result = leak_scan.scan(REPO_ROOT, history=False)  # #1716: tracked files only, so no commit diff is read
+        self.assertNotIn("-p", [arg for call in read.call_args_list for arg in call.args])
         self.assertEqual(result["files"], [], "an owner identifier sits in a tracked file; remove it or derive it from docs/backlog-config.json")
 
 

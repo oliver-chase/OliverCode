@@ -25,16 +25,16 @@ def run(gates, **kw):
 
 
 def fake_machine(case, memory, cores=8):
-    """CORES cores, MEMORY GB available, load 1, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the test's own.
+    """CORES cores, MEMORY GB available, load 1, PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the test's own.
     Returns the memory reading's mock."""
     env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
                                        "OLIVERCODE_VALIDATE_TIMEOUT": ""})
     patches = [env, mock.patch("os.cpu_count", return_value=cores), mock.patch("os.getloadavg", return_value=(1.0, 0, 0)),
-               mock.patch.object(smoke_runner, "available_gb", return_value=memory)]
+               mock.patch.object(smoke_runner, "available_gb", return_value=memory), mock.patch.object(smoke_runner, "PROCESS_GB", 1.0)]
     mocks = [p.start() for p in patches]
     for p in patches:
         case.addCleanup(p.stop)
-    return mocks[-1]
+    return mocks[3]
 
 
 class ParallelGates(unittest.TestCase):
@@ -299,6 +299,11 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         with smoke_runner.share(), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "11"}):
             out = self.run_two_modules()
         self.assertIn("Test processes at once: 11, set by OLIVERCODE_VALIDATE_JOBS", out)
+
+    def test_four_gb_at_half_a_gb_a_process_runs_eight_at_once(self):
+        fake_machine(self, memory=4)
+        with mock.patch.object(smoke_runner, "PROCESS_GB", 0.5):
+            self.assertEqual(8, smoke_runner.jobs())
 
     def test_memory_that_cannot_be_read_runs_one_process_per_core(self):
         fake_machine(self, memory=None)
