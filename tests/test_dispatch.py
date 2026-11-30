@@ -14,7 +14,7 @@ from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-from lib import cmd_dispatch, cmd_drain  # noqa: E402
+from lib import cmd_dispatch, cmd_drain, run_lock  # noqa: E402
 
 NOW = 1_800_000_000.0
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
@@ -22,6 +22,13 @@ STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": 
 FREE = lambda slug: 0  # noqa: E731
 OWN = {"author_association": "OWNER"}
 STORY.update(OWN)
+
+
+def queues_78(io, story, state):
+    """A work double: while 77 is built, another thread queues 78, which then builds too."""
+    if story["number"] == 77:
+        run_lock.acquire("o/r", "dispatch 78", time.time(), want=[78], pid=os.getpid() + 1, alive=lambda p: True)
+    return True, 1
 
 
 def runner_for(story, posted, others=()):
@@ -109,7 +116,6 @@ class TestDispatch(DispatchCase):
 
     def test_a_dispatch_while_another_run_holds_the_repo_joins_its_queue_and_builds_nothing(self):
         """#992: no second builder starts; the story is appended, and the holder is named."""
-        from lib import run_lock
         run_lock.acquire("o/r", "drain r", time.time(), page="/h/status.md", pid=os.getpid() + 1, alive=lambda p: True)
         with mock.patch.object(run_lock, "pid_alive", return_value=True):
             code, out, io = self.run_dispatch()
@@ -121,13 +127,7 @@ class TestDispatch(DispatchCase):
         self.assertEqual([77], run_lock.take_queue("o/r", os.getpid() + 1))
 
     def test_a_dispatch_works_the_stories_another_thread_queued_before_it_leaves(self):
-        from lib import run_lock
-
-        def work(io, story, state):
-            if story["number"] == 77:
-                run_lock.acquire("o/r", "dispatch 78", time.time(), want=[78], pid=os.getpid() + 1, alive=lambda p: True)
-            return True, 1
-        with mock.patch.object(cmd_drain, "work_story", side_effect=work) as w, mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY, number=n), "")):
+        with mock.patch.object(cmd_drain, "work_story", side_effect=queues_78) as w, mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY, number=n), "")):
             code, _, _ = self.run_dispatch()
         self.assertEqual((0, [77, 78]), (code, [c.args[1]["number"] for c in w.call_args_list]))
         self.assertEqual({}, run_lock.active("o/r"))
@@ -196,13 +196,7 @@ class TestOwnPeopleOnly(DispatchCase):
 
     def queued(self, read):
         """Dispatch 77 while another thread queues 78, whose turn reads `read`. Returns (exit code, output, stories built)."""
-        from lib import run_lock
-
-        def work(io, story, state):
-            if story["number"] == 77:
-                run_lock.acquire("o/r", "dispatch 78", time.time(), want=[78], pid=os.getpid() + 1, alive=lambda p: True)
-            return True, 1
-        with mock.patch.object(cmd_drain, "work_story", side_effect=work) as w, \
+        with mock.patch.object(cmd_drain, "work_story", side_effect=queues_78) as w, \
                 mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY), "") if n == 77 else read):
             code, out, _ = self.run_dispatch()
         return code, out, [c.args[1]["number"] for c in w.call_args_list]

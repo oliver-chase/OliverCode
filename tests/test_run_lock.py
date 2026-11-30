@@ -587,6 +587,12 @@ def recovered(io):
     io.reading = {"remaining": 5000, "reset": int(io.clock + 3600)}
 
 
+def told(io):
+    """A tick: the owner's stop arrives, as `headsdown stop` sends it."""
+    quiet(cmd_headsdown.stop, io)
+    return True
+
+
 HOUR = cmd_headsdown.RETRY_SECONDS
 
 
@@ -686,10 +692,6 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.assertLess(record["ended"], record["until"])
 
     def test_a_stop_or_the_cap_ends_the_wait_with_no_drain(self):
-        def told(io):
-            quiet(cmd_headsdown.stop, io)
-            return True
-
         def spend(io):
             cost_row(10)
             io.clock += HOUR  # the wait ends at the same look that reads the cost
@@ -757,10 +759,6 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         self.assertLess(record["ended"], record["until"])
 
     def test_a_stop_ends_the_wait_with_no_drain(self):
-        def told(io):
-            quiet(cmd_headsdown.stop, io)
-            return True
-
         io = FakeDrains(ticks=[both(low(600), ending(a={})), told])
         record = self.one(io)
         self.assertEqual((["a"], cmd_headsdown.STOPPED), (io.started(), record["why"]))

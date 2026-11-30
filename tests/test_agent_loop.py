@@ -1356,28 +1356,16 @@ class TestLoop(unittest.TestCase):
         return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
 
     def test_a_reader_stopped_on_its_turn_cap_is_asked_again_with_twice_the_turns(self):  # #1489
-        replies, turns = [{**reply("", code=1), "stop": "max_turns"}, reply("PASS")], []
-
-        def run(prompt, cwd, **kw):
-            turns.append(kw["max_turns"])
-            return replies.pop(0)
-
-        out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
-        self.assertEqual("pass", out["verdict"])
+        verdict, turns = self.reader_turns("", {**reply("", code=1), "stop": "max_turns"}, reply("PASS"))
+        self.assertEqual("pass", verdict)
         self.assertEqual([agent_loop.READER_TURNS, 2 * agent_loop.READER_TURNS], turns)
 
     def test_a_reader_that_failed_for_another_cause_is_asked_again_with_the_same_turns(self):  # #1489
-        replies, turns = [{**reply("", code=1), "stop": "error_during_execution"}, reply("PASS")], []
-
-        def run(prompt, cwd, **kw):
-            turns.append(kw["max_turns"])
-            return replies.pop(0)
-
-        agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+        _, turns = self.reader_turns("", {**reply("", code=1), "stop": "error_during_execution"}, reply("PASS"))
         self.assertEqual([agent_loop.READER_TURNS] * 2, turns)
 
     def reader_turns(self, diff, *replies):
-        """The turns each reader attempt got on `diff`."""
+        """The verdict, and the turns each reader attempt got on `diff`."""
         replies, turns = list(replies), []
 
         def run(prompt, cwd, **kw):
@@ -1385,21 +1373,31 @@ class TestLoop(unittest.TestCase):
             return replies.pop(0)
 
         with mock.patch.object(agent_loop, "branch_diff", return_value=diff):
-            agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
-        return turns
+            out = agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+        return out["verdict"], turns
+
+    def reader_seen(self):
+        """A reader that replies PASS, and the prompt and options of its call in `seen`."""
+        seen = {}
+
+        def run(prompt, cwd, **kw):
+            seen.update(prompt=prompt, **kw)
+            return reply("PASS")
+
+        return run, seen
 
     def test_a_cut_diff_gets_twice_the_turns_on_the_first_attempt(self):  # #1550
         cut = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1))
-        self.assertEqual([2 * agent_loop.READER_TURNS], self.reader_turns(cut, reply("PASS")))
+        self.assertEqual([2 * agent_loop.READER_TURNS], self.reader_turns(cut, reply("PASS"))[1])
 
     def test_a_diff_within_the_limit_keeps_the_first_attempts_turns(self):  # #1550
         whole = agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
-        self.assertEqual([agent_loop.READER_TURNS], self.reader_turns(whole, reply("PASS")))
+        self.assertEqual([agent_loop.READER_TURNS], self.reader_turns(whole, reply("PASS"))[1])
 
     def test_a_cut_diff_stopped_on_the_turn_cap_doubles_the_turns_of_the_attempt_that_stopped(self):  # #1550
         cut = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1))
         capped = {**reply("", code=1), "stop": "max_turns"}
-        self.assertEqual([2 * agent_loop.READER_TURNS, 4 * agent_loop.READER_TURNS], self.reader_turns(cut, capped, reply("PASS")))
+        self.assertEqual([2 * agent_loop.READER_TURNS, 4 * agent_loop.READER_TURNS], self.reader_turns(cut, capped, reply("PASS"))[1])
 
     def test_each_failed_reader_attempt_logs_its_stop_reason_stderr_and_cost_and_counts_against_no_ceiling(self):  # #1489
         self.addCleanup(agent_loop.SPEND.pop, "s1", None)
@@ -1443,12 +1441,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
     def test_the_reader_gets_its_own_system_prompt_and_no_builder_rules(self):
-        seen = {}
-
-        def run(prompt, cwd, **kw):
-            seen.update(prompt=prompt, **kw)
-            return reply("PASS")
-
+        run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
         self.assertEqual(agent_loop.READER_SYSTEM, seen["system"])
         self.assertNotIn("never poll", seen["system"])
@@ -1457,12 +1450,7 @@ class TestLoop(unittest.TestCase):
 
     def test_the_reader_can_read_and_search_and_is_told_to_check_a_doubt_first(self):
         """#1079: a one-turn reader with no tool call held #1024 for a helper it could not look up."""
-        seen = {}
-
-        def run(prompt, cwd, **kw):
-            seen.update(prompt=prompt, **kw)
-            return reply("PASS")
-
+        run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
         self.assertGreaterEqual(seen["max_turns"], 10)
         for tool in ("Read", "Grep", "Glob"):

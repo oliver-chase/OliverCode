@@ -34,6 +34,14 @@ def issue(created: str, closed: str | None = None, reason: str = "completed") ->
     return {"created_at": created + "T00:00:00Z", "closed_at": closed + "T00:00:00Z" if closed else None, "state_reason": reason if closed else None}
 
 
+def digest_text(home: Path) -> str:
+    """The digest cmd_status writes under `home`, for one repo with one open story and nothing else."""
+    target = home / "digest.md"
+    cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
+                      target=target, opened=lambda slug: [], waiting=lambda: [])
+    return target.read_text(encoding="utf-8")
+
+
 class TestStatus(unittest.TestCase):
     def status(self, open_now, rows, slug="o/r"):
         out = io.StringIO()
@@ -1022,12 +1030,6 @@ class TestRises(unittest.TestCase):  # #1691
         cmd_status.usage_report(kw.pop("days", 7), now=(self.START + timedelta(hours=48)).timestamp(), out=out.append, projects=self.home / "none", **kw)
         return "\n".join(out)
 
-    def digest(self) -> str:
-        target = self.home / "digest.md"
-        cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
-                          target=target, opened=lambda slug: [], waiting=lambda: [])
-        return target.read_text(encoding="utf-8")
-
     def test_a_confirmed_rise_is_named_near_the_top_with_both_medians_the_count_and_the_times_whatever_the_period(self):
         self.keep(self.changed(build=360))
         line = ("r, S stories, building minutes rose: median 6.0 minutes for the newest 15 against 4.0 minutes for the 30 before them, 15 of the 15 above the "
@@ -1085,7 +1087,7 @@ class TestRises(unittest.TestCase):  # #1691
         self.keep(stories[20:30], "run-log.jsonl.1")
         self.keep(stories[30:])
         self.assertIn("building minutes rose", self.report())
-        self.assertIn("building minutes rose", self.digest())
+        self.assertIn("building minutes rose", digest_text(self.home))
 
     def test_too_few_stories_read_unknown_with_the_number_held_and_needed(self):
         self.keep(self.changed(total=29, first=14, build=900))
@@ -1139,15 +1141,15 @@ class TestRises(unittest.TestCase):  # #1691
         self.keep([self.story(n, **({"build": 360, "check": 240, "tokens": 2000} if n >= 30 else {}), again=n >= 39) for n in range(45)])
         found = self.rises()
         self.assertGreater(len(found), 3)
-        section = self.digest().split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
+        section = digest_text(self.home).split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
         self.assertEqual([f"- {line}" for line in found[:3]] + ["Figures: `olivercode status usage`."], section)
         self.assertNotIn("first-time", "".join(section))  # its score is the lowest
 
     def test_the_digest_says_nothing_about_rises_when_none_is_confirmed_or_the_rows_cannot_be_read(self):
         self.keep(self.changed())
-        self.assertNotIn("rise", self.digest().lower())
+        self.assertNotIn("rise", digest_text(self.home).lower())
         (self.home / "run-log.jsonl.1").mkdir()
-        self.assertNotIn("rise", self.digest().lower())
+        self.assertNotIn("rise", digest_text(self.home).lower())
         self.assertIn("from all kept rows:\n  unknown, because the run log could not be read (", self.report())
 
 
@@ -1192,25 +1194,19 @@ class TestTaskRises(unittest.TestCase):  # #1696
         self.assertEqual(0, cmd_status.usage_report(7, now=NOW.timestamp(), out=out.append, projects=self.projects))
         return "\n".join(out).split("Scheduled tasks, the newest 10 runs against up to 30 before them, from the records on this computer:\n")[1].split("\n\n")[0]
 
-    def digest(self) -> str:
-        target = self.home / "digest.md"
-        cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
-                          target=target, opened=lambda slug: [], waiting=lambda: [])
-        return target.read_text(encoding="utf-8")
-
     def points(self, task: str = "nightly") -> list[int]:
         return [used for _, used, _ in next(t for t in cmd_status.task_series() if t["task"] == task)["points"]]
 
     def test_a_rise_is_named_with_both_medians_the_count_and_the_times_in_the_report_and_the_digest(self):
         scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
         self.assertEqual(f"  {self.LINE}", self.report())
-        self.assertIn(f"## Confirmed rises\n- {self.LINE}\n", self.digest())
+        self.assertIn(f"## Confirmed rises\n- {self.LINE}\n", digest_text(self.home))
 
     def test_a_task_rise_shares_the_digests_three_lines_with_the_run_rises(self):
         scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
         for name in ("a", "b", "c"):
             scheduled_runs(self.home, name, [1000] * 30 + [3000] * 10)
-        section = self.digest().split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
+        section = digest_text(self.home).split("## Confirmed rises\n")[1].split("\n\n")[0].splitlines()
         self.assertEqual(4, len(section))
         self.assertEqual("Figures: `olivercode status usage`.", section[-1])
 
@@ -1218,17 +1214,17 @@ class TestTaskRises(unittest.TestCase):  # #1696
         scheduled_runs(self.home, "nightly", [9000] * 10 + [1000] * 30 + [1249] * 10)
         self.assertEqual("  None.", self.report())
         self.assertEqual([1000] * 30 + [1249] * 10, self.points())
-        self.assertNotIn("Confirmed rises", self.digest())
+        self.assertNotIn("Confirmed rises", digest_text(self.home))
 
     def test_a_task_with_too_few_recorded_runs_reads_unknown_with_why_and_the_digest_adds_no_line(self):
         scheduled_runs(self.home, "nightly", [1000] * 9 + [2000] * 10)
         self.assertEqual("  None.\n  scheduled task nightly: unknown for tokens per run, because 19 of its newest 40 finished runs have recorded tokens "
                          "and it needs 20.", self.report())
-        self.assertNotIn("nightly", self.digest())
+        self.assertNotIn("nightly", digest_text(self.home))
 
     def test_a_computer_with_no_scheduled_task_records_reads_unknown(self):
         self.assertEqual("  unknown, because this computer has no scheduled task records.", self.report())
-        self.assertNotIn("scheduled task", self.digest())
+        self.assertNotIn("scheduled task", digest_text(self.home))
 
     def test_a_running_run_and_a_run_with_no_recorded_usage_are_left_out_and_never_counted_as_zero(self):
         scheduled_runs(self.home, "nightly", [1000, None, 0, 1000])
