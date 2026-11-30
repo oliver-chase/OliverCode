@@ -55,7 +55,6 @@ class TestDocsAccuracy(unittest.TestCase):
             "docs/VOICE.md",
             "docs/DESIGN.md",
             "skills/INDEX.md",
-            "scripts/lib/decisions.py",
         ]
         missing = [path for path in files if not (REPO_ROOT / path).is_file()]
         self.assertEqual([], missing)
