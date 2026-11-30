@@ -2,9 +2,9 @@
 name: backlog
 description: >
   Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files a Story or Epic,
-  closes an item with evidence and sweeps the board for gaps, drift and duplicates. Trigger on "file this",
+  closes an item with evidence and sweeps its gaps, drift and duplicates. Trigger on "file this",
   "add a story", "add an epic", "close this out", "backlog status", "groom the backlog", "board hygiene",
-  or new scope a skill names that needs tracking.
+  "heads down", or new scope a skill names to track.
 ---
 
 # Backlog
@@ -60,6 +60,17 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. It needs a builder entry on the story, except on an epic (an issue with sub-issues), which closes through this same command once every sub-issue is closed, at least one as completed, `--evidence` names each one closed any other way and holds `Run output:`. An open sub-issue refuses the close, and so does a run output line starting `FAILED (`. Every commit the builder entries name must already be on origin/main, or on the owner's `engineBranch` for an OliverCode checkout (push first; `log_action.py --role builder` refuses an unpushed commit too). A story in the OliverCode repo closes only when the installed checkout at `$OC` holds its commits: a checkout that is behind is updated once with `olivercode update` and checked again, and a story that changes a hook needs that hook entry in `~/.claude/settings.json`. A story whose files define or schedule a launchd job (a `launchd.job` or `launchd.schedule` call, or a plist `Label`) needs that job loaded, and a label listed only as data, such as in the feature register, is not demanded. A story at or above the config's `closeGateFromIssue` also needs `--evidence` to hold a line `Run output:` followed by the output of a live run of the story's own Gherkin scenario, and the comment ends with `Closed by complete_story.py.`, which the sweep's `close-gate` dimension reads. Only then does it post the evidence and close the issue through REST, then set Status to `Complete` and archive the card. The comment ends with a `Live:` line naming the installed commit and each hook entry or job label that proves the fix is active. A refused check changes nothing; a failed write names what landed. A story another session built but never logged needs its builder logged first with `log_action.py --role builder --agent-from-commit --commit HASH`. The issue body is never rewritten, so the comment trail stays the record.
 2. **An owner action stays open.** A story only the owner can do (an account sign-in, a device in hand, a purchase) carries the `owner-action` label and a comment with the exact steps. The audit's done check names it for the owner and counts every other open issue as unfinished.
 3. **Update the parent epic.** Status does not follow sub-issue progress, so query `subIssuesSummary` (`references/project-fields.md`). A finished parent closes itself (`docs/RULES.md`, "The backlog"). A sub-issue deliberately deferred: the parent stays `In Progress` and the comment says why. Some complete, none deferred: move a `Backlog` or `Ready` parent to `In Progress`. Comment the real count either way.
+
+## Heads down
+
+When the owner says "heads down", with a time, a spending cap, both or neither, run each `python3` line from `$OC/scripts`.
+
+1. **Start at once** with what was said, asking nothing first: `python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS] [--goal "TEXT"]`. Name the owner's repos in their order, else this one. Show a refusal as printed.
+2. **Follow in the background** with no time limit (a persistent Monitor, where a background command has one): `python3 -m lib.cmd_headsdown follow`. It prints only a new question or the run's end, so never poll or add a watch. If the app stops it, run the same line again.
+3. **On a question**, ask it in the chat with its recommendation and what waits on it, and follow again as the output says. The run carries on. At the end, give the report.
+4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
+
+**Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run.
 
 ## Sweep the board
 

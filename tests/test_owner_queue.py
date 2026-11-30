@@ -1,17 +1,23 @@
-"""The owner queue refuses a step with no attempt behind it and summarizes the open steps (#629)."""
+"""The owner queue refuses a step with no attempt behind it and summarizes the open steps (#629). A chat starts a heads down run, is asked its questions and
+records the answers (#1659)."""
 
+import functools
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
 import contextlib
 import io
 
-from _support import REPO_ROOT, temp_dir
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
+from _support import REPO_ROOT, temp_dir  # noqa: E402
+import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
+import test_run_lock  # noqa: E402  its fake heads down run
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_owner  # noqa: E402
+from lib import cmd_headsdown, cmd_owner, cmd_status, settle_stopped  # noqa: E402
 
 
 class TestOwnerQueue(unittest.TestCase):
@@ -147,6 +153,211 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
             _, closed = self.run_cmd("done", "1")
             self.assertNotIn("Resume:", closed)
+
+
+def ask(n=7, slug="o/a", **extra):
+    """A question as a run queues it."""
+    return cmd_owner.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
+                         extra={"key": f"settle:{slug}#{n}", "story": n, **extra})
+
+
+def answer(item, text="Yes, allow it."):
+    return test_run_lock.quiet(cmd_owner.command_owner, ["done", str(item["id"]), "--answer", text])
+
+
+class TestHeadsDownPhrase(test_run_lock.HeadsDownCase):
+    def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
+        for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0), (["--cap", "5"], None, 5.0), (["--cap", "5", "--hours", "2"], 2, 5.0)):
+            cmd_headsdown.record_path().unlink(missing_ok=True)
+            io_ = test_run_lock.FakeDrains()
+            self.assertEqual(0, test_run_lock.quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
+            record = cmd_headsdown.read()
+            self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
+            self.assertEqual(["-m", "lib.cmd_headsdown"], io_.runs[0][0][-2:])
+
+    def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
+        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"], ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
+                     ["follow", self.repos[0]], ["follow", "--after", "x"], ["follow", "--hours", "1"]):
+            code, out = test_run_lock.quiet(cmd_headsdown.main, argv, test_run_lock.FakeDrains())
+            self.assertEqual((2, True), (code, "Usage:" in out), argv)
+        self.assertEqual({}, cmd_headsdown.read())
+
+
+class Following(cmd_headsdown.Io):
+    """A fake clock for `follow`: one of `ticks` runs at each sleep, and the run's process lives until `gone`."""
+
+    def __init__(self, *ticks):
+        self.clock, self.ticks, self.gone, self.slept = cmd_headsdown.read()["start"], list(ticks), False, 0
+
+    def now(self):
+        return self.clock
+
+    def alive(self, pid):
+        return not self.gone
+
+    def sleep(self, seconds):
+        self.slept += 1
+        self.ticks.pop(0)(self)
+
+
+class TestFollow(test_run_lock.HeadsDownCase):
+    def setUp(self):
+        super().setUp()
+        self.start(test_run_lock.FakeDrains())
+
+    def follow(self, io_, after=0):
+        return test_run_lock.quiet(cmd_headsdown.follow, after, io_)[1]
+
+    def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
+        def others(io_):
+            cmd_owner.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
+            cmd_owner.add("s1", "Pick a price")
+
+        quiet_so_far = []
+
+        def question(io_):
+            quiet_so_far.append(sys.stdout.getvalue())
+            ask(recommend="Allow it once.", waits="#7, #8")
+
+        io_ = Following(others, question)
+        out = self.follow(io_)
+        self.assertEqual([""], quiet_so_far)
+        for part in ("Question 3: Story #7 waits on your answer", "Recommendation: Allow it once.", "Waits on it: #7, #8 in o/a", "follow --after 3"):
+            self.assertIn(part, out)
+        self.assertNotIn("Pick a price", out)
+        self.assertNotIn("Story #5", out)
+        self.assertIsNone(cmd_headsdown.read()["ended"])
+
+    def test_an_asked_question_wakes_no_one_again_and_the_end_is_said_once_the_process_is_gone(self):
+        first = ask()
+
+        def ended(io_):
+            cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
+            cmd_status.report_path().write_text("report")
+
+        io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
+        out = self.follow(io_, after=first["id"])
+        self.assertEqual(2, io_.slept)
+        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
+
+    def test_a_run_that_died_is_said(self):
+        io_ = Following()
+        io_.gone = True
+        self.assertIn("stopped without ending: its process", self.follow(io_))
+
+
+class TestOwnerAnswer(test_run_lock.HeadsDownCase):
+    def test_the_line_closes_with_the_answer_and_a_secret_is_refused(self):  # #1659
+        item = cmd_owner.add("s1", "Pick a price")
+        for bad in ("password: hunter2", " "):
+            self.assertEqual(1, answer(item, bad)[0], bad)
+        self.assertEqual("open", cmd_owner.items()[0]["status"])
+        with mock.patch.object(settle_stopped, "settle", side_effect=AssertionError("no story to judge")):
+            self.assertEqual(0, answer(item, "Nine\ndollars.")[0])
+        self.assertEqual(("done", "Nine dollars."), (cmd_owner.items()[0]["status"], cmd_owner.items()[0]["answer"]))
+
+    def test_the_run_judges_an_answered_story_between_drains_and_starts_its_repo_again(self):
+        def answered(io_):
+            answer(ask())
+            io_.back = {"a": [7]}
+            return False
+
+        class Judging(test_run_lock.FakeDrains):
+            def settle(self, record, repo, may_review):
+                return self.back.pop(repo["name"], []) if settle_stopped.answers(repo, record["start"]) else []
+
+        io_ = Judging(ticks=[lambda io_: False, answered])  # `a` is done by the time the answer comes, during `b`'s second drain
+        io_.plan = {"b": [(1, 0), (0, 0)]}
+        out = []
+        with mock.patch.object(settle_stopped, "judge_answer", functools.partial(settle_stopped.judge_answer, say=out.append)):
+            self.run_it(io_)
+        self.assertEqual(["a", "b", "b", "a"], io_.started())
+        self.assertEqual(["The heads down run judges #7 once more between its drains."], out)
+
+    def test_an_answer_given_during_the_runs_last_pass_is_judged_before_it_ends(self):  # #1659
+        said, judged = [], []
+
+        class Judging(test_run_lock.FakeDrains):
+            def settle(self, record, repo, may_review):
+                found = settle_stopped.answers(repo, record["start"]).values()
+                if repo["name"] == "b" and not cmd_owner.items():
+                    answer(ask(7, "o/b"))  # after `b`'s drain was taken in, so the look between drains judges it
+                for item in found:
+                    repo.setdefault("answers", []).append(item["id"])
+                    judged.append(item["story"])
+                    if item["story"] == 7:
+                        answer(ask(8, "o/a"))  # `a` was already passed in this look
+                return []
+
+        io_ = Judging()
+        with mock.patch.object(settle_stopped, "judge_answer", functools.partial(settle_stopped.judge_answer, say=said.append)):
+            record = self.run_it(io_)
+        self.assertEqual([7, 8], judged)
+        self.assertEqual([f"The heads down run judges #{n} once more between its drains." for n in (7, 8)], said)
+        self.assertTrue(record["answers_closed"])
+
+    def test_owner_done_judges_for_a_run_closed_to_answers_and_never_for_one_at_its_cap(self):  # #1659
+        self.start(test_run_lock.FakeDrains())
+        for state, judges, part in (({"cap_reached": True}, 0, "spending cap is reached"), ({"cap_reached": True, "answers_closed": True}, 0, "spending cap"),
+                                    ({"answers_closed": True}, 1, "was not judged")):
+            cmd_headsdown.write({**cmd_headsdown.read(), "cap_reached": False, "pid": os.getpid(), "beat": time.time(), **state})
+            said = []
+            with mock.patch.object(settle_stopped, "settle") as settle:
+                settle_stopped.judge_answer({**ask(), "answer": "Yes."}, say=said.append)
+            self.assertEqual((judges, True), (settle.call_count, part in said[0]), state)
+
+    def test_an_ending_run_still_judges_an_answer_but_never_past_its_cap(self):
+        record = {"why": cmd_headsdown.TIME_REACHED, "cap_reached": False, "cap": 1.0, "spent": 0.0, "until": None, "repos": [], "start": 0, "beat": 0}
+        io_ = test_run_lock.FakeDrains()
+        self.assertEqual((False, True), tuple(cmd_headsdown.may_review(io_, record, set(), "", answered) for answered in (False, True)))
+        self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "usage limit", True))
+        record["cap_reached"] = True
+        self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "", True))
+
+
+class TestOneMoreJudgement(unittest.TestCase):
+    """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""
+
+    setUp, stop, review, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "queued"))
+
+    def settle(self, io_):
+        return settle_stopped.settle(self.record, self.repo, io_, lambda *_: True, review=self.review, say=lambda _: None)
+
+    def test_the_answered_story_is_judged_once_more_with_the_answer_and_goes_back_to_ready(self):
+        io_ = test_drain.SettleIo([test_drain.issue(1, "Do it.", status="Backlog"), test_drain.issue(2, status="Backlog")])
+        self.stop(1, f"{settle_stopped.cmd_drain.POLICY}: a gate.")
+        self.stop(2)
+        cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
+        self.settle(io_)
+        question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
+        del self.asked[:]
+        self.replies["story-1"] = test_drain.RETRY
+        said = []
+        judge = functools.partial(settle_stopped.judge_answer, say=said.append)
+        real = functools.partial(settle_stopped.settle, review=self.review)
+        with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
+                mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+            self.assertEqual(0, answer(question)[0])
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertIn("The owner answered: Yes, allow it.", self.asked[0][2])
+        self.assertIn("> The owner answered: Yes, allow it.", io_.notes[1][-1]["body"])
+        self.assertEqual([(1, {"status": "Ready"})], io_.cards)
+        self.assertEqual([], [i for i in self.queued() if i["story"] == 1])  # the drain's line for the same ask closed too
+        self.assertEqual(["Judged #1 in o/r: retry."], said)
+
+    def test_a_run_judges_an_answer_once(self):
+        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        self.stop(1)
+        self.replies["story-1"] = test_drain.OWNER_ASK
+        self.settle(io_)
+        with mock.patch.object(settle_stopped, "judge_answer"):
+            answer(self.queued()[0])
+        self.replies["story-1"] = test_drain.judgement()
+        self.settle(io_)
+        self.settle(io_)
+        self.assertEqual(2, len(self.asked))
+        self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
 
 
 if __name__ == "__main__":
