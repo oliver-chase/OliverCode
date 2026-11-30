@@ -1,7 +1,8 @@
-"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671).
+"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
 `prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`. maintain.check_state calls all three.
+`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`. maintain.check_state calls all three. A drain
+calls `clear_leftovers`, which clears no tool cache.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ def _remove_worktree(path: Path) -> None:
 
 def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
     """The old land logs in `land` and the base worktrees left in `worktrees` that no process holds. With `fix` each is removed and counted, and
-    without it they are named with their size, on a line that counts as no failure. A drain's end can call this too."""
+    without it they are named with their size, on a line that counts as no failure."""
     def size(paths: list[Path]) -> str:
         return f" ({readable(_size(paths))})"
 
@@ -102,6 +103,13 @@ def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
              (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
     return [problem for folder, what, ours, remove in kinds
             for problem in maintain.sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else maintain.STORAGE_STEP, size)]
+
+
+def clear_leftovers() -> list[maintain.Problem]:
+    """The removals daily `maintain --fix` makes of run folders, temp leftovers, land logs and base worktrees, under the same rules, for a drain
+    to run (#1712)."""
+    return [*maintain.sweep_test_leftovers(True, [run_scope.user_temp(), run_scope.BASE]), *maintain.sweep_bare_run_folders(True, [run_scope.BASE]),
+            *maintain.check_run_folders(True), *prune(True, failure_log.home() / "land", placement.config().worktrees)]
 
 
 def _cache_base() -> Path:

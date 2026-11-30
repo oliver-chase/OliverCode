@@ -96,6 +96,12 @@ TEST = "import unittest\\nfrom a import VALUE\\n\\n\\nclass A(unittest.TestCase)
 
 
 class CanaryIo(cmd_drain.Io):
+    def free_space(self):
+        return None  # room, whatever this computer's disk holds
+
+    def clear_leftovers(self):
+        return []  # nothing on this computer is removed
+
     def board_cards(self):
         return {@STORY@: {"status": "Ready", "size": "XS"}}
 
