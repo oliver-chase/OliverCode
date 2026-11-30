@@ -37,6 +37,7 @@ HEADLESS_RULES = """Builder rules:
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
 - Extend the function or file the story names, and add no module, command, file or config the story does not ask for
 - Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
+- Test each behavior once: where an existing test reaches it, add the assertion or a subTest row to that test and write no new test function. Where an assertion already proves a scenario, add no test and name that assertion in your summary
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 {check}- Report the branch and the commits
