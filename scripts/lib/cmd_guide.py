@@ -31,6 +31,11 @@ ARCHITECTURE = (
     "Owner list — `olivercode owner list` shows the steps that need you.",
 )
 
+# Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
+HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
+              "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
+              "Spending is at API prices and stops at 100 US dollars unless you name another cap.")
+
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (
     "Use interactive Claude Code for thinking and collaboration; delegate explicitly when you want OliverCode to take responsibility for execution.",
@@ -39,6 +44,7 @@ USING_IT_WELL = (
     "Use `olivercode status` to see progress, blockers, completed work and decisions that need you.",
     "Keep owner decisions for genuine trade-offs, permissions, production actions and ambiguous requirements.",
     "Use `olivercode dispatch N` and `olivercode drain REPO` to run queued stories.",
+    HEADS_DOWN,
 )
 
 # An example of one story from the first thread to the landed commit, printed after how it works.
@@ -104,8 +110,7 @@ SETTING_LINES = {
 # One line for each mode a user asks for by words in a chat: what it does and how to ask. The guide tests fail for a skill section named by one of
 # its trigger phrases, or a message prefix a hook reads, that has no line here.
 MODE_LINES = {
-    "heads down": "Say heads down in a chat, with a time, a spending cap, both or neither: it starts a run that works your repos' queues, "
-                  "asks you its questions there and records your answers",
+    "heads down": HEADS_DOWN,
     "audit and fix": "Say audit and fix to have an audit fix what it files, where an audit of a whole repo otherwise stops at the report and the filed issues",
     "ask:": "Start a message with `ask:` to send a status question to the model, where a message that is only a status question is otherwise "
             "answered from the status file with no model turn",
