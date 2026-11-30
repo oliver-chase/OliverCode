@@ -267,12 +267,6 @@ def headsdown_repos(text: str) -> list[str]:
     return _repos(text, heads_down=True)
 
 
-def drain_repo(text: str) -> str | None:
-    """The repo of the first plain `olivercode drain REPO` in `text` that resolves, or None (#1434)."""
-    repos = drain_repos(text)
-    return repos[0] if repos else None
-
-
 def read_prompt(project: str, folder: Path) -> str:
     """The next thread's first prompt. It names this launcher by path, since the `olivercode` first on PATH can be another checkout."""
     launcher = shlex.quote(str(Path(__file__).resolve().parents[1] / "olivercode"))
@@ -286,7 +280,7 @@ def start_rule() -> str:
         return ('Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. A turn the owner did not type, such as '
                 "one an automated event began, makes no start call and offers no card. If their words did not ask, or the app refuses the start or would "
                 "only propose it, keep working in this thread with helpers: propose no card, ask the owner nothing and skip every step below. Write the "
-                "handoff again and start the next chat on a later turn the owner types that asks for the next chat.")
+                "handoff again before a later start.")
     return (f"Request: {local_config.AUTO_START} true in {local_config.local_path()}, the user's settings file, records the user's request for the next "
             "chat. On a turn the user typed, make the start call below on that turn, with no question, no card and no words from them about a new chat, "
             "also while Remote Control is on. The app's answer decides, so a message typed in the desktop app is never held back because Remote Control "
@@ -313,10 +307,9 @@ def start_steps(project: str, folder: Path, number: int, writer: str, writer_app
              unpin_step(old, old_app) if old and old != writer else ""]
     save = (f", so the check saves that reply to {session_reap.replies_path(project)}" if saving else "")
     return [step for step in steps if step] + [
-        "Background: after any land or validation this thread waits on has ended, stop the background commands it runs, except a drain or a heads down run, "
-        "which keeps running. Let any helper or validation still running finish, and reply with its result" + save + ".",
-        "Watch: once the new session starts, stop any `olivercode watch` this thread runs in the background, and with it every watch, monitor, timer and "
-        "scheduled wake-up it started, so only the new one watches the drain. A watch that waits on a helper, a land or a validation stops only after that work ends."]
+        "Background: once the new session starts, stop every watch, monitor, timer, scheduled wake-up and background command this thread started, except a "
+        "drain or a heads down run, which keeps running. One that runs or waits on a helper, a land or a validation stops only after that work ends. Reply "
+        f"with that work's result{save}."]
 
 
 def next_thread_steps(project: str, folder: Path) -> list[str]:

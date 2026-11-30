@@ -203,8 +203,8 @@ class Handoff(Threads, unittest.TestCase):
     def test_the_old_thread_stops_its_background_commands_after_a_land_or_validation(self):
         lines = self.write_draft().splitlines()
         background = next(line for line in lines if line.startswith("Background:"))
-        self.assertIn("after any land or validation this thread waits on has ended, stop the background commands it runs", background)
-        self.assertLess(lines.index(background), next(i for i, line in enumerate(lines) if line.startswith("Watch:")))
+        self.assertIn("One that runs or waits on a helper, a land or a validation stops only after that work ends.", background)
+        self.assertEqual([], [line for line in lines if line.startswith("Watch:")])
 
     def test_the_next_thread_retires_the_writer_and_offers_its_archive_once(self):
         self.write_draft()
@@ -383,8 +383,9 @@ class Handoff(Threads, unittest.TestCase):
     def test_a_turn_the_owner_did_not_type_starts_nothing_and_waits_for_one_that_asks(self):
         card = self.lines_with(self.write_draft(), "Card:")[0]
         for words in ("A turn the owner did not type", "makes no start call and offers no card", "keep working in this thread with helpers",
-                      "Write the handoff again and start the next chat on a later turn the owner types that asks for the next chat."):
+                      "Write the handoff again before a later start."):
             self.assertIn(words, card)
+        self.assertNotIn("later turn", card)  # only the Refusal line says when a refused start is tried again
 
     def test_no_step_sets_a_chats_own_model_and_the_start_still_names_sonnet(self):
         self.claim("s1")
@@ -395,7 +396,7 @@ class Handoff(Threads, unittest.TestCase):
 
     def test_the_old_thread_stops_its_drain_watch_once_the_next_one_starts(self):
         last = self.write_draft().splitlines()[-1]
-        self.assertIn("once the new session starts, stop any `olivercode watch` this thread runs in the background", last)
+        self.assertIn("once the new session starts, stop every watch, monitor, timer, scheduled wake-up and background command this thread started", last)
 
     def test_the_new_thread_keeps_the_number_write_gave_it_and_repeats_no_call_it_already_got(self):
         self.home.mkdir()
@@ -509,13 +510,11 @@ class Handoff(Threads, unittest.TestCase):
         self.assertIn("and the run and its drains keep running.", out)
 
     def test_the_old_thread_lets_go_of_every_watch_monitor_and_timer_and_lets_its_work_finish(self):
-        lines = self.write_draft().splitlines()
-        background = self.lines_with("\n".join(lines), "Background:")[0]
-        watch = self.lines_with("\n".join(lines), "Watch:")[0]
-        for words in ("except a drain or a heads down run, which keeps running", "Let any helper or validation still running finish, and reply with its result"):
-            self.assertIn(words, background)
-        for words in ("every watch, monitor, timer and scheduled wake-up it started", "A watch that waits on a helper, a land or a validation stops only after that work ends."):
-            self.assertIn(words, watch)
+        background = self.lines_with(self.write_draft(), "Background:")
+        self.assertEqual(1, len(background))
+        for words in ("every watch, monitor, timer, scheduled wake-up and background command", "except a drain or a heads down run, which keeps running",
+                      "stops only after that work ends. Reply with that work's result"):
+            self.assertIn(words, background[0])
 
     def test_the_new_thread_is_told_the_replies_file_before_it_is_saved(self):
         out = self.write_draft("s1")

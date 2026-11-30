@@ -2223,8 +2223,8 @@ class HeadsDown(unittest.TestCase):
         a, b, _ = self.repos
         lines = f'`olivercode drain {a} {b} --hours 6 --cap 50 --goal "clear the P1s"`.\n```\nolivercode drain {a} --hours 2\nolivercode drain --stop\n```'
         self.assertEqual([], cmd_handoff.command_errors(lines))
-        self.assertIsNone(cmd_handoff.drain_repo(lines))  # the run follows its own drains, so the next thread gets no watch line
-        self.assertEqual(b, cmd_handoff.drain_repo(f"{lines}\n`olivercode drain {b}`"))
+        self.assertEqual([], cmd_handoff.drain_repos(lines))  # the run follows its own drains, so the next thread gets no watch line
+        self.assertEqual([b], cmd_handoff.drain_repos(f"{lines}\n`olivercode drain {b}`"))
         errors = cmd_handoff.command_errors(f"`olivercode drain {a} {b}`\n`olivercode drain {a} no-such-repo --hours 2`")
         self.assertEqual(2, len(errors), errors)
         self.assertIn("names no-such-repo", errors[1])
