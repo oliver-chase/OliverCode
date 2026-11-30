@@ -3,6 +3,7 @@ Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -388,6 +389,50 @@ class ForkGuard(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             bh.load_config(example)
         self.assertIn("placeholder", str(raised.exception))
+
+
+class PushAccess(unittest.TestCase):
+    """--verify-config through main(), with a stand-in `gh` on PATH that records its arguments."""
+
+    def verify(self, answer, config=ForkGuard.REAL):
+        """(exit value, output, gh calls) for a checkout whose origin matches ForkGuard.REAL. `answer` is the stand-in's shell body."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ForkGuard.repo(self, tmp, "https://github.com/owner/Repo.git")
+            path = ForkGuard.write(self, tmp, config)
+            log, gh = Path(tmp) / "calls", Path(tmp) / "gh"
+            gh.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{answer}\n')
+            gh.chmod(0o755)
+            code, out = None, io.StringIO()
+            with mock.patch.dict("os.environ", {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    mock.patch("sys.argv", ["check_board_hygiene.py", "--config", str(path), "--verify-config"]), \
+                    redirect_stdout(out):
+                try:
+                    bh.main()
+                except SystemExit as stop:
+                    code = stop.code
+            return code, out.getvalue(), log.read_text().splitlines() if log.exists() else []
+
+    def test_an_account_that_cannot_push_is_stopped_after_one_read(self):
+        code, out, calls = self.verify("echo false")
+        for words in ("cannot push", "Point origin at your own repo", "then run `olivercode backlog-setup --apply`"):
+            self.assertIn(words, code)
+        self.assertEqual("", out)
+        self.assertEqual(["api repos/owner/Repo --jq .permissions.push"], calls)
+
+    def test_access_that_is_not_read_is_stopped(self):
+        for answer in ("exit 1", "echo null"):
+            with self.subTest(answer=answer):
+                self.assertIn("was not read", self.verify(answer)[0])
+
+    def test_an_account_that_can_push_passes(self):
+        code, out, _ = self.verify("echo true")
+        self.assertIsNone(code)
+        self.assertIn("names owner/Repo, Project 1.", out)
+
+    def test_placeholders_stop_with_no_gh_call(self):
+        code, _, calls = self.verify("echo true", dict(ForkGuard.REAL, projectId="PVT_..."))
+        self.assertIn("placeholder", code)
+        self.assertEqual([], calls)
 
 
 class BudgetAndCache(unittest.TestCase):
