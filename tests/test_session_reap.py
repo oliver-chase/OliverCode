@@ -90,6 +90,11 @@ class Machinery:
         self.record.write_text(json.dumps({"sessionId": "local_old", "cliSessionId": "cli-old", "title": "Shop 1", "cwd": str(self.work), **extra}),
                                encoding="utf-8")
 
+    def unpin(self, seconds):
+        """A sleep during which the owner removes the pin, before the time passes."""
+        self.set_record()
+        self.sleep(seconds)
+
     def row(self, kind, at, **extra):
         return {"type": kind, "timestamp": datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z"), **extra}
 
@@ -212,11 +217,7 @@ class Reap(Machinery, unittest.TestCase):
     def test_a_pin_removed_before_the_wait_ends_lets_the_check_end_the_chat(self):  # #1669
         self.set_record(isStarred=True)
 
-        def unpin(seconds):
-            self.set_record()
-            self.sleep(seconds)
-
-        with mock.patch.object(session_reap, "WAIT", 3600), mock.patch.object(session_reap, "sleep", unpin):
+        with mock.patch.object(session_reap, "WAIT", 3600), mock.patch.object(session_reap, "sleep", self.unpin):
             self.assert_ended()
         self.assertIn("it is pinned", self.logged())
 
@@ -634,11 +635,7 @@ class Close(Machinery, unittest.TestCase):
     def test_a_pin_removed_before_the_wait_ends_lets_the_close_print_the_calls(self):
         self.set_record(isStarred=True)
 
-        def unpin(seconds):
-            self.set_record()
-            self.sleep(seconds)
-
-        with mock.patch.object(session_reap, "sleep", unpin):
+        with mock.patch.object(session_reap, "sleep", self.unpin):
             self.assertEqual(2, len(self.calls(self.close(wait=3600))))
 
     def test_the_calls_say_the_chat_stays_openable_name_the_off_setting_and_delete_nothing(self):
