@@ -11,6 +11,7 @@ It applies to every reply and file, and skill messages and drafted documents go 
 ## Rules
 - Something broken, failing or slow: run the `diagnosing-bugs` loop before changing code
 - Asked to update OliverCode: run `olivercode update`, `olivercode health`, `olivercode place` and `bash scripts/validate.sh`, and report each result
+- Write the least code that does the job: reuse what exists, add nothing unasked, keep tests and documents lean, and never remove working features to shrink it
 - Before committing, run the repo's own validation per its `CLAUDE.md`, never OliverCode's
 - `$OC/docs/GATES.md` lists the gates, and `.githooks/pre-commit` fails open when `core.hooksPath` is unset
 - A request that changes files is filed and built per `$OC/docs/RULES.md` ("The backlog"), and a chat never builds a board story by hand. The `audit` skill runs only when named
