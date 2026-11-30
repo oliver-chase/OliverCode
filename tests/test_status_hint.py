@@ -471,6 +471,47 @@ class LongThread(unittest.TestCase):
             self.assertIn("Follow the start step `olivercode handoff write` printed.", out)
             self.assertNotIn("Start: call start_session", out)
 
+    def settings(self, window, recorded=183_000):
+        """A temporary HOME whose settings hold `window`, with install's record of `recorded`, or no record when None."""
+        os.environ["HOME"] = str(self.tmp)  # restored with the patch
+        (self.tmp / ".claude").mkdir(exist_ok=True)
+        (self.tmp / ".claude" / "settings.json").write_text(json.dumps({} if window is None else {"autoCompactWindow": window}), encoding="utf-8")
+        record = self.tmp / health_checks.AUTO_COMPACT_RECORD
+        record.unlink(missing_ok=True)
+        if recorded:
+            record.write_text(json.dumps({"window": recorded, "at": 0}), encoding="utf-8")
+
+    def held(self, session="s1"):
+        return hint.held_note({"session_id": session, "transcript_path": str(self.transcript)})
+
+    def test_while_settings_hold_the_window_install_recorded_each_size_comes_100_000_later(self):  # #1757
+        self.settings(183_000)
+        for size in (200_000, 250_000, 299_999):
+            self.size(size)
+            self.assertEqual(("", ""), (self.added(), self.held()), size)
+        self.size(300_000)
+        self.assertIn("context is 300,000 tokens, past 300,000", self.added())
+        self.size(349_999)
+        self.assertEqual(("", ""), (self.added(), self.held()))
+        self.size(350_000)
+        self.assertIn("context is 350,000 tokens, past 350,000", self.held())
+        for _ in range(2):
+            out = self.added()
+            self.assertIn("context is 350,000 tokens, past 350,000", out)
+            self.assertIn("the handoff is not written yet", out)
+        self.handoff("write", "s1")
+        self.assertIn("past 350,000, and the next chat has not started", self.added())
+
+    def test_with_no_recorded_window_or_another_value_the_sizes_stay(self):  # #1757
+        for number, (window, recorded) in enumerate(((None, None), (183_000, None), (400_000, 183_000), (None, 183_000))):
+            self.settings(window, recorded)
+            session = f"s{number}"
+            self.size(200_000)
+            self.assertIn("past 200,000", self.added(session=session), (window, recorded))
+            self.size(250_000)
+            self.assertIn("past 250,000", self.added(session=session), (window, recorded))
+            self.assertIn("past 250,000", self.held(session), (window, recorded))
+
     def test_a_headless_builder_gets_nothing(self):
         for size in (210_000, 400_000):
             self.size(size)
