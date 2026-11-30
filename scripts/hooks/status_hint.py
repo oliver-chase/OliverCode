@@ -52,6 +52,7 @@ STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait fo
 CHARS = 1200 # the board line and the open list, about three hundred tokens, is what a status answer needs
 FOLLOW = ("`olivercode watch REPO` prints each story's stage live with its time, tokens and API-price equivalent, at no model cost.\n"  # how the owner follows a run (#1518)
           "`olivercode status` shows the open count, pace and what is next, at no model cost.")
+ASK_HINT = "Start your message with `ask:` to send it to the model."  # said by the answer that blocks a status question (#1747)
 # A question about the board only: "status" alone, or "status" in a question or a status-of phrase. "the PR status is red" and "add a status field" are not questions.
 STATUS_RE = re.compile(r"\bwhat(?:'s| is| are)\s+(?:the\s+)?status\b|\bstatus\s+(?:of|on)\b|^\s*(?:any\s+|the\s+)?status\s*\??\s*$"
                        r"|\bwhat(?:'s| is| are)\s+(?:still\s+)?(?:building|left|running|in progress|open)\b|\bhow far\b"
@@ -344,12 +345,13 @@ def stop_note(data: dict) -> str:
 
 
 def block_reason(path: Path) -> str:
-    """The reason shown to the owner when a status-only prompt is blocked: the digest's lines and the two commands that follow a run, or a note that none is written yet."""
+    """The reason shown to the owner when a status-only prompt is blocked: the digest's lines and the two commands that follow a run, or a note that none is
+    written yet, then how to send the message to the model."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
-        return f"No status digest is written yet at {path}. Write it with `olivercode status digest`."
-    return f"Status from the status file {path}:\n{open_part(text)}\n{FOLLOW}"
+        return f"No status digest is written yet at {path}. Write it with `olivercode status digest`. {ASK_HINT}"
+    return f"Status from the status file {path}:\n{open_part(text)}\n{FOLLOW}\n{ASK_HINT}"
 
 
 def main() -> int:

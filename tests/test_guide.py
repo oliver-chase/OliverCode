@@ -2,10 +2,13 @@
 
 import ast
 import contextlib
+import importlib
+import inspect
 import io
 import json
 import os
 import re
+import textwrap
 import unittest
 from unittest import mock
 from _support import REPO_ROOT, load_script, quiet, temp_dir
@@ -58,6 +61,268 @@ def settings_read(files):
             if isinstance(value, str):
                 found[value] = path.name
     return found
+
+
+# What a user can ask for that no launcher row or tour line names, each with the reason (#1747). A command with no row has the name "".
+UNLISTED = {
+    ("conform", ""): "an older release's `update` runs it in the code it just pulled",
+    ("version", ""): "only `version cut`, the older spelling of version-cut, is answered",
+    ("version-cut", "--commit"): "the nightly job passes it, and a cut commits with or without it",
+    ("validated", "snapshot"): "scripts/validate.sh passes it before the gates start",
+}
+# A message prefix a hook reads that the user never types, each with the reason.
+UNTYPED_PREFIXES = {"system-notification:": "the app opens its own notices with it"}
+OPTION_RE = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
+WORD_NAME_RE = re.compile(r"--[a-z][a-z-]*|[a-z][a-z-]*")
+PREFIX_RE = re.compile(r"[a-z][a-z -]*:")
+
+
+def usage_names(text, commands):
+    """{command: names} for each option and subcommand the usage lines in TEXT show. `|` parts the forms of a line, and a part that opens with no
+    command belongs to the one before it."""
+    found = {}
+    for line in text.splitlines():
+        command = None
+        for part in line.split("|"):
+            head = re.match(r"[\s\[(]*(?:.*?Usage:\s*)?(?:olivercode ([a-z][a-z-]*))?\s*(.*)", part)
+            rest = head[2]
+            if head[1]:
+                command = head[1]
+            elif command and (other := re.match(r"([a-z][a-z-]*)\s*(.*)", rest)) and other[1] in commands:
+                command, rest = other[1], other[2]
+            if command:
+                sub = re.match(r"\[?([a-z][a-z-]*)(?![\w-])", rest)
+                found.setdefault(command, set()).update(OPTION_RE.findall(rest), [sub[1]] if sub else [])
+    return found
+
+
+def usage_texts(path):
+    """Each text in the file that is assigned to a name holding `usage`, or that holds `Usage:`."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and "usage" in t.id.lower() for t in node.targets):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                yield node.value.value
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "Usage:" in node.value:
+            yield node.value
+
+
+class ParserReader:
+    """The options and subcommands a flag parser reads, followed from the argument list through each function it is passed to. The forms read:
+    a comparison of an argument, or of what was taken from the list, with a text, a tuple or a list; `"--x" in` the list; the flag sets of
+    `cli.flags`; the flag of `cli.take_flag`; and the keys of a dict read with `.get(argument)`."""
+
+    def __init__(self):
+        self.found, self.seen = {}, set()
+
+    def function(self, command, func, params):
+        if (command, func, params) in self.seen:
+            return
+        self.seen.add((command, func, params))
+        tree = ast.parse(textwrap.dedent(inspect.getsource(func))).body[0]
+        self.block(command, tree, func.__globals__, set(params))
+
+    def block(self, command, tree, namespace, lists):
+        """Read TREE, in which the names in LISTS hold argument lists."""
+        namespace, held, lists, tables = dict(namespace), set(lists), set(lists), {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "lib":
+                for alias in node.names:
+                    module = importlib.import_module(node.module)
+                    value = getattr(module, alias.name, None) or importlib.import_module(f"{node.module}.{alias.name}")
+                    namespace[alias.asname or alias.name] = value
+
+        def derived(e):
+            if isinstance(e, ast.Name):
+                return e.id in held
+            if isinstance(e, (ast.Subscript, ast.Starred, ast.NamedExpr)):
+                return derived(e.value)
+            if isinstance(e, ast.IfExp):
+                return derived(e.body) or derived(e.orelse)
+            if isinstance(e, (ast.Tuple, ast.List)):
+                return any(map(derived, e.elts))
+            if isinstance(e, ast.BoolOp):
+                return any(map(derived, e.values))
+            if isinstance(e, ast.ListComp):
+                return derived(e.generators[0].iter)
+            if isinstance(e, ast.Call):
+                name = _called(e)
+                if name in ("pop", "lower", "strip") and isinstance(e.func, ast.Attribute):
+                    return derived(e.func.value)
+                return name in ("list", "set", "dict", "zip", "flags", "_flags", "take_flag", "_take_flag", "_take_root_flag") and any(map(derived, e.args))
+            return False
+
+        def listed(e):
+            """Whether E is a list of arguments, which a function it is passed to may parse, and not one argument."""
+            if isinstance(e, ast.Name):
+                return e.id in lists
+            if isinstance(e, ast.Subscript):
+                return isinstance(e.slice, ast.Slice) and listed(e.value)
+            if isinstance(e, ast.List):
+                return any(isinstance(x, ast.Starred) and listed(x.value) for x in e.elts)
+            if isinstance(e, ast.ListComp):
+                return listed(e.generators[0].iter)
+            return isinstance(e, ast.Call) and _called(e) == "list" and any(map(listed, e.args))
+
+        def assign(target, value):
+            if isinstance(value, ast.IfExp) and isinstance(value.body, ast.Tuple):
+                value = value.body
+            if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+                for t, v in zip(target.elts, value.elts):
+                    assign(t, v)
+            elif isinstance(target, ast.Tuple) and derived(value):
+                held.update(t.id for t in target.elts if isinstance(t, ast.Name))
+                if _called(value) in ("take_flag", "_take_flag", "_take_root_flag"):
+                    lists.add(target.elts[1].id)
+            elif isinstance(target, ast.Name):
+                if derived(value):
+                    held.add(target.id)
+                if listed(value):
+                    lists.add(target.id)
+                if _called(value) == "get" and isinstance(value.func.value, ast.Dict) and value.args and derived(value.args[0]):
+                    tables[target.id] = value.func.value
+
+        before = None
+        while before != (len(held), len(lists), len(tables)):
+            before = (len(held), len(lists), len(tables))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        assign(target, node.value)
+                elif isinstance(node, ast.NamedExpr):
+                    assign(node.target, node.value)
+                elif isinstance(node, ast.comprehension):
+                    assign(node.target, node.iter)
+
+        names = self.found.setdefault(command, set())
+
+        def texts(e):
+            return [n.value for n in ast.walk(e) if isinstance(n, ast.Constant) and isinstance(n.value, str) and WORD_NAME_RE.fullmatch(n.value)]
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
+                left, right = node.left, node.comparators[0]
+                if derived(left):
+                    names.update(texts(right))
+                elif derived(right):
+                    names.update(t for t in texts(left) if t.startswith("--"))
+            if not isinstance(node, ast.Call):
+                continue
+            if _called(node) == "get" and isinstance(node.func.value, ast.Dict) and node.args and derived(node.args[0]):
+                names.update(t for key in node.func.value.keys for t in texts(key))
+            if isinstance(node.func, ast.Name) and node.func.id in tables:
+                for value in tables[node.func.id].values:
+                    self.call(command, value, node, namespace, listed)
+                continue
+            called = self.resolve(node.func, namespace)
+            if called is cli.flags:  # its flag sets are read here, and its own body names no command's flag
+                names.update(t for arg in node.args[1:] for t in texts(arg) if t.startswith("--"))
+                continue
+            if called is cli.take_flag:
+                names.update(texts(node.args[1]))
+            self.call(command, node.func, node, namespace, listed)
+
+    @staticmethod
+    def resolve(expr, namespace):
+        if isinstance(expr, ast.Name):
+            return namespace.get(expr.id)
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            return getattr(namespace.get(expr.value.id), expr.attr, None)
+        return None
+
+    def call(self, command, expr, node, namespace, listed):
+        func = self.resolve(expr, namespace)
+        if not inspect.isfunction(func) or not func.__code__.co_filename.startswith(str(REPO_ROOT / "scripts")):
+            return
+        order = list(inspect.signature(func).parameters)
+        params = [order[i] for i, arg in enumerate(node.args[:len(order)]) if listed(arg)]
+        params += [k.arg for k in node.keywords if k.arg and listed(k.value)]
+        if params:
+            self.function(command, func, tuple(params))
+
+
+def accepted_names():
+    """{command: names} the launcher accepts: what each command's flag parser reads, what each usage line in scripts/ shows and the guide's topics."""
+    reader = ParserReader()
+    main = ast.parse(textwrap.dedent(inspect.getsource(launcher.main))).body[0]
+    for node in main.body:
+        if not isinstance(node, ast.If):
+            continue
+        for test in ast.walk(node.test):
+            if isinstance(test, ast.Compare) and ast.unparse(test.left) == "cmd" and isinstance(test.comparators[0], ast.Constant):
+                reader.block(test.comparators[0].value, ast.Module(body=[ast.Expr(node.test), *node.body], type_ignores=[]), vars(launcher), {"argv"})
+    found = reader.found
+    found["guide"] |= set(cmd_guide.TOPICS)
+    for path in [REPO_ROOT / "scripts" / "olivercode", *sorted((REPO_ROOT / "scripts" / "lib").glob("*.py"))]:
+        for text in usage_texts(path):
+            for command, names in usage_names(text, found).items():
+                if command in found:
+                    found[command] |= names
+    return found
+
+
+def unnamed_options(commands, accepted):
+    """(command, name) for each accepted option or subcommand that the usage in the command's rows does not name, and (command, "") with no row."""
+    rows = {}
+    for row, _ in commands:
+        parts = row.split(None, 2)
+        rows[parts[1]] = rows.get(parts[1], "") + " " + "".join(parts[2:])
+    missing = []
+    for command, names in sorted(accepted.items()):
+        if command not in rows:
+            missing.append((command, ""))
+            continue
+        missing += [(command, name) for name in sorted(names) if not re.search(rf"(?<![\w-]){name}(?![\w-])", rows.get(command, ""))]
+    return missing
+
+
+def skill_modes(skills):
+    """{phrase: where} for each skill section whose heading is one of that skill's quoted trigger phrases."""
+    found = {}
+    for md in sorted(skills.glob("*/SKILL.md")):
+        text = md.read_text(encoding="utf-8")
+        phrases = {p.lower() for p in quoted_phrases(text.split("\n---", 1)[0])}
+        for heading in re.findall(r"(?m)^##+ +(.+?)\s*$", text):
+            if heading.lower() in phrases:
+                found[heading.lower()] = f"the section '{heading}' of the {md.parent.name} skill"
+    return found
+
+
+def quoted_phrases(text):
+    """The phrases TEXT puts in quotes. An apostrophe inside a word opens and closes none."""
+    body = re.sub(r"(?s)^.*?description:\s*[\"'>|-]*", "", text)
+    return [a or b for a, b in re.findall(r"(?<!\w)'(.+?)'(?!\w)|\"([^\"]+)\"", body)]
+
+
+def hook_prefixes(hooks):
+    """{prefix: file} for each message prefix a hook reads, in two forms: a pattern given to `re.compile` that is a word and a colon, after an
+    optional `^` and `\\s*`, and such a text given to `startswith`, alone, in a tuple or through a module constant."""
+    found = {}
+    for path in sorted(hooks.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        consts = {t.id: n.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and node.args):
+                continue
+            arg = node.args[0]
+            if _called(node) == "compile" and isinstance(arg, ast.Constant):
+                texts = [re.sub(r"^\^?(?:\\s\*)?", "", str(arg.value))]
+            elif _called(node) == "startswith":
+                arg = consts.get(arg.id, arg) if isinstance(arg, ast.Name) else arg
+                texts = [n.value for n in ast.walk(arg) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+            else:
+                continue
+            found.update({text: path.name for text in texts if PREFIX_RE.fullmatch(text)})
+    return found
+
+
+def unlisted_features(commands, accepted, skills, hooks, mode_lines):
+    """One line for each option, subcommand, skill mode and hook prefix a user has no way to learn of, naming what to add."""
+    out = [f"olivercode {command}: add {name or 'a row'} to cli.COMMANDS" for command, name in unnamed_options(commands, accepted)
+           if (command, name) not in UNLISTED]
+    out += [f"{phrase}: add a line to cmd_guide.MODE_LINES for {where}" for phrase, where in skill_modes(skills).items() if phrase not in mode_lines]
+    out += [f"{prefix}: add a line to cmd_guide.MODE_LINES for the prefix {name} reads" for prefix, name in hook_prefixes(hooks).items()
+            if prefix not in mode_lines and prefix not in UNTYPED_PREFIXES]
+    return out
 
 
 class LocalFile(unittest.TestCase):
@@ -124,6 +389,55 @@ class TestNothingIsMissed(unittest.TestCase):
                           'local = load_local()\nlocal["byIndex"]\n"byMember" in local\nlocal_config.settings()["bySettings"]\n'
                           'other.get("notASetting")\n')
         self.assertEqual({"byConstant", "bySetting", "byGet", "byIndex", "byMember", "bySettings"}, set(settings_read([source])))
+
+
+class TestEveryFeatureCanBeLearned(LocalFile):
+    SKILLS, HOOKS = REPO_ROOT / "skills", REPO_ROOT / "scripts" / "hooks"
+
+    def test_every_option_subcommand_mode_and_prefix_is_listed(self):
+        missing = unlisted_features(cli.COMMANDS, accepted_names(), self.SKILLS, self.HOOKS, cmd_guide.MODE_LINES)
+        self.assertEqual([], missing, "\n".join(missing))
+
+    def test_the_check_reads_each_part_it_checks_and_no_exemption_is_stale(self):
+        accepted = accepted_names()
+        for command, names in (("status", "digest usage --days --hours --root"), ("dispatch", "--plan --from --dry-run"),
+                               ("install", "--show-allow"), ("owner", "add done --answer --session --tab --after --check --decision"),
+                               ("backlog-setup", "--apply --commit --story"), ("board", "fit sync --title --config --dry-run --schedule"),
+                               ("drain", "--stop --hours --parallel --goal"), ("wip", "save --session --to"), ("discover", "--root"),
+                               ("handoff", "write close --busy"), ("guide", "tour skills design")):
+            self.assertEqual(set(), set(names.split()) - accepted[command], command)
+        self.assertIn("heads down", skill_modes(self.SKILLS))
+        self.assertIn("ask:", hook_prefixes(self.HOOKS))
+        self.assertEqual(set(), set(UNLISTED) - set(unnamed_options(cli.COMMANDS, accepted)))
+        self.assertEqual(set(), set(UNTYPED_PREFIXES) - set(hook_prefixes(self.HOOKS)))
+
+    def test_it_reports_an_option_taken_out_a_skill_mode_and_a_hook_prefix_with_no_line(self):
+        commands = [(row.replace(" [--show-allow]", ""), desc) for row, desc in cli.COMMANDS]
+        folder = temp_dir(self)
+        (folder / "skills" / "sample").mkdir(parents=True)
+        (folder / "skills" / "sample" / "SKILL.md").write_text("---\nname: sample\ndescription: Trigger on 'quiet mode'.\n---\n## Quiet mode\n")
+        (folder / "hooks").mkdir()
+        (folder / "hooks" / "reader.py").write_text('SKIPS = ("later:",)\nprompt.startswith(SKIPS)\nre.compile(r"\\s*now:")\n')
+        found = unlisted_features(commands, accepted_names(), folder / "skills", folder / "hooks", cmd_guide.MODE_LINES)
+        self.assertEqual(["olivercode install", "quiet mode", "later", "now"], [line.split(":")[0] for line in found])
+        self.assertIn("--show-allow", found[0])
+
+    def test_the_tour_shows_each_usage_each_skills_phrases_and_each_mode(self):
+        text = quiet(cmd_guide.command_guide, REPO_ROOT, "tour")[1]
+        lines = text.splitlines()
+        for row, _ in cli.COMMANDS:
+            if len(row.split()) > 2:
+                self.assertIn(f"      {row}", lines)
+        for md in self.SKILLS.glob("*/SKILL.md"):
+            line = next(l for l in lines if l.startswith(f"  {md.parent.name}: "))
+            phrases = quoted_phrases(md.read_text(encoding="utf-8").split("\n---", 1)[0])
+            self.assertTrue(phrases, md.parent.name)
+            for phrase in phrases:
+                self.assertIn(phrase, line)
+        for mode in ("heads down", "audit and fix", "ask:", "stop", "do this first", "drop that"):
+            rows = [l for l in lines if l.startswith(f"  {mode.rstrip(':')}: ")]
+            self.assertEqual(1, len(rows), mode)
+            self.assertIn(mode, rows[0].split(": ", 1)[1])
 
 
 class TestAdoptionTour(unittest.TestCase):

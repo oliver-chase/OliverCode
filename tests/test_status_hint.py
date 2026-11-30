@@ -94,7 +94,7 @@ class StatusOnly(unittest.TestCase):
         blocked = json.loads(status.stdout)
         self.assertEqual("block", blocked["decision"])
         self.assertIn("Board: owner/repo: 3 open stories.", blocked["reason"])
-        self.assertTrue(blocked["reason"].endswith(f"#979 P1 Stories build one at a time\n{FOLLOW}"), blocked["reason"])
+        self.assertTrue(blocked["reason"].endswith(f"#979 P1 Stories build one at a time\n{FOLLOW}\nStart your message with `ask:` to send it to the model."), blocked["reason"])
         self.assertIn("additionalContext", self.run_hook("what is building? and fix the parser").stdout)
         self.assertEqual("", self.run_hook("ask: what is building?").stdout)
         self.assertEqual("", self.run_hook("fix the parser bug").stdout)

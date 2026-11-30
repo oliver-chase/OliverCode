@@ -2,7 +2,8 @@
 
 `olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives, read from the launcher's command table, docs/GATES.md,
 the hooks' own docstrings and the skills' own descriptions, so it cannot drift from them. `olivercode guide tour` lists all of
-them with every setting, and says which settings are saved without printing a value (#1674)."""
+them with each command's usage, each skill's phrases, each mode in MODE_LINES and every setting, and says which settings are saved without printing a value
+(#1674, #1747)."""
 
 from __future__ import annotations
 
@@ -98,6 +99,18 @@ SETTING_LINES = {
     "timeZone": "The time zone that times print in",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
+}
+# One line for each mode a user asks for by words in a chat: what it does and how to ask. The guide tests fail for a skill section named by one of
+# its trigger phrases, or a message prefix a hook reads, that has no line here.
+MODE_LINES = {
+    "heads down": "Say heads down in a chat, with a time, a spending cap, both or neither: it starts a run that works your repos' queues, "
+                  "asks you its questions there and records your answers",
+    "audit and fix": "Say audit and fix to have an audit fix what it files, where an audit of a whole repo otherwise stops at the report and the filed issues",
+    "ask:": "Start a message with `ask:` to send a status question to the model, where a message that is only a status question is otherwise "
+            "answered from the status file with no model turn",
+    "stop": "Say stop with a request made in the middle of a task to change the order of work, which a new request otherwise joins without reordering",
+    "do this first": "Say do this first with a mid-task request to move it ahead of the other work",
+    "drop that": "Say drop that in the middle of a task to take that work out of the order",
 }
 
 
@@ -223,8 +236,9 @@ def _design_topic(oc_root: Path) -> list[str]:
 def _tour_topic(oc_root: Path) -> list[str]:
     saved = local_config.load_local()
     groups = (
-        ("Commands", [(cmd.split()[1], first_sentence(desc)) for cmd, desc in COMMANDS]),
-        ("Skills", [(name, first_sentence(text)) for name, text in skill_triggers(oc_root)]),
+        ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
+        ("Skills", skill_triggers(oc_root)),
+        ("Modes, and how to ask for each", [(name.rstrip(":"), line) for name, line in MODE_LINES.items()]),
         ("Scheduled jobs", [(name, f"{line}. `olivercode {cmd} --schedule` turns it on") for name, (cmd, line) in JOBS.items()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
