@@ -619,6 +619,12 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual(["Files area"], [part for part, _ in check_body(body, files=True, blocker=True, fit=True, new=True)])
         record = json.loads(intake.seen_path().read_text())["seen"]["speed:o/r:300"]
         self.assertEqual((77, True), (record["story"], bool(record["filed_on"])))
+        self.assertNotIn("olivercode overlap", body)  # no tests/test_*.py in this repo
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_a.py").write_text("")
+        _, with_tests = intake.speed_story_text({"repo": "r", "times": [400], "budget": 300, "slowest": []}, self.root, "speed:o/r:300")
+        for part in ("`olivercode overlap .`", "Removes tests line", "every test and assertion is kept"):
+            self.assertIn(part, with_tests)
 
     def test_the_card_update_sends_against_a_config_with_or_without_work_type(self):  # over budget
         from lib import cmd_dispatch
