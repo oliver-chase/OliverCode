@@ -544,6 +544,12 @@ class TestUnknownArgsRejected(unittest.TestCase):
     def test_invalid_command_still_fails(self):
         result = self._run("not-a-command")
         self.assertNotEqual(result.returncode, 0)
+        # Commands removed from the launcher (#1767) fail as unknown, at once.
+        for args in (("rule", "check", "--repo", "."), ("decisions", "show"), ("overlap", ".")):
+            with self.subTest(args):
+                gone = self._run(*args)
+                self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
+                self.assertIn("is not a valid command", gone.stdout + gone.stderr)
 
     def test_help_aliases_all_exit_zero(self):
         for args in ([], ["--help"], ["-h"], ["help"]):

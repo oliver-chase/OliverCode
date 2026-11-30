@@ -13,7 +13,6 @@ What the harness covers today:
 - Commit and push gates that refuse unsafe or incomplete work, with a health check that the gates still run in OliverCode and each adopted repo
 - Machine health and placement checks, plus scheduled jobs that report on boards with no model call
 - A GitHub budget that every session shares
-- A decision ledger that keeps the owner's exact words for each decision
 
 Also in place: a check that policy cannot turn off silently. Failures are reported, and none becomes a story, a gate or an issue edit by itself. Fresh-clone portability, second-device sync and honest token counts are tracked on the backlog.
 
@@ -61,7 +60,6 @@ Think of a professional kitchen. Claude Code is a talented chef who can cook any
 | The nightly close-down checklist | Scheduled jobs | Health, maintenance and board reports, with no model |
 | The recipe binder every cook follows | Rules, voice and design files | Loaded into every session |
 | The training manuals | Skills | How to audit, file a story, plan and diagnose a bug |
-| The decision log | Decisions | What you decided, in your own words |
 
 Each ticket gets a cook who starts fresh and leaves when the plate goes out, which is why a story costs a fraction of what a long chat costs.
 
@@ -103,11 +101,11 @@ python3 scripts/olivercode health
 | Job | Commands |
 | --- | --- |
 | Install and update | `olivercode install`, `olivercode uninstall`, `olivercode update`, `olivercode bootstrap`, `olivercode sync-hooks`, `olivercode place`, `olivercode clean`, `olivercode worktree`, `olivercode commit-check` |
-| Check a machine or a repo | `olivercode health`, `olivercode status`, `olivercode status digest`, `olivercode maintain`, `olivercode limits`, `olivercode overlap` |
+| Check a machine or a repo | `olivercode health`, `olivercode status`, `olivercode status digest`, `olivercode maintain`, `olivercode limits` |
 | Run and land work | `olivercode dispatch`, `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Version and docs | `olivercode version-cut`, `olivercode docs-check` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode board sync`, `olivercode gh-limit` |
-| Owner and decisions | `olivercode owner`, `olivercode decisions`, `olivercode handoff`, `olivercode rule` |
+| Owner and decisions | `olivercode owner`, `olivercode handoff` |
 | Fleet and policy | `olivercode discover`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 

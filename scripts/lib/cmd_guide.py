@@ -59,10 +59,10 @@ EXAMPLE = (
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
-    ("Check and maintain your setup", "health · maintain · limits · overlap · place · clean"),
+    ("Check and maintain your setup", "health · maintain · limits · place · clean"),
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · board sync · gh-limit"),
-    ("Keep track of work", "status · status digest · owner · decisions · handoff · rule"),
+    ("Keep track of work", "status · status digest · owner · handoff"),
     ("Releases and documentation", "version-cut · docs-check · commit-check · guide"),
 )
 WHEN_TO_USE = (
