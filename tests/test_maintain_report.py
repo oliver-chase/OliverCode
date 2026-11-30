@@ -1,5 +1,7 @@
 """olivercode maintain: stale docs, the report, the schedule, tidying and the main checkout."""
 
+import contextlib
+import io
 import plistlib
 import subprocess
 import unittest
@@ -7,7 +9,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import git, git_env, quiet, scratch_repo
-from lib import failure_log, hygiene, maintain, placement
+from lib import cmd_owner, failure_log, health_checks, hygiene, maintain, placement, repo_repair
 
 
 class TestStaleDocs(Base):
@@ -38,7 +40,6 @@ class TestReport(Base):
         self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
 
     def test_a_decision_is_queued_for_the_owner_once_while_it_stays_open(self):
-        from lib import cmd_owner
         problems = [maintain.Problem("placement", "repo out of place: /x. move it")]
         quiet(maintain.report, problems, True)
         quiet(maintain.report, problems, True)
@@ -51,6 +52,168 @@ class TestReport(Base):
 
     def test_usage_error_exits_one(self):
         self.assertEqual(quiet(maintain.command_maintain, ["--bogus"])[0], 1)
+
+
+OUT = maintain.Problem("placement", "repo out of place: /x. move it")
+LINE = "maintain placement: repo out of place: /x. move it"
+GONE = "the daily job no longer reports it"
+
+
+class TestOwnerLines(Base):
+    """The daily job's owner lines stay while it reports them and close once it stops (#1723)."""
+
+    def daily(self, fix=True, real=(), cfg=None, with_health=True, **found):
+        """A daily run and its report, on this machine's config unless `cfg` is given. Each check returns found[its name] or nothing, and one named
+        in `real` runs."""
+        checks = [n for n in dir(maintain) if n.startswith("check_") and n[6:] not in real]
+        with contextlib.ExitStack() as patches:
+            for name in checks:
+                patches.enter_context(mock.patch.object(maintain, name, return_value=found.get(name[6:], [])))
+            for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_checks, "memory_pressure", None),
+                                        (maintain.agent_loop, "append_run_log", None)):
+                patches.enter_context(mock.patch.object(target, name, return_value=value))
+            problems = quiet(maintain.run, fix, cfg, with_health)[0]
+            quiet(maintain.report, problems, fix)
+
+    def lines(self, status="open"):
+        return [i["step"] for i in cmd_owner.items() if i["status"] == status]
+
+    def test_a_line_stays_while_its_problem_is_reported_and_closes_once_when_it_is_gone(self):
+        for step in ("health", "tidy", "branches"):
+            self.daily(**{step: [maintain.Problem(step, "still there")]})
+            self.assertEqual(0, cmd_owner.retire_removed())
+            self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in cmd_owner.open_items()])
+            self.daily()
+            self.assertEqual([], self.lines(), step)
+        before = cmd_owner.path().read_text()
+        self.daily()
+        self.assertEqual(before, cmd_owner.path().read_text())
+        self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items()})
+
+    def test_a_suite_line_closes_only_when_the_suite_ran(self):
+        cmd_owner.add("maintain", "maintain suite: the clean-clone suite failed on commit abc: m")
+        self.daily()
+        self.assertEqual(1, len(self.lines()))
+        with mock.patch.object(maintain.local_config, "setting", return_value="main"), \
+                mock.patch.object(maintain, "run_clean_clone_suite", return_value={"exit": 0, "tests": 1, "commit": "abc"}):
+            self.daily(real=("suite",))
+        self.assertEqual([], self.lines())
+
+    def test_a_step_that_did_not_run_keeps_its_line(self):
+        for step in ("checkout", "gaps", "outsiders", "health"):
+            cmd_owner.add("maintain", f"maintain {step}: x")
+        self.daily(cfg=self.cfg, with_health=False)  # a caller's own config runs none of this machine's steps, and health is off
+        self.assertEqual(4, len(self.lines()))
+
+    def test_a_step_that_reports_a_failed_read_keeps_its_lines(self):
+        failed = OSError("disk full")
+        reads = (("gaps", "failure_gaps", mock.patch.object(maintain, "failure_gaps", side_effect=failed)),
+                 ("queues", "queues", mock.patch("lib.denials.close_resolved", side_effect=failed)),
+                 ("outsiders", "outsiders", mock.patch("lib.cmd_sweep.boards", side_effect=failed)))
+        for step, check, patch in reads:
+            cmd_owner.add("maintain", f"maintain {step}: an earlier line")
+            with patch:
+                self.daily(real=(check,))
+            self.assertIn(f"maintain {step}: an earlier line", self.lines())
+            if step == "gaps":  # a failed read of gaps still queues
+                self.assertIn("maintain gaps: the failing checks could not be read: disk full", self.lines())
+        for text in ("the outside check did not run for o/r: GitHub is held or a read failed",
+                     "the comment limit of o/r was not checked: GitHub is held or the read failed"):
+            with mock.patch("lib.cmd_sweep.boards", return_value=[]), mock.patch("lib.outsiders.check"), \
+                    mock.patch("lib.outsiders.warn", return_value=[text]):
+                self.daily(real=("outsiders",))
+            self.assertIn("maintain outsiders: an earlier line", self.lines(), text)
+        cmd_owner.add("maintain", "maintain checkout: an earlier line")
+        scratch_repo(self.root / "oc")
+        git(self.root / "oc", "remote", "add", "origin", str(self.root / "no-such-repo"))
+        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"):
+            self.daily(real=("main_checkout",))
+        self.assertIn("maintain checkout: an earlier line", self.lines())
+
+    def test_a_repo_root_that_cannot_be_listed_closes_nothing(self):
+        cmd_owner.add("maintain", LINE)
+        self.cfg = placement.Config(root=self.root / "unmounted", worktrees=self.cfg.worktrees, archive=self.cfg.archive, watch=[], allow=[])
+        self.daily()
+        self.assertEqual([LINE], self.lines())
+
+    def test_a_line_the_report_does_not_own_stays_open(self):
+        others = [("maintain", "outsider o/r#4 (issue, open) by someone: https://example.com/4"), ("s1", "maintain placement: asked by a chat"),
+                  ("maintain", "maintain a step no job runs: x")]
+        for session, step in others:
+            cmd_owner.add(session, step)
+        self.daily()
+        self.assertEqual([step for _, step in others], self.lines())
+
+    def test_check_only_closes_nothing(self):
+        cmd_owner.add("maintain", LINE)
+        self.daily(fix=False)
+        self.assertEqual([LINE], self.lines())
+
+    def test_an_answered_problem_is_queued_again_only_after_a_run_stopped_reporting_it(self):
+        self.daily(placement=[OUT])
+        cmd_owner.close(1, answer="Leave it.")
+        self.daily(placement=[OUT])
+        report = (self.home / "maintenance.log").read_text()
+        self.assertEqual([], self.lines())
+        self.assertEqual(2, report.count(f"[NEEDS A DECISION] {OUT.step}: {OUT.text}"))
+        self.daily(fix=False)
+        self.daily(placement=[OUT])
+        self.assertEqual([], self.lines())
+        self.daily()
+        self.daily(placement=[OUT])
+        self.daily(placement=[OUT])
+        self.assertEqual([LINE], self.lines())
+        self.assertEqual(["Leave it."], [i["answer"] for i in cmd_owner.items() if i["status"] == "done"])
+
+    def test_a_line_closed_with_no_answer_is_queued_again(self):
+        self.daily(placement=[OUT])
+        cmd_owner.close(1)
+        self.daily(placement=[OUT])
+        self.assertEqual([LINE], self.lines())
+
+    def test_a_list_is_named_on_one_line_and_a_secret_one_by_its_first_line(self):
+        listed = maintain.Problem("tidy", "2 worktree(s) stay:\n    /a (dirty)\n    /b (dirty)")
+        secret = maintain.Problem("tidy", "1 process(es):\n    token=abc123")
+        both = maintain.Problem("docs", "password: hunter2")
+        for _ in range(2):
+            self.daily(tidy=[listed, secret], docs=[both])
+        self.assertEqual(["maintain tidy: 2 worktree(s) stay: /a (dirty); /b (dirty)", "maintain tidy: 1 process(es):"], self.lines())
+        self.assertEqual([], self.lines("done"))
+
+    def test_a_day_alone_makes_no_new_line(self):
+        trees = [placement.Worktree(self.root / "w", "b", True, False, self.root)]
+
+        def day(age, days):
+            record = self.home / "suite.json"
+            record.write_text('{"exit": 0, "commit": "abc", "at": 0}')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(health_checks, "setting", return_value="main"):
+                health_checks._check_clean_clone_suite(record, now=days * 86400, head="abc")
+            suite = maintain.Problem("health", out.getvalue().split("[FAIL] ")[1].strip())
+            with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
+                    mock.patch.object(maintain.gitfiles, "run", return_value=mock.Mock(stdout=age)):
+                tidy = maintain.check_tidy(self.cfg, False, ps_text=f"12 {days}-00:00:00 {maintain.getpass.getuser()} python3\n",
+                                           tasks_dir=self.claude / "none")
+            self.daily(tidy=tidy, health=[suite])
+
+        day("11 months ago", 3)
+        cmd_owner.close(1, answer="Keep it.")
+        queued = self.lines()
+        day("1 year, 1 month ago", 4)
+        self.assertEqual(2, len(queued))
+        self.assertEqual(queued, self.lines())
+        self.assertEqual(3, len(cmd_owner.items()))
+
+    def test_one_stale_worktree_holds_one_open_line(self):
+        cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
+        gaps = [("o/r", "Rebase w onto origin/main to refresh its commit hooks", "Fix: x")]
+        with mock.patch.object(maintain, "failure_gaps", return_value=gaps), mock.patch.object(maintain.intake, "repeated_blockers", return_value=[]), \
+                mock.patch.object(placement, "worktrees", return_value=[]), \
+                mock.patch.object(health_checks, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
+            self.daily(real=("failure_gaps", "worktree_hooks"))
+        self.assertEqual([f"maintain hooks: {health_checks.stale_hook_text('/w', 'hooks changed')}"], self.lines())
+        self.assertEqual(["the hooks step queues the same worktree"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
+        self.assertIn("[REPORTED] gaps: o/r: Rebase w", (self.home / "maintenance.log").read_text())
 
 
 class TestSchedule(Base):

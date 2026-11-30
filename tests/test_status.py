@@ -154,15 +154,17 @@ class TestStatus(unittest.TestCase):
 
 
 class TestWaitingLines(unittest.TestCase):
-    def test_waiting_lists_only_steps_whose_job_still_runs_and_closes_the_removed_ones_once(self):
+    def test_waiting_lists_the_daily_jobs_open_lines_and_closes_a_removed_jobs_once(self):
         home = temp_dir(self)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
             cmd_owner.add("maintain", "maintain health: docs failed")
             cmd_owner.add("fleet-sync", "Bring my-repo level with origin: 2 uncommitted file(s)", "git status --porcelain", "dirty")
             cmd_owner.add("s1", "Sign in to the mail host", "gh auth login", "refused")
-            self.assertEqual(["- #3 Sign in to the mail host"], cmd_status.waiting_lines())
+            listed = ["- #1 maintain health: docs failed", "- #3 Sign in to the mail host"]
+            self.assertEqual(listed, cmd_status.waiting_lines())
+            self.assertEqual(["the job that wrote it was removed"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
             self.assertEqual(0, cmd_owner.retire_removed())
-            self.assertEqual(["- #3 Sign in to the mail host"], cmd_status.waiting_lines())
+            self.assertEqual(listed, cmd_status.waiting_lines())
 
 
 def decision(n: int, words: str = "Option A") -> dict:

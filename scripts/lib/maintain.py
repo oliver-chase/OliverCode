@@ -14,6 +14,7 @@ that no process holds and where nothing changed for 3 days (#1638).
 Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
 With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
+Each problem that needs a decision gets one owner queue line, and a run with --fix closes the line once no problem carries its text (#1723).
 With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
 other large folders without counting that as a failure (storage, #1671).
 """
@@ -49,6 +50,13 @@ TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the ex
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP}
 REPORT_ONLY = {"blocker", "handoff", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
+# The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
+STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
+         "placement", "docs", "hooks")
+MACHINE_STEPS = ("checkout", "outsiders", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
+PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
+GONE_REASON = "the daily job no longer reports it"
+TWICE_REASON = "the hooks step queues the same worktree"
 
 
 @dataclass
@@ -58,6 +66,7 @@ class Problem:
     fixable: bool = False
     fixed: bool = False
     removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem (#1637)
+    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed (#1723)
 
 
 def _repos(cfg: placement.Config) -> list[Path]:
@@ -296,7 +305,7 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     local edits or its own commits, because the hooks and gates it runs are then older than main's."""
     root = root or OC_ROOT
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
-    failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True)] if fetched.returncode else []
+    failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True, unread=True)] if fetched.returncode else []
     behind, state = main_checkout_lag(root)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
@@ -442,7 +451,7 @@ def check_queues(fix: bool) -> list[Problem]:
     try:
         denials.close_resolved()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return [Problem("queues", f"the owner queue was not processed: {error}", fixable=False)]
+        return [Problem("queues", f"the owner queue was not processed: {error}", fixable=False, unread=True)]
     return []
 
 
@@ -454,9 +463,9 @@ def check_outsiders(fix: bool) -> list[Problem]:
         cfgs = [json.loads(p.read_text()) for _, p in cmd_sweep.boards()] if fix else []
         found = [(c["repoName"], f"{c['repoOwner']}/{c['repoName']}") for c in cfgs]
         outsiders.check(found)
-        return [Problem("outsiders", line, fixable=True) for line in outsiders.warn(found)]
+        return [Problem("outsiders", line, fixable=True, unread=" did not run for " in line or " was not checked: " in line) for line in outsiders.warn(found)]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False)]
+        return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False, unread=True)]
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
@@ -542,7 +551,7 @@ def check_failure_gaps(fix: bool) -> list[Problem]:
     try:
         gaps = failure_gaps()
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False)]
+        return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False, unread=True)]
     return [Problem("gaps", f"{repo}: {title}. {body.strip().splitlines()[-1]}", fixable=False) for repo, title, body in gaps] + \
            [Problem("blocker", line, fixable=False) for line in intake.repeated_blockers()]
 
@@ -770,16 +779,62 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
         problems += [p for p in check_health(daily) if p.text not in seen]
         if "suite_exit" in daily:  # only a maintainer's `maintain --fix` runs the suite (#1596)
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
+    if fix:
+        ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ())}
+        _close_gone(cfg, ran, problems)
     return problems
 
 
-def _queue_decision(p: Problem) -> None:
-    """Queue a problem only the owner can settle in the owner queue, once while it stays open."""
+def _same(step: str) -> str:
+    """An owner line's text without each commit age and count of days running, so a day alone makes it no new line."""
+    return PASSING.sub("", step)
+
+
+def _owner_step(p: Problem) -> str:
+    """The owner line that asks about a problem: its lines joined into one step, or its first line alone when the queue refuses that text."""
     from lib import cmd_owner
-    step = f"maintain {p.step}: {p.text.splitlines()[0]}"
-    if any(i["status"] == "open" and i["step"] == step for i in cmd_owner.items()):
+    first, *rest = (line.strip() for line in p.text.splitlines())
+    head = f"maintain {p.step}: {first}"
+    joined = f"{head} {'; '.join(rest)}" if rest else head
+    return head if cmd_owner.holds_secret(joined) else joined
+
+
+def _hooks_queues_it(p: Problem) -> bool:
+    """True for a stale worktree the gaps step reports, since the hooks step queues the same worktree."""
+    return p.step == "gaps" and not p.unread
+
+
+def _queue_decision(p: Problem) -> None:
+    """Queue a problem only the owner can settle, once: not while a line with its text is open, nor while the latest such line holds an answer
+    and no run has stopped reporting it."""
+    from lib import cmd_owner
+    step = _owner_step(p)
+    same = [i for i in cmd_owner.items() if _same(str(i.get("step", ""))) == _same(step)]
+    if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
-    cmd_owner.add("maintain", step)
+    with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
+        cmd_owner.add("maintain", step)
+
+
+def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -> None:
+    """Close each open owner line of a step in `ran` whose text no problem carries, and record that on an answered one. A step that reports a
+    failed read keeps its lines, and so does every step when the repo root cannot be listed (#1723)."""
+    from lib import cmd_owner
+    try:
+        os.listdir(cfg.root)
+    except OSError:
+        return
+    read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
+    carried = {_same(_owner_step(p)) for p in problems if not _hooks_queues_it(p)}
+    twice = {_same(_owner_step(p)) for p in problems if _hooks_queues_it(p)}
+    for item in cmd_owner.items():
+        step = str(item.get("step", ""))
+        if item.get("session") != "maintain" or not step.startswith(read) or _same(step) in carried:
+            continue
+        if item["status"] == "open":
+            cmd_owner.close(item["id"], TWICE_REASON if _same(step) in twice else GONE_REASON)
+        elif item.get("answer") and not item.get("gone"):
+            cmd_owner.mark_gone(item["id"])
 
 
 def report(problems: list[Problem], fix: bool) -> int:
@@ -792,7 +847,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY:  # no owner decision settles a repeat gate block (#1569), a handed-off chat (#1636) or low memory (#1637)
+        elif p.step in REPORT_ONLY or _hooks_queues_it(p):  # no owner decision settles a repeat gate block (#1569), a handed-off chat (#1636) or low memory (#1637)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
