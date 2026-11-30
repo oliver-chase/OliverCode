@@ -26,6 +26,21 @@ for check in checks:
 sys.exit(1 if failed else 0)
 ' "$REPO_ROOT" || exit 1
 fi
+# PORTABILITY-1. Each skill that holds a staged file is scanned as the index holds it.
+# The framework's own checkout runs its own scan, and any other repo the installed audit skill's.
+case $'\n'"$INDEX_TEXT_FILES"$'\n'"$STAGED_FILES"$'\n' in
+  *$'\n'SKILL.md$'\n'* | */SKILL.md$'\n'*)
+    PORTABILITY="$HOME/.claude/skills/audit/scripts/portability.py"
+    [ ! -f "$REPO_ROOT/scripts/olivercode" ] || PORTABILITY="$REPO_ROOT/skills/audit/scripts/portability.py"
+    # A copy from before --staged would scan the whole repo and its history, so it counts as not installed.
+    if command -v python3 >/dev/null 2>&1 && grep -qs -e '--staged' "$PORTABILITY"; then
+      echo "[pre-commit] Portability..."
+      printf '%s\n' "$STAGED_FILES" | python3 "$PORTABILITY" --staged "$REPO_ROOT" \
+        || { echo "  BLOCKED: the skill portability check failed. Apply the fix each row names, then stage it."; exit 1; }
+    else
+      echo "[pre-commit] Portability was not checked: it needs python3 and a current audit skill."
+    fi ;;
+esac
 # A repo's own executable .githooks/pre-commit.local. The file is not part
 # of this template, so sync-hooks never overwrites it. It gets the staged file list on
 # stdin and blocks the commit by exiting non-zero.

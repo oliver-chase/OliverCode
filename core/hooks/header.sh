@@ -44,9 +44,11 @@ staged_content() {
 # reads only names or sizes keeps using STAGED_FILES, so a staged binary still counts there. `git grep` lists no
 # link, and the commit records a link's target as its content, so each staged link is added.
 TEXT_FILES=""
+INDEX_TEXT_FILES=""   # every text file the index holds, which the repo-local gate reads too
 if [ -n "$STAGED_FILES" ]; then
+  INDEX_TEXT_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null || true)
   TEXT_FILES=$({
-    git -C "$REPO_ROOT" -c core.quotepath=off grep --cached -I --name-only -e '' 2>/dev/null || true
+    [ -z "$INDEX_TEXT_FILES" ] || printf '%s\n' "$INDEX_TEXT_FILES"
     while IFS= read -r file; do [ ! -L "$OC_SNAPSHOT/$file" ] || printf '%s\n' "$file"; done <<< "$STAGED_FILES"
   } | grep -Fxf - <(printf '%s\n' "$STAGED_FILES") || true)
 fi

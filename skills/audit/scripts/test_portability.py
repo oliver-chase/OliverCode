@@ -1,11 +1,13 @@
 import atexit
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import portability
 
@@ -310,3 +312,141 @@ class SkillRulesTest(unittest.TestCase):
     def test_the_shipped_skills_have_no_finding(self):
         code, out = run_main("--skills", Path(__file__).resolve().parents[2])
         self.assertEqual((0, "portability: 0 blocker(s)\n"), (code, out))
+
+
+OPT_OUT = 'metadata:\n  portable: "false"\n'
+OPTED = "---\nname: s\ndescription: x\n" + OPT_OUT + "---\n"
+FINDING = "cd " + MAC_HOME + "\n"
+
+
+def change(root, files):
+    """Write and stage each file, and delete one whose body is None."""
+    for rel, body in files.items():
+        if body is None:
+            (root / rel).unlink()
+        else:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(body if isinstance(body, bytes) else body.encode())
+    subprocess.run(["git", "-C", str(root), "add", "-A", "--", *files], check=True, capture_output=True, env=ENV)
+
+
+def staged(root, *paths):
+    """`--staged` on the paths the hook lists: the added and changed ones, or those given."""
+    paths = paths or subprocess.run(["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACM"],
+                                    check=True, capture_output=True, text=True, env=ENV).stdout.split()
+    with mock.patch("sys.stdin", io.StringIO("".join(f"{p}\n" for p in paths))):
+        return run_main("--staged", root)
+
+
+class StagedTest(unittest.TestCase):
+    def test_the_index_content_of_each_skill_that_holds_a_path_is_scanned(self):
+        root = repo({"a/SKILL.md": HEAD, "b/SKILL.md": HEAD + FINDING, "README.md": "x\n"})
+        change(root, {"a/deep/er/notes.md": FINDING, "README.md": FINDING})
+        (root / "a/deep/er/notes.md").write_text("clean now\n")
+        (root / "a/untracked.md").write_text(FINDING)
+        code, out = staged(root)
+        self.assertEqual(1, code, out)
+        self.assertRegex(out, r"home-path +a/deep/er/notes.md:1  names realperson; write the path")
+        self.assertIn("portability: 1 blocker(s)", out)
+        change(root, {"a/deep/er/notes.md": "clean\n"})
+        (root / "a/deep/er/notes.md").write_text(FINDING)
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+
+    def test_a_root_skill_and_a_nested_skill_are_each_scanned_alone(self):
+        root = repo({"SKILL.md": HEAD, "in/SKILL.md": HEAD + FINDING})
+        change(root, {"a.md": "x\n"})
+        self.assertEqual(0, staged(root)[0])
+        change(root, {"in/b.md": "x\n"})
+        self.assertRegex(staged(root)[1], r"home-path +in/SKILL.md:5 ")
+
+    def test_the_folders_the_scan_skips_are_skipped(self):
+        root = repo({"README.md": "x\n"})
+        change(root, {f"{top}/s/SKILL.md": HEAD + FINDING for top in ("tests", "fixtures", ".claude", "node_modules")})
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+
+    def test_a_cache_folder_and_a_missing_setup_step_are_found_in_the_index(self):
+        root = repo({"s/SKILL.md": HEAD})
+        change(root, {"s/cache/a.json": "{}\n", "s/.env.example": "A=\n"})
+        out = staged(root)[1]
+        self.assertRegex(out, r"cache-folder +s/cache ")
+        self.assertRegex(out, r"setup +s/SKILL.md:1 ")
+
+    def test_the_opt_out_counts_when_it_is_the_only_change_and_from_then_on(self):
+        for head, added in ((HEAD, OPTED), (HEAD.replace("x\n", "x\nmetadata:\n  author: a\n"),
+                                            OPTED.replace("metadata:\n", "metadata:\n  author: a\n"))):
+            with self.subTest(head=head):
+                root = repo({"s/SKILL.md": head + FINDING})
+                change(root, {"s/SKILL.md": added + FINDING})
+                self.assertEqual((0, "opted-out: s/SKILL.md\nportability: 0 blocker(s)\n"), staged(root))
+                subprocess.run(["git", "-C", str(root), "commit", "-qm", "out"], check=True, capture_output=True, env=ENV)
+                change(root, {"s/more.md": FINDING})
+                self.assertEqual((0, "opted-out: s/SKILL.md\nportability: 0 blocker(s)\n"), staged(root))
+                change(root, {"s/SKILL.md": HEAD + FINDING})
+                code, out = staged(root)
+                self.assertEqual(1, code, out)
+                self.assertIn("s/more.md:1", out)
+
+    def test_the_opt_out_added_with_another_change_is_refused(self):
+        cases = {"another file": {"s/SKILL.md": OPTED, "s/a.md": FINDING},
+                 "the same file": {"s/SKILL.md": OPTED + FINDING},
+                 "a deleted file": {"s/SKILL.md": OPTED, "s/old.md": None}}
+        for name, files in cases.items():
+            with self.subTest(name):
+                root = repo({"s/SKILL.md": HEAD, "s/old.md": "x\n", "s/kept.md": FINDING})
+                change(root, files)
+                code, out = staged(root)
+                self.assertEqual(1, code, out)
+                self.assertIn("s/kept.md:1", out)
+                self.assertNotIn("opted-out", out)
+
+    def test_a_change_outside_the_skill_leaves_the_opt_out_alone_on_its_commit(self):
+        root = repo({"s/SKILL.md": HEAD + FINDING})
+        change(root, {"s/SKILL.md": OPTED + FINDING, "README.md": "x\n"})
+        self.assertEqual(0, staged(root)[0])
+
+    def test_a_new_skill_that_opts_out_passes_before_and_after_the_first_commit(self):
+        for root in (repo({"README.md": "x\n"}), folder({})):
+            with self.subTest(root=root):
+                if not (root / ".git").exists():
+                    subprocess.run(["git", "init", "-q", str(root)], check=True, env=ENV)
+                change(root, {"s/SKILL.md": OPTED + FINDING, "s/a.md": FINDING})
+                self.assertEqual((0, "opted-out: s/SKILL.md\nportability: 0 blocker(s)\n"), staged(root))
+
+    def test_accepted_rows_are_read_from_head(self):
+        row = {"docs/AUDIT-ACCEPTED.md": "Accepted: home-path s/a.md - kept\n"}
+        root = repo({"s/SKILL.md": HEAD})
+        change(root, {"s/a.md": FINDING, **row})
+        self.assertEqual(1, staged(root)[0])
+        held = repo({"s/SKILL.md": HEAD, **row})
+        change(held, {"s/a.md": FINDING})
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(held))
+
+    def test_a_byte_that_is_not_utf8_neither_stops_the_scan_nor_drops_a_row(self):
+        bad = b"\x93quoted\x94\n"
+        root = repo({"README.md": "x\n"})
+        change(root, {"docs/AUDIT-ACCEPTED.md": b"Accepted: home-path s/a.md - " + bad,
+                      "s/SKILL.md": HEAD.encode() + bad, "o/SKILL.md": OPTED.encode() + bad})
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "bad"], check=True, capture_output=True, env=ENV)
+        change(root, {"s/a.md": FINDING, "o/a.md": FINDING})
+        self.assertEqual((0, "opted-out: o/SKILL.md\nportability: 0 blocker(s)\n"), staged(root))
+        change(root, {"s/b.md": FINDING})
+        self.assertRegex(staged(root)[1], r"home-path +s/b.md:1 ")
+
+    def test_an_absolute_or_leaving_link_is_not_followed_to_the_disk(self):
+        outside = folder({"a.md": FINDING, "d/cache/a.json": "{}\n"})
+        root = repo({"s/SKILL.md": HEAD, "s/own.md": "x\n"})
+        links = {"abs.md": outside / "a.md", "dir": outside / "d", "self.md": root / "s/own.md",
+                 "up.md": os.path.relpath(outside / "a.md", root / "s")}
+        for name, target in links.items():
+            (root / "s" / name).symlink_to(target)
+        change_paths = [f"s/{name}" for name in links]
+        subprocess.run(["git", "-C", str(root), "add", "--", *change_paths], check=True, capture_output=True, env=ENV)
+        (root / "s/own.md").write_text(FINDING)
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+
+    def test_olivercodes_own_skills_may_read_each_other(self):
+        root = repo({"skills/s/SKILL.md": HEAD})
+        change(root, {"skills/s/a.md": "Run `$OC/skills/other/scripts/x.py`.\n"})
+        self.assertIn("outside-read", staged(root)[1])
+        with mock.patch.object(portability, "OC_SKILLS", root / "skills"):
+            self.assertEqual(0, staged(root)[0])

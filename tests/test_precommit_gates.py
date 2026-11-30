@@ -350,6 +350,94 @@ class TestPrivateRepoLocalGate(GateHarness):
                            ({".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 0\n"}, {}, NOTES, 0, ["All gates passed"])])
 
 
+SKILL = {"s/SKILL.md": "---\nname: s\ndescription: x\n---\n"}
+FINDING = {"s/notes.md": "Run pbcopy.\n"}  # a portability finding that no other gate refuses
+UNCHECKED = "Portability was not checked"
+
+
+class PortabilityGateCases:
+    """The repo-local step scans each staged skill with the installed audit skill, and an OliverCode checkout with its own."""
+
+    def installed(self, scan=None):
+        """A HOME whose audit skill is this checkout's, a copy that holds `scan` alone, or none for ""."""
+        home = self.tmp / ".git" / "home"
+        audit = home / ".claude" / "skills" / "audit"
+        audit.parent.mkdir(parents=True, exist_ok=True)
+        if scan is None:
+            audit.symlink_to(REPO_ROOT / "skills" / "audit")
+        elif scan:
+            (audit / "scripts").mkdir(parents=True)
+            (audit / "scripts" / "portability.py").write_text(scan)
+        return str(home)
+
+    def test_a_staged_finding_is_refused_with_its_fix_also_when_the_working_file_is_clean(self):
+        home = self.installed()
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        self.write("s/notes.md", "Clean.\n")
+        out = self.assertBlocked("portability", HOME=home).stdout
+        self.assertRegex(out, r"platform +s/notes.md:1 .*add this line to SKILL.md: `Needs macOS.`")
+        self.assertIn("BLOCKED: the skill portability check failed", out)
+
+    def test_a_tree_scan_finds_a_finding_committed_past_the_hook(self):
+        home = self.installed()
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
+        self.assertAllowed(HOME=home)
+        self.assertIn("s/notes.md:1", self.assertBlocked("tree scan", HOME=home, OLIVERCODE_SCAN_TREE="1").stdout)
+
+    def test_the_other_gates_still_run_around_a_clean_skill(self):
+        home = self.installed()
+        for rel, body in SKILL.items():
+            self.stage(rel, body)
+        self.assertIn("All gates passed", self.assertAllowed(HOME=home).stdout)
+        self.write(".githooks/pre-commit.local", LOCAL_FAIL[".githooks/pre-commit.local"]).chmod(0o755)
+        self.assertIn("Repo-local gates", self.assertBlocked("pre-commit.local", HOME=home).stdout)
+        self.stage("config.py", 'KEY = "sk-' + "d" * 32 + '"\n')
+        self.assertIn("secret pattern", self.assertBlocked("secret", HOME=home).stdout)
+
+    def test_a_repo_with_no_skill_starts_no_scan(self):
+        self.stage("notes/SKILL.md.txt", "Run pbcopy.\n")
+        self.assertNotIn("Portability", self.assertAllowed(HOME=self.installed()).stdout)
+
+    def test_an_unchanged_skill_in_the_index_starts_the_scan_and_is_not_rescanned(self):
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
+        self.stage("notes.txt", "Plain notes.\n")
+        self.assertIn("portability: 0 blocker(s)", self.assertAllowed(HOME=self.installed()).stdout)
+
+    def test_a_computer_without_a_current_scan_says_so_and_passes(self):
+        for scan in ("", "raise SystemExit(1)\n"):
+            with self.subTest(scan=scan):
+                self.tearDown()
+                self.setUp()
+                for rel, body in {**SKILL, **FINDING}.items():
+                    self.stage(rel, body)
+                self.assertIn(UNCHECKED, self.assertAllowed(HOME=self.installed(scan)).stdout)
+
+    def test_a_computer_without_python_says_so_and_passes(self):
+        for rel, body in {**SKILL, **FINDING}.items():
+            self.stage(rel, body)
+        self.assertIn(UNCHECKED, self.assertAllowed(HOME=self.installed(), PATH=self.path_without("python")).stdout)
+
+    def test_an_olivercode_checkout_runs_its_own_copy(self):
+        self.write("scripts/olivercode", "")
+        self.write("skills/audit/scripts/portability.py", 'print("own copy --staged")\nraise SystemExit(1)\n')
+        for rel, body in SKILL.items():
+            self.stage(rel, body)
+        self.assertIn("own copy", self.assertBlocked("own copy", HOME=self.installed()).stdout)
+
+
+class TestPortabilityPublicHook(PortabilityGateCases, GateHarness):
+    pass
+
+
+class TestPortabilityPrivateHook(PortabilityGateCases, GateHarness):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
+
+
 class TestTreeScan(GateHarness):
     """A secret already committed passes a normal run, because nothing is staged, and fails a tree scan."""
 

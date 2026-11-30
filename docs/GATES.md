@@ -66,6 +66,20 @@ Limits:
 - Anyone who can commit can add a `publicAddresses` entry, which shows in the diff. The owner identifier gate still reads that list, so an exact entry that names the owner also needs its `localData` entry
 - A repo whose visibility could not be read has the public hook until `olivercode sync-hooks` reads it
 
+### Portability
+
+Every variant's repo-local step, ahead of `pre-commit.local`, runs `skills/audit/scripts/portability.py --staged` when the index holds a `SKILL.md`. It scans, as the index holds it, each skill that holds an added or changed file, and refuses the commit with each finding and its fix. `portability.py --help` lists the finding kinds. Validation runs the hook over the whole tree, so it scans every skill the repo tracks, except under tests, fixtures, node_modules, .venv, __pycache__ and dot folders. An OliverCode checkout runs its own copy of the scan and any other repo the installed audit skill's. With no python3 or no copy that has `--staged`, the hook prints that portability was not checked and passes.
+
+- Opt out: `portable: "false"` under `metadata:` in the frontmatter of a `SKILL.md`. It counts when HEAD holds the line too, when HEAD does not hold the skill, or when the commit's only change to that skill adds it, so commit the line alone and the other changes after it. Each commit that scans an opted-out skill prints it
+- Accepted rows: `Accepted: <kind> <file> - <reason>` in `docs/AUDIT-ACCEPTED.md` drops a finding. It is read from HEAD, so commit the row before the finding
+
+Limits:
+
+- A commit that only deletes files from a skill is caught by validation, because the hook lists added and changed files
+- An absolute link, or one that leaves its skill folder, is not followed
+- `git commit --no-verify` skips it until the next validation, and a computer without the audit skill, such as another repo's CI runner, checks nothing
+- A repo with its own hooks, and one whose hooks `sync-hooks` keeps, gets the check when you add `python3 "$HOME/.claude/skills/audit/scripts/portability.py" --staged` to the executable `pre-commit.local` file its hook runs, where it reads the staged list on stdin, or pipe `git -c core.quotepath=off ls-files` into that command in the repo's validation. No hook check has to go
+
 ### Kept hooks
 
 `sync-hooks`, the hook sync `update` starts and `olivercode bootstrap` compare a repo's hook files with the new ones before they write. A repo that would lose a check keeps its hooks, and each `[KEPT]` line names the check and the file to delete to accept the loss:
