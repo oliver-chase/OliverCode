@@ -6,6 +6,7 @@ import json
 import os
 import plistlib
 import pwd
+import re
 import shlex
 import shutil
 import subprocess
@@ -232,12 +233,14 @@ def install_jobs() -> tuple[Job, ...]:
             "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
             "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. Deletes "
             "clean base worktrees a drain left, once unchanged for 3 days. Runs the cache cleanup of each tool named in clearToolCaches. "
-            "Deletes merged story branches on origin only when deleteMergedRemoteBranches is true. Fast-forwards a clean OliverCode checkout, reruns install when "
+            "Deletes merged story branches on origin only when deleteMergedRemoteBranches is true. Fast-forwards each clean adopted repo and a clean "
+            "OliverCode checkout, commits setup and hook repairs in each adopted repo without pushing them, reruns install when "
             "a link in ~/.claude is broken, archives older sync copies, moves .git out of synced folders, downloads git files iCloud evicted, "
-            "resets an absolute core.hooksPath and updates your owner queue. A fresh Claude session reads new failures and confirmed slowdowns. "
+            "resets an absolute core.hooksPath and updates your owner queue. Ends each quiet handed-off chat after saving its uncommitted work, "
+            "unless closeHandedOffChats is false in olivercode.local.json. A fresh Claude session reads new failures and confirmed slowdowns. "
             "The job files or reopens bug stories on GitHub, files a story for a regression or comments on the open story that covers it, "
             "and puts a line about that slowdown in your owner queue. Closes each epic whose sub-issues are all closed. "
-            "A maintainer's install also runs OliverCode's tests",
+            "A maintainer's install also runs OliverCode's tests. Turn the job off with `olivercode maintain --unschedule`",
             "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself, new failures are not filed "
             "as bugs and slowdowns are not reported"),
     )
@@ -251,19 +254,18 @@ def _schedule_jobs() -> None:
         for job in install_jobs():
             print(f"        `olivercode {job.by_hand}`, {job.when}. {job.changes}")
             print(f"        `olivercode {job.command} --schedule` prints the crontab line that does this for you")
-        return
-    if not real_home():
-        return
-    for job in install_jobs():
-        if launchd.is_removed(job.module.LABEL):  # the user ran its unschedule command, so install leaves it off (#1609)
-            print(f"  [JOB] {job.name} is off, because you removed it. Turn it back on with `olivercode {job.command} --schedule`")
-            continue
-        # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
-        own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
-        state = ("is running this install" if own else "loaded" if job.module.schedule(True) == 0
-                 else f"failed; run `olivercode {job.command} --schedule`")
-        print(f"  [JOB] {job.name} {state}")
-        print(f"        Runs {job.when}. {job.changes}")
+    elif real_home():
+        for job in install_jobs():
+            if launchd.is_removed(job.module.LABEL):  # the user ran its unschedule command, so install leaves it off (#1609)
+                print(f"  [JOB] {job.name} is off, because you removed it. Turn it back on with `olivercode {job.command} --schedule`")
+                continue
+            # `maintain --fix` runs install from inside its own job, and reloading that job would kill the run
+            own = os.environ.get("XPC_SERVICE_NAME") == job.module.LABEL
+            state = ("is running this install" if own else "loaded" if job.module.schedule(True) == 0
+                     else f"failed; run `olivercode {job.command} --schedule`")
+            print(f"  [JOB] {job.name} {state}")
+            print(f"        Runs {job.when}. {job.changes}")
+    _removed_callers(Path.home() / ".claude" / "scheduled-tasks", launchd.agents_dir(Path.home()))
 
 
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page"))
@@ -279,6 +281,31 @@ REMOVED_COMMANDS = {
              "A validate.sh that still looks for validate-queue says so and runs without it",
     "run": "`olivercode dispatch N` or `olivercode drain REPO` builds a story",
 }
+
+
+REMOVED_CALL = re.compile(r"\bolivercode\s+(" + "|".join(re.escape(name) for name in REMOVED_COMMANDS) + r")\b")
+
+
+def _removed_callers(tasks_dir: Path, agents_dir: Path) -> None:
+    """Name each scheduled task and launch agent of the user that calls a removed command through olivercode, with its replacement (#1728).
+    Read only: a file that cannot be read is named as not checked, and install goes on."""
+    texts = []  # (name, text) for each task and agent that could be read
+    for skill in sorted(tasks_dir.glob("*/SKILL.md")) if tasks_dir.is_dir() else []:
+        try:
+            texts.append((skill.parent.name, skill.read_text(encoding="utf-8", errors="replace")))
+        except OSError as error:
+            print(f"  [NOT CHECKED] {skill} could not be read ({error.strerror or error}), so install did not check it for removed commands")
+    for plist in sorted(agents_dir.glob("*.plist")) if agents_dir.is_dir() else []:
+        try:
+            data = plistlib.loads(plist.read_bytes())
+        except (OSError, ValueError):
+            print(f"  [NOT CHECKED] {plist} could not be read, so install did not check it for removed commands")
+            continue
+        job = data if isinstance(data, dict) else {}
+        texts.append((str(job.get("Label", plist.stem)), " ".join(str(a) for a in job.get("ProgramArguments", []))))
+    for name, text in texts:
+        for command in dict.fromkeys(REMOVED_CALL.findall(text)):
+            print(f"  [REMOVED CALL] {name} runs `olivercode {command}`, which this release removed. {REMOVED_COMMANDS[command]}")
 
 
 def _dead_shim(path: Path) -> bool:
