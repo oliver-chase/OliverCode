@@ -2934,6 +2934,66 @@ class CurrentBase(unittest.TestCase):
         self.assertEqual((moved, "resolved\n"), (git(self.wt, "rev-parse", "HEAD~1").stdout.strip(), (self.wt / "story.txt").read_text()))
         self.assertEqual(("pushed", 0), self.land()[:2])
 
+    def conflicts(self):
+        """The check fails with no validation run, names story.txt and says to merge, and changes neither the branch nor the files."""
+        before = self.head(), git(self.wt, "status", "--porcelain").stdout
+        with mock.patch.object(cmd_drain.agent_loop, "validate_code") as validations, mock.patch.object(self.io, "blame") as blamed:
+            passed, tail = self.check()
+        self.assertEqual((False, 0, 0), (passed, validations.call_count, blamed.call_count))
+        self.assertIn("story.txt", tail.splitlines())
+        self.assertIn("git merge origin/main", tail)
+        self.assertIn("(#7)", tail)
+        self.assertEqual(before, (self.head(), git(self.wt, "status", "--porcelain").stdout))
+
+    def build(self, fix, cost=0.0):
+        """(outcome, builder prompts, reader prompts, validations run before each builder round) of a real build whose first round meets a base that
+        conflicts and whose later rounds run `fix`."""
+        self.move_base("story.txt", "theirs\n")
+        prompts, reads_, before = [], [], []
+
+        def run(prompt, cwd, **kw):
+            if kw["session"].endswith("-review"):
+                reads_.append(prompt)
+            else:
+                before.append(validations.call_count)
+                prompts.append(prompt)
+                if len(prompts) > 1:
+                    fix()
+                else:
+                    self.commit(self.wt, "more.txt", "more\n", "more (#7)")
+            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1", "cost_usd": cost}
+
+        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None), \
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", wraps=cmd_drain.agent_loop.validate_code) as validations, \
+                mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
+            out, _ = quiet(self.io.build, story, self.wt, "")
+        return out, prompts, reads_, before
+
+    def test_a_builder_that_brings_the_landing_branch_in_is_validated_and_read(self):  # #1715
+        def merge():
+            git(self.wt, "merge", "-q", "origin/main", check=False)
+            self.commit(self.wt, "story.txt", "resolved\n", "merge (#7)")
+
+        out, prompts, reads_, before = self.build(merge)
+        self.assertEqual(([0, 0], 1), (before, len(reads_)))  # the conflicting round ran no validation and no reader
+        self.assertIn("story.txt\nMerge the landing branch in with `git merge origin/main`", prompts[1])
+        self.assertEqual((True, set()), (out["done"], self.io.saved))
+        self.assertEqual(("pushed", 0), self.land()[:2])
+
+    def test_a_story_that_still_conflicts_after_a_fix_round_waits_in_backlog_and_names_the_files(self):  # #1715
+        out, prompts, reads_, _ = self.build(lambda: self.commit(self.wt, "more.txt", "again\n", "again (#7)"))
+        self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
+        self.assertTrue(out["reason"].startswith(f"{cmd_drain.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
+        said = ("Parked.\n\nSize XL is too large for one builder session.", f"Drain stopped: {out['reason']}")
+        self.assertEqual("", cmd_drain.Io(self.repo, "o/r", runner=reads([{"body": body, "author_association": "OWNER"} for body in said])).parked_for(7))
+
+    def test_a_story_capped_on_a_conflict_waits_in_backlog_and_names_the_files(self):  # #1715
+        with mock.patch.object(cmd_drain.agent_loop, "BACKSTOP", 1.0):
+            out, prompts, _, _ = self.build(lambda: None, cost=2.0)
+        self.assertEqual((True, 1, {7}), (out["capped"], len(prompts), self.io.saved))
+        self.assertTrue(out["reason"].startswith(f"{cmd_drain.CONFLICTED} origin/main in: story.txt. Spend"), out["reason"])
+
     def left_as_it_was(self):
         """The check validates the branch and the files it found, and changes neither."""
         def found():
@@ -2944,26 +3004,35 @@ class CurrentBase(unittest.TestCase):
         self.assertIsNotNone(cmd_drain.validated.recorded_pass(cmd_drain.validated.working_tree(self.wt)))
 
     def test_a_failed_fetch_leaves_the_branch_as_it_was(self):
-        self.move_base()
+        self.move_base("story.txt", "theirs\n")
         git(self.repo, "fetch", "-q", "origin")  # the ref is ahead, so only the fetch's failure holds the rebase back
         git(self.repo, "remote", "set-url", "origin", str(self.origin / "gone"))
         self.left_as_it_was()
 
     def test_a_conflicting_rebase_is_aborted_and_the_landing_decides(self):
         self.move_base("story.txt", "theirs\n")
-        self.left_as_it_was()
+        self.conflicts()
         self.assertEqual("story/7", git(self.wt, "branch", "--show-current").stdout.strip())
         self.assertEqual("rebase-conflict", self.land()[0])
+        _, note = quiet(cmd_drain.cmd_land.resume_worktree, self.repo, self.wt, "7")[0]
+        self.assertIn("git merge origin/main", note)
+
+    def test_a_rebase_that_fails_between_branches_that_merge_clean_is_validated(self):  # #1715
+        self.move_base("passing.txt", "theirs\n")
+        self.commit(self.wt, "passing.txt", "mine\n", "add (#7)")
+        git(self.wt, "rm", "-q", "passing.txt")
+        git(self.wt, "commit", "-qm", "drop (#7)")
+        self.left_as_it_was()
 
     def test_a_squashed_merge_that_conflicts_gets_the_branchs_own_commits_back(self):
         self.move_base("side.txt", "side\n")
         git(self.wt, "fetch", "-q", "origin")
         git(self.wt, "merge", "-q", "--no-edit", "origin/main")
         self.move_base("story.txt", "theirs\n")
-        self.left_as_it_was()
+        self.conflicts()
 
     def test_uncommitted_changes_stay_and_are_validated(self):
-        self.move_base()
+        self.move_base("story.txt", "theirs\n")
         for path in ("story.txt", "new.txt"):  # an edited tracked file, then an untracked one
             (self.wt / path).write_text("uncommitted\n")
             self.left_as_it_was()
@@ -2971,7 +3040,7 @@ class CurrentBase(unittest.TestCase):
             git(self.wt, "checkout", "-q", "story.txt")
 
     def test_an_unfinished_rebase_is_not_aborted(self):
-        self.move_base()
+        self.move_base("story.txt", "theirs\n")
         git(self.wt, "checkout", "-q", "--detach")
         self.left_as_it_was()
         self.assertEqual("", git(self.wt, "branch", "--show-current").stdout.strip())
