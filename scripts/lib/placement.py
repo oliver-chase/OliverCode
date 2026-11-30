@@ -221,6 +221,15 @@ class Worktree:
     common: Path
 
 
+def uncommitted(path: Path) -> bool | None:
+    """True when the checkout holds a change, an untracked file or an ignored file with local secrets or settings, which removing a worktree would
+    delete. None when git cannot say."""
+    status = gitfiles.run(path, "status", "--short", "--ignored", timeout=30)
+    if status.returncode:
+        return None
+    return any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in status.stdout.splitlines() if line.strip())
+
+
 def worktrees(cfg: Config | None = None) -> list[Worktree]:
     """Every linked worktree under the root, the watched folders or _worktrees, with its merge and dirty state."""
     cfg = cfg or config()
@@ -234,9 +243,7 @@ def worktrees(cfg: Config | None = None) -> list[Worktree]:
             continue
         seen.add(repo.resolve())
         try:
-            # Ignored files count when they hold local secrets or settings, which a worktree removal would delete.
-            status = gitfiles.run(repo, "status", "--short", "--ignored", timeout=30)
-            dirty = any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in status.stdout.splitlines() if line.strip())
+            dirty = uncommitted(repo)
             head = gitfiles.run(repo, "rev-parse", "--abbrev-ref", "origin/HEAD", timeout=30)
             default = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() != "origin/HEAD" else "origin/main"
             merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
@@ -244,7 +251,7 @@ def worktrees(cfg: Config | None = None) -> list[Worktree]:
             branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
         except OSError:
             continue
-        if status.returncode or common.returncode or branch.returncode:
+        if dirty is None or common.returncode or branch.returncode:
             continue  # an unread status or branch looks clean and unclaimed, so `clean` would remove the worktree
         found.append(Worktree(repo, branch.stdout.strip(), dirty, merged, Path(common.stdout.strip()).resolve().parent))
     return found

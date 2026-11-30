@@ -1,0 +1,189 @@
+"""What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671).
+
+`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, and
+`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`. maintain.check_state calls all three.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from lib import failure_log, gitfiles, local_config, maintain, placement, run_scope, session_reap
+
+LEFT_STEP = "run leftovers"
+CACHE_STEP = "tool cache"
+LOG_SECONDS = 14 * 86400  # a land log is unchanged this long before it is removed
+BASE_SECONDS = 3 * 86400  # and a base worktree this long
+LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")  # land-REPO-STORY.log, and landSTORY.log. Lock files stay: removing one lets two lands of a story run
+BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name cmd_drain gives its base worktree: 8 characters as tempfile draws them
+CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
+CLEAN_SECONDS = 900
+CLEANUPS = {"npm": ["npm", "cache", "clean", "--force"], "pip": ["python3", "-m", "pip", "cache", "purge"], "brew": ["brew", "cleanup"]}
+
+
+def _size(paths: list[Path]) -> int | None:
+    """The bytes of the files at and under `paths`, links counted as themselves and never followed. None when a part cannot be read."""
+    parts, total = [str(p) for p in paths], 0
+    while parts:
+        part = parts.pop()
+        try:
+            info = os.lstat(part)
+            if stat.S_ISDIR(info.st_mode):
+                with os.scandir(part) as entries:
+                    parts += [entry.path for entry in entries]
+            else:
+                total += info.st_size
+        except FileNotFoundError:
+            continue  # removed while the folder was read
+        except OSError:
+            return None
+    return total
+
+
+def measure(folder: Path) -> int | None:
+    """The bytes under `folder`, or None, which reads unknown, when it cannot be read in full. A link is not followed, so it is unknown too."""
+    return None if folder.is_symlink() else _size([folder])
+
+
+def readable(size: int | None) -> str:
+    if size is None:
+        return "unknown"
+    for unit, scale in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if size >= scale:
+            return f"{size / scale:.1f} {unit}"
+    return f"{size} B"
+
+
+def _old_land_log(path: Path) -> bool:
+    try:
+        regular = stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+    return regular and bool(LAND_LOG.fullmatch(path.name)) and maintain.unchanged_since(path, time.time() - LOG_SECONDS)
+
+
+def _old_base_worktree(path: Path) -> bool:
+    """True when `path` is a detached worktree named for its repo, clean by placement's rule, on a commit an origin branch holds and unchanged for
+    BASE_SECONDS. Anything git cannot say keeps it."""
+    named = BASE_NAME.fullmatch(path.name)
+    if not named or path.is_symlink() or not placement.is_worktree(path):
+        return False
+    owner = placement.main_checkout(path)
+    if owner is None or owner.name != named[1]:
+        return False
+    branch = gitfiles.run(path, "branch", "--show-current", timeout=30)
+    if branch.returncode or branch.stdout.strip() or placement.uncommitted(path) is not False:
+        return False
+    holds = gitfiles.run(path, "for-each-ref", "--contains", "HEAD", "refs/remotes/origin", timeout=60)
+    if holds.returncode or not holds.stdout.strip():
+        return False
+    return maintain.unchanged_since(path, time.time() - BASE_SECONDS)  # the age is read last, closest to the removal
+
+
+def _remove_worktree(path: Path) -> None:
+    owner = placement.main_checkout(path)
+    if owner:
+        gitfiles.run(owner, "worktree", "remove", str(path), timeout=120)  # no --force, so git keeps one that changed since it was judged
+
+
+def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
+    """The old land logs in `land` and the base worktrees left in `worktrees` that no process holds. With `fix` each is removed and counted, and
+    without it they are named with their size, on a line that counts as no failure. A drain's end can call this too."""
+    def size(paths: list[Path]) -> str:
+        return f" ({readable(_size(paths))})"
+
+    kinds = ((land, "old land log(s)", _old_land_log, Path.unlink),
+             (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
+    return [problem for folder, what, ours, remove in kinds
+            for problem in maintain.sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else maintain.STORAGE_STEP, size)]
+
+
+def _cache_base() -> Path:
+    return Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
+
+
+def tool_cache(tool: str) -> Path:
+    """The folder `tool`'s cleanup empties.
+    shortcut: each tool's default folder, so a cache moved by the tool's own setting is not seen; ask the tool for its folder when a user moves one."""
+    return {"npm": Path.home() / ".npm" / "_cacache", "pip": _cache_base() / "pip", "brew": _cache_base() / "Homebrew"}[tool]
+
+
+def _report(text: str) -> maintain.Problem:
+    return maintain.Problem(maintain.STORAGE_STEP, text)
+
+
+def sizes(repo_root: Path) -> list[maintain.Problem]:
+    """One reported line with the size of each large folder that exists. It removes nothing."""
+    home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
+    caches = [home / ".npm", tool_cache("pip"), tool_cache("brew"), home / "Library" / "pnpm" / "store", home / ".cargo" / "registry",
+              home / ".gradle" / "caches", home / "go" / "pkg" / "mod"]
+    folders = [*(("package or tool cache", c) for c in caches), ("cache folder", home / "Library" / "Caches"), ("cache folder", home / ".cache"),
+               ("Claude Code scratchpads", Path(run_scope.BASE) / f"claude-{os.getuid()}"),
+               ("chat transcripts", local_config.claude_dir() / "projects"), ("chat side notes", support / "side-session-notes"),
+               ("kept log backups", failure_log.home() / "backups")]
+    found = [_report(f"{what}: {folder} holds {readable(measure(folder))}") for what, folder in folders if os.path.lexists(folder)]
+    compiled, unread = [], []
+    for here, dirs, _ in os.walk(repo_root, onerror=unread.append) if repo_root.is_dir() else ():
+        if "__pycache__" in dirs:
+            dirs.remove("__pycache__")
+            if not os.path.islink(os.path.join(here, "__pycache__")):
+                compiled.append(Path(here) / "__pycache__")
+    denied = any(not isinstance(error, FileNotFoundError) for error in unread)  # a folder removed during the walk is no failed read
+    if compiled or denied:
+        total = None if denied else _size(compiled)
+        found.append(_report(f"Python cache folders: {len(compiled)} under {repo_root} hold {readable(total)}"))
+    return found
+
+
+def _running_work() -> str:
+    """Why no cache may be cleared now: a drain, dispatch, land, validation or test run is in progress, or the processes cannot be listed. "" when
+    neither is so. A Claude session alone is not such a run."""
+    try:
+        rows, lines = session_reap.table(), session_reap.commands()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return f"the process list cannot be read: {exc}"
+    if not rows or not lines:
+        return "the process list cannot be read: it names no process"
+    for pid, (_, _, program) in rows.items():
+        what = session_reap.work(program, lines.get(pid, ""))
+        if what and what != "a Claude session":
+            return f"{what} is running (process {pid})"
+    return ""
+
+
+def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
+    """With `fix`, run the cleanup command of each tool named in clearToolCaches whose cache is over CACHE_BYTES, while no OliverCode or test run is
+    in progress. OliverCode deletes no file of a cache itself."""
+    chosen = local_config.setting("clearToolCaches")
+    if not fix or not isinstance(chosen, list):
+        return []
+    found = []
+    for tool, command in CLEANUPS.items():
+        folder = tool_cache(tool)
+        if tool not in chosen or not os.path.lexists(folder):
+            continue
+        before, shown = measure(folder), " ".join(command)
+        if before is None:
+            found.append(_report(f"{tool} cache not cleared: the size of {folder} is unknown"))
+            continue
+        if before <= CACHE_BYTES:
+            continue
+        if why := _running_work():  # read again for each tool, since a cleanup takes minutes
+            found.append(_report(f"{tool} cache of {readable(before)} not cleared, because {why}"))
+            continue
+        try:
+            ran = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=CLEAN_SECONDS, stdin=subprocess.DEVNULL)
+            failed = f"exit {ran.returncode} {ran.stderr.strip()[-200:]}".rstrip() if ran.returncode else ""
+        except (OSError, subprocess.SubprocessError) as exc:
+            failed = str(exc)
+        text = f"{tool} cache: {readable(before)} before and {readable(measure(folder))} after `{shown}`"
+        found.append(maintain.Problem(maintain.STORAGE_STEP, text, fixable=not failed, fixed=not failed, removed="" if failed else text))
+        if failed:
+            found.append(maintain.Problem(CACHE_STEP, f"`{shown}` failed: {failed}", fixable=True))
+    return found
