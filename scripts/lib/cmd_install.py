@@ -401,6 +401,44 @@ def _install_automode(settings_path: Path) -> bool:
     return False
 
 
+AUTO_MEMORY_RECORD = "auto-memory.json"  # in the OliverCode home: install set autoMemoryEnabled false, so uninstall takes out only that (#1686)
+
+
+def _auto_memory_added() -> bool:
+    """True when the install record in the OliverCode home says install set autoMemoryEnabled false."""
+    try:
+        return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text()).get("added") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _record_auto_memory() -> None:
+    """Record that install set autoMemoryEnabled false, so uninstall takes out only that, and say so and how to turn it back on (#1686)."""
+    (failure_log.home() / AUTO_MEMORY_RECORD).write_text(json.dumps({"added": True}) + "\n")
+    print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory, not auto memory. "
+          'To turn auto memory back on, set "autoMemoryEnabled": true there.')
+
+
+def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
+    """True when install may set autoMemoryEnabled false (#1686): this checkout keeps the memory sessions read, and the settings name no
+    value for it. Auto memory already written under ~/.claude/projects holds the setting back, and install says how many folders hold it."""
+    if not _claude_settings.keeps_memory(oc_root):
+        return False
+    try:
+        current = _claude_settings._read(claude_dir / "settings.json")
+    except (OSError, ValueError):
+        return False  # install reports an unreadable file itself
+    if _claude_settings.AUTO_MEMORY in current:
+        print(f"  [KEPT] autoMemoryEnabled in ~/.claude/settings.json is {json.dumps(current[_claude_settings.AUTO_MEMORY])}, so install leaves it")
+        return False
+    held = sum(1 for d in (claude_dir / "projects").glob("*/memory") if d.is_dir() and any(f.is_file() for f in d.rglob("*")))
+    if held:
+        print(f"  [HELD] autoMemoryEnabled not set in ~/.claude/settings.json: {held} folder(s) under ~/.claude/projects already hold auto memory. "
+              "Set it to false there yourself to stop sessions loading it.")
+        return False
+    return True
+
+
 def _prior_checkout(oc_root: Path, claude_dir: Path) -> Path | None:
     """The other checkout ~/.claude/CLAUDE.md links to, or None when the link is missing, names this checkout or names a folder that is gone."""
     link = claude_dir / "CLAUDE.md"
@@ -680,9 +718,12 @@ def command_install(oc_root: Path) -> int:
 
     # The Claude Code hooks are what hold the rules in every session, so install owns
     # them like the links above; claude_settings leaves the operator's own keys alone.
+    memory = _auto_memory_plan(oc_root, claude_dir)
     try:
-        result = _claude_settings.install(claude_dir / "settings.json")
+        result = _claude_settings.install(claude_dir / "settings.json", auto_memory=memory)
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
+        if memory:
+            _record_auto_memory()
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
         broken_settings = True
@@ -850,7 +891,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
 
     broken_settings = False
     try:
-        result = _claude_settings.remove(claude_dir / "settings.json", oc_root)
+        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_auto_memory_added())
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
     except ValueError as exc:
         print(f"  [FAIL] ~/.claude/settings.json could not be read ({exc}); left as it is, hooks not removed")

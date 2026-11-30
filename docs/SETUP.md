@@ -80,6 +80,8 @@ scripts/olivercode health                # hooks pass now
 
 Give your OliverCode checkout its own board before the first commit. Run `gh auth login`, then `gh auth refresh -s project`, then `scripts/olivercode backlog-setup --apply`. The `docs/backlog-config.json` you received names the repo it came from, so the commit-msg gate skips story checks until this replaces it.
 
+`install` also sets `"autoMemoryEnabled": false` in `~/.claude/settings.json` when the checkout holds its memory folder (the gitignored one the rules load from), because sessions already load that memory and Claude Code's auto memory would only add instructions. It prints a `[SET]` line saying so. It writes nothing when you have set the key yourself, and it holds back when auto memory already sits in a `~/.claude/projects/*/memory` folder, naming how many. To turn auto memory back on, set `"autoMemoryEnabled": true` in that file. `uninstall` removes the setting only when install added it.
+
 `docs/GATES.md` says when hook enforcement fails open. `olivercode health` finds it.
 
 ### Step 6b: stamp the project template into a repo

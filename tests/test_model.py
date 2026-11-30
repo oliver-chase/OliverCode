@@ -114,6 +114,19 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual({"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": 'python3 "/oc/scripts/hooks/pretool_guard.py"'}]}]}, hooks)
         self.assertEqual("project", out["settings"])
 
+    def test_a_headless_run_turns_auto_memory_off_where_the_checkout_keeps_its_memory_unless_the_owner_set_it(self):
+        # #1686: the owner's ~/.claude settings are left out of a project-only run, so the setting it passes is the one that counts.
+        hook = {"type": "command", "command": 'python3 "/oc/scripts/hooks/wip_save.py"'}
+        path = self.home / "settings.json"
+        cases = [(True, {}, False), (True, {"autoMemoryEnabled": False}, False), (True, {"autoMemoryEnabled": True}, None), (False, {}, None)]
+        for keeps, owner, expected in cases:
+            path.write_text(json.dumps({**owner, "hooks": {"Stop": [{"hooks": [hook]}]}}))
+            with mock.patch.object(model, "user_settings", return_value=path), mock.patch.object(model.claude_settings, "keeps_memory", return_value=keeps):
+                run, _ = self.call(project_only=True)
+            passed = json.loads(run.call_args_list[0][0][0][run.call_args_list[0][0][0].index("--settings") + 1])
+            self.assertEqual(expected, passed.get("autoMemoryEnabled"), (keeps, owner))
+            self.assertIn("hooks", passed)
+
     def test_a_project_only_run_refuses_to_start_when_no_olivercode_hook_is_installed(self):
         path = self.home / "settings.json"
         path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}))

@@ -47,15 +47,20 @@ def user_settings() -> Path:
 
 def project_settings() -> str:
     """The `--settings` JSON a project-only run takes: only OliverCode's hook entries from the owner's settings file, so the gates and guards still run (#911).
+    Where this checkout keeps the memory, it also turns auto memory off unless the owner set it on (#1686).
     Raises ModelError when that file gives none, because a run without them would commit with no gate."""
     path = user_settings()
     try:
-        hooks = claude_settings.managed_hooks(json.loads(path.read_text(encoding="utf-8")))
+        settings = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        hooks = {}
+        settings = {}
+    hooks = claude_settings.managed_hooks(settings)
     if not hooks:
         raise ModelError(f"A project-only run needs OliverCode's hooks in {path}, and that file has none. Run `scripts/olivercode install`.")
-    return json.dumps({"hooks": hooks})
+    out = {"hooks": hooks}
+    if claude_settings.keeps_memory() and settings.get(claude_settings.AUTO_MEMORY) is not True:
+        out[claude_settings.AUTO_MEMORY] = False
+    return json.dumps(out)
 
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",

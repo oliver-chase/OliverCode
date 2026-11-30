@@ -36,6 +36,10 @@ MANAGED = (
     ("UserPromptSubmit", None, "status_hint.py"),
 )
 TIMEOUT_S = 10
+# Claude Code's auto-memory switch. A checkout that keeps its memory in MEMORY_DIR has that memory loaded every session, so the
+# auto memory Claude Code would write is redundant and its instructions cost tokens. Install sets it false (#1686).
+AUTO_MEMORY = "autoMemoryEnabled"
+MEMORY_DIR = ".claude-optimization/memory"
 # Tools a session needs without a permission prompt: session control, the sidebar, worktree cleanup and the repo's
 # own validation. Install adds them to permissions.allow beside the owner's entries and health reports any missing.
 ALLOW = (
@@ -150,6 +154,11 @@ def _is_managed(handler: dict, oc_root: Path = OC_ROOT) -> bool:
     return not root.exists()
 
 
+def keeps_memory(oc_root: Path = OC_ROOT) -> bool:
+    """True when this checkout keeps the memory sessions read, in MEMORY_DIR (#1686)."""
+    return (oc_root / MEMORY_DIR).is_dir()
+
+
 def _check_shape(settings) -> None:
     """Refuse a settings file this merge could only rewrite by guessing what the owner meant."""
     if not isinstance(settings, dict):
@@ -199,9 +208,10 @@ def _write(settings_path: Path, settings: dict) -> None:
     tmp.replace(target)  # one rename, so a crash never leaves half a settings file
 
 
-def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True) -> dict:
+def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True, auto_memory: bool = False) -> dict:
     """Return settings with OliverCode's hooks current and every other key and hook unchanged.
     `allow_rules` False adds no ALLOW entry (the owner's no, #1704); retired entries still go.
+    `auto_memory` adds AUTO_MEMORY false when the checkout keeps its memory and the settings name no value for it (#1686).
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))  # deep copy; the caller's dict stays as read
@@ -221,6 +231,8 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True)
     allow[:] = [a for a in allow if a not in RETIRED_ALLOW]
     if allow_rules:
         allow.extend(a for a in ALLOW if a not in allow)
+    if auto_memory and keeps_memory(hooks_dir.parent.parent):
+        out.setdefault(AUTO_MEMORY, False)  # a value the owner set stays
     return out
 
 
@@ -263,11 +275,11 @@ def missing(settings_path: Path, hooks_dir: Path = HOOKS_DIR) -> list[str]:
     return [script for event, _, script in MANAGED if (event, _command(script, hooks_dir)) not in present]
 
 
-def install(settings_path: Path, hooks_dir: Path = HOOKS_DIR) -> str:
-    """Write the merged settings. Returns "added", "updated" or "already".
+def install(settings_path: Path, hooks_dir: Path = HOOKS_DIR, auto_memory: bool = True) -> str:
+    """Write the merged settings. Returns "added", "updated" or "already". `auto_memory` False leaves AUTO_MEMORY alone (#1686).
     Raises ValueError, leaving the file untouched, when it is not JSON or has a shape the merge refuses."""
     current = _read(settings_path)
-    merged = merge(current, hooks_dir, allow_rules=local_config.add_allow_rules())
+    merged = merge(current, hooks_dir, allow_rules=local_config.add_allow_rules(), auto_memory=auto_memory)
     if merged == current:
         return "already"
     _write(settings_path, merged)
@@ -288,9 +300,10 @@ def managed_hooks(settings: dict) -> dict:
     return out
 
 
-def without(settings: dict, oc_root: Path = OC_ROOT) -> dict:
+def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False) -> dict:
     """Return settings with every OliverCode hook entry taken out and everything else as it was.
     An event, or the "hooks" key itself, that only OliverCode's entries filled is dropped.
+    `auto_memory` True also drops AUTO_MEMORY when it is false, the value install set (#1686); any other value stays.
     Raises ValueError for a settings shape it cannot read safely."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))
@@ -302,6 +315,8 @@ def without(settings: dict, oc_root: Path = OC_ROOT) -> dict:
             del perms["allow"]
         if not perms:
             del out["permissions"]
+    if auto_memory and out.get(AUTO_MEMORY) is False:
+        del out[AUTO_MEMORY]
     am = out.get("autoMode")
     if isinstance(am, dict) and any(r in (am.get(k) if isinstance(am.get(k), list) else []) for k, rs in AUTOMODE.items() for r in rs):
         for key, rules in AUTOMODE.items():
@@ -322,15 +337,15 @@ def without(settings: dict, oc_root: Path = OC_ROOT) -> dict:
     return out
 
 
-def remove(settings_path: Path, oc_root: Path = OC_ROOT) -> str:
-    """Take OliverCode's hook entries out of the settings file. Returns "removed", "deleted"
-    or "absent". When nothing but OliverCode's entries was in a plain file, the file itself
+def remove(settings_path: Path, oc_root: Path = OC_ROOT, auto_memory: bool = False) -> str:
+    """Take OliverCode's hook entries out of the settings file, and AUTO_MEMORY when `auto_memory` says install set it.
+    Returns "removed", "deleted" or "absent". When nothing but OliverCode's entries was in a plain file, the file itself
     goes, since Claude Code reads an absent settings file and `{}` the same way.
     Raises ValueError, leaving the file untouched, when it is not JSON or has a shape it refuses."""
     if not settings_path.is_file():
         return "absent"
     current = _read(settings_path)
-    cleaned = without(current, oc_root)
+    cleaned = without(current, oc_root, auto_memory)
     if cleaned == current:
         return "absent"
     if not cleaned and not settings_path.is_symlink():  # a linked file is the owner's to keep
