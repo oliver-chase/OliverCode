@@ -152,7 +152,9 @@ def paths_of(body):
     no slash or dot counts only when it stands alone, as `Makefile` does (#1437)."""
     area = AREA.search(body)
     text = re.sub(r"(?<!\S)\([^()]*\)", " ", area.group(1)) if area else ""
-    paths = set()
+    # A path in backticks is one entry even when it holds spaces (#1748), read as intake reads it.
+    paths = {intake.read_entry(s.strip()) for s in re.findall(r"`([^`]*)`", text) if s.strip()}
+    text = re.sub(r"`[^`]*`", " ", text)
     # shortcut: extensionless files separated by spaces alone are not counted, split on them when a story files that
     for item in re.split(r"[,;]|(?<!\S)(?:and|plus|&)(?!\S)", text):
         words = [w for w in (intake.read_entry(t) for t in item.split()) if w]

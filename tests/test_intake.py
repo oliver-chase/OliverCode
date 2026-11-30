@@ -83,6 +83,23 @@ class TestFit(unittest.TestCase):
         self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
                          intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
 
+    def test_a_backticked_path_with_spaces_is_one_entry(self):  # #1748
+        self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
+                         intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+
+    def test_the_land_gate_counts_a_spaced_file_as_inside_the_area(self):  # #1748
+        area = intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`\n")
+        self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
+        self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
+
+    def test_a_line_without_backticks_reads_as_before(self):  # #1748
+        self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
+
+    def test_the_size_check_counts_a_backticked_spaced_path_once(self):  # #1748
+        import check_story_format as csf
+        body = "Files area: `Operations Vault/01 - Skills/a.py`, `Operations Vault/01 - Skills/b.py`\n"
+        self.assertEqual({"Operations Vault/01 - Skills/a.py", "Operations Vault/01 - Skills/b.py"}, csf.paths_of(body))
+
     def test_a_dot_file_on_origin_main_is_not_printed_as_missing(self):  # #1680
         _, _, clone = _origin_and_clone(self, [".env.example"])
         _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)

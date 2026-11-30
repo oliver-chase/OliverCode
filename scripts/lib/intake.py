@@ -72,7 +72,15 @@ def read_entry(word: str) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return [e for e in (read_entry(t) for t in re.split(r"[,;\s]+", text)) if e]
+    """The entries in a Files area, Removes or Creates line. A path in backticks is one entry even when it holds spaces (#1748);
+    outside backticks, commas, semicolons and spaces separate entries as before."""
+    out = []
+    for part in re.split(r"(`[^`]*`)", text):
+        if len(part) > 1 and part.startswith("`") and part.endswith("`"):
+            out.extend(e for e in [read_entry(part[1:-1].strip())] if e)
+        else:
+            out.extend(e for e in (read_entry(t) for t in re.split(r"[,;\s]+", part)) if e)
+    return out
 
 
 def _listed(line: re.Pattern, body: str) -> list[str]:
