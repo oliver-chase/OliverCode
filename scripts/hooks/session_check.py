@@ -106,16 +106,17 @@ def run_notes(cwd: Path) -> list[str]:
 
 
 def run_report() -> tuple[str, list[str]]:
-    """(an ended heads down run's report that no chat has shown, the line that tells the session so), or ('', []) and in a headless builder (#1662)."""
+    """(an ended heads down run's report that no chat has shown, the line that gives the session its path to repeat), or ('', []) and in a headless
+    builder (#1662, #1722)."""
     if headless():
         return "", []
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from lib import cmd_status
+        from lib import cmd_handoff, cmd_status  # both before the claim, so a failed import leaves the report unshown
         text = cmd_status.claim_report()
         if not text:
             return "", []
-        return text, [f"A heads down run ended, and the user was shown its report, which is saved at {cmd_status.report_path()}."]
+        return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. {cmd_handoff.SHOW_FILE}"]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         print(f"session_check: run report failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
         return "", []
@@ -234,7 +235,8 @@ def main() -> int:
 
 def payload(parts: list[str], found: list[str], report: str = "") -> dict:
     """The hook's output: every note goes to the session as context, and the update line and each missing-job line also go to the user as a
-    system message, since context alone reaches only the model (#1285, #1597). A run's report goes to the user alone, so it costs no context (#1662)."""
+    system message, since context alone reaches only the model (#1285, #1597). A run's report is a system message too, and its text stays out of the
+    context, which gets only the path (#1662, #1722)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
     shown = [n for n in found if "`olivercode update`" in n or " --schedule`" in n]
     if shown or report:

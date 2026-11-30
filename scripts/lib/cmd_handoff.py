@@ -14,10 +14,12 @@ owner to agree to (#1612). With the user's own file holding true, which records 
 `olivercode handoff close` waits for that check, judges each retired thread again and prints those two calls for the session to make. It ends no process and
 deletes nothing. `close --busy ID` prints them again after the app answered that the thread was busy.
 `read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
+While a heads down run is in progress, one line to follow it takes the place of those, and no repo of that run gets a watch (#1722).
 With autoStartNextChat true in the user's own file, `write` prints the start for each turn the user types in place of the own words rule, and `read`
 prints the call that turns Remote Control on for the reading thread (#1690).
 `write` records its session as having written a handoff, and a `read` in another session records that it was read, which the long-chat hooks go by (#1682).
 Once the check ends the old thread, it saves that thread's replies after the handoff for the next thread to read (#1668).
+Each line that names those replies tells the chat to repeat them to the user (#1722).
 `olivercode handoff check` reads the app's records of the reading thread and the writing one and prints only the detach, title and pin calls whose result
 they lack, each once (#1670).
 """
@@ -34,7 +36,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_owner, failure_log, gitfiles, local_config, session_reap
+from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, gitfiles, local_config, session_reap
 
 USAGE = ("Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check | "
          "olivercode handoff close [--busy ID]")
@@ -55,6 +57,8 @@ NO_VERDICT = ("If the answer says the classifier gave no verdict because a hook 
               "input it prints, make that call once more, alone, with exactly that input. A second denial is final.")
 CHECK_STEP = ("Check: after the calls above, run `olivercode handoff check` and make the calls it prints. It reads the app's record of this chat "
               "and of the last one.")
+SHOW_FILE = ("A saved file is no message to the user, so read it, put what it reports in your reply and send the file with your file-send tool "
+             "if you have one.")
 
 
 def final() -> str:
@@ -435,7 +439,7 @@ def close_calls(entry: dict) -> list[str]:
     replies = session_reap.replies_path(project)
     later = any(other.get("project") == project and other.get("wrote", 0) > wrote for other in stored_state()["closes"].values())
     if project and not later and replies.is_file() and replies.stat().st_mtime > wrote:
-        lines.append(f"Replies: {replies} holds what {title_of(app)} said after its handoff.")
+        lines.append(f"Replies: {replies} holds what {title_of(app)} said after its handoff. {SHOW_FILE}")
     return lines
 
 
@@ -662,16 +666,22 @@ def read(project: str, folder: Path) -> int:
     if app_session() and not own and local_config.auto_start_next_chat():
         thread = [*thread, remote_on_step(project, number)]
     print("\n".join([f"Refusal: {final()}", DETACH_STEP, *thread, CHECK_STEP, *archive]))
+    run = cmd_headsdown.active(time.time())
+    running = {r["slug"] for r in run.get("repos", [])}
     heads = headsdown_repos(text)
     for repo in drain_repos(text):
-        if repo not in heads:
+        if repo not in heads and not (running and cmd_drain.slug_of(cmd_drain.resolve_repo(repo)) in running):
             print(f"Watch: run `olivercode watch {repo} --until-exit` in the background, so this thread wakes only when the drain ends. Never use Monitor for it.")
-    for repo in heads:  # the run's own process restarts its drains, so the watch never uses --until-exit (#1668)
+    if run:
+        scripts = shlex.quote(str(Path(__file__).resolve().parents[1]))
+        print(f"Follow: a heads down run is in progress, and it restarts its own drains, so no chat starts one for it. Run `python3 -m lib.cmd_headsdown follow` "
+              f"in the background from {scripts}, with no time limit. When the run ends, do this with its report. {SHOW_FILE}")
+    for repo in [] if run else heads:  # the run's own process restarts its drains, so the watch never uses --until-exit (#1668)
         print(f"Watch: run `olivercode watch {repo}` in the background. The heads down run restarts its own drains, so no chat starts one for it, "
               "and the run and its drains keep running.")
     replies = session_reap.replies_path(project)
     if replies.is_file() and replies.stat().st_mtime > wrote:  # saved by the old thread after its handoff (#1668)
-        print(f"Replies: {replies} holds what the last {project} thread said after its handoff. Read it before continuing.")
+        print(f"Replies: {replies} holds what the last {project} thread said after its handoff. Read it before continuing. {SHOW_FILE}")
     return 0
 
 

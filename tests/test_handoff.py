@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_handoff, cmd_owner, local_config, session_reap  # noqa: E402
+from lib import cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, local_config, session_reap  # noqa: E402
 
 
 def thread(session, prefix="app-"):
@@ -509,6 +510,28 @@ class Handoff(Threads, unittest.TestCase):
         self.assertIn("The heads down run restarts its own drains, so no chat starts one for it", out)
         self.assertIn("and the run and its drains keep running.", out)
 
+    def test_a_run_in_progress_gets_one_follow_line_and_no_watch_for_its_repos(self):
+        self.put("OliverCode-handoff-2026-11-26.md", "Run `olivercode drain Alpha Beta --hours 2`, `olivercode drain Alpha` and `olivercode drain Other`.")
+        run = {"repos": [{"slug": "o/Alpha"}, {"slug": "o/Beta"}]}
+        with mock.patch.object(cmd_drain, "resolve_repo", side_effect=Path), \
+                mock.patch.object(cmd_drain, "slug_of", side_effect=lambda repo: f"o/{repo.name}"), \
+                mock.patch.object(cmd_headsdown, "active", return_value=run):
+            _, out = self.run_cmd("read", "OliverCode")
+        follow = self.lines_with(out, "Follow:")
+        self.assertEqual(1, len(follow), out)
+        for words in (f"Run `python3 -m lib.cmd_headsdown follow` in the background from {shlex.quote(str(REPO_ROOT.resolve() / 'scripts'))}",
+                      f"When the run ends, do this with its report. {cmd_handoff.SHOW_FILE}"):
+            self.assertIn(words, follow[0])
+        watches = self.lines_with(out, "Watch:")
+        self.assertEqual(1, len(watches), out)
+        self.assertIn("olivercode watch Other --until-exit", watches[0])
+
+    def test_with_nothing_saved_and_no_run_no_file_is_to_be_shown(self):
+        self.put("OliverCode-handoff-2026-11-26.md", "Next steps: read the board.")
+        _, out = self.run_cmd("read", "OliverCode")
+        self.assertNotIn("Follow:", out)
+        self.assertNotIn(cmd_handoff.SHOW_FILE, out)
+
     def test_the_old_thread_lets_go_of_every_watch_monitor_and_timer_and_lets_its_work_finish(self):
         background = self.lines_with(self.write_draft(), "Background:")
         self.assertEqual(1, len(background))
@@ -541,7 +564,19 @@ class Handoff(Threads, unittest.TestCase):
         self.write_draft("s1")
         handoff_time = max(p.stat().st_mtime for p in self.folder.iterdir())
         os.utime(replies, (handoff_time + 60, handoff_time + 60))
-        self.assertIn(f"Replies: {replies} holds what the last OliverCode thread said after its handoff.", self.read_as("s3"))
+        line = self.lines_with(self.read_as("s3"), "Replies:")[0]
+        self.assertIn(f"Replies: {replies} holds what the last OliverCode thread said after its handoff.", line)
+        self.assertTrue(line.endswith(cmd_handoff.SHOW_FILE), line)
+
+    def test_the_close_tells_the_chat_to_show_the_saved_replies(self):
+        entry = {"app": "app-s1", "wrote": 0.0, "project": "OliverCode"}
+        self.assertNotIn(cmd_handoff.SHOW_FILE, "\n".join(cmd_handoff.close_calls(entry)))
+        replies = session_reap.replies_path("OliverCode")
+        replies.parent.mkdir(parents=True, exist_ok=True)
+        replies.write_text("Result", encoding="utf-8")
+        line = cmd_handoff.close_calls(entry)[-1]
+        self.assertTrue(line.startswith(f"Replies: {replies} holds what "), line)
+        self.assertTrue(line.endswith(cmd_handoff.SHOW_FILE), line)
 
     def test_the_retired_record_names_the_project(self):
         self.write_draft()
