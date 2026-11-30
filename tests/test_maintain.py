@@ -56,29 +56,6 @@ class TestRetiredJobs(Base):
         self.assertNotEqual(0, done.returncode)
 
 
-class TestHandedOffChats(Base):
-    """maintain names each handed-off chat the daily sweep ends or keeps, and no owner queue line asks about one (#1636)."""
-
-    def test_an_ended_chat_is_fixed_and_a_kept_one_is_reported_with_no_owner_line(self):
-        from lib import cmd_owner, session_reap
-        verdicts = [("ended", 'ended local_old "Shop 1"'), ("kept", 'kept local_reader: it is starred')]
-        with mock.patch.object(session_reap, "sweep", return_value=verdicts), mock.patch.object(cmd_owner, "add") as add:
-            problems = maintain.check_handed_off(True)
-            code, out = quiet(maintain.report, problems, True)
-        self.assertEqual([True, False], [p.fixed for p in problems])
-        self.assertEqual(1, code)
-        self.assertIn("[REPORTED] handoff: kept local_reader: it is starred", out)
-        add.assert_not_called()
-
-    def test_check_only_names_a_chat_it_would_end_and_ends_none(self):
-        from lib import session_reap
-        with mock.patch.object(session_reap, "sweep", return_value=[("would", 'local_old "Shop 1" would be ended (run with --fix)')]) as sweep:
-            problems = maintain.check_handed_off(False)
-        sweep.assert_called_once_with(False)
-        self.assertEqual([("handoff", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("would be ended", problems[0].text)
-
-
 class TestMemory(Base):
     """Daily maintenance reports low memory with its suggestions, and the pressure before and after its fixes, with no owner queue line (#1637).
     Fake readers stand in for `sysctl`, `top` and `ps`."""
@@ -119,7 +96,6 @@ class TestMemory(Base):
         self.assertEqual([], cmd_owner.open_items())
 
     def test_a_step_that_fixed_only_part_still_reports_what_it_removed(self):
-        from lib import session_reap
         repo = scratch_repo(self.root / "app")
         (repo / "a.txt").write_text("a")
         (repo / "b.txt").write_text("b")
@@ -133,17 +109,14 @@ class TestMemory(Base):
             folder.mkdir()
         home = temp_dir(self)
         (home / "free.lock").write_text("")
-        verdicts = [("stuck", "local_old is still running: process 8"), ("ended", "ended process 7 of local_old")]
-        with mock.patch.object(maintain.run_scope, "remove", lambda path: path.name.endswith("gone") and path.rmdir()), \
-                mock.patch.object(session_reap, "sweep", return_value=verdicts):
-            steps = [*maintain.check_copies(self.cfg, True), *maintain.check_run_folders(True, str(tmp)), *maintain.check_handed_off(True),
+        with mock.patch.object(maintain.run_scope, "remove", lambda path: path.name.endswith("gone") and path.rmdir()):
+            steps = [*maintain.check_copies(self.cfg, True), *maintain.check_run_folders(True, str(tmp)),
                      *maintain.check_state(True, home, {"stateLogBytes": 0})]
-        self.assertEqual([False, False, False], [p.fixed for p in steps[:3]])
+        self.assertEqual([False, False], [p.fixed for p in steps[:2]])
         self.levels = [1, 1]
         [problem] = maintain.check_memory((2, "", 0), steps)
         self.assertIn("copies: app: 1 identical sync copy(ies) deleted and 0 older one(s) moved to the archive", problem.text)
         self.assertIn("run folders: 1 run folder(s) left by a crashed run: oc-run-999999999-gone;", problem.text)
-        self.assertIn("handoff: ended process 7 of local_old", problem.text)
         self.assertIn("state: 1 lock file(s): free.lock", problem.text)
         self.assertNotIn("still running", problem.text)
 
@@ -164,7 +137,7 @@ class TestMemory(Base):
     def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
         steps = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout", "check_outsiders",
                  "check_queues", "check_suite", "check_failure_gaps", "check_state", "check_run_folders", "check_hooks_path", "check_retired_jobs",
-                 "check_handed_off", "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics")
+                 "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics")
         with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in steps}), mock.patch.object(maintain.placement, "config"):
             self.levels = [2, 1, 1]
             texts = [p.text for p in maintain.run(True, health=False)]
@@ -452,7 +425,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
                   "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_handed_off", "check_memory", "check_epics")
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_memory", "check_epics")
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
