@@ -250,7 +250,8 @@ echo "--- notifications ---"
 cat "$WORK/notifications.log" 2>/dev/null
 grep -q "^Drain done:" "$LOG" 2>/dev/null || gap "$DRAIN_PY" "the drain log has no 'Drain done' line"
 grep -q "Traceback" "$LOG" 2>/dev/null && gap "$DRAIN_PY" "the drain log holds a Python traceback"
-numbers="$(newuser gh api "repos/$SLUG/issues?state=open&per_page=100" --jq '.[].number')" || die "the sandbox issues could not be read"
+# An epic is never built, so the drain's log need not name it (#1721): the same test as the drain's is_epic.
+numbers="$(newuser gh api "repos/$SLUG/issues?state=open&per_page=100" --jq '.[] | select(([.labels[]?.name] | index("epic") | not) and ((.body // "") | test("Work type:\\s*epic"; "i") | not)) | .number')" || die "the sandbox issues could not be read"
 for n in $numbers; do
   grep -qE "^((Skipped|Story) )?#$n(:| )" "$LOG" 2>/dev/null || gap "$DRAIN_PY" "the drain log says nothing about open issue #$n"
   grep -qE "#$n([^0-9]|$)" "$WORK/watch.log" "$WORK/notifications.log" 2>/dev/null ||

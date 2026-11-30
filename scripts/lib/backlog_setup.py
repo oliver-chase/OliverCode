@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.local_config import OC_ROOT  # noqa: E402
+from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT  # noqa: E402
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 from lib import board_api, repo_gates  # noqa: E402
@@ -178,6 +178,103 @@ def deploy_hook(hooks_dir: Path, templates_dir: Path, name: str) -> None:
     dst.chmod(0o755)
 
 
+ERROR_EPIC_TITLE = "Epic: Errors and repairs"
+ERROR_WORDS = re.compile(r"\b(errors?|bugs?|defects?)\b", re.IGNORECASE)
+ERROR_EPIC_BODY = """**As a repo owner**, I want bugs and repairs filed under one epic, so that OliverCode can file them without a config edit by hand.
+
+```gherkin
+Feature: Bugs and repairs have an epic
+  Scenario: A filed bug or repair names this epic
+    Given the repo's backlog config names this epic as errorEpic
+    When OliverCode files a bug or a repair story
+    Then the story is filed under this epic
+```
+
+Priority: P1. Size: L. Work type: Epic.
+"""
+
+
+def own_error_epic(target: Path, config: dict | None) -> int | None:
+    """The errorEpic this checkout's own configs name. The git-ignored local config overrides the tracked one, which is None when inherited."""
+    try:
+        local = json.loads((target / LOCAL_BACKLOG_CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        local = None
+    for source in (local, config):
+        number = source.get("errorEpic") if isinstance(source, dict) else None
+        if isinstance(number, int) and not isinstance(number, bool):
+            return number
+    return None
+
+
+def _rest(api: Api, args: list[str], stdin: str | None = None):
+    """One `gh api` REST call's parsed JSON. A failed call raises SetupError with gh's words."""
+    code, out, err = api.runner(["api", *args], stdin)
+    try:
+        data = json.loads(out) if code == 0 and out.strip() else None
+    except ValueError:
+        data = None
+    if data is None:
+        raise SetupError((err or out).strip() or "gh api gave no output")
+    return data
+
+
+def _process(api: Api):
+    """The Api runner as the subprocess result that batch_project.py reads."""
+    def run(args):
+        code, out, err = api.runner(args, None)
+        return subprocess.CompletedProcess(args, code, out, err)
+    return run
+
+
+def error_epic_step(api: Api, target: Path, slug: str, config: dict | None, rel_cfg: str, apply: bool,
+                    changes: list[str], out) -> int | None:
+    """The number to write as errorEpic, or None (#1721). A key the repo's configs already name is kept. Otherwise the repo's own
+    issue with the exact title is reused, a hand-made open epic is named instead of making a second one, and the epic is created
+    when the account can push. A failure is one line and never a SetupError, so the other steps and the exit status stay as without it."""
+    if own_error_epic(target, config) is not None:
+        return None
+    from lib import cmd_dispatch, cmd_drain  # noqa: PLC0415 -- cmd_dispatch imports this module, so the drain's helpers load here
+    try:
+        repo = _rest(api, [f"repos/{slug}"])
+        issues = [i for page in _rest(api, ["--paginate", "--slurp", f"repos/{slug}/issues?state=all&per_page=100"]) for i in page
+                  if "pull_request" not in i]
+        same = [i["number"] for i in issues if i.get("title") == ERROR_EPIC_TITLE and cmd_dispatch.own_people(i)]
+        if same:
+            changes.append(f"write {rel_cfg} with errorEpic #{min(same)}, the existing '{ERROR_EPIC_TITLE}' issue")
+            return min(same)
+        hand = sorted(i["number"] for i in issues if i.get("state") == "open" and cmd_dispatch.own_people(i) and cmd_drain.is_epic(i)
+                      and ERROR_WORDS.search(i.get("title") or ""))
+        if hand:
+            names = ", ".join(f"#{n}" for n in hand)
+            out(f"{slug} has open epic(s) {names} whose titles name errors, bugs or defects, so no error epic was created. "
+                f"Set errorEpic to the one OliverCode should file under in {rel_cfg}.")
+            return None
+        if not repo.get("permissions", {}).get("push"):
+            out(f"This account cannot push to {slug}, so no error epic was created. Set errorEpic to an epic's issue number in {rel_cfg}.")
+            return None
+        if not apply:
+            changes.append(f"create the error epic '{ERROR_EPIC_TITLE}' in {slug} and write its number to {rel_cfg} as errorEpic")
+            return None
+        made = _rest(api, ["-X", "POST", f"repos/{slug}/issues", "--input", "-"],
+                     json.dumps({"title": ERROR_EPIC_TITLE, "body": ERROR_EPIC_BODY}))
+        number = made["number"]
+        changes.append(f"created the error epic #{number}, '{ERROR_EPIC_TITLE}', in {slug}")
+        # The card is queued and sent now. A held or refused send stays queued for the next board write, so setup still succeeds.
+        job = {"cfg": config, "issues": [{"number": number, "fields": {"status": "Backlog", "workType": "Epic"}}]}
+        import batch_project  # noqa: PLC0415 -- on the path from this module's skills import above
+        batch_project.with_queue(lambda queue: (None, queue + [job]))
+        outcome, dropped = batch_project.send(config, _process(api))
+        for line in dropped:
+            out(line)
+        if isinstance(outcome, RuntimeError):
+            out(f"The card for error epic #{number} is queued and the next board write sends it: {outcome}")
+        return number
+    except (SetupError, OSError) as exc:
+        out(f"backlog-setup did not set up the error epic: {exc}. Run backlog-setup again to set errorEpic.")
+        return None
+
+
 def run_setup(target: Path, apply: bool, api: Api, oc_root: Path = OC_ROOT, out=print) -> int:
     """Plan, and with `apply` carry out, one repo's board setup. Returns the exit status."""
     try:
@@ -280,6 +377,12 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         changes.append("create the label" + ("s " if len(absent) > 1 else " ") + " and ".join(n for n, _, _ in absent))
         if apply:
             board_api.create_labels(api, f"{owner}/{repo}", absent)
+
+    # 3c. Error epic (#1721)
+    number = error_epic_step(api, target, f"{owner}/{repo}", config, rel_cfg, apply, changes, out)
+    if apply and number and config is not None:
+        config = {**config, "errorEpic": number}
+        write_config(cfg_path, config)
 
     # 4. Hook
     hooks, unset = hooks_dir_for(target)
