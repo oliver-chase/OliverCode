@@ -5,7 +5,7 @@
 Usage:
     check_board_hygiene.py --config path/to/backlog-config.json                       # every dimension
     check_board_hygiene.py --config CFG --dimension X [--dimension Y]  # only these: fields, drift, duplicates, close-gate, groom
-    check_board_hygiene.py --config CFG --verify-config  # stop after the fork and placeholder checks, touching nothing
+    check_board_hygiene.py --config CFG --verify-config  # stop after the placeholder, fork and push access checks, writing nothing
     check_board_hygiene.py --config CFG --verify-baseline [--fields-file F]  # compare the board's fields with shared/kanban-baseline.json
 The config is the `docs/backlog-config.json` of the repo whose board you check. This script only reads.
 """
@@ -296,6 +296,19 @@ def verify_config(config, path):
                  "and pass that path.")
 
 
+def verify_push_access(config):
+    """Stop unless GitHub says this account can push to the config's repo. An unchanged clone passes `verify_config`,
+    and a story filed from it would land in someone else's repo."""
+    repo = f"{config['repoOwner']}/{config['repoName']}"
+    push = (run_gh_soft(["api", f"repos/{repo}", "--jq", ".permissions.push"]) or "").strip()
+    if push == "false":
+        sys.exit(f"This account cannot push to {repo}, so nothing was written. Point origin at your own repo, "
+                 "then run `olivercode backlog-setup --apply`.")
+    if push != "true":
+        sys.exit(f"This account's push access to {repo} was not read, so nothing was written. "
+                 "Check `gh auth status` and the network, then run again.")
+
+
 def missing_lanes(config):
     """Baseline lanes the config's status options do not list."""
     have = {k.lower() for k in config.get("fields", {}).get("status", {}).get("options", {})}
@@ -338,11 +351,12 @@ def main():
     parser.add_argument("--no-cache", action="store_true",
                         help="read the board live instead of reusing a list under 10 minutes old")
     parser.add_argument("--verify-config", action="store_true",
-                        help="check the config is placeholder-free and belongs to this checkout, then stop")
+                        help="check the config is placeholder-free, belongs to this checkout and names a repo you can push to, then stop")
     args = parser.parse_args()
 
     config = load_config(args.config)
     if args.verify_config:
+        verify_push_access(config)
         print(f"{args.config}: names {config['repoOwner']}/{config['repoName']}, Project {config['projectNumber']}.")
         absent = missing_lanes(config)
         if absent:
