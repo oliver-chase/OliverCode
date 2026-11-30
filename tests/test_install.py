@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, quiet, temp_dir
+from _support import REPO_ROOT, git, load_script, quiet, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_install, cmd_owner, health_checks  # noqa: E402
@@ -729,6 +729,109 @@ class UpdateExplainsItself(unittest.TestCase):
             quiet(cmd_install._schedule_jobs)
         home = Path.home()
         scan.assert_called_once_with(home / ".claude" / "scheduled-tasks", cmd_install.launchd.agents_dir(home))
+
+
+class InstallLeavesARow(unittest.TestCase):
+    """Every install writes one row with its exit code and, on a failure, a fixed word for the step, and nothing that names this computer (#1731).
+    An update from an older release runs this install, so it leaves the row too."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude, self.home = root / ".claude", root / "oc-home"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def install(self) -> tuple[int, str]:
+        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
+                mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_inherit_memory"), mock.patch.object(claude_settings, "keeps_memory", return_value=False):
+            return quiet(cmd_install.command_install, REPO_ROOT)
+
+    def row(self) -> dict:
+        rows = [json.loads(line) for line in (self.home / "run-log.jsonl").read_text().splitlines()]
+        (row,) = [r for r in rows if r.get("check") == "install"]
+        self.assertLessEqual(set(row), {"commit", "check", "code", "step", "at"})
+        return row
+
+    def test_an_install_that_finishes_leaves_one_row_that_says_it_passed(self):
+        self.assertEqual(0, self.install()[0])
+        self.assertEqual((0, None), (self.row()["code"], self.row().get("step")))
+
+    def test_a_step_that_stops_install_is_named(self):
+        self.claude.write_text("a file where the folder belongs\n")
+        self.assertEqual(1, self.install()[0])
+        self.assertEqual((1, "claude-dir"), (self.row()["code"], self.row()["step"]))
+
+    def test_the_first_step_that_fails_while_install_goes_on_is_named(self):
+        self.claude.mkdir()
+        (self.claude / "settings.json").write_text("not json")
+        with mock.patch.object(cmd_install, "_broken_links", return_value=["gone"]):
+            self.assertEqual(1, self.install()[0])
+        self.assertEqual((1, "settings"), (self.row()["code"], self.row()["step"]))
+
+    def test_a_step_that_raises_is_named_without_its_error_text(self):
+        with mock.patch.object(cmd_install, "close_fleet_sync_items", side_effect=RuntimeError("secret path")), self.assertRaises(RuntimeError):
+            self.install()
+        self.assertEqual((1, "jobs"), (self.row()["code"], self.row()["step"]))
+        self.assertNotIn("secret", (self.home / "run-log.jsonl").read_text())
+
+    def test_a_log_that_cannot_be_written_changes_neither_the_exit_status_nor_the_output(self):
+        self.install()  # the first run prints its links as new, so compare two later ones
+        expected = self.install()
+        (self.home / "run-log.jsonl").unlink()
+        (self.home / "run-log.jsonl").mkdir()
+        self.assertEqual(expected, self.install())
+
+    def test_a_home_that_cannot_be_made_ends_install_with_its_own_error(self):
+        self.home.write_text("a file where the folder belongs\n")
+        with self.assertRaises(FileExistsError):
+            self.install()
+
+
+class SessionCheckKeepsAFailure(unittest.TestCase):
+    """A session check that fails open keeps its stderr line, gains one hook-crash line that names it and lets the session start (#1731)."""
+
+    def setUp(self):
+        self.session = load_script("scripts/hooks/session_check.py", "session_check_1731")
+        self.log = temp_dir(self) / "failures.log"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(self.log)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def lines(self) -> list[list[str]]:
+        return [line.split("\t") for line in self.log.read_text().splitlines()]
+
+    def test_a_check_that_raises_is_recorded_by_name_and_says_nothing_more_to_the_session(self):
+        with mock.patch.dict(sys.modules, {"gh_budget": mock.Mock(refusal=mock.Mock(side_effect=ValueError("boom")))}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual([], self.session.gh_notes())
+        self.assertIn("session_check: rate-limit note failed open: ValueError: boom", err.getvalue())
+        ((_, _, gate, reason),) = self.lines()
+        self.assertEqual(("hook-crash", "session_check: rate-limit note: ValueError('boom')"), (gate, reason))
+
+    def test_a_check_inside_notes_that_raises_is_named_and_the_other_notes_stay(self):
+        boom = mock.Mock(side_effect=RuntimeError("boom"))
+        for check, target in (("rule link check", (Path, "is_symlink")), ("commit gate check", (self.session.repo_gates, "gate_problem"))):
+            self.log.unlink(missing_ok=True)
+            with self.subTest(check), mock.patch.object(*target, boom), mock.patch.object(self.session.repo_gates, "has_gates", return_value=True), \
+                    mock.patch.object(self.session, "headless", return_value=True), mock.patch.object(self.session, "gh_notes", return_value=["held"]), \
+                    mock.patch.object(self.session, "checkout_notes", return_value=[]), mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(["held"], self.session.notes(REPO_ROOT, self.log.parent))
+                self.assertEqual([f"session_check: {check}: RuntimeError('boom')"], [row[3] for row in self.lines()])
+
+    def test_a_failure_log_that_cannot_be_written_still_lets_the_check_fail_open(self):
+        self.log.mkdir()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.session.failed_open("session_check", ValueError("boom"))
+        self.assertIn("session_check failed open: ValueError: boom", err.getvalue())
+
+    def test_an_error_outside_each_check_still_starts_the_session_and_is_recorded(self):
+        done = run_hook(REPO_ROOT / "scripts" / "hooks" / "session_check.py", "[]", raw=True)  # a list has no .get
+        self.assertEqual((0, ""), (done.returncode, done.stdout))
+        self.assertEqual(["hook-crash"], [row[2] for row in self.lines()])
+        self.assertTrue(self.lines()[0][3].startswith("session_check: AttributeError"))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import AUTO_START, DEFAULTS, OC_ROOT, design_file, load_local, local_path, private_repos, voice_file
 
 from lib import claude_settings as _claude_settings
-from lib import cmd_guide, failure_log, placement, repo_state
+from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
 from lib.health_checks import AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, auto_compact_record, compaction_choices, role_line
 from lib import queue_shim as _queue_shim
 from lib import repo_gates as _repo_gates
@@ -664,19 +664,38 @@ def command_install(oc_root: Path) -> int:
     deliberately. Only a link an OliverCode install wrote that now dangles, because its
     checkout moved, is replaced in place. `uninstall` restores the backup. Install records
     the links it wrote in ~/.claude/.olivercode-install.json so uninstall need not guess.
+
+    Every exit writes one `install` row to the run log with the exit code and, on a failure, a fixed word for the step: the one
+    that raised or stopped install, else the first that failed while install went on (#1731).
     """
+    at, failed = ["live-copy"], []  # the step in progress, and each step that failed while install went on
+    code = None  # stays None when a step raises
+    try:
+        code = _install(oc_root, at, failed)
+        return code
+    finally:
+        step = failed[0] if failed and code is not None else at[0]
+        code = 1 if code is None else code
+        agent_loop.append_run_log({"check": "install", "code": code, **({"step": step} if code else {}), "at": failure_log.stamp()})
+
+
+def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
+    """The steps of command_install. Each names itself in at[0] as it starts, and adds its word to `failed` when it fails and install goes on."""
     live = _live_copy.problem(oc_root)
     if live:
         print(f"  [FAIL] {live}")
         return 1
     from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem
+    at[0] = "python"
     if sys.version_info[:2] < MIN_PYTHON:
         print(f"  [FAIL] Python is {sys.version_info[0]}.{sys.version_info[1]} and OliverCode needs {MIN_PYTHON_TEXT} or newer: {PYTHON_FIX}")
         return 1
+    at[0] = "gh"
     old_gh = gh_problem()
     if old_gh:
         print(f"  [FAIL] {old_gh}")
         return 1
+    at[0] = "inherit"
     claude_dir = _claude_dir()
     skills_dir = claude_dir / "skills"
     _inherit_local_config(oc_root, claude_dir)
@@ -688,6 +707,7 @@ def command_install(oc_root: Path) -> int:
     # A plain file sitting where a directory belongs is rare but real, and an unhandled
     # FileExistsError traceback is a poor first impression from the first command a fork
     # runs. Say what is wrong and what to do about it.
+    at[0] = "claude-dir"
     for needed in (claude_dir, skills_dir):
         if needed.exists() and not needed.is_dir():
             print(f"  [FAIL] {needed} exists but is not a directory.")
@@ -696,7 +716,9 @@ def command_install(oc_root: Path) -> int:
     skills_dir.mkdir(parents=True, exist_ok=True)
     # The hooks are built here, since a fresh clone holds only their sources (HOOK-OUTPUTS-1)
     # and this checkout's .githooks links point at the built files.
+    at[0] = "hook-build"
     _repo_gates.hook_templates(oc_root)
+    at[0] = "links"
     backups: list[str] = []
     moved_links = _dangling_from_install(claude_dir, oc_root)
 
@@ -753,8 +775,8 @@ def command_install(oc_root: Path) -> int:
         (skills_dir / name).unlink()
     if retired:
         print(f"  [REMOVED] links to skills this checkout no longer has: {', '.join(retired)}")
-    from lib import failure_log  # the hooks log blocked commits only where this folder exists
-    failure_log.home().mkdir(parents=True, exist_ok=True)
+    at[0] = "home"
+    failure_log.home().mkdir(parents=True, exist_ok=True)  # the hooks log blocked commits only where this folder exists
     # The local file holds only the keys this version reads, each repo once, and repo paths that exist (#1295).
     for line in _converge_local_config():
         print(f"  {line}")
@@ -765,17 +787,18 @@ def command_install(oc_root: Path) -> int:
     _write_record(claude_dir, {k: os.readlink(claude_dir / k) for k, src in expected.items()
                                if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()})
 
-    broken_settings = False
+    at[0] = "launcher"
     try:
         for line in _queue_shim.install_launcher(oc_root, backups):
             print(line)
     except OSError as exc:
         print(f"  [FAIL] `olivercode` could not be put on the PATH ({exc}); run `olivercode install` again once it is fixed")
-        broken_settings = True
+        failed.append("launcher")
     _remove_old_shim()
 
     # The Claude Code hooks are what hold the rules in every session, so install owns
     # them like the links above; claude_settings leaves the operator's own keys alone.
+    at[0] = "settings"
     memory = _auto_memory_plan(oc_root, claude_dir)
     try:
         result = _claude_settings.install(claude_dir / "settings.json", auto_memory=memory)
@@ -785,12 +808,15 @@ def command_install(oc_root: Path) -> int:
         _set_auto_compact(claude_dir / "settings.json")
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
-        broken_settings = True
+        failed.append("settings")
     else:
-        broken_settings = _install_automode(claude_dir / "settings.json") or broken_settings
+        at[0] = "automode"
+        if _install_automode(claude_dir / "settings.json"):
+            failed.append("automode")
 
     # A fresh clone has core.hooksPath unset, so git runs none of this checkout's own gates.
     # Set it only when unset and only in this checkout's own repo; a value the owner chose stays.
+    at[0] = "git-hooks"
     own_repo = subprocess.run(["git", "-C", str(oc_root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     if _repo_gates.has_gates(oc_root) and own_repo.stdout.strip() and Path(own_repo.stdout.strip()).resolve() == oc_root.resolve():
         set_hooks = ["git", "-C", str(oc_root), "config", "core.hooksPath", ".githooks"]
@@ -807,13 +833,16 @@ def command_install(oc_root: Path) -> int:
         else:
             print(f"  [WARN] {problem}; to fix it run `{fix}`")
 
+    at[0] = "jobs"
     _schedule_jobs()
     _retire_removed_jobs(oc_root)
     close_fleet_sync_items()
 
+    at[0] = "skill-links"
     broken = _broken_links(skills_dir)
     if broken:
         print(f"  [FAIL] broken symlinks in ~/.claude/skills/: {', '.join(broken)}")
+        failed.append("skill-links")
 
     untouched = sorted(
         p.name for p in skills_dir.iterdir()
@@ -838,15 +867,17 @@ def command_install(oc_root: Path) -> int:
         print(f"Ask the user once whether each next chat should start by itself with Remote Control on, and save true or false as {AUTO_START} "
               f"in {local_path()}. Nothing is turned on until a yes is saved.")
         print()
+    at[0] = "board"
     if owner_terminal():
         board_step([("OliverCode", OC_ROOT)])
     else:
         print("Board step skipped here. Run `olivercode install` in your own terminal, or `olivercode backlog-setup DIR --apply` for each repo.")
+    at[0] = "closing"
     print(closing_lines(oc_root))
     if first_install:
         print()
         print(INTRODUCTION)
-    return 1 if broken or broken_settings else 0
+    return 1 if failed else 0
 
 
 def _trash_dir() -> Path:

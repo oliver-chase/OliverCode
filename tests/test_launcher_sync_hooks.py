@@ -629,6 +629,7 @@ class TestSyncHooksAdopted(ScratchHome):
     def test_update_marks_the_sync_it_starts(self):
         seen = []
         with mock.patch("lib.update_state.problem", return_value=None), mock.patch("lib.update_state.rewritten", return_value=False), \
+                mock.patch.object(cmd_fleet.agent_loop, "append_run_log"), \
                 mock.patch.object(cmd_fleet.subprocess, "run",
                                   side_effect=lambda argv, **kw: seen.append((argv[-1], kw.get("env") or {})) or mock.Mock(returncode=0)):
             quiet(cmd_fleet.command_update, self.oc)

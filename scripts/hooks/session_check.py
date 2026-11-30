@@ -38,23 +38,39 @@ RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
 
 def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
     out = []
-    for name in RULE_LINKS:
-        link = claude_dir / name
-        if link.is_symlink() and not link.exists():
-            out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
-                       "Run `scripts/olivercode install` from the OliverCode folder.")
+    try:
+        for name in RULE_LINKS:
+            link = claude_dir / name
+            if link.is_symlink() and not link.exists():
+                out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
+                           "Run `scripts/olivercode install` from the OliverCode folder.")
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: rule link check", exc)
     out += ([] if headless() else placement_notes()) + job_notes() + gh_notes() + checkout_notes()
-    root = repo_gates.repo_root(cwd)
-    if root:
-        if repo_gates.has_gates(root):
-            problem = repo_gates.gate_problem(root)
-            if problem:
-                out.append(f"In {root.name}, the gates are not running: {problem}. Commits are refused until it is fixed. "
-                           f"Run `{repo_gates.fix_command(root)}`" + ("" if (root / ".git").is_file() else ", or `olivercode sync-hooks` for a fleet repo") + ".")
-        else:
-            out.append(f"{root.name} has no commit gates of its own (no .githooks/pre-commit), "
-                       "so nothing checks a commit here for secrets or broken rules.")
+    try:
+        root = repo_gates.repo_root(cwd)
+        if root:
+            if repo_gates.has_gates(root):
+                problem = repo_gates.gate_problem(root)
+                if problem:
+                    out.append(f"In {root.name}, the gates are not running: {problem}. Commits are refused until it is fixed. "
+                               f"Run `{repo_gates.fix_command(root)}`" + ("" if (root / ".git").is_file() else ", or `olivercode sync-hooks` for a fleet repo") + ".")
+            else:
+                out.append(f"{root.name} has no commit gates of its own (no .githooks/pre-commit), "
+                           "so nothing checks a commit here for secrets or broken rules.")
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: commit gate check", exc)
     return out
+
+
+def failed_open(what: str, exc: Exception) -> None:
+    """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which bug intake reads (#1731)."""
+    print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+    try:
+        import failure_log
+        failure_log.record("hook-crash", f"{what}: {exc!r}")
+    except Exception:  # noqa: BLE001 -- the record is best effort
+        pass
 
 
 def headless() -> bool:
@@ -79,7 +95,7 @@ def digest_notes(cwd: Path) -> list[str]:
         open_now = board.removeprefix(f"Board: {slug}: ").split(" open", 1)[0]  # a digest of another repo names another slug, so it gives no count
         return cmd_status.session_lines(slug, int(open_now), cmd_status.run_log(), path) if open_now.isdigit() else []
     except Exception as exc:  # noqa: BLE001 -- a digest bug never blocks a session
-        print(f"session_check: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: status digest", exc)
         return []
 
 
@@ -96,7 +112,7 @@ def run_notes(cwd: Path) -> list[str]:
         slug = repo_state.origin(root)
         rec = run_lock.active(slug) if slug else {}
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: run lock check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: run lock check", exc)
         return []
     if not rec:
         return []
@@ -118,7 +134,7 @@ def run_report() -> tuple[str, list[str]]:
             return "", []
         return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. {cmd_handoff.SHOW_FILE}"]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: run report failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: run report", exc)
         return "", []
 
 
@@ -129,7 +145,7 @@ def placement_notes() -> list[str]:
         from lib import placement
         stray = placement.findings()
     except Exception as exc:  # noqa: BLE001 -- a placement bug never blocks a session
-        print(f"session_check: placement check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: placement check", exc)
         return []
     if not stray:
         return []
@@ -147,7 +163,7 @@ def job_notes() -> list[str]:
         from lib.health_checks import missing_job_lines
         return [f"{line}." for line in missing_job_lines()]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: scheduled job check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: scheduled job check", exc)
         return []
 
 
@@ -159,7 +175,7 @@ def checkout_notes() -> list[str]:
         from lib.local_config import OC_ROOT
         ahead = main_checkout.ahead_refusal(OC_ROOT) or main_checkout.stale_refusal(OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: checkout fast-forward failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: checkout fast-forward", exc)
         return []
     return ([ahead] if ahead else []) + update_notes()
 
@@ -182,7 +198,7 @@ def update_notes(root: Path | None = None) -> list[str]:
             _fetch_if_stale(root, root / git_dir / "FETCH_HEAD")
         count = int(behind.stdout)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: update check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: update check", exc)
         return []
     return [f"{count} OliverCode update{' is' if count == 1 else 's are'} available. Run `olivercode update`."] if count > 0 else []
 
@@ -214,7 +230,7 @@ def gh_notes() -> list[str]:
         import gh_budget
         why = gh_budget.refusal()
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
-        print(f"session_check: rate-limit note failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check: rate-limit note", exc)
         return []
     return [why] if why else []
 
@@ -248,5 +264,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:  # noqa: BLE001 -- a broken check must never stop a session from starting
-        print(f"session_check failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
+        failed_open("session_check", exc)
         raise SystemExit(0)
