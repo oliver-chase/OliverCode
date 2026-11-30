@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_owner, cmd_status, local_config  # noqa: E402
+from lib import cmd_drain, cmd_owner, cmd_status, intake, local_config  # noqa: E402
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York, so "landed today" holds for the fixture's landings (#1486)
 
@@ -1375,6 +1375,148 @@ class TestUsageReleases(unittest.TestCase):
             self.assertEqual(0, self.report()[0])
         self.assertTrue(popen.called)
         self.assertEqual(before, {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")})
+
+
+class TestBetweenRepos(unittest.TestCase):  # #1732
+    """The repos beside each other in `status usage`, from the kept run log in a temporary OliverCode home."""
+
+    START = datetime(2026, 11, 20, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.projects = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
+        self.oc = scratch_repo(temp_dir(self) / "OliverCode")
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", self.oc))
+
+    def repo(self, name: str, count: int = 10, build: int = 240, check: int = 100, cost: float | None = 0.2, first: int = 0, size: str = "S") -> list[dict]:
+        """COUNT stories of repo NAME from number FIRST, story N landed N hours after START, each with one session that reports COST."""
+        rows = []
+        for n in range(first, first + count):
+            def row(stage: str, seconds: int = 0, **extra):
+                return {"story": f"story-{n}", "repo": name, "slug": f"o/{name}", "stage": stage, "at": f"{self.START + timedelta(hours=n):%Y-%m-%dT%H:%M:%SZ}",
+                        "seconds": seconds, **extra}
+
+            session = {"story": f"story-{n}", "slug": f"o/{name}", "round": 1, "input": 5, "cost_usd": cost, "at": row("building")["at"]}
+            rows += [row("claimed", size=size), row("building"), session, row("validating", build), row("landing", check), row("landed", 60)]
+        return rows
+
+    def keep(self, *rows: list[dict]):
+        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for part in rows for r in part), encoding="utf-8")
+
+    def report(self, **kw) -> str:
+        out = []
+        self.assertEqual(0, cmd_status.usage_report(kw.pop("days", 7), now=(self.START + timedelta(days=3)).timestamp(), out=out.append,
+                                                    projects=self.projects, **kw))
+        return "\n".join(out)
+
+    def between(self, *rows: list[dict]) -> list[str]:
+        self.keep(*rows)
+        return [line.strip() for line in self.report().split("Between your repos,")[1].split("\n\n")[0].splitlines()[1:]]
+
+    def named(self, *rows: list[dict]) -> list[str]:
+        return [line for line in self.between(*rows) if " far " in line]
+
+    def test_each_repo_prints_its_median_time_to_land_cost_and_validation_time_with_counts_and_nothing_is_written_or_reached(self):
+        self.keep(self.repo("a"), self.repo("b", count=12, build=300, cost=0.3), self.repo("b", count=2, size="M", first=20))
+
+        def snapshot():
+            return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in [self.home, *self.home.rglob("*")]}
+
+        before, real, refuse = snapshot(), subprocess.Popen, AssertionError("the report reached outside this checkout's git")
+
+        def only_this_checkout(args, *more, **kw):
+            if list(args[:3]) != ["git", "-C", str(self.oc)]:
+                raise refuse
+            return real(args, *more, **kw)
+
+        with mock.patch("subprocess.Popen", side_effect=only_this_checkout), mock.patch("socket.socket", side_effect=refuse):
+            text = self.report()
+        for want in ("a, time to land for S stories: median 6.7 minutes over 10 stories.",
+                     "a, cost per story for S stories: median $0.20 (API-price equivalent, not billed) over 10 stories.",
+                     "a, validation time: median 100 seconds over 10 test runs.", "b, time to land for S stories: median 7.7 minutes over 12 stories.",
+                     "b, cost per story for S stories: median $0.30 (API-price equivalent, not billed) over 12 stories.",
+                     "b, time to land for M stories: median 6.7 minutes over 2 stories.", "b, validation time: median 100 seconds over 14 test runs."):
+            self.assertIn(f"  {want}\n", text)
+        self.assertLess(text.index("Confirmed rises"), text.index("Between your repos"))
+        self.assertLess(text.index("Between your repos"), text.index("Scheduled tasks"))
+        self.assertEqual(before, snapshot())
+
+    def test_a_far_slower_repo_is_named_with_both_medians_counts_and_dates_whatever_the_period(self):
+        rows = [self.repo("fast"), self.repo("slow", count=15, build=900)]
+        line = ("slow is far slower than fast in time to land for S stories: median 17.7 minutes over 15 stories against 6.7 minutes over 10 stories, "
+                "from 2026-11-19 to 2026-11-20.")
+        self.assertEqual([line], self.named(*rows))
+        for kw in ({"days": 1}, {"hours": 1}):
+            self.assertIn(f"  {line}\n", self.report(**kw))
+
+    def test_only_a_repos_newest_15_figures_are_compared(self):
+        self.assertEqual([], self.named(self.repo("fast"), self.repo("slow", count=20, build=900), self.repo("slow", count=15, first=20)))
+        self.assertIn("slow, time to land for S stories: median 6.7 minutes over 15 stories.", self.report())
+
+    def test_validation_time_and_cost_per_story_are_each_named_on_their_own_line(self):
+        found = self.named(self.repo("fast", check=60, cost=0.1), self.repo("slow", check=120, cost=0.35))  # each exactly at or just on its floor
+        self.assertEqual(["slow costs far more than fast in cost per story for S stories: median $0.35 (API-price equivalent, not billed) over 10 stories "
+                          "against $0.10 (API-price equivalent, not billed) over 10 stories, from 2026-11-19 to 2026-11-20.",
+                          "slow is far slower than fast in validation time: median 120 seconds over 10 test runs against 60 seconds over 10 test runs, "
+                          "from 2026-11-19 to 2026-11-20."], found)
+
+    def test_each_of_two_slow_repos_is_compared_with_the_repo_whose_median_is_lowest(self):
+        found = self.named(self.repo("a", check=400), self.repo("b", check=900), self.repo("c", check=100))
+        validation = [line for line in found if "validation time" in line]
+        self.assertEqual(["a is far slower than c", "b is far slower than c"], [line.split(" in ")[0] for line in validation])
+
+    def test_a_repo_with_9_figures_is_left_out_and_one_repo_alone_is_called_nothing(self):
+        found = self.between(self.repo("a"), self.repo("b", count=9, build=9000, check=900, cost=9.0))
+        for name in ("time to land for S stories", "cost per story for S stories", "validation time"):
+            self.assertIn(f"b, {name}: left out, since it holds 9 and needs 10.", found)
+            self.assertIn(f"a, {name}: there is no other repo to compare it with.", found)
+        self.assertEqual("None.", found[0])
+        self.assertEqual([], [line for line in found if " far " in line])
+
+    def test_a_gap_under_twice_under_the_floor_or_under_the_rank_score_names_no_repo(self):
+        self.assertEqual([], self.named(self.repo("a", build=1000, check=100, cost=1.0), self.repo("b", build=2100, check=159, cost=1.9)))  # under 2 times
+        self.assertEqual([], self.named(self.repo("a", build=60, check=20, cost=0.05), self.repo("b", build=300, check=79, cost=0.29)))  # under each floor
+        mixed = [self.repo("a", 6, check=100), self.repo("a", 4, check=2000, first=6), self.repo("b", 4, check=100), self.repo("b", 6, check=700, first=4)]
+        self.assertEqual([], self.named(*mixed))
+        self.assertIn("b, validation time: median 700 seconds over 10 test runs.", self.report())
+
+    def test_a_story_with_a_session_that_reports_no_cost_is_left_out_of_cost_per_story(self):
+        unknown = {"story": "story-3-review", "slug": "o/a", "round": 1, "input": 5, "cost_usd": None, "at": "2026-11-20T03:00:00Z"}
+        rows = self.repo("a", count=11)
+        at = next(i for i, r in enumerate(rows) if r["story"] == "story-3" and r.get("stage") == "landed")
+        found = self.between(rows[:at], [unknown], rows[at:])
+        self.assertIn("a, cost per story for S stories: median $0.20 (API-price equivalent, not billed) over 10 stories.", found)
+        self.assertIn("a, time to land for S stories: median 6.7 minutes over 11 stories.", found)
+
+    def test_chat_builds_are_not_compared(self):
+        chat = [{**r, "runner": "thread"} for r in self.repo("a")]
+        self.assertEqual(["unknown, because no repo holds a figure."], self.between(chat))
+
+    def test_neither_bug_intake_nor_the_digest_holds_the_comparison(self):
+        rows = [self.repo("fast", count=45), self.repo("slow", count=45, build=900, check=900, cost=2.0)]
+        self.assertEqual(3, len(self.named(*rows)))
+        self.assertEqual([[], []], [intake.slowdowns(f"o/{name}")[1] for name in ("fast", "slow")])
+        self.assertEqual([], cmd_status.digest_rises())
+        self.assertEqual(([], []), cmd_status.confirmed_rises(cmd_status.kept_rows()))
+        self.assertNotRegex(digest_text(self.home), "far slower|far more")
+
+    def test_the_latest_daily_check_install_and_update_print_with_their_dates(self):
+        def row(kind: str, day: int, **extra):
+            return {"check": kind, "at": f"2026-11-{day}T12:00:00Z", **extra}
+
+        self.keep([row("install", 18, code=0), row("install", 19, code=1, step="python"), row("update", 20, code=0), row("update", 17, code=1, step="pull"),
+                   row("daily", 18, suite_exit=1, tests=40, health_failures=[], health_warnings=[]),
+                   row("daily", 20, health_failures=["x"], health_warnings=["y", "z"])])
+        latest = self.report().split("This computer, the latest of each from all kept rows:\n")[1]
+        self.assertEqual("  Daily check on 2026-11-20: the suite was not run, 1 health failures, 2 warnings.\n"
+                         "  Install on 2026-11-19: failed with exit 1 at step python.\n  Update on 2026-11-20: passed.", latest)
+        self.keep([row("daily", 18, suite_exit=1, tests=40, health_failures=[], health_warnings=[])])
+        latest = self.report().split("This computer, the latest of each from all kept rows:\n")[1]
+        self.assertEqual("  Daily check on 2026-11-18: the suite failed, 40 tests, 0 health failures, 0 warnings.\n  Install: none recorded.\n"
+                         "  Update: none recorded.", latest)
+        self.assertEqual("Daily checks: 1 run, none ran the suite. Latest: the suite was not run, 0 health failures, 0 warnings.",
+                         cmd_status.check_line([row("daily", 20, health_failures=[], health_warnings=[])]))
 
 
 class TestRunReport(unittest.TestCase):  # #1662
