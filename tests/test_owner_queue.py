@@ -39,26 +39,21 @@ class TestOwnerQueue(unittest.TestCase):
             self.assertNotIn("Pick a price", text)
             self.assertEqual(2, len(cmd_owner.items()))
 
-    def test_a_session_waiting_on_the_owner_gets_an_owner_title_and_pin_and_loses_them_on_the_answer(self):
+    def test_queueing_and_answering_a_step_prints_no_title_or_pin_call(self):  # #1781
         home = temp_dir(self)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                cmd_owner.command_owner(["add", "--session", "b1", "--step", "Pick a price", "--decision"])
-                cmd_owner.command_owner(["add", "--session", "b1", "--step", "Sign in", "--command", "gh auth login", "--error", "refused"])
-                cmd_owner.command_owner(["add", "--session", "x9", "--step", "Pick", "--decision"])
-                cmd_owner.command_owner(["done", "1"])
-                first = buf.getvalue()
-                cmd_owner.command_owner(["done", "2"])
-                cmd_owner.command_owner(["done", "3"])
+                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "b1", "--step", "Pick a price", "--decision"]))
+                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "b1", "--step", "Create the account",
+                                                             "--tab", "https://x.test", "--after", "go on"]))
+                self.assertEqual(0, cmd_owner.command_owner(["done", "1"]))
+                self.assertEqual(0, cmd_owner.command_owner(["done", "2"]))
             out = buf.getvalue()
-        self.assertIn('set_session_title for b1 with "Owner ·" in front of its current title', first)
-        self.assertIn("set_pinned for b1 with pinned=true", first)
-        self.assertNotIn('for b1 with its title without', first)  # b1 still has step 2 open
-        self.assertIn('for b1 with its title without the "Owner ·" prefix', out)
-        self.assertIn("set_pinned for b1 with pinned=false", out)
-        self.assertIn('for x9 with its title without the "Owner ·" prefix', out)
-        self.assertIn("set_pinned for x9 with pinned=false", out)
+        self.assertIn("Queued owner step #1", out)
+        self.assertIn("Resume: check the result", out)  # the prepared step still prints its resume line
+        self.assertNotIn("set_session_title", out)
+        self.assertNotIn("set_pinned", out)
 
 
 class TestRemovedJobItems(unittest.TestCase):
