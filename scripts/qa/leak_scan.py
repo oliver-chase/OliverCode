@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib import gitfiles  # noqa: E402
 
-BOARD_FILES = ("docs/backlog-config.json", ".mailmap")  # .mailmap names the history identities it maps to one public identity
+BOARD_FILES = ("docs/backlog-config.json",)
 GENERIC = {"claude", "anthropic", "github", "noreply", "bot", "root", "user", "users", "test", "example"}
 NEUTRAL_AUTHOR = ("OliverCode Release", "release" + chr(64) + "example.invalid")
 
