@@ -430,6 +430,8 @@ class TestBriefRules(unittest.TestCase):
         for ask in ("Then write the simplest version that meets every scenario",
                     "Check what calls or reads what you change, give anything new a caller or a link",
                     "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
+                    "add the assertion or a subTest row to that test and write no new test function",
+                    "add no test and name that assertion in your summary",
                     "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared"):
             self.assertIn(ask, brief)
 
