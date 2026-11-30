@@ -1,4 +1,4 @@
-"""The boards `olivercode board sync` keeps in order: OliverCode, when its board has a backlog config (#982)."""
+"""The boards the sweep keeps in order: OliverCode, when its board has a backlog config (#982)."""
 
 from __future__ import annotations
 
