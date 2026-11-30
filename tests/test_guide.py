@@ -355,12 +355,14 @@ class TestTour(LocalFile):
 
     def test_each_setting_reads_saved_or_default_and_no_value_is_printed(self):
         self.save({"allowedAuthors": ["sentinel-login"], "privateRepos": {"sentinel-repo": "/sentinel/path"},
-                   "timeZone": "Sentinel/Zone", "maxBuilders": None})
+                   "timeZone": "Sentinel/Zone", "maxBuilders": None, "autoStartNextChat": True, "closeHandedOffChats": True})
         lines = self._tour()
         for key in local_config.DEFAULTS:
             state = "saved" if key in ("allowedAuthors", "privateRepos", "timeZone", "maxBuilders") else "default"
             self.assertTrue(any(line.startswith(f"  {key} ({state}): ") for line in lines), key)
         self.assertNotRegex("\n".join(lines), "(?i)sentinel")
+        for retired in ("autoStartNextChat", "closeHandedOffChats"):  # an old saved value is neither listed nor read
+            self.assertNotIn(retired, "\n".join(lines))
 
     def test_the_command_that_turns_each_job_on_schedules_it(self):
         commands = re.findall(r"`olivercode ([^`]+ --schedule)` turns it on", "\n".join(self._tour()))
