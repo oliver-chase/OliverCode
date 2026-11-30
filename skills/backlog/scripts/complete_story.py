@@ -10,6 +10,7 @@ comment and closes the issue through REST, then sets Status to Complete by the c
 calls, queued for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
 once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
 behind) and the hook entry or launchd job the story's files define or schedule is loaded; the evidence comment names that proof.
+After each close, and in the daily job, close_epics closes every finished epic (docs/RULES.md, "The backlog").
 Exits 0 when all three writes succeeded or queued, 1 on a refusal or a
 failed call, 2 on a usage error.
 """
@@ -35,6 +36,8 @@ ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id:
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
         "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}}}")
 ARCHIVE = ("mutation($p:ID!,$i:ID!){archiveProjectV2Item(input:{projectId:$p,itemId:$i}){item{id}}}")
+OPEN_JQ = ".[] | select(.pull_request == null) | {number, body, labels, author_association, sub_issues_summary}"
+EPIC_REF = re.compile(r"^[ \t*-]*Epic:[ \t*]*([\w.-]+/[\w.-]+)?#(\d+)", re.I | re.M)  # (owner/repo or "", number) of a story's Epic line
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
 CLOSE_MARKER = "Closed by complete_story.py."  # the last line of the evidence comment complete_story.py posts (#836)
 
@@ -78,17 +81,15 @@ def flatten(data):
 
 def fetch(repo, story, runner):
     """The story's comments and body, read through REST. Raises RuntimeError on a failed read."""
-    comments = runner(["--paginate", "--slurp", f"repos/{repo}/issues/{story}/comments"])
-    issue = runner([f"repos/{repo}/issues/{story}", "--jq", ".body"])
-    for result in (comments, issue):
-        if result.returncode != 0:
-            raise RuntimeError((result.stderr or "gh api failed").strip())
-    return json.loads(comments.stdout or "[]"), issue.stdout
+    comments = call(runner, ["--paginate", "--slurp", f"repos/{repo}/issues/{story}/comments"])
+    body = call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"])
+    return json.loads(comments or "[]"), body
 
 
 def sub_issues(repo, story, runner):
     """The story's sub-issues, read through REST: empty for a story that is no epic. Raises RuntimeError on a failed read."""
-    text = call(runner, ["--paginate", f"repos/{repo}/issues/{story}/sub_issues?per_page=100", "--jq", ".[] | {number, state, state_reason}"])
+    text = call(runner, ["--paginate", f"repos/{repo}/issues/{story}/sub_issues?per_page=100", "--jq",
+                         ".[] | {number, state, state_reason, repository_url}"])
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
@@ -223,8 +224,20 @@ NO_RUN_OUTPUT = ("the evidence holds no run output. Run the story's own Gherkin 
 def call(runner, args):
     done = runner(args)
     if done.returncode != 0:
-        raise RuntimeError((done.stderr or "gh api failed").strip())
+        raise RuntimeError(" ".join((done.stderr or "gh api failed").split()))  # one line, as each failure is reported
     return done.stdout
+
+
+def own_bodies(pages):
+    """The bodies of the comments by the repo's own people: nobody else's builder entry or commit counts (#1631)."""
+    return flatten([c for page in pages for c in page if own_people(c)])
+
+
+def finished_lane(cfg):
+    """(the Status field's id, the id of its finished option) from the config."""
+    status = cfg["fields"]["status"]
+    options = {k.lower(): v for k, v in status["options"].items()}
+    return status["id"], options.get("complete") or options["done"]  # a board names its finished lane Complete or Done (#1012)
 
 
 def item_id(cfg, story, runner):
@@ -267,9 +280,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         with open(args.config, encoding="utf-8") as h:
             cfg = json.load(h)
         repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
-        status = cfg["fields"]["status"]
-        finished = {k.lower(): v for k, v in status["options"].items()}
-        option = finished.get("complete") or finished["done"]  # a board names its finished lane Complete or Done (#1012)
+        finished_lane(cfg)  # a config with no finished lane stops here, before any read
     except (OSError, ValueError, KeyError) as exc:
         print(f"complete_story: cannot read the config: {exc}", file=err)
         return 2
@@ -279,7 +290,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     except (RuntimeError, ValueError) as exc:
         print(f"complete_story: cannot read #{args.story}: {exc}", file=err)
         return 1
-    bodies = flatten([c for page in data for c in page if own_people(c)])  # nobody else's builder entry or commit counts (#1631)
+    bodies = own_bodies(data)
     roles = {a[1] for a in (parse_action(b) for b in bodies) if a}
     still_open = [f"#{s['number']}" for s in subs if s["state"] != "closed"]
     if still_open:
@@ -318,34 +329,47 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
             print(f"complete_story: #{args.story} not completed: {reason}", file=out)
             return 1
         evidence = f"{evidence}\n\n{proof}"
+    code = close(cfg, args.story, f"#{args.story}", evidence, runner, out, err)
+    if code == 0:  # the story stays closed whatever the epic check meets (#1713)
+        close_epics(cfg, root, done=[args.story], runner=runner, out=out, err=err, pushed=pushed, live=live, oc=oc)
+    return code
+
+
+def close(cfg, number, name, evidence, runner, out, err, requeue=False):
+    """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. `name` is how each line
+    names the issue. With `requeue`, for a close nobody runs again, a failed card write joins the shared gh queue. Returns 0 when all of it
+    succeeded or queued, else 1."""
+    repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
     reason = repo_name_guard.refusal(evidence) if repo_name_guard.is_olivercode(repo) else ""
     if reason:
-        print(f"complete_story: #{args.story}: the evidence was not posted: {reason}", file=err)
+        print(f"complete_story: {name}: the evidence was not posted: {reason}", file=err)
         return 1
     try:
-        item = item_id(cfg, args.story, runner)
+        item = item_id(cfg, number, runner)
         if not item:
-            print(f"complete_story: cannot find #{args.story} on the board: #{args.story} is not on the project board, so nothing changed", file=out)
+            print(f"complete_story: cannot find {name} on the board: {name} is not on the project board, so nothing changed", file=out)
             return 1
     except (RuntimeError, ValueError, KeyError) as exc:
-        print(f"complete_story: cannot find #{args.story} on the board: {exc}", file=err)
+        print(f"complete_story: cannot find {name} on the board: {exc}", file=err)
         return 1
     # The comment and the close go through REST first, so a spent GraphQL share never blocks them. The Status field
     # needs GraphQL; when GraphQL is held or limited, that one write waits in the shared gh queue for the reset replay.
     steps = [
-        ("evidence comment posted", [f"repos/{repo}/issues/{args.story}/comments", "-f", f"body={evidence}"]),
-        ("issue closed", ["-X", "PATCH", f"repos/{repo}/issues/{args.story}", "-f", "state=closed"]),
+        ("evidence comment posted", [f"repos/{repo}/issues/{number}/comments", "-f", f"body={evidence}"]),
+        ("issue closed", ["-X", "PATCH", f"repos/{repo}/issues/{number}", "-f", "state=closed"]),
     ]
     for i, (label, call_args) in enumerate(steps):
         try:
             call(runner, call_args)
         except (RuntimeError, ValueError) as exc:
             landed = ", ".join(s for s, _ in steps[:i]) or "nothing"
-            print(f"complete_story: #{args.story}: {label.split(' ', 1)[0]} write failed ({exc}); already done: {landed}", file=err)
+            print(f"complete_story: {name}: {label.split(' ', 1)[0]} write failed ({exc}); already done: {landed}", file=err)
             return 1
     move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}",
-            "-f", f"f={status['id']}", "-f", f"v={option}"]
+            "-f", f"f={status_id}", "-f", f"v={option}"]
+    archive = ["graphql", "-f", f"query={ARCHIVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}"]
     queued = gh_budget.refusal("graphql")
     lane = os.environ.get(gh_budget.LANE_ENV, "")  # a queued write keeps its share for the replay that sends it
     if not queued:
@@ -354,31 +378,104 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
             board_mirror.invalidate()  # the Status changed, so the shared board copy is stale
         except (RuntimeError, ValueError) as exc:
             if not gh_budget.is_limit(str(exc)):
-                print(f"complete_story: #{args.story}: status write failed ({exc}); already done: "
-                      "evidence comment posted, issue closed", file=err)
+                if requeue:
+                    gh_budget.enqueue(["gh", "api", *move], lane=lane)
+                    gh_budget.enqueue(["gh", "api", *archive], lane=lane)
+                print(f"complete_story: {name}: status write failed ({exc}); already done: "
+                      f"evidence comment posted, issue closed{'; both card writes are queued' if requeue else ''}", file=err)
                 return 1
             gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
             queued = "GraphQL hit its limit"
-    archive = ["graphql", "-f", f"query={ARCHIVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}"]
     if queued:
         gh_budget.enqueue(["gh", "api", *move], lane=lane)
         gh_budget.enqueue(["gh", "api", *archive], lane=lane)  # the card leaves the board after its move, in the same replay
-        print(f"#{args.story} is commented and closed; its Complete status and archive are queued for the GraphQL reset", file=out)
+        print(f"{name} is commented and closed; its Complete status and archive are queued for the GraphQL reset", file=out)
         return 0
     try:
         call(runner, archive)  # a closed story's card leaves the board, so every board read covers open work only (#1323)
         board_mirror.invalidate()
     except (RuntimeError, ValueError) as exc:
         if not gh_budget.is_limit(str(exc)):
-            print(f"complete_story: #{args.story}: archive write failed ({exc}); already done: "
-                  "evidence comment posted, issue closed, status Complete", file=err)
+            if requeue:
+                gh_budget.enqueue(["gh", "api", *archive], lane=lane)
+            print(f"complete_story: {name}: archive write failed ({exc}); already done: "
+                  f"evidence comment posted, issue closed, status Complete{'; the archive is queued' if requeue else ''}", file=err)
             return 1
         gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
         gh_budget.enqueue(["gh", "api", *archive], lane=lane)
-        print(f"#{args.story} is Complete, commented and closed; its archive is queued for the GraphQL reset", file=out)
+        print(f"{name} is Complete, commented and closed; its archive is queued for the GraphQL reset", file=out)
         return 0
-    print(f"#{args.story} is Complete, commented, closed and archived", file=out)
+    print(f"{name} is Complete, commented, closed and archived", file=out)
     return 0
+
+
+def epic_evidence(repo, subs):
+    """The close comment of a finished epic: each sub-issue and how it closed (#1713)."""
+    lines = []
+    for s in subs:
+        away = not (s.get("repository_url") or f"/{repo}").lower().endswith(f"/{repo}".lower())
+        reason = s["state_reason"]
+        lines.append(f"- #{s['number']}{' of another repo' if away else ''}: closed "
+                     + (f"as {reason.replace('_', ' ')}" if reason else "with no reason given"))
+    return "\n".join(["Every sub-issue of this epic is closed:", *lines, "",
+                      "The epic closed on its sub-issues alone. No epic scenario was run."])
+
+
+def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None):
+    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers (#1713): docs/RULES.md, "The backlog"
+    states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
+    refused read or write: one line names it, and a later check tries again."""
+    from lib.cmd_drain import is_epic  # local imports: only this check needs the drain's modules
+    from lib.open_issues import owner_gated
+    runner, err = runner or gh_api, err or sys.stderr
+    failures = (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError)
+    repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    try:
+        if held := gh_budget.refusal("rest"):
+            raise RuntimeError(held)
+        text = call(runner, ["--paginate", f"repos/{repo}/issues?state=open&per_page=100", "--jq", OPEN_JQ])
+        issues = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except failures as exc:
+        print(f"complete_story: the epics of {repo} were not checked: {exc}", file=err)
+        return []
+    named = {i["number"]: {int(n) for slug, n in EPIC_REF.findall(i.get("body") or "") if slug.lower() in ("", repo.lower())} for i in issues}
+    epics = [i for i in issues if is_epic(i) and own_people(i) and not owner_gated(i)]
+    closed, judged = [], set()
+    while True:  # one more pass after each that closed an epic, since that may finish its parent
+        before = len(closed)
+        for epic in epics:
+            number, name = epic["number"], f"{repo}#{epic['number']}"
+            gone = {*done, *closed}
+            summary = epic.get("sub_issues_summary") or {}
+            total = summary.get("total") or 0
+            # the list was read once, so its count may trail by the issues closed since: the sub-issue read below settles it
+            if number in gone or number in judged or not total or total - (summary.get("completed") or 0) > len(gone) \
+                    or any(number in refs for story, refs in named.items() if story not in gone):
+                continue
+            try:
+                subs = sub_issues(repo, number, runner)
+                if not subs or any(s["state"] != "closed" for s in subs):
+                    continue
+                judged.add(number)
+                if not any(s["state_reason"] == "completed" for s in subs):
+                    print(f"complete_story: {name} stays open: no sub-issue closed as completed", file=err)
+                    continue
+                data, body = fetch(repo, number, runner)
+                commits = builder_commits(own_bodies(data))  # an epic someone built in keeps the checks of its commits
+                reason = next((r for c in commits if (r := pushed(c, root))), None) or rename_check.refusal(body, root)
+                evidence = epic_evidence(repo, subs)
+                if not reason and commits and is_olivercode(root):
+                    reason, proof = live(commits, oc or installed_root(), root)
+                    evidence = f"{evidence}\n\n{proof}"
+                if reason:
+                    print(f"complete_story: {name} not completed: {reason}", file=err)
+                elif close(cfg, number, name, evidence, runner, out, err, requeue=True) == 0:
+                    closed.append(number)
+            except failures as exc:
+                judged.add(number)
+                print(f"complete_story: {name} was not checked: {exc}", file=err)
+        if len(closed) == before:
+            return closed
 
 
 if __name__ == "__main__":

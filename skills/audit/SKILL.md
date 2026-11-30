@@ -79,7 +79,7 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 
 ## Rules
 
-- An audit aims at a smaller, simpler target that keeps its features, and weighs over-engineering, dead code, oversized files and tests that cannot fail as heavily as bugs. The epic writes its size as `Size goal: at most N lines`. The goal is a figure the work aims at: it appears in no scenario and never holds an epic or a story open, so the epic closes on working features, and its close comment states the size reached against the goal
+- An audit aims at a smaller, simpler target that keeps its features, and weighs over-engineering, dead code, oversized files and tests that cannot fail as heavily as bugs. The epic writes its size as `Size goal: at most N lines`. The goal is a figure the work aims at: it appears in no scenario and never holds an epic or a story open, so the epic closes on working features, and the audit posts the size reached against the goal as its own comment on the epic
 - A finding is a defect with evidence. A style preference outside the voice, a hypothetical and a "consider" are not findings
 - A layout or design fix is judged by whether the composition holds up to realistic longer content, not only the sample shown: uniform margins, deliberate element placement and real slack for longer text
 - An example or source file (a template, fixture, deck-copy example or transcript) may break a content rule on purpose, so it is never filed as a defect. Text a build copies into a finished document as written is output and keeps its rules

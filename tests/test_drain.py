@@ -1590,6 +1590,19 @@ class TestRealIo(unittest.TestCase):
         done = next(c for c in calls if str(c[1]).endswith("complete_story.py"))
         self.assertIn("\nRun output:\nRESULT pushed abc1234", done[done.index("--evidence") + 1])
 
+    def test_a_successful_close_prints_what_the_epic_check_said(self):  # #1713
+        git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        real_run, line = subprocess.run, "complete_story: the epics of o/r were not checked: HTTP 502\n"
+
+        def scripts(args, **kwargs):
+            if len(args) > 1 and str(args[1]).endswith(("log_action.py", "complete_story.py")):
+                return subprocess.CompletedProcess(args, 0, "", line if str(args[1]).endswith("complete_story.py") else "")
+            return real_run(args, **kwargs)
+
+        with mock.patch.object(cmd_drain.subprocess, "run", scripts):
+            self.assertEqual(((True, ""), line), quiet(self.io.close_by_script, self.repo, 7, "pushed"))
+
     def test_keep_open_reopens_a_closed_story_and_queues_its_card_back_to_ready(self):
         calls, queued = [], []
         def gh(args):
