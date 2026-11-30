@@ -167,21 +167,25 @@ class TestOfferedFiles(unittest.TestCase):
 class BootstrapVariant(unittest.TestCase):
     """The pre-commit variant follows the repo's visibility. A fake gh answers, so no network is reached."""
 
-    def bootstrap(self, answer):
+    def bootstrap(self, answer, limit="{}", *flags):
+        """Run bootstrap with a gh that answers the visibility and the comment limit. An empty answer is a failed read."""
         tmp = temp_dir(self, "olivercode-bootvar-")
         home = tmp / "home"
         home.mkdir()
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
         gh = bin_dir / "gh"
-        gh.write_text("#!/bin/sh\n" + ("echo " + answer + "\n" if answer else "exit 1\n"))
+        reply = lambda text: f"echo '{text}'" if text else "exit 1"
+        gh.write_text(f'#!/bin/sh\necho "$@" >> "{tmp}/calls"\ncase "$2" in\n*/interaction-limits) {reply(limit)} ;;\n*) {reply(answer)} ;;\nesac\n')
         gh.chmod(0o755)
         repo = scratch_repo(tmp / "repo")
         subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/jane-doe/shop.git"], check=True)
         env = git_env(HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}")
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo)], env=env, capture_output=True, text=True)
+        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        return (repo / ".githooks" / "pre-commit").read_bytes(), done.stdout
+        self.calls = (tmp / "calls").read_text().splitlines()
+        hook = repo / ".githooks" / "pre-commit"
+        return hook.read_bytes() if hook.exists() else None, done.stdout
 
     def template(self, name):
         return (REPO_ROOT / "core" / "templates" / "project" / name).read_bytes()
@@ -200,3 +204,46 @@ class BootstrapVariant(unittest.TestCase):
         hook, out = self.bootstrap("")
         self.assertEqual(hook, self.template("pre-commit"))
         self.assertIn("could not read the repo's visibility", out)
+
+    ADVICE = ("Commits, author addresses, issues and comments are visible to anyone.",
+              "Commit with your GitHub noreply address, and keep secrets and personal data out.")
+
+    def assert_reads_only(self):
+        for call in self.calls:
+            self.assertEqual("api", call.split()[0], call)
+            self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(call.split()), call)
+
+    def test_a_public_repo_is_shown_its_limit_end_date_and_advice_dry_run_included(self):
+        limit = '{"limit": "collaborators_only", "expires_at": "2027-03-04T05:06:07Z"}'
+        for flags in ((), ("--dry-run",)):
+            _, out = self.bootstrap("public", limit, *flags)
+            self.assertIn("Comment limit: collaborators_only, ends on 2027-03-04.", out)
+            for line in self.ADVICE:
+                self.assertIn(line, out)
+            self.assert_reads_only()
+
+    def test_a_public_repo_with_no_limit_is_told_none_is_set(self):
+        for flags in ((), ("--dry-run",)):
+            _, out = self.bootstrap("public", "{}", *flags)
+            self.assertIn("Comment limit: none is set.", out)
+            self.assert_reads_only()
+
+    def test_an_unread_limit_is_reported_unchecked_with_the_advice(self):
+        _, out = self.bootstrap("public", "")
+        self.assertIn("Comment limit: was not checked", out)
+        self.assertIn(self.ADVICE[0], out)
+        self.assert_reads_only()
+
+    def test_unread_visibility_says_protections_were_not_checked(self):
+        _, out = self.bootstrap("")
+        self.assertIn("Public repo protections were not checked, because gh could not read the repo's visibility.", out)
+        self.assertNotIn("Comment limit", out)
+        self.assertNotIn(self.ADVICE[0], out)
+        self.assertFalse([c for c in self.calls if "interaction-limits" in c])
+
+    def test_a_private_repo_gets_no_limit_or_public_advice(self):
+        for flags in ((), ("--dry-run",)):
+            _, out = self.bootstrap("private", "{}", *flags)
+            for text in ("Public repo protections", "Comment limit", *self.ADVICE):
+                self.assertNotIn(text, out)
+            self.assertFalse([c for c in self.calls if "interaction-limits" in c])

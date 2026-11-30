@@ -149,6 +149,28 @@ def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
     return "public", "gh could not read the repo's visibility"
 
 
+def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: str) -> None:
+    """A public repo's comment limit and privacy advice (#1675). It only reads: the adoption skill asks before it sets a limit."""
+    if unread:
+        print(f"\nPublic repo protections were not checked, because {unread}.")
+        return
+    if visibility != "public":
+        return
+    from lib import outsiders
+    limit = outsiders.comment_limit("/".join(slug))
+    if limit is None:
+        line = "was not checked, because GitHub is held or the read failed."
+    elif not limit:
+        line = "none is set."
+    else:
+        ends = limit.get("expires_at")
+        line = f"{limit.get('limit')}, " + (f"ends on {ends[:10]}." if ends else "with no end date reported.")
+    print("\nPublic repo protections")
+    print(f"  Comment limit: {line}")
+    print("  Commits, author addresses, issues and comments are visible to anyone.")
+    print("  Commit with your GitHub noreply address, and keep secrets and personal data out.")
+
+
 def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
 
@@ -249,6 +271,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
         if not target_origin:
             print("The repo has no origin remote, so .github/CODEOWNERS still names <your-github-owner>.")
+    _report_protections(target_origin, visibility, why)
     return 1 if missing_src else 0
 
 

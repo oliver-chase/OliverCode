@@ -65,6 +65,21 @@ Follow `docs/SETUP.md` Steps 0 to 8 in order, from the OliverCode checkout. It h
 - **Step 8, reconcile.** Ask before deleting any backup
 - **Keep the machine awake.** Apply the sleep line `olivercode health` prints, because a Mac that sleeps stops every session while the owner is away. Name the System Settings path or the `caffeinate -dimsu` command it gives
 
+## Public repo protections
+
+After Step 6b, for each live repo, read `gh api repos/OWNER/REPO --jq .visibility`. For a public one, also read `gh api repos/OWNER/REPO/interaction-limits`, where `{}` means no limit. When a read fails, say that protection was not checked and offer no change.
+
+**Privacy.** On a public repo, say that commits, author addresses, issues and comments are visible to anyone, and to commit with a noreply address and keep secrets and personal data out. For any repo, public or private, never change its visibility, and say how the user can: on GitHub, the repo's Settings, General, Danger Zone, "Change repository visibility".
+
+**Comment limit.** Offer one only when none is set or the one set ends within 30 days. Ask about one repo at a time, and state:
+- the current limit and its end date, or that none is set
+- the new level and length: the current level, or `collaborators_only` when none is set, for `six_months`, the longest GitHub allows
+- who could no longer comment, open issues or open pull requests: with `collaborators_only`, everyone but collaborators. With `contributors_only`, anyone who is neither a collaborator nor has a commit on the default branch. With `existing_users`, accounts under 24 hours old that have not contributed and are not collaborators
+
+Only after the user's yes for that repo, set exactly what you stated, once: `gh api -X PUT repos/OWNER/REPO/interaction-limits -f limit=LEVEL -f expiry=LENGTH`. Then read it back and report the level and end date. If the write or the read back fails, report it and do not retry.
+
+Change no setting on a no, on no answer, in an unattended run, or where the limit in place lasts longer or is stricter than the new one.
+
 ## Output
 
 Report what moved (from where, to where, verified at the destination), what stayed and why, what you could not classify with the question they need to answer, the quoted enforcement probe, and where the backups are.

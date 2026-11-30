@@ -45,18 +45,24 @@ def recent(slug: str) -> list[dict]:
     return _issues(slug) or []
 
 
+def comment_limit(slug: str) -> dict | None:
+    """The limit on who may comment on a repo, {} when none is set, or None on a GitHub hold or a failed read. It only reads."""
+    found = _rows(f"repos/{slug}/interaction-limits", ".|tojson")
+    return found[0] if found else None
+
+
 def _limit(slug: str) -> list[str]:
     """A line when a public repo's limit on who may comment ends within 30 days, or could not be read. It only reads."""
     seen = _rows(f"repos/{slug}", ".visibility|tojson")
     if seen and seen[0] != "public":
         return []
-    found = _rows(f"repos/{slug}/interaction-limits", ".|tojson") if seen else None
-    if not found:
+    found = comment_limit(slug) if seen else None
+    if found is None:
         return [f"the comment limit of {slug} was not checked: GitHub is held or the read failed"]
-    ends = found[0].get("expires_at")
+    ends = found.get("expires_at")
     if not ends or datetime.fromisoformat(ends.replace("Z", "+00:00")) - datetime.now(timezone.utc) > timedelta(days=30):
         return []
-    return [f"the comment limit on {slug} ({found[0].get('limit')}) ends on {ends[:10]}"]
+    return [f"the comment limit on {slug} ({found.get('limit')}) ends on {ends[:10]}"]
 
 
 def warn(boards: list[tuple[str, str]]) -> list[str]:
