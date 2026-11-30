@@ -905,7 +905,7 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
         # a resumed row continues a session its earlier row already counts
         sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
         _, used, gaps = _session_totals(mine)
-        found.append({"repo": repo, "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
+        found.append({"repo": repo, "story": key[1], "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
                       "chat": any(usage_sessions.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
                       "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
                       "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
@@ -926,21 +926,37 @@ def rank_score(new: list[float], before: list[float]) -> float:
     return (sum(ranks[v] for v in new) - n * (n + 1) / 2 - n * m / 2) / math.sqrt(variance) if variance > 0 else 0.0
 
 
-def _rise(points: list[tuple[float, float]], what: str, floor: float | None, words=None) -> tuple[float, str] | None:
-    """(score, line) when the newest of POINTS, each (landing time, figure) and at least RISE_NEEDED of them, are confirmed worse than those before, else None.
-    With a FLOOR a higher figure is worse: its median must be RISE_RATIO times the earlier one and FLOOR above it, and WORDS says a median. With none the
-    figures are first-time passes, 1 or 0, and their share must fall RISE_POINTS points."""
+def sides(points: list) -> tuple[list, list]:
+    """(the earlier figures, the newest) of POINTS, each (landing time, figure, story): the newest RISE_NEW and at most RISE_BEFORE before them (#1691)."""
     points = sorted(points)
-    new, before = points[-RISE_NEW:], points[-RISE_NEW - RISE_BEFORE:-RISE_NEW]
-    newer, older = [v for _, v in new], [v for _, v in before]
+    return points[-RISE_NEW - RISE_BEFORE:-RISE_NEW], points[-RISE_NEW:]
+
+
+def middle(points: list, floor: float | None) -> float:
+    """The figure POINTS are compared by: their median, or with no FLOOR the percent of them that passed first time."""
+    values = [p[1] for p in points]
+    return 100 * sum(values) / len(values) if floor is None else statistics.median(values)
+
+
+def inside_mark(now: float, then: float, floor: float | None) -> bool:
+    """True when the figure NOW is inside the mark a rise passes against THEN: under RISE_RATIO times it, or with no FLOOR under RISE_POINTS points below it (#1695)."""
+    return then - now < RISE_POINTS - 1e-9 if floor is None else now < RISE_RATIO * then or now <= then
+
+
+def _rise(points: list, what: str, floor: float | None, words) -> tuple[float, str] | None:
+    """(score, line) when the newest of POINTS, at least RISE_NEEDED of them, are confirmed worse than those before, else None. With a FLOOR a higher figure is
+    worse: its median must be RISE_RATIO times the earlier one and FLOOR above it, and WORDS says a median. With none the figures are first-time passes, 1 or 0,
+    and their share must fall RISE_POINTS points."""
+    before, new = sides(points)
+    newer, older = [p[1] for p in new], [p[1] for p in before]
+    now, then = middle(new, floor), middle(before, floor)
+    worse = not inside_mark(now, then, floor) and (floor is None or now - then >= floor)
     if floor is None:
-        now, then = (100 * sum(side) / len(side) for side in (newer, older))
-        worse, score = then - now >= RISE_POINTS - 1e-9, -rank_score(newer, older)
-        said = (f"{what} fell: {round(now)}% of the newest {RISE_NEW} against {round(then)}% of the {len(older)} before them, "
+        score = -rank_score(newer, older)
+        said = (f"{what} fell: {words(now)} of the newest {RISE_NEW} against {words(then)} of the {len(older)} before them, "
                 f"{newer.count(0)} of the {RISE_NEW} did not pass first time")
     else:
-        now, then = statistics.median(newer), statistics.median(older)
-        worse, score = now >= RISE_RATIO * then and now - then >= floor, rank_score(newer, older)
+        score = rank_score(newer, older)
         said = (f"{what} rose: median {words(now)} for the newest {RISE_NEW} against {words(then)} for the {len(older)} before them, "
                 f"{sum(v > then for v in newer)} of the {RISE_NEW} above the earlier median")
     if not worse or score < RISE_SCORE:
@@ -953,38 +969,53 @@ def _minute_words(seconds: float) -> str:
     return f"{seconds / 60:.1f} minutes"
 
 
-def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
-    """From the kept run-log ROWS: a line for each confirmed rise, highest score first, then a line for each repo and size, and each repo's test run, with too
-    few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo (#1691)."""
+def figure_series(rows: list[dict]) -> list[dict]:
+    """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
+    runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)]} (#1691, #1695)."""
     from lib import intake  # local import: bug intake calls this module (#1695)
     rows = [r for r in rows if _epoch(r.get("at"))]
     tagged = tag_repos(rows)
     stories = [s for s in usage_stories(tagged) if s["whole"] and not s["chat"]]
-    found, unknown = [], []
+    found = []
 
-    def judge(where: str, points: list, what: str, floor: float | None, words=None) -> str:
-        """Add WHERE's rise to `found`, or return how many figures are held when they are too few to compare."""
-        if len(points) < RISE_NEEDED:
-            return f"{what} ({len(points)} held)"
-        if rise := _rise(points, what, floor, words):
-            found.append((rise[0], f"{where}, {rise[1]}"))
-        return ""
+    def add(repo: str, size: str, what: str, floor: float | None, words, points: list) -> None:
+        found.append({"repo": repo, "size": size, "what": what, "floor": floor, "words": words, "points": points})
 
     for repo, size in sorted({(s["repo"], s["size"]) for s in stories if s["size"]}, key=lambda k: (k[0], _size_rank(k[1]))):
         mine = [s for s in stories if s["repo"] == repo and s["size"] == size]
-        where = f"{repo}, {size} stories"
-        short = [judge(where, [(s["at"], s["stages"][stage]) for s in mine if stage in s["stages"]], f"{stage} minutes", RISE_STAGE_SECONDS, _minute_words)
-                 for stage in STAGES]
-        short.append(judge(where, [(s["at"], s["tokens"]) for s in mine if s["tokens"] is not None], "tokens per story", 0, token_words))
-        short.append(judge(where, [(s["at"], int(s["first"])) for s in mine if s["checked"]], "first-time passes", None))
-        if any(short):
-            unknown.append(f"{where}: unknown for {', '.join(filter(None, short))}. Each needs {RISE_NEEDED}.")
+        for stage in STAGES:
+            add(repo, size, f"{stage} minutes", RISE_STAGE_SECONDS, _minute_words,
+                [(s["at"], s["stages"][stage], s["story"]) for s in mine if stage in s["stages"]])
+        add(repo, size, "tokens per story", 0, token_words, [(s["at"], s["tokens"], s["story"]) for s in mine if s["tokens"] is not None])
+        add(repo, size, "first-time passes", None, lambda v: f"{round(v)}%", [(s["at"], int(s["first"]), s["story"]) for s in mine if s["checked"]])
     slugs = {str(r["slug"]).rsplit("/", 1)[-1]: str(r["slug"]) for r in rows if r.get("slug")}
     for repo in sorted({s["repo"] for s in stories}):
         folders = sorted({str(r["repo"]) for heading, r in tagged if heading == repo and r.get("repo")})
-        runs = [(_epoch(at), seconds) for folder in folders for seconds, at in intake.counted_validations(rows, folder, slugs.get(repo, ""), timed=True)]
-        if short_run := judge(repo, runs, "test run", RISE_TEST_SECONDS, lambda v: f"{v:g} seconds"):
-            unknown.append(f"{repo}: unknown for {short_run}. It needs {RISE_NEEDED}.")
+        add(repo, "", "test run", RISE_TEST_SECONDS, lambda v: f"{v:g} seconds",
+            [(_epoch(at), seconds, story) for folder in folders
+             for seconds, at, story in intake.counted_validations(rows, folder, slugs.get(repo, ""), timed=True)])
+    return found
+
+
+def series_rise(series: dict) -> tuple[float, str] | None:
+    """(score, line) when one of figure_series' comparisons is a confirmed rise, else None."""
+    if len(series["points"]) < RISE_NEEDED or not (rise := _rise(series["points"], series["what"], series["floor"], series["words"])):
+        return None
+    where = f"{series['repo']}, {series['size']} stories" if series["size"] else series["repo"]
+    return rise[0], f"{where}, {rise[1]}"
+
+
+def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
+    """From the kept run-log ROWS: a line for each confirmed rise, highest score first, then a line for each repo and size, and each repo's test run, with too
+    few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo (#1691)."""
+    found, short = [], {}
+    for series in figure_series(rows):
+        if (held := len(series["points"])) < RISE_NEEDED:
+            short.setdefault((series["repo"], series["size"]), []).append(f"{series['what']} ({held} held)")
+        elif rise := series_rise(series):
+            found.append(rise)
+    unknown = [f"{repo}, {size} stories: unknown for {', '.join(what)}. Each needs {RISE_NEEDED}." if size else
+               f"{repo}: unknown for {what[0]}. It needs {RISE_NEEDED}." for (repo, size), what in short.items()]
     return [line for _, line in sorted(found, key=lambda f: -f[0])], unknown
 
 

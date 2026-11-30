@@ -233,9 +233,11 @@ def install_jobs() -> tuple[Job, ...]:
             "copies, the jobs of removed commands, and stale locks, unread files and old log lines in ~/.olivercode. Deletes merged story "
             "branches on origin only when deleteMergedRemoteBranches is true. Fast-forwards a clean OliverCode checkout, reruns install when "
             "a link in ~/.claude is broken, archives older sync copies, moves .git out of synced folders, downloads git files iCloud evicted, "
-            "resets an absolute core.hooksPath and updates your owner queue. A fresh Claude session reads new failures, and the job files or "
-            "reopens bug stories on GitHub. A maintainer's install also runs OliverCode's tests",
-            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and new failures are not filed as bugs"),
+            "resets an absolute core.hooksPath and updates your owner queue. A fresh Claude session reads new failures and confirmed slowdowns. "
+            "The job files or reopens bug stories on GitHub, files a story for a regression or comments on the open story that covers it, "
+            "and puts a line about that slowdown in your owner queue. A maintainer's install also runs OliverCode's tests",
+            "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself, new failures are not filed "
+            "as bugs and slowdowns are not reported"),
     )
 
 

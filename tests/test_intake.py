@@ -1,17 +1,21 @@
 """Size and Priority, the filing fit check and the repeated-blocker report. None files a story (#1275)."""
 
+import io
 import json
 import os
+import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, scratch_repo, temp_dir
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import intake  # noqa: E402
+from lib import cmd_owner, intake  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -587,7 +591,7 @@ class TestSlowValidation(unittest.TestCase):
 
     def test_a_timed_count_gives_each_runs_seconds_with_its_landing_time(self):  # #1691
         rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
-        self.assertEqual([(400, "2026-11-29T10:00:00Z")], intake.counted_validations(rows, "r", "o/r", timed=True))
+        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], intake.counted_validations(rows, "r", "o/r", timed=True))
 
     def test_the_slowest_part_is_named_or_not_recorded(self):  # the slowest part
         rows = self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400)
@@ -602,6 +606,250 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400))["budget"])
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400),
                                         cfg={**self.cfg, "validationBudgetSeconds": "fast"})["budget"])
+
+
+FIX = "REGRESSION\nProposed fix: scripts/lib/a.py reads every row twice, so read it once.\n" + BODY
+
+
+class TestSlowdowns(unittest.TestCase):  # #1695
+    """A confirmed rise in the kept run log, read by a stub reader in a temporary OliverCode home. Story N lands N hours after START."""
+
+    START = datetime(2026, 11, 20, tzinfo=timezone.utc)
+    SIG = "slowdown:o/r:S:building minutes"
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        self.settings = self.home / "local.json"
+        self.settings.write_text('{"engineBranch": "staging"}')
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log"),
+                                                       "OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
+        _, self.seed, self.root = _origin_and_clone(self, ["scripts/lib/a.py"])
+        self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
+        self.prompts, self.calls, self.queued = [], [], []
+        self.epic = mock.Mock(returncode=0, stdout=json.dumps({"state": "open"}), stderr="")
+
+    def at(self, n: int, minute: int = 0) -> str:
+        return f"{self.START + timedelta(hours=n, minutes=minute):%Y-%m-%dT%H:%M:%SZ}"
+
+    def story(self, n: int, build: int = 240, check: int = 120, slug: str = "o/r") -> list[dict]:
+        def row(name: str, minute: int, seconds: int = 0, **extra):
+            return {"commit": "feedc0de", "story": f"story-{n}", "repo": "drain-folder", "slug": slug, "stage": name, "at": self.at(n, minute),
+                    "seconds": seconds, **extra}
+
+        session = {"story": f"story-{n}", "round": 1, "model": "opus", "stop": "max_turns" if n == 44 else "end_turn", "input": 1000, "at": self.at(n, 1)}
+        stopped = [row("stopped", 2, reason="Held by the fresh reader")] if n == 43 else []
+        return [row("claimed", 0, size="S"), row("building", 0), session, *stopped, row("validating", 5, build), row("landing", 7, check), row("landed", 9, 60)]
+
+    def keep(self, numbers=range(45), name: str = "run-log.jsonl", slow_from: int = 30, **slow):
+        """The rows of stories NUMBERS, those from SLOW_FROM on built with SLOW (building 360 seconds unless given)."""
+        slow = slow or {"build": 360}
+        path = self.home / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for n in numbers for r in self.story(n, **(slow if n >= slow_from else {}))), encoding="utf-8")
+
+    def land(self, n: int, subject: str):
+        (self.seed / "scripts" / "lib" / "a.py").write_text(f"{n}\n", encoding="utf-8")
+        when = self.at(n, 8)
+        subprocess.run(["git", "-C", str(self.seed), "commit", "-qam", subject], env=git_env(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when), check=True)
+        git(self.seed, "push", "-q", str(self.root.parent / "origin.git"), "main")
+
+    def gh(self, args):
+        if args[0] == "repos/o/r/issues/5":
+            return self.epic
+        self.calls.append(args)
+        return mock.Mock(returncode=0, stdout=json.dumps({"number": 77}), stderr="")
+
+    def bugs(self, answer: str = FIX, opened=(), verdict: str = "findings", say=lambda *_: None) -> int:
+        def read(task, *a, **k):
+            self.prompts.append((task, k["brief"]))
+            return {"verdict": verdict, "text": answer}
+
+        from lib import cmd_dispatch
+        with mock.patch.object(intake.open_issues, "fetch", return_value=None if opened is None else list(opened)), \
+                mock.patch.object(intake, "backlog_config", return_value=self.cfg), mock.patch.object(intake, "has_backlog_config", return_value=True), \
+                mock.patch.object(intake, "ci_candidate", return_value=None), \
+                mock.patch.object(cmd_dispatch.batch_project, "with_queue", side_effect=lambda change: self.queued.extend(change([])[1])):
+            return intake.bugs(self.root, gh=self.gh, read=read, say=say)
+
+    def seen(self) -> dict:
+        return json.loads(intake.seen_path().read_text())["seen"] if intake.seen_path().exists() else {}
+
+    def lines(self) -> list[str]:
+        return [i["step"] for i in cmd_owner.open_items()]
+
+    def posted(self, ending: str) -> list:
+        return [c for c in self.calls if "POST" in c and c[2].endswith(ending)]
+
+    def test_the_reader_gets_the_figures_both_sets_of_stories_and_their_commits_from_the_kept_history(self):
+        self.land(3, "Earlier change (#3)")
+        self.land(44, "Recent change (#44)")
+        self.keep(range(20), "backups/run-log.jsonl.1")
+        older = (self.home / "run-log.jsonl.1")
+        self.keep(range(20, 30), older.name)
+        self.keep(range(30, 45))
+        with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:  # another owner's repo of the same name is not this one
+            fh.write("".join(json.dumps(r) + "\n" for n in range(100, 115) for r in self.story(n, build=9000, slug="other/r")))
+        self.bugs("NOT A BUG\nThe recent stories did more work.")
+        self.assertEqual(1, len(self.prompts))
+        task, brief = self.prompts[0]
+        self.assertEqual(intake.RISE_BRIEF, brief)
+        for part in ("building minutes rose: median 6.0 minutes for the newest 15 against 4.0 minutes for the 30 before them", "30 earlier stories",
+                     "15 recent stories", "- story #0, 4.0 minutes.", "- story #44, 6.0 minutes. Models: opus. Stop reasons: max_turns.",
+                     "Stop reasons: Held by the fresh reader.", "OliverCode commits: feedc0de.", "Recent change (#44): 1 file changed, 1 insertion(+), 1 deletion(-)",
+                     "Earlier change (#3): 1 file changed"):
+            self.assertIn(part, task)
+        self.assertNotIn("#100", task)
+        for part in ("REGRESSION", "COVERED #<number>", "NOT A BUG", "harder", "model changed", "busier", "meant to do this"):
+            self.assertIn(part, brief)
+
+    def test_a_regression_files_one_p1_story_in_ready_and_queues_one_line_naming_it(self):
+        self.keep()
+        self.assertEqual(1, self.bugs())
+        filed = self.posted("/issues")
+        self.assertEqual(1, len(filed))
+        body = next(a for a in filed[0] if a.startswith("body="))
+        for part in ("Epic: #5\n", "Priority: P1.", "Root cause: scripts/lib/a.py:1", "read it once"):
+            self.assertIn(part, body)
+        self.assertEqual({"status": "Ready"}, self.queued[0]["issues"][0]["fields"])
+        item, = cmd_owner.open_items()
+        self.assertEqual("Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: "
+                         "scripts/lib/a.py reads every row twice, so read it once.", item["step"])
+        self.assertTrue(item["slowdown"])
+        self.assertNotIn("story", item)
+        self.assertEqual((77, 240, 360), tuple(self.seen()[self.SIG][k] for k in ("story", "then", "now")))
+
+    def test_a_test_run_rise_adds_every_commit_across_both_runs_and_the_slowest_modules(self):
+        self.land(2, "A push that names no story")
+        self.keep(check=155)
+        with mock.patch.object(intake.smoke_runner, "load_timings", return_value={"test_a": 3.0, "test_b": 40.0}):
+            self.bugs()
+        task = self.prompts[0][0]
+        self.assertIn("test run rose: median 155 seconds", task)
+        self.assertIn("Every commit landed across both sets of runs:\n- ", task)
+        self.assertIn("A push that names no story: 1 file changed", task)
+        self.assertIn("slowest test modules the test runner saved: test_b at 40.0s, test_a at 3.0s", task)
+        self.assertIn("slowdown:o/r:test run", self.seen())
+        self.assertEqual(["Slowdown in o/r, test run: 120 seconds before, 155 seconds now."], [l.split(" Filed")[0] for l in self.lines()])
+
+    def test_a_covered_rise_comments_the_figures_on_the_open_story_and_the_line_names_it(self):
+        self.keep()
+        self.assertEqual(0, self.bugs("COVERED #12\nStory 12 caches it.", opened=[{"number": 12, "title": "t"}]))
+        comment, = self.posted("/issues/12/comments")
+        self.assertIn("median 6.0 minutes", comment[-1])
+        self.assertEqual([], self.posted("repos/o/r/issues"))
+        self.assertIn("Open story #12 covers it. Story 12 caches it.", self.lines()[0])
+
+    def test_an_explained_rise_makes_no_story_and_no_line_and_keeps_the_reason(self):
+        self.keep()
+        self.assertEqual(0, self.bugs("NOT A BUG\nThe computer was busier."))
+        self.assertEqual(([], []), (self.calls, self.lines()))
+        self.assertEqual(("not a bug", "The computer was busier."), (self.seen()[self.SIG]["verdict"], self.seen()[self.SIG]["reason"]))
+
+    def test_a_regression_that_cannot_be_filed_still_reaches_the_owner_with_the_fix_and_why(self):
+        def missing_epic():
+            del self.cfg["errorEpic"]
+
+        def limit_spent():
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            seen = {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(intake.DAILY_CAP)}
+            intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
+
+        cases = ((missing_epic, FIX, f"add the errorEpic key, set to an epic's issue number, to {self.root / 'docs/backlog-config.local.json'}"),
+                 (limit_spent, FIX, "the day's limit of 3 filed stories is spent"),
+                 (lambda: None, "REGRESSION\nProposed fix: read it once.\nTitle: t", "the story fails the format check ("))
+        self.keep()
+        for prepare, answer, why in cases:
+            with self.subTest(why=why):
+                intake.seen_path().unlink(missing_ok=True)
+                cmd_owner.path().unlink(missing_ok=True)
+                self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
+                prepare()
+                self.assertEqual(0, self.bugs(answer))
+                line, = self.lines()
+                self.assertIn(f"No story was filed: ", line)
+                self.assertIn(why, line)
+                self.assertIn("read it once", line)
+                self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
+                self.assertEqual(0, self.bugs(answer))  # nothing is held to file later
+                self.assertEqual(([], 1), (self.calls, len(self.lines())))
+
+    def test_a_user_install_files_nothing_for_olivercodes_code_and_still_queues_the_line(self):
+        self.settings.write_text("{}")
+        self.keep()
+        self.assertEqual(0, self.bugs(FIX.replace("Root cause: scripts/lib/a.py:1", "Root cause: scripts/lib/intake.py:1")))
+        self.assertEqual([], self.calls)
+        self.assertIn("this install files nothing for", self.lines()[0])
+
+    def test_reader_words_that_hold_a_secret_are_left_out_whole_and_the_line_is_still_queued(self):
+        for answer in ("REGRESSION\nProposed fix: stop reading password=hunter2 twice.\n" + BODY, "COVERED #12\nIt logs password=hunter2 twice."):
+            with self.subTest(answer=answer[:10]):
+                intake.seen_path().unlink(missing_ok=True)
+                cmd_owner.path().unlink(missing_ok=True)
+                self.keep()
+                self.bugs(answer, opened=[{"number": 12, "title": "t"}])
+                line, = self.lines()
+                self.assertIn("(left out, since it looks like it holds a secret)", line)
+                self.assertNotIn("unter2", line)
+
+    def test_failures_are_read_before_any_rise(self):
+        self.bugs("")  # makes bug-seen.json, so the failures below are new
+        self.keep()
+        with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
+            for i in "abc":
+                fh.write(json.dumps({"story": "story-9", "repo": self.root.name, "stage": "stopped", "reason": f"Close refused: {i}x", "at": "2999-01-01T00:00:00Z"}) + "\n")
+        self.prompts.clear()
+        self.bugs("NOT A BUG\nx")
+        self.assertEqual([intake.BUG_BRIEF] * 3, [b for _, b in self.prompts])
+        self.bugs("NOT A BUG\nx")
+        self.assertEqual(intake.RISE_BRIEF, self.prompts[-1][1])
+
+    def test_a_lasting_rise_is_read_once_and_reopens_no_story(self):
+        self.keep()
+        self.bugs()
+        self.keep(range(75))  # it lasts past the point where its earlier figures move up with it
+        self.calls.clear()
+        self.assertEqual(0, self.bugs())
+        self.assertEqual((1, [], 1), (len(self.prompts), self.calls, len(self.lines())))
+
+    def test_a_recovered_rise_closes_its_line_and_a_later_one_is_read_again(self):
+        self.keep()
+        self.bugs()
+        self.keep([*range(45), *range(45, 60)], slow_from=30, build=360)
+        with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for n in range(60, 75) for r in self.story(n, build=299)))  # under 1.25 times the first 240
+        self.bugs()
+        self.assertEqual([], self.lines())
+        self.assertIn("Recovered: the newest 15 are at 5.0 minutes against 4.0 minutes", cmd_owner.items()[0]["reason"])
+        self.assertEqual(1, len(self.prompts))
+        with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for n in range(75, 90) for r in self.story(n, build=900)))
+        self.bugs()
+        self.assertEqual((2, 1), (len(self.prompts), len(self.lines())))
+
+    def test_with_no_verdict_or_an_unreadable_github_nothing_is_recorded_and_it_is_read_again(self):
+        self.keep()
+        self.bugs("", verdict="none")
+        self.bugs("I could not tell.")
+        self.bugs("COVERED #12\nNo open story has that number.")
+        self.assertEqual(3, len(self.prompts))
+        self.bugs(opened=None)
+        self.assertEqual(3, len(self.prompts))
+        self.epic = mock.Mock(returncode=1, stdout="", stderr="gh: Server Error (HTTP 500)")
+        self.bugs()
+        self.assertEqual(({}, [], []), (self.seen(), self.lines(), self.calls))
+        self.epic = mock.Mock(returncode=0, stdout=json.dumps({"state": "open"}), stderr="")
+        self.assertEqual(1, self.bugs())
+
+    def test_no_confirmed_rise_makes_no_model_call(self):
+        self.keep(slow_from=45)
+        self.bugs()
+        self.assertEqual([], self.prompts)
+
+    def test_a_kept_log_that_cannot_be_read_is_said_on_stderr(self):
+        (self.home / "run-log.jsonl.1").mkdir()
+        with mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
+            self.bugs()
+        self.assertIn("the slowdown check for o/r failed", err.getvalue())
 
 
 if __name__ == "__main__":

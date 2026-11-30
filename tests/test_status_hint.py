@@ -522,6 +522,17 @@ class HandedBack(unittest.TestCase):
         cmd_owner.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
 
+    def test_a_slowdown_line_is_said_once_with_its_figures_and_fix_and_names_no_handed_back_story(self):  # #1695
+        step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."
+        cmd_owner.add("bug-intake", step, extra={"key": "slowdown:o/r:S:building minutes", "slowdown": True})
+        (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")  # no title is read for it
+        self.assertEqual("", self.added(cwd=self.tmp))
+        out = self.added()
+        self.assertEqual(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {step}", out)
+        self.assertNotIn("handed back", out)
+        self.assertEqual("", self.added())
+        self.assertEqual("", self.added(session="s2"))
+
     def test_a_headless_builder_and_a_message_the_owner_did_not_type_get_nothing(self):
         self.hand_back(7)
         self.assertEqual("", self.added(prompt="<task-notification>done</task-notification>"))
