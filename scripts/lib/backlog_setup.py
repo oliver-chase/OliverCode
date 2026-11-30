@@ -34,8 +34,9 @@ WORKFLOW_URL = "https://github.com/users/{owner}/projects/{number}/workflows"
 
 
 def workflow_steps(owner: str, number: int) -> list[str]:
-    """The two built-in board workflows, which are optional because filing and closing a story keep the board in step."""
-    return [f"Two built-in board workflows are optional, because filing a story adds its card, and closing one sets Status to Complete. "
+    """The two built-in board workflows, which are optional and cover issues opened or closed elsewhere."""
+    return [f"Filing a story adds its card, and closing it sets Status to Complete. Two built-in board workflows are optional: "
+            f"they cover issues opened or closed elsewhere, as does a board sweep once you approve its fixes. "
             f"To turn them on, open {WORKFLOW_URL.format(owner=owner, number=number)}, pick each workflow in the left list, set the value and save:",
             "  - Item closed: " + WORKFLOWS[0][1],
             "  - Auto-add to project: choose this repo and " + WORKFLOWS[1][1]]
