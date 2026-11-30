@@ -10,24 +10,31 @@ A `rewrite` verdict carries the new body, which replaces the old one only when i
 change meanwhile. A `security` story's rewrite goes to the owner, as does one the second reviewer does not agree to. Neither change is made to a story
 whose stop only the owner may lift. A label is never changed.
 
+A question the owner answers (`owner done ID --answer`) gives its story one more judgement, which reads the answer (#1659). The answer lifts the hold of
+a policy ask and closes the drain's own line for it. Saved partial work, a weakened-test refusal and a `security` label hold as before. The run in progress
+judges it between drains, also while ending but never past its cap, and with no run to do it `owner done` judges it itself.
+
 When a heads down run ends, `goal_check` has one fresh reviewer judge the run's stated goal against the commits that landed during the run and the
 open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
 """
 
 from __future__ import annotations
 
+import functools
 import re
 import shutil
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, gh_budget, gitfiles, intake, repo_name_guard, usage_sessions
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, gitfiles, intake, repo_name_guard, usage_sessions
 from lib.fleet_name_check import fleet_names
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
+QUESTION_KEY = re.compile(r"settle(?:-again)?:(.+)#(\d+)")  # the owner-queue key of a question about one story
 FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
 FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
@@ -77,6 +84,16 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
         if (story and row.get("stage") == "stopped" and usage_sessions.runner(row) == "drain" and cmd_status._epoch(row.get("at")) >= int(since)
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):
             found.setdefault(int(story[1]), []).append(row)
+    return found
+
+
+def answers(repo: dict, since: float) -> dict[int, dict]:
+    """The questions about the repo's stories that the owner answered since `since` and `repo` has not judged on, by story number (#1659)."""
+    found = {}
+    for item in cmd_owner.items():
+        key = QUESTION_KEY.fullmatch(str(item.get("key")))
+        if key and key[1] == repo["slug"] and item.get("answer") and item["id"] not in repo.get("answers", []) and cmd_status._epoch(item.get("closed")) >= int(since):
+            found[int(key[2])] = item
     return found
 
 
@@ -209,16 +226,17 @@ def check_rewrite(repo: dict, io, issue: dict, found: dict, lifted: str, second)
     return {"held": "", "reason": said["reason"]}
 
 
-def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], reply: dict, second) -> tuple[str, bool]:
+def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], reply: dict, second, answer: str = "") -> tuple[str, bool]:
     """Comment the judgement on the story, as the reviewer read it, then queue the owner's question, replace the body or return the card to Ready as it
-    calls for. Returns (the outcome the run record keeps, True when the comment was posted or queued)."""
+    calls for. `answer` is the owner's, which lifts a policy ask's hold and is quoted for the next builder. Returns (the outcome the run record keeps, True
+    when the comment was posted or queued)."""
     n = story["number"]
     found = None if reply["verdict"] == "none" else parse(reply["text"])
     if not found:
         return "no verdict", False
     if why := unsafe(reply["text"], repo):
         return f"not posted, since {why}", False
-    policy = any(str(row.get("reason", "")).startswith(cmd_drain.POLICY) for row in rows)
+    policy = not answer and any(str(row.get("reason", "")).startswith(cmd_drain.POLICY) for row in rows)
     rewrite = found["verdict"] == "rewrite"
     check = check_rewrite(repo, io, story, found, never_lifted(io.slug, n, policy, comments), second) if rewrite else {}
     issues = read_open(io)  # the reviews took minutes, so the body, the claim, the labels and the card are read again before writing
@@ -237,6 +255,8 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     retry = found["verdict"] == "retry" and not NO_CHANGE.match(changed) and not lifted
     lines = [f"{cmd_drain.JUDGED}, after a heads down run stopped this story. Verdict: {found['verdict']}.", "",
              f"> Recommended: {found['recommended']}", f"> Reason: {found['reason']}"]
+    if answer and not unsafe(answer, repo):
+        lines.append(f"> The owner answered: {answer}")
     if found["verdict"] == "owner":
         lines += [f"> Category: {found['category']}", f"> Question: {found['question']}"]
     if check.get("reason"):
@@ -276,12 +296,17 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     return "rewrite" if applied else "retry" if retry else "owner" if ask else "leave", True
 
 
-def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, say=print) -> list[int]:
-    """Judge each story the run's drains stopped in one repo and has not recorded, and return the numbers put back on Ready. `may_review` is asked before
-    each reviewer, a rewrite's second one included, and says whether the run has the time and money for one. `repo` is the run record's entry: `seen`
-    holds the time of each story's last recorded stop, and `judgements` the one try each story gets in the run."""
+def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, say=print, only: dict | None = None) -> list[int]:
+    """Judge each story the run's drains stopped in one repo and has not recorded, and each one with a new answer from the owner, and return the numbers put
+    back on Ready. `may_review` is asked before each reviewer, a rewrite's second one included, and says whether the run has the time and money for one.
+    For an answered story it is asked with True, since a run that is ending still judges that one. `only` is one answered
+    question, whose story alone is judged. `repo` is the run record's entry: `seen` holds the time of each story's last recorded stop, `judgements` each
+    story's newest try in the run, and `answers` the answered questions already judged on."""
     seen, judgements = repo.setdefault("seen", {}), repo.setdefault("judgements", {})
-    stops = {n: rows for n, rows in stopped_stories(repo, record["start"]).items() if seen.get(str(n)) != rows[-1].get("at")}
+    answered = {int(QUESTION_KEY.fullmatch(only["key"])[2]): only} if only else answers(repo, record["start"])
+    found = stopped_stories(repo, record["start"])
+    new = {} if only else {n: rows for n, rows in found.items() if seen.get(str(n)) != rows[-1].get("at")}
+    stops = {**new, **{n: found.get(n, []) for n in answered}}
     if not stops or gh_budget.refusal():
         return []
     io.send_cards()  # the drain only queued where it put each card
@@ -290,23 +315,25 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         return []
     returned, limited = [], False
     for n, rows in sorted(stops.items()):
-        key, session = str(n), f"story-{n}"
+        key, session, question = str(n), f"story-{n}", answered.get(n)
+        at = rows[-1].get("at") if rows else None
         if gh_budget.refusal():
             break
         if n not in issues:  # closed since it stopped
-            seen[key] = rows[-1].get("at")
+            seen[key] = at
             continue
         comments, unread = io.own_comments(n)
         if unread:
             continue
-        if judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(cmd_drain.JUDGED) for c in comments):
+        if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(cmd_drain.JUDGED) for c in comments)):
             queue(io, "settle-again", n, f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours.")
-            seen[key] = rows[-1].get("at")
+            seen[key] = at
             continue
-        if key in judgements:
-            seen[key] = rows[-1].get("at")
+        if not question and key in judgements:
+            seen[key] = at
             continue
-        if limited or left_alone(io, issues[n], set(issues)) or not may_review():
+        allowed = functools.partial(may_review, True) if question else may_review
+        if limited or left_alone(io, issues[n], set(issues)) or not allowed():
             continue
         agent_loop.STORY_SLUG[session] = io.slug  # so the reviewer's cost counts toward this repo's story and the run's cap
         def spent_out() -> bool:
@@ -314,10 +341,18 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
 
         if spent_out():
             continue
-        judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, rows[-1].get("at")
+        judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
+        if question:
+            repo.setdefault("answers", []).append(question["id"])
+            for item in cmd_owner.open_items():
+                if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the drain's line for the ask the owner has now answered
+                    cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
         task = (f"Story #{n}: {issues[n].get('title', '')}\nRepos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
                 f"{issues[n].get('body') or ''}\n\n{cmd_dispatch.comment_section(comments)}")
-        tail = "\n".join(f"- {row.get('at')}: {row.get('reason') or 'no reason recorded'}" for row in rows)
+        said = [f"- {row.get('at')}: {row.get('reason') or 'no reason recorded'}" for row in rows]
+        if question:
+            said += [f"- The owner was then asked: {question['step']}", f"- The owner answered: {question['answer']}"]
+        tail = "\n".join(said)
         # shortcut: review() logs the reply as the story's own review row, so a failed one drops the model step-up its last build earned; give it a row of its own once one is missed
 
         def ask(brief: str, said: str) -> dict:
@@ -327,11 +362,11 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             return reply
 
         def second(proposal: str) -> dict | None:
-            if spent_out() or not may_review():
+            if spent_out() or not allowed():
                 return None
             return ask(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
 
-        outcome, posted = act(repo, io, issues[n], rows, comments, ask(JUDGE_BRIEF, tail), second)
+        outcome, posted = act(repo, io, issues[n], rows, comments, ask(JUDGE_BRIEF, tail), second, question["answer"] if question else "")
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
         if outcome in ("retry", "rewrite"):
@@ -339,6 +374,35 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     if returned:
         io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
     return returned
+
+
+def judge_answer(item: dict, say=print) -> None:
+    """Give the story of an answered question one more judgement (#1659). The run in progress does it between its drains, and when no run will, this call
+    does, which takes minutes. A line about no story is only recorded."""
+    key = QUESTION_KEY.fullmatch(str(item.get("key")))
+    if not key:
+        return
+    from lib import cmd_headsdown  # it imports this module
+    slug, n = key[1], int(key[2])
+    with failure_log.locked(cmd_headsdown.record_path()):  # the run closes itself to answers under this lock (`close_answers`)
+        run = cmd_headsdown.active(time.time())
+    if any(r["slug"] == slug for r in run.get("repos", [])):
+        if run["cap_reached"]:
+            say(f"#{n} was not judged: the heads down run's spending cap is reached. The answer stays on owner step #{item['id']}.")
+            return
+        if not run.get("answers_closed"):
+            say(f"The heads down run judges #{n} once more between its drains.")
+            return
+    path = next((r["path"] for r in cmd_headsdown.read().get("repos", []) if r["slug"] == slug), None) or cmd_drain.resolve_repo(slug.rsplit("/", 1)[-1])
+    repo = {"name": Path(path).name, "path": str(path), "slug": slug} if path else {}
+    why = "its repo was not found" if not repo else "it is closed, held, claimed, unreadable or out of spend, or GitHub is held"
+    if repo:
+        try:
+            settle({"start": 0, "repos": [repo]}, repo, cmd_drain.Io(Path(path), slug, "headsdown"), lambda *_: True, say=say, only=item)
+        except Exception as exc:  # noqa: BLE001 -- the answer is already recorded, so the fault is only said
+            why = f"{type(exc).__name__}: {exc}"
+    if str(n) not in repo.get("judgements", {}):
+        say(f"#{n} was not judged: {why}. The answer stays on owner step #{item['id']}.")
 
 
 def landed_subjects(repo: dict, since: float) -> list[str] | None:

@@ -13,6 +13,8 @@ reached, the usage limit cannot be waited out or `stop` is called. It promotes a
 to `headsdown/report.md` and prints its path (#1662), with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
+A chat the owner says heads down in calls this module (#1659): `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
+background, which prints nothing until the run queues a question for the owner or ends. With no argument the module is the run's own process.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped, usage_sessions
+from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped, usage_sessions
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
@@ -95,6 +97,7 @@ class Io:
     sleep = staticmethod(time.sleep)
     now = staticmethod(time.time)
     runner_alive = staticmethod(cmd_status.runner_alive)
+    alive = staticmethod(run_lock.pid_alive)
     open_stories = staticmethod(cmd_status.board_open)
     points = staticmethod(partial(gh_budget.points_reading, fresh=True))
 
@@ -211,13 +214,31 @@ def check_end(io, record: dict, counted: set) -> None:
                          else TIME_REACHED if record["until"] and io.now() >= record["until"] else "")
 
 
-def may_review(io, record: dict, counted: set, pause: str) -> bool:
-    """True when one more reviewer may start: no usage limit or GitHub hold paused the run's last look, and the run is not ending. It reads the spend
-    again and writes the record, so a run that is judging still reports itself alive."""
+def may_review(io, record: dict, counted: set, pause: str, answered: bool = False) -> bool:
+    """True when one more reviewer may start: no usage limit or GitHub hold paused the run's last look, and the run is not ending, or for a story the owner
+    answered about, its cap is not reached. It reads the spend again and writes the record, so a run that is judging still reports itself alive."""
     record["beat"] = io.now()
     check_end(io, record, counted)
     write(record)
-    return not pause and not record["why"]
+    return not pause and not record["cap_reached" if answered else "why"]
+
+
+def unjudged(io, record: dict, repo: dict, offered: set[int]) -> set[int]:
+    """The repo's answered questions the run may still pass to `settle` now (#1659)."""
+    if record["cap_reached"] or record["limit"] or io.now() < repo.get("resume", 0) or gh_budget.refusal():
+        return set()
+    return {item["id"] for item in settle_stopped.answers(repo, record["start"]).values()} - offered
+
+
+def close_answers(io, record: dict, offered: set[int]) -> bool:
+    """With every repo done, record that the run takes no more answers, so `owner done` judges a later one itself, and return True. False while one waits
+    for the run. `judge_answer` reads the record under the same lock, so no answer falls between this look and that note (#1659)."""
+    with failure_log.locked(record_path()):
+        if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
+            return False
+        record["answers_closed"] = True
+        write(record)
+    return True
 
 
 def end_rows(repo: dict) -> list[dict]:
@@ -335,7 +356,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     if reset := github_reset(io):
         note_wait(io, record, repo, HOLD, reset)
     pause = bool(limited or reset or record["limit"])
-    returned = io.settle(record, repo, lambda: may_review(io, record, counted, pause))
+    returned = io.settle(record, repo, partial(may_review, io, record, counted, pause))
     repo["state"], repo["why"] = "waiting", ""
     if reset and drain["after_hold"] and not landed and not drain["lost"]:
         done(repo, STILL_HELD)
@@ -356,6 +377,7 @@ def run(io=None) -> int:
     record["pid"] = os.getpid()
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
     counted: set[str] = set()
+    offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
     while True:
         record["beat"] = io.now()
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
@@ -367,6 +389,12 @@ def run(io=None) -> int:
             elif (record["limit"] or {}).get("try") == repo["slug"] and any(row not in drain["landings"] for row in landed_rows(repo)):
                 record["limit"] = None
                 print(f"{repo['slug']} landed a story, so the usage limit no longer holds the other repos.")
+        # shortcut: an answer given while the cap, a usage limit or a hold lasts to the run's end is judged by no one, upgrade when one is lost
+        for repo in record["repos"]:  # an answered story is judged once more while no drain works its repo, also as the run ends (#1659)
+            if repo["slug"] not in drains and (new := unjudged(io, record, repo, offered)):
+                offered |= new
+                if io.settle(record, repo, partial(may_review, io, record, counted, "")):
+                    repo["state"], repo["why"] = "waiting", ""
         check_end(io, record, counted)  # no start rests on a spend or a time read before a drain ended
         if (record["limit"] or {}).get("reset") and io.now() >= record["limit"]["reset"]:
             record["limit"] = None
@@ -394,9 +422,10 @@ def run(io=None) -> int:
                     limit["try"], limit["tries"] = slug, limit["tries"] + 1
                 repo["state"], repo["why"], repo["starts"] = "running", "", repo["starts"] + 1
         write(record)
-        if all(repo["state"] == "done" for repo in record["repos"]):
+        if not all(repo["state"] == "done" for repo in record["repos"]):
+            io.sleep(CHECK_SECONDS)
+        elif close_answers(io, record, offered):  # else an answer came in during this look, so the run looks again at once
             break
-        io.sleep(CHECK_SECONDS)
     check_end(io, record, counted)  # the rows the last drain wrote as it ended
     record["goal_check"] = io.goal(record)  # one reviewer, unless no goal, the cap or a hold stands (#1658)
     check_end(io, record, counted)  # and the reviewer's own spend
@@ -413,5 +442,53 @@ def run(io=None) -> int:
     return 0
 
 
+def follow(after: int = 0, io=None) -> int:
+    """Print nothing until the run queues a question for the owner numbered above `after`, or ends. Then print it and return, so a chat that runs this in
+    the background wakes only then (#1659). It changes nothing."""
+    io = io or Io()
+    if not (start := read().get("start")):
+        print("No heads down run is recorded.")
+        return 1
+    while True:
+        record = read()
+        over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
+        new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after and cmd_status._epoch(i["created"]) >= int(start)]
+        if new or over:
+            break
+        io.sleep(CHECK_SECONDS)
+    for item in new:
+        key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
+        waits = item.get("waits") or (f"#{key[2]}" if key else "nothing named")
+        print(f"Question {item['id']}: {item['step']}\nRecommendation: {item.get('recommend') or 'none given'}\n"
+              f"Waits on it: {waits}{f' in {key[1]}' if key else ''}")
+    if not over:
+        print(f"The run carries on. Follow it again with `follow --after {new[-1]['id']}`.")
+    elif record.get("ended"):
+        print(f"The heads down run ended. {record['why']} Report: {cmd_status.report_path()}")
+    else:
+        print(f"The heads down run stopped without ending: {over}. Log: {failure_log.home() / 'logs' / 'headsdown.log'}")
+    return 0
+
+
+def main(argv: list[str], io=None) -> int:
+    """The module's entry point: no argument is the run's own process, as `start` spawns it, and a chat calls `start` and `follow` (#1659)."""
+    if not argv:
+        return run(io)
+    takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
+    if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
+        values, _, repos, _ = parsed
+        try:
+            numbers = {name[2:]: float(value) for name, value in values.items() if name != "--goal"}
+        except ValueError:
+            numbers = {"": 0.0}
+        if all(0 < number <= cmd_drain.MOST for number in numbers.values()):  # also refuses nan
+            if argv[0] == "start":
+                return start(repos, numbers.get("hours"), numbers.get("cap", CAP), values.get("--goal", ""), io=io)
+            if not repos:
+                return follow(int(numbers.get("after", 0)), io)
+    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS] [--goal "TEXT"] | follow [--after ID]')
+    return 2
+
+
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main(sys.argv[1:]))

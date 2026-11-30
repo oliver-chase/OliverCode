@@ -7,6 +7,7 @@
 A step is queued with the command the session ran and the error it returned, marked a decision the session
 could not make, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
 remain, what happens after submit and how to check the result (#635). A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
+With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more (#1659).
 `summary` prints the open steps and what changed in the last seven days, with no model call. Standard library only.
 """
 
@@ -24,7 +25,7 @@ USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" (--command "CMD" --error "ERROR" | --decision)
   olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
   olivercode owner list
-  olivercode owner done ID
+  olivercode owner done ID [--answer "TEXT"]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
 OWNER_PREFIX = "Owner ·"
@@ -119,8 +120,8 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
     return item
 
 
-def close(item_id: int, reason: str = "") -> None:
-    _append({"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"), "reason": reason})
+def close(item_id: int, reason: str = "", answer: str = "") -> None:
+    _append({"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"), "reason": reason, **({"answer": answer} if answer else {})})
 
 
 # The fleet jobs #1286 removes wrote these steps, and their open items no longer describe anything the machine still does (#1246).
@@ -225,17 +226,24 @@ def command_owner(argv: list[str]) -> int:
         open_items = [i for i in items() if i["status"] == "open"]
         print("\n".join(_show(i) for i in open_items) if open_items else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and len(rest) == 1 and rest[0].isdigit():
-        found = next((i for i in items() if i["id"] == int(rest[0]) and i["status"] == "open"), None)
-        if not found:
-            print(f"No open owner step #{rest[0]}.")
+    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[2]) == 1 and parsed[2][0].isdigit():
+        number, answer = parsed[2][0], " ".join(parsed[0].get("--answer", "").split())
+        if "--answer" in parsed[0] and (not answer or _SECRET.search(answer)):
+            print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1
-        close(found["id"])
+        found = next((i for i in items() if i["id"] == int(number) and i["status"] == "open"), None)
+        if not found:
+            print(f"No open owner step #{number}.")
+            return 1
+        close(found["id"], answer=answer)
         print(f"Closed owner step #{found['id']}")
         if found.get("tab"):
             print(resume_steps(found))
         if not any(i["status"] == "open" and i["session"] == found["session"] for i in items()):
             print(answered_steps(found["session"]))
+        if answer:
+            from lib import settle_stopped  # it imports this module
+            settle_stopped.judge_answer({**found, "answer": answer})
         return 0
     if sub == "summary" and not rest:
         print(summary())
