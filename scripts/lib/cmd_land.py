@@ -30,6 +30,7 @@ from pathlib import Path
 
 from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
+from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
 from lib import gitfiles
 
@@ -40,7 +41,6 @@ PAUSE = 5
 SLOWER = 1.25  # staging whose quick validation takes this many times main's promotes nothing (#1305)
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
 CUT_LOCK = "version-cut.lock"
-TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
 COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")

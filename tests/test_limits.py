@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_limits, context_budget, limits  # noqa: E402
+from lib import cmd_land, cmd_limits, context_budget, limits  # noqa: E402
 
 
 def write(root, rel, lines):
@@ -64,17 +64,27 @@ class TestWarning(Repo):
         self.assertIn("400 over. This is a warning and blocks nothing", out)
 
     def test_a_missing_or_broken_ceiling_file_still_exits_0(self):
-        (self.root / limits.LIMITS_FILE).write_text("not json", encoding="utf-8")
-        commit(self.root, "Break the file (#2)")
-        code, out = self.run_cmd("check")
-        self.assertEqual(0, code)
-        self.assertIn("no readable ceiling", out)
+        write(self.root, "tests/test_big.py", 30)
+        for name, spoil in (("broken", lambda path: path.write_text("not json", encoding="utf-8")), ("missing", Path.unlink)):
+            with self.subTest(name):
+                spoil(self.root / limits.LIMITS_FILE)
+                commit(self.root, "Spoil the file (#2)")
+                code, out = self.run_cmd("check")
+                self.assertEqual(0, code)
+                self.assertIn("120 tracked lines", out)
+                self.assertIn("no readable ceiling", out)
+                self.assertIn("Test files hold 30 lines", out)
 
     def test_tests_the_limits_file_and_the_changelog_do_not_count(self):
         write(self.root, "tests/test_big.py", 300)
+        write(self.root, "skills/demo/scripts/test_demo.py", 50)
         write(self.root, "CHANGELOG.md", 300)
         commit(self.root, "Evidence (#2)")
-        self.assertIn("120 tracked lines", self.run_cmd("check")[1])
+        out = self.run_cmd("check")[1]
+        self.assertIn("120 tracked lines", out)
+        self.assertIn("Test files hold 350 lines", out)
+        self.assertNotIn("warning", out)
+        self.assertIs(limits.TEST_FILE, cmd_land.TEST_FILE)
 
     def test_the_file_holds_the_ceilings_and_no_raise_history(self):
         data = json.loads((REPO_ROOT / limits.LIMITS_FILE).read_text(encoding="utf-8"))
