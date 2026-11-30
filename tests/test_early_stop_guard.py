@@ -5,6 +5,8 @@ not block a turn that ends waiting on the owner, including a finished turn whose
 sits in the turn's next-step tool call. Each case writes a real-shaped transcript and runs the hook as Claude Code does.
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -15,9 +17,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_early_stop_guard` finds _support
-from _support import quiet  # noqa: E402
+from _support import load_script, quiet  # noqa: E402
 
 GUARD = Path(__file__).resolve().parent.parent / "scripts" / "hooks" / "early-stop-guard.py"
+guard = load_script("scripts/hooks/early-stop-guard.py", "early_stop_guard")
 REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
                 "whichever session made the edit before I start.")
@@ -61,14 +64,29 @@ class EarlyStopGuard(unittest.TestCase):
     def blocks(self, *entries, active=False):
         return self.stop(*entries, active=active).get("decision") == "block"
 
-    def stop(self, *entries, active=False, headless=False):
+    def payload(self, entries, active, headless):
+        """The transcript the entries make, the hook's input for it, and the environment the hook runs in."""
         path = Path(self.tmp.name) / "t.jsonl"
         path.write_text("".join(json.dumps(e) + "\n" for e in entries))
-        env = {**os.environ, "TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
+        data = {"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}
+        env = {"TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
                "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull, "OLIVERCODE_HEADLESS": "1" if headless else ""}
-        out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True,
-                             input=json.dumps({"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}),
-                             env=env)
+        return data, env
+
+    def stop(self, *entries, active=False, headless=False):
+        """Call the guard's main in process and return its JSON output. Stdin, the environment and the output are restored after the call."""
+        data, env = self.payload(entries, active, headless)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = guard.main()
+        self.assertEqual((0, ""), (code, err.getvalue()))
+        return json.loads(out.getvalue() or "{}")
+
+    def stop_as_process(self, *entries, active=False):
+        """Start the real guard script as its own process, as Claude Code does, and return its JSON output."""
+        data, env = self.payload(entries, active, headless=False)
+        out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, input=json.dumps(data), env={**os.environ, **env})
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout or "{}")
 
@@ -205,6 +223,9 @@ class EarlyStopGuard(unittest.TestCase):
 
     def test_it_never_blocks_twice_in_a_row(self):
         self.assertFalse(self.blocks(user("x"), text("I'll implement the fix now."), active=True))
+
+    def test_the_real_script_run_as_its_own_process_holds_a_promise(self):
+        self.assertEqual("block", self.stop_as_process(user("x"), text("I'll implement the fix now.")).get("decision"))
 
 
 
