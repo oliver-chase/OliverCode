@@ -10,8 +10,6 @@ another project's handoffs and a folder that merely holds the word are left alon
 and `olivercode dispatch` command in FILE, without running one, and refuses a handoff whose command would print a usage error.
 `read` prints a watch for each drain repo the handoff names, and a heads down line gets one without --until-exit, since its run restarts its own drains.
 While a heads down run is in progress, one line to follow it takes the place of those, and no repo of that run gets a watch (#1722).
-With autoStartNextChat true in the user's own file, `write` prints the start for each turn the user types in place of the own words rule, and `read`
-prints the call that turns Remote Control on for the reading thread (#1690).
 `write` records its session as having written a handoff, and a `read` in another session records that it was read, which the long-chat hooks go by (#1682).
 `olivercode handoff check` reads the app's records of the reading thread and the writing one and prints only the detach, title and pin calls whose result
 they lack, each once (#1670).
@@ -29,7 +27,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, local_config, session_reap
+from lib import cmd_dispatch, cmd_drain, cmd_headsdown, cmd_owner, failure_log, session_reap
 
 USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
@@ -41,25 +39,10 @@ DETACH_STEP = ('Detach: if this session nests under the session that started it,
                'Skip the call when this session is already at the top level or the owner placed it.')
 FINAL = ("A refused call is not made again on that turn, and no other tool, schedule or chat is used to get its result. "
          "A refused start is tried again only on a later turn the owner types that asks for it.")
-AUTO_FINAL = ("A refused call is final for that turn: make no other call, card, tool, schedule or chat to get the same result, and keep working. "
-              "A refused start is tried again on each later turn the user types. A start or Remote Control call that the user declined or a permission "
-              "denial answered is not made again unless the user asks for it.")
-NO_VERDICT = ("If the answer says the classifier gave no verdict because a hook changed this call's input, and asks for the call once more with the "
-              "input it prints, make that call once more, alone, with exactly that input. A second denial is final.")
 CHECK_STEP = ("Check: after the calls above, run `olivercode handoff check` and make the calls it prints. It reads the app's record of this chat "
               "and of the last one.")
 SHOW_FILE = ("A saved file is no message to the user, so read it, put what it reports in your reply and send the file with your file-send tool "
              "if you have one.")
-
-
-def final() -> str:
-    """What a refused call means, for a user with autoStartNextChat saved true and for every other one."""
-    return AUTO_FINAL if local_config.auto_start_next_chat() else FINAL
-
-
-def no_verdict() -> str:
-    """The rule a Remote Control call carries for a user with autoStartNextChat saved true, else ''."""
-    return f" {NO_VERDICT}" if local_config.auto_start_next_chat() else ""
 
 
 def handoff_dir() -> Path:
@@ -145,10 +128,9 @@ def thread_state():
         failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
 
 
-def reserve_thread(project: str, writer: str, writer_app: str, folder: Path) -> tuple[int, str, str]:
+def reserve_thread(project: str, writer: str, writer_app: str) -> tuple[int, str, str]:
     """The number `write` gives the next thread, held until `read` so an overwritten handoff uses no second one, and the project's pinned session
-    with its app id. The reservation names the sessions `write` takes the pin from, so `read` can tell one that took it later, and the handoff folder,
-    so the start can be printed again (#1690)."""
+    with its app id. The reservation names the sessions `write` takes the pin from, so `read` can tell one that took it later."""
     with thread_state() as state:
         number = state["reserved"].get(project, {}).get("number") or next_thread(project)
         old = state["pinned"].get(project, "")
@@ -156,7 +138,7 @@ def reserve_thread(project: str, writer: str, writer_app: str, folder: Path) -> 
             state["apps"][writer] = writer_app
         if writer:
             state["written"][writer] = False
-        state["reserved"][project] = {"number": number, "unpinned": [writer, old], "folder": str(folder.resolve())}
+        state["reserved"][project] = {"number": number, "unpinned": [writer, old]}
         return number, old, state["apps"].get(old, "")
 
 
@@ -266,29 +248,18 @@ def read_prompt(project: str, folder: Path) -> str:
     return f"Run {launcher} handoff read {shlex.quote(project)} in {folder} and continue from its Next steps. Use that launcher for every olivercode command."
 
 
-def start_rule() -> str:
-    """When to make the start call. With autoStartNextChat saved true the user's file is the request, so each turn the user types gets one start (#1690).
-    Every other user's start waits for their own words."""
-    if not local_config.auto_start_next_chat():
-        return ('Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. A turn the owner did not type, such as '
-                "one an automated event began, makes no start call and offers no card. If their words did not ask, or the app refuses the start or would "
-                "only propose it, keep reads narrow and carry on in this thread: propose no card, ask the owner nothing and skip every step below. Write the "
-                "handoff again before a later start.")
-    return (f"Request: {local_config.AUTO_START} true in {local_config.local_path()}, the user's settings file, records the user's request for the next "
-            "chat. On a turn the user typed, make the start call below on that turn, with no question, no card and no words from them about a new chat, "
-            "also while Remote Control is on. The app's answer decides, so a message typed in the desktop app is never held back because Remote Control "
-            "is on. On a turn the user did not type, such as one an automated event or another session's message began, make no start call and offer no "
-            "card on this turn. Make the start call at most once on a turn. Skip it when this chat already started the next one, or when the user "
-            "declined it or a permission denial answered it and they have not asked for it since. When you make no start call, or the app refuses the "
-            f"start or would only propose it, skip every step below, keep reads narrow and carry on in this thread. {NO_VERDICT}")
-
-
-def start_steps(project: str, folder: Path, number: int, writer: str, writer_app: str, old: str, old_app: str) -> list[str]:
-    """The calls the thread `writer` makes to start thread `number` in the desktop app, with its name and the pin, and when to make none of them."""
+def next_thread_steps(project: str, folder: Path) -> list[str]:
+    """Reserve the next thread's number and give the writing thread the calls that start it in the desktop app, with its name and the pin, and when to
+    make none of them."""
+    writer, writer_app = session(), app_session()
+    number, old, old_app = reserve_thread(project, writer, writer_app)
     background = (f"This is the next {project} thread. The last one wrote a handoff with the goal, decisions, constraints and next steps. "
                   "Read it with the command in the prompt before any other work.")
-    steps = [f"Refusal: {final()}",
-             start_rule(),
+    steps = [f"Refusal: {FINAL}",
+             'Card: initiation "user_asked" applies only when the owner\'s own words asked for the next session. A turn the owner did not type, such as '
+             "one an automated event began, makes no start call and offers no card. If their words did not ask, or the app refuses the start or would "
+             "only propose it, keep reads narrow and carry on in this thread: propose no card, ask the owner nothing and skip every step below. Write the "
+             "handoff again before a later start.",
              f'Start: call start_session with initiation "user_asked", title "{project} {number}", model sonnet, background "{background}" '
              f"and this prompt: {read_prompt(project, folder)}",
              "Detach: call detach_session for the new session, so it sits at the top level of the sidebar and not under this one.",
@@ -299,34 +270,6 @@ def start_steps(project: str, folder: Path, number: int, writer: str, writer_app
         "Background: once the new session starts, stop every watch, monitor, timer, scheduled wake-up and background command this thread started, except a "
         "drain or a heads down run, which keeps running. One that runs or waits on a helper, a land or a validation stops only after that work ends. Reply "
         "with that work's result."]
-
-
-def next_thread_steps(project: str, folder: Path) -> list[str]:
-    """Reserve the next thread's number and give the writing thread the steps that start it."""
-    number, old, old_app = reserve_thread(project, session(), app_session(), folder)
-    return start_steps(project, folder, number, session(), app_session(), old, old_app)
-
-
-def start_again(writer: str) -> list[str]:
-    """The steps once more for each handoff `writer` wrote whose thread number is still reserved, so no chat has read it (#1690)."""
-    state, steps = stored_state(), []
-    for project, held in state["reserved"].items():
-        unpinned = held.get("unpinned", [])
-        if unpinned[:1] != [writer] or not held.get("folder"):
-            continue
-        old = unpinned[-1]
-        steps += start_steps(project, Path(held["folder"]), held["number"], writer, state["apps"].get(writer, ""), old, state["apps"].get(old, ""))
-    return steps
-
-
-def remote_on_step(project: str, number: int) -> str:
-    """The one call that turns Remote Control on for the thread that read the handoff, which a saved autoStartNextChat asks for (#1690)."""
-    app = app_session()
-    return (f"Remote Control: call set_remote_control with session_id {app} and enabled=true, for this chat only. {local_config.AUTO_START} true in "
-            f"{local_config.local_path()}, the user's settings file, records the user's request for this call. If the app refuses it, would only propose "
-            "it or reports Remote Control unavailable, or a permission denial answers it, make no other call, card, tool, schedule or chat to get the "
-            f'same result, tell the user once to turn on the Remote Control switch of the chat "{project} {number}" in the app, and keep working. A '
-            f"refusal is final for this turn. A declined or denied call is not made again unless the user asks for it. {NO_VERDICT}")
 
 
 def write(project: str, draft: Path, folder: Path) -> int:
@@ -416,7 +359,7 @@ def check() -> int:
         clicks = [click for key, _, click in missing if key in asked]
         saved["asked"] = asked + [key for key, _, _ in missing if key not in asked]
     if calls:
-        print("\n".join([f"Refusal: a call that was already refused or declined is never made again. {final()}", *calls]))
+        print("\n".join([f"Refusal: a call that was already refused or declined is never made again. {FINAL}", *calls]))
     if clicks:
         print(f"Not done, and asked once already, so make no call for it. Tell the owner to click, in the app: {'; '.join(clicks)}.")
     if unread:
@@ -440,10 +383,7 @@ def read(project: str, folder: Path) -> int:
     print(f"\nHandoff read and deleted: {found[0].name}. No copy is kept.")
     record_check(project, number, writer, writer_app)
     thread = steps or [f'Thread: this one is "{project} {number}", and no new name is needed.']
-    own = bool(writer) and (writer == session() or writer_app == app_session())  # a thread that read its own handoff back is no next chat
-    if app_session() and not own and local_config.auto_start_next_chat():
-        thread = [*thread, remote_on_step(project, number)]
-    print("\n".join([f"Refusal: {final()}", DETACH_STEP, *thread, CHECK_STEP]))
+    print("\n".join([f"Refusal: {FINAL}", DETACH_STEP, *thread, CHECK_STEP]))
     run = cmd_headsdown.active(time.time())
     running = {r["slug"] for r in run.get("repos", [])}
     heads = headsdown_repos(text)

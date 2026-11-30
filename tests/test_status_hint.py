@@ -430,54 +430,8 @@ class LongThread(unittest.TestCase):
         os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(config)  # restored with the patch
         return config
 
-    def test_each_later_typed_turn_gets_the_start_step_until_another_chat_reads_the_handoff(self):
-        config = self.saved()
-        self.handoff("write", "s1")
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        self.size(50_000)
-        for prompt in ("fix the parser", "fix the parser", "ask: fix the parser", "what is building?"):
-            out = self.added(prompt)
-            self.assertIn("The next chat has not started: no other chat has read this thread's handoff. Follow the start step below before the "
-                          "turn's work.", out, prompt)
-            self.assertEqual(1, out.count('Start: call start_session with initiation "user_asked", title "OliverCode 1"'), out)
-            self.assertIn(f"autoStartNextChat true in {config}, the user's settings file", out)
-            for words in ("also while Remote Control is on", "Make the start call at most once on a turn.", "Skip it when this chat already started "
-                          "the next one, or when the user declined it or a permission denial answered it", "no verdict"):
-                self.assertIn(words, out)
-            self.assertNotIn("context is", out)
-        self.handoff("read", "s2")
-        self.assertEqual("", self.added())
-
-    def test_past_250_000_the_long_chat_line_carries_the_start_step_and_no_second_line_is_added(self):
-        self.saved()
-        self.handoff("write", "s1")
-        self.size(260_000)
-        out = self.added()
-        self.assertIn("context is 260,000 tokens, past 250,000, and the next chat has not started", out)
-        self.assertEqual(1, out.count("has not started: no other chat has read"), out)
-        self.assertEqual(1, out.count("Start: call start_session"), out)
-        self.assertIn("tell the user in one line, asking them nothing", out)
-        self.assertNotIn("on a later turn the owner types that asks", out)
-
-    def test_an_untyped_turn_another_chat_or_a_headless_builder_gets_no_start_step(self):
-        self.saved()
-        self.handoff("write", "s1")
-        self.size(50_000)
-        for prompt in ("<task-notification>done</task-notification>", "<cross-session-message>go</cross-session-message>"):
-            self.assertEqual("", self.added(prompt), prompt)
-        self.assertEqual("", self.added(session="s2"))
-        self.assertEqual("", self.run_hook(headless=True))
-
-    def test_a_later_handoff_for_the_project_leaves_the_start_to_its_own_writer(self):
-        self.saved()
-        self.handoff("write", "s1")
-        self.handoff("write", "s2")
-        self.size(50_000)
-        self.assertEqual("", self.added())
-        self.assertIn("Start: call start_session", self.added(session="s2"))
-
-    def test_with_no_saved_yes_no_start_step_is_repeated(self):
-        for value in (None, False):
+    def test_no_later_prompt_repeats_the_start_step_even_with_an_old_saved_yes(self):
+        for value in (True, None):
             self.saved(value)
             self.handoff("write", "s1")
             self.size(50_000)
