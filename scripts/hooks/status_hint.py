@@ -15,8 +15,8 @@ next thread number with the same title and pin calls.
 
 It also flags a long thread (#1319): when an interactive session's transcript shows 200,000 tokens of context and it has written no handoff, the next
 prompt gets one line telling the session to write the handoff with `olivercode handoff write`, which prints the calls that start the next thread (#1321,
-#1488), and what to do when no new session can start. The line repeats at each further 50,000 tokens (#1673): a marker in the OliverCode home holds the
-size at the last line. Past 250,000 each prompt the user types gets a line until another chat has read the handoff: to write it, or to start the next
+#1488), and what to do when no new session can start. The line repeats at each further 50,000 tokens (#1673): a marker in the OliverCode home's `marks` folder
+holds the size at the last line. Past 250,000 each prompt the user types gets a line until another chat has read the handoff: to write it, or to start the next
 chat once it is written (#1682). early-stop-guard.py holds the end of a turn past 250,000 with no handoff written. A headless builder is never flagged.
 No prompt is blocked for its thread's length, and the owner is never asked to start or type a handoff (#1572).
 
@@ -25,7 +25,7 @@ steps again, whatever the chat's size. Past 250,000 tokens that is the long chat
 
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
-the OliverCode home keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
+the same folder keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
 """
 
 from __future__ import annotations
@@ -155,6 +155,13 @@ def interactive_session(data: dict) -> str:
     return re.sub(r"[^\w-]", "", str(data.get("session_id") or ""))
 
 
+def mark_path(name: str) -> Path:
+    """Where a marker goes: the `marks` folder, made when missing, so all markers together add one entry to the OliverCode home (#1726)."""
+    folder = failure_log.home() / "marks"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    return folder / name
+
+
 def rev_parse(folder: str, what: str) -> str:
     """The absolute path `git rev-parse` gives for `what` in `folder`, or '' outside a repo."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # an inherited GIT_DIR would answer for every folder
@@ -249,7 +256,7 @@ def long_thread(data: dict) -> str:
         return (f"This thread's context is {size:,} tokens, past {FORCE_TOKENS:,}, and the next chat has not started: no other chat has read this "
                 "thread's handoff. Follow the start step `olivercode handoff write` printed. Tell the user in one line that the next chat has not "
                 f"started, asking them nothing. {cmd_handoff.final()} The owner is never asked to start, type or approve a handoff.")
-    marker = failure_log.home() / f"long-thread-{session}"
+    marker = mark_path(f"long-thread-{session}")
     try:
         last = int(marker.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -297,7 +304,7 @@ def handed_back(data: dict) -> list[tuple[Path, dict]]:
     session = interactive_session(data)
     if not session or not from_owner(str(data.get("prompt") or "")):
         return []
-    marked = ((failure_log.home() / f"owner-shown-{item['id']}", item) for item in cmd_owner.open_items() if item.get("story") or item.get("slowdown"))
+    marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in cmd_owner.open_items() if item.get("story") or item.get("slowdown"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     if not new or in_olivercode(str(data.get("cwd") or "")):
         return new[:STOPS_PER_PROMPT]
