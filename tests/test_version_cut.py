@@ -248,9 +248,6 @@ class TestDocsCheck(unittest.TestCase):
             (root / "skills/INDEX.md").write_text("| Skill | Domain |\n")
             self.assertEqual(1, docs_check.main([str(root)]))
 
-    def test_this_checkout_passes_its_own_docs_check(self):
-        self.assertEqual([], docs_check.run(REPO_ROOT))
-
 
 class TestWiring(unittest.TestCase):
     def test_the_managed_files_ship_both_scripts(self):

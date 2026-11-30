@@ -29,13 +29,16 @@ def together(*jobs):
         t.join()
 
 
-class SharedState(unittest.TestCase):
+class StateCase(unittest.TestCase):
+    """The scratch home and env the claim tests share. It holds no tests."""
     def setUp(self):
         self.home = temp_dir(self)
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": "0"})
         patch.start()
         self.addCleanup(patch.stop)
 
+
+class SharedState(StateCase):
     def test_two_owner_steps_added_at_once_get_two_ids(self):
         together(*[lambda i=i: cmd_owner.add("s", f"step {i}", command="c", error="e") for i in range(8)])
         ids = [i["id"] for i in cmd_owner.items()]
@@ -56,7 +59,7 @@ class SharedState(unittest.TestCase):
         self.assertTrue(gh_budget.blocked_until("rest") and gh_budget.blocked_until("graphql"))
 
 
-class QueueAndTimings(SharedState):
+class QueueAndTimings(StateCase):
     def test_a_replay_and_an_enqueue_together_keep_both_rows(self):
         gh_budget.enqueue(["gh", "issue", "close", "1"], cwd=str(self.home))
 
@@ -131,7 +134,7 @@ class ClaimRace(unittest.TestCase):
         self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))
 
 
-class ClaimAuthors(SharedState):
+class ClaimAuthors(StateCase):
     """#1629: only the repo's own people hold or free a claim, in dispatch and in the drain."""
     NOW = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc).timestamp()
 
