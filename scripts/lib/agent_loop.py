@@ -692,7 +692,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
         if repo and n > 1:
             log_stage(session, repo, "building")  # a fix round is building time again (#1291)
         model_name = escalate(start, failures)
-        resumed, before = False, tree_state(cwd)
+        resumed, earlier, before = False, 0.0, tree_state(cwd)  # `earlier` is the cost the stopped row logged for the session this round resumes
         while True:
             began = time.time()
             try:
@@ -708,6 +708,8 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
             except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
                 return {"done": False, "reason": str(exc), "rounds": n - 1, "tokens": tokens, "summary": summary}
             reply = {**reply, "resumed": resumed}
+            if (reply.get("cost_usd") or 0) > 0 and reply["cost_usd"] >= earlier:  # a resumed session reports its total, the stopped row's cost included (#1759)
+                reply["cost_usd"] -= earlier
             tokens += reply["tokens"]
             claude_session = reply["session_id"] or claude_session
             log_round(session, n, model_name, reply, start_size(reply["session_id"]) if n == 1 and not resumed else None, why=why, kind="build")
@@ -718,7 +720,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
                         "rounds": n, "tokens": tokens, "summary": summary}
             if reply["code"] != 0 and reply.get("stop") in RESUMABLE and not resumed and claude_session:
                 tell(f"Round {n}: claude stopped on {reply['stop']}. Resuming the same session once.")
-                prompt, resumed = CONTINUE.format(why=f"the CLI stopped on {reply['stop']}"), True
+                prompt, resumed, earlier = CONTINUE.format(why=f"the CLI stopped on {reply['stop']}"), True, reply.get("cost_usd") or 0.0
                 continue
             break
         if reply["code"] != 0:

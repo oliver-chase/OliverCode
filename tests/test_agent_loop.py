@@ -598,9 +598,9 @@ class TestExitOne(unittest.TestCase):
         self.repo, self.home = temp_dir(self), temp_dir(self)
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.dict(agent_loop.SPEND, clear=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def loop(self, run, **kw):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", **kw)
@@ -617,6 +617,32 @@ class TestExitOne(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(("max_turns", False, ""), (rows[0]["stop"], rows[0]["resumed"], rows[1]["stop"]))
         self.assertTrue(rows[1]["resumed"])
+
+    def costs(self, stopped, report):
+        """The costs of the two rows of a build stopped at its turn limit and resumed. `stopped` may be an exception, such as a timeout."""
+        if not isinstance(stopped, Exception):
+            stopped = {**reply("", code=1), "stop": "max_turns", "cost_usd": stopped}
+        self.loop(Scripted(stopped, {**reply("committed"), "cost_usd": report}), review_mode="none")
+        return [r["cost_usd"] for r in self.rows()]
+
+    def test_a_resume_after_the_turn_limit_records_only_what_it_added(self):  # #1759
+        first, second = self.costs(2.00, 2.30)
+        self.assertEqual(2.00, first)
+        self.assertAlmostEqual(0.30, second)
+        self.assertAlmostEqual(2.30, agent_loop.logged_spend("story-1", "o/r"))
+
+    def test_a_resume_after_the_time_limit_records_the_reported_cost(self):  # #1759
+        self.assertEqual([None, 2.30], self.costs(model.ModelTimeout("slow", "c1"), 2.30))
+
+    def test_a_report_below_the_earlier_cost_is_recorded_as_reported(self):  # #1759
+        self.assertEqual([2.00, 0.30], self.costs(2.00, 0.30))
+
+    def test_a_round_that_resumes_nothing_records_its_cost(self):  # #1759
+        capped = {**reply("", code=1), "stop": "max_turns", "cost_usd": 2.00}
+        checks = [(False, "a"), (True, "")]  # the fix round after the resumed one is a new session
+        agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted(capped, {**reply(), "cost_usd": 2.30}, {**reply(), "cost_usd": 2.50}),
+                            check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
+        self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
 
     def test_a_second_turn_cap_ends_the_round_and_the_reason_names_the_cause(self):
         capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
