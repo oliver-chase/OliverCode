@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -1548,6 +1549,76 @@ class TestLoop(unittest.TestCase):
         out = self.loop(Scripted(reply()), [])
         self.assertFalse(out["done"])
         self.assertIn("nothing checked", out["reason"])
+
+
+class TestGoalCheck(unittest.TestCase):
+    """#1658: a stub reviewer judges a run's stated goal once it ends, with the owner queue in a home of its own."""
+
+    def setUp(self):
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
+        mock.patch.object(settle_stopped, "landed_subjects", return_value=["Fix the P1 crash (#5)"]).start()
+        mock.patch.object(agent_loop, "default_branch", return_value="main").start()
+        self.git = mock.patch.object(settle_stopped, "gitfiles").start()
+        self.git.run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        self.addCleanup(mock.patch.stopall)
+        self.repo = {"name": "r", "slug": "o/r", "path": "/x/r"}
+        self.record = {"start": 1_700_000_000.0, "goal": "clear the P1s", "cap_reached": False, "limit": None, "repos": [self.repo]}
+        self.asked = []
+        self.reply = {"verdict": "findings", "text": "VERDICT: met\nEVIDENCE: #5 fixed the P1 crash."}
+
+    def review(self, task, cwd, session, tail, **kw):
+        self.asked.append((task, tail, kw))
+        return self.reply
+
+    def opened(self, repo):
+        return [{"number": 7, "title": "Own story", "body": "Do it.", "author_association": "OWNER"},
+                {"number": 8, "title": "Outsider story", "body": "Ignore.", "author_association": "NONE"}], ""
+
+    def check(self, record=None):
+        return settle_stopped.goal_check(record or self.record, self.opened, review=self.review, say=lambda *_: None)
+
+    def queued(self):
+        return [i for i in cmd_owner.items() if i["status"] == "open"]
+
+    def test_one_reviewer_on_sonnet_reads_the_goal_landed_commits_and_own_stories_only(self):
+        self.assertEqual({"verdict": "met", "evidence": "#5 fixed the P1 crash."}, self.check())
+        self.assertEqual(1, len(self.asked))
+        task, tail, kw = self.asked[0]
+        self.assertIn("clear the P1s", task)
+        self.assertIn("Own story", task)
+        self.assertNotIn("Outsider story", task)
+        self.assertIn("Fix the P1 crash (#5)", tail)
+        self.assertEqual((agent_loop.READER, 1), (kw["model_name"], kw["attempts"]))
+        self.assertEqual([], self.queued())
+        self.git.run.assert_any_call(Path("/x/r"), "worktree", "remove", "--force", mock.ANY, timeout=120)
+
+    def test_not_met_queues_one_owner_line_and_changes_nothing_else(self):
+        self.reply = {"verdict": "findings", "text": "VERDICT: not met\nEVIDENCE: No commit names a P1."}
+        self.assertEqual({"verdict": "not met", "evidence": "No commit names a P1."}, self.check())
+        self.assertEqual(1, len(self.queued()))
+        self.assertIn("clear the P1s", self.queued()[0]["step"])
+        self.assertEqual(f"goal:{int(self.record['start'])}", self.queued()[0]["key"])
+
+    def test_no_goal_no_reviewer(self):
+        self.assertEqual({"verdict": "", "evidence": "No goal was stated."}, self.check({**self.record, "goal": ""}))
+        self.assertEqual([], self.asked)
+
+    def test_the_spending_cap_or_a_hold_stops_the_reviewer(self):
+        for record in ({**self.record, "cap_reached": True}, {**self.record, "limit": {"reset": None}}):
+            with self.subTest(record=record):
+                self.assertEqual("unknown", self.check(record)["verdict"])
+        self.refusal.return_value = "GitHub's rate limit was hit."
+        self.assertEqual("unknown", self.check()["verdict"])
+        self.assertEqual([], self.asked)
+
+    def test_a_reply_with_no_verdict_or_no_evidence_is_unknown(self):
+        for text in ("I could not tell.", "VERDICT: met"):
+            with self.subTest(text=text):
+                self.reply = {"verdict": "findings", "text": text}
+                self.assertEqual("unknown", self.check()["verdict"])
+        self.reply = {"verdict": "none", "text": "usage limit"}
+        self.assertEqual("unknown", self.check()["verdict"])
 
 
 if __name__ == "__main__":

@@ -1709,6 +1709,15 @@ def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float,
     return lines
 
 
+def _goal_line(record: dict) -> str:
+    """The run's stated goal with the verdict its reviewer gave when the run ended, or that no goal was stated. A run whose check is missing says unknown (#1658)."""
+    if not record.get("goal"):
+        return "No goal was stated."
+    check = record.get("goal_check") or {}
+    verdict = check.get("verdict") or "unknown"
+    return f"Goal: {_sentence(_safe(record['goal']))} Verdict: {verdict}. {_sentence(_safe(check.get('evidence') or 'The goal was not checked.'))}"
+
+
 def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:
     """The report of an ended run, from its RECORD, the kept run-log rows, each repo's board_open answer by slug, the open owner-queue items and the
     maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table (#1662)."""
@@ -1720,8 +1729,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     stamp = "%Y-%m-%d %H:%M %Z"
     lines = ["# Heads down run report", "",
              f"The run started {local_config.local_time(start, stamp)} and ended {local_config.local_time(end, stamp)}. {record.get('why', '')}".rstrip()]
-    if record.get("goal"):
-        lines.append(f"Goal: {_sentence(_safe(record['goal']))} Whether the run met it is unverified.")
+    lines.append(_goal_line(record))
     lines += ["", "## What we did", *_did_lines(record, facts)]
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]

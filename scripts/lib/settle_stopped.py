@@ -9,21 +9,27 @@ under `settle-again:OWNER/NAME#N`. A story's card goes to Ready for a `retry` ve
 A `rewrite` verdict carries the new body, which replaces the old one only when it passes `loosened`, a second fresh reviewer agrees and the body did not
 change meanwhile. A `security` story's rewrite goes to the owner, as does one the second reviewer does not agree to. Neither change is made to a story
 whose stop only the owner may lift. A label is never changed.
+
+When a heads down run ends, `goal_check` has one fresh reviewer judge the run's stated goal against the commits that landed during the run and the
+open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
+import tempfile
 from collections import Counter
+from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, gh_budget, intake, repo_name_guard, usage_sessions
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, gh_budget, gitfiles, intake, repo_name_guard, usage_sessions
 from lib.fleet_name_check import fleet_names
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
-FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
+FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
 NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
 KEPT_LINES = ("Epic", "Blocked by", "Removes tests", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
@@ -53,6 +59,13 @@ CHECK_BRIEF = ("You are a second reviewer of a rewrite of a backlog story that a
                "REASON: why\n"
                f"CATEGORY: only when the new body adds one of these, one of {OWNER_CATEGORIES}\n"
                + agent_loop.VERDICT_FIRST + "\n\nThe story:\n{task}\n\n{tail}")
+GOAL_BRIEF = ("You are a reviewer of one heads down run's stated goal, checked after the run ended. You get the goal and the open stories the repo's own people "
+              "wrote, and the commits that landed during the run, and you may read and search the checkout. Change nothing. Judge whether the landed commits "
+              "do what the goal asks: `met` when they do, `not met` when they do not, and `unknown` when the material cannot settle it. Reply with these lines, "
+              "each on one line:\n"
+              "VERDICT: met, not met or unknown\n"
+              "EVIDENCE: the landed commit or open story that decides it, in one line\n"
+              + agent_loop.VERDICT_FIRST + "\n\nThe goal and the open stories:\n{task}\n\nThe landed commits, newest first:\n{tail}")
 
 
 def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
@@ -326,3 +339,61 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     if returned:
         io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
     return returned
+
+
+def landed_subjects(repo: dict, since: float) -> list[str] | None:
+    """The subjects of the commits origin's default branch gained since `since', newest first, or None when git cannot say."""
+    ran = gitfiles.run(Path(repo["path"]), "log", f"origin/{agent_loop.default_branch(repo['path'])}", f"--since={int(since)}", "-n", "200",
+                       "--format=%s", timeout=60)
+    return ran.stdout.splitlines() if ran.returncode == 0 else None
+
+
+def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dict:
+    """Judge the run's stated goal as it ends (#1658): one fresh reviewer, never below Sonnet, reads the goal, the commits that landed during the run and
+    the open stories the repo's own people wrote, in a throwaway checkout, and says met, not met or unknown with its evidence. `opened` reads a repo's open
+    stories as `cmd_status.board_open` does. Returns {'verdict', 'evidence'}, the verdict '' when no goal was stated. No reviewer starts without a goal, or
+    once the spending cap, a usage limit or a GitHub hold stands. A not met verdict is queued for the owner, and nothing else changes."""
+    goal = " ".join((record.get("goal") or "").split())
+    if not goal:
+        return {"verdict": "", "evidence": "No goal was stated."}
+
+    def unknown(why: str) -> dict:
+        return {"verdict": "unknown", "evidence": why}
+
+    if record.get("cap_reached"):
+        return unknown("The spending cap was reached, so no reviewer started.")
+    if record.get("limit") or gh_budget.refusal():
+        return unknown("A usage limit or a GitHub hold was on, so no reviewer started.")
+    repos = record["repos"]
+    subjects, stories = [], []
+    for repo in repos:
+        landed = landed_subjects(repo, record["start"])
+        if landed is None:
+            return unknown(f"The commits of {repo['slug']} could not be read.")
+        subjects += [f"- {repo['slug']}: {subject}" for subject in landed]
+        issues, why = opened(repo)
+        if issues is None:
+            return unknown(f"The open stories of {repo['slug']} could not be read: {why}")
+        stories += [f"- {repo['slug']} #{i['number']}: {i.get('title', '')}\n{i.get('body') or ''}" for i in issues if cmd_dispatch.own_people(i)]
+    tmp = Path(tempfile.mkdtemp(prefix="headsdown-goal-"))
+    first, checkout = Path(repos[0]["path"]), tmp / "checkout"
+    try:
+        # shortcut: the checkout is the first repo's, so a goal across several repos reads the others through their commits and stories only, upgrade when a goal needs their code
+        if gitfiles.run(first, "worktree", "add", "--detach", str(checkout), f"origin/{agent_loop.default_branch(first)}", timeout=120).returncode:
+            return unknown("The reviewer's checkout could not be made.")
+        reply = review(f"The goal: {goal}\n\nRepos in scope: {', '.join(r['slug'] for r in repos)}\n\n" + ("\n\n".join(stories) or "No open story was written by the repos' own people."),
+                       checkout, "headsdown-goal", "\n".join(subjects) or "No commit landed during the run.", say=lambda *_: None, brief=GOAL_BRIEF,
+                       attempts=1, model_name=agent_loop.READER)  # Sonnet at least: the goal is judged by a reader no weaker than the one that reads a commit
+    finally:
+        gitfiles.run(first, "worktree", "remove", "--force", str(checkout), timeout=120)
+        shutil.rmtree(tmp, ignore_errors=True)
+    word = "" if reply["verdict"] == "none" else agent_loop.verdict_line(reply["text"], r"verdict (?:met|not met|unknown)")[0]
+    evidence = " ".join(fields(reply["text"]).get("evidence", "").split()) if word else ""
+    if not word or not evidence:
+        return unknown("The reviewer gave no verdict with its evidence.")
+    verdict = word.split(" ", 1)[1]
+    if verdict == "not met":
+        cmd_owner.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
+                      extra={"key": f"goal:{int(record['start'])}"})
+    say(f"The goal was checked: {verdict}.")
+    return {"verdict": verdict, "evidence": evidence}
