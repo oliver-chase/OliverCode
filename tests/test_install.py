@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_install, cmd_owner, health_checks  # noqa: E402
+from lib import claude_settings, cmd_install, cmd_owner, health_checks  # noqa: E402
 
 IDENTITY = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
 
@@ -161,7 +161,7 @@ class InstallAsksNothing(unittest.TestCase):
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=terminal), \
                 mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
-                mock.patch.object(cmd_install, "board_step"), \
+                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
                 mock.patch("builtins.input", side_effect=AssertionError("install read input")), \
                 mock.patch("sys.stdin", io.StringIO("")):
             _, out = quiet(cmd_install.command_install, REPO_ROOT)
@@ -333,6 +333,73 @@ class MemoryFromMainCheckout(unittest.TestCase):
         cmd_install._inherit_memory(self.wt, self.claude)
         self.assertFalse(mine.is_symlink())
         self.assertEqual("mine\n", (mine / "USER.md").read_text())
+
+
+class AutoMemoryOff(unittest.TestCase):
+    """Install sets Claude Code's autoMemoryEnabled false where the checkout keeps the memory sessions read, says so, leaves a value
+    the owner set, and holds it back while auto memory already sits under ~/.claude/projects (#1686)."""
+
+    def setUp(self):
+        root = temp_dir(self, resolve=True)
+        self.claude = root / ".claude"
+        self.claude.mkdir()
+        self.settings = self.claude / "settings.json"
+        self.projects = self.claude / "projects"
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def install(self, keeps: bool) -> str:
+        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
+                mock.patch.object(cmd_install, "owner_terminal", return_value=True), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
+                mock.patch.object(cmd_install, "_inherit_local_config"), \
+                mock.patch.object(claude_settings, "keeps_memory", return_value=keeps), \
+                mock.patch("sys.stdin", io.StringIO("")):
+            _, out = quiet(cmd_install.command_install, REPO_ROOT)
+        return out
+
+    def settings_now(self) -> dict:
+        return json.loads(self.settings.read_text())
+
+    def test_a_checkout_that_keeps_the_memory_sets_it_false_says_so_and_records_it(self):
+        out = self.install(keeps=True)
+        self.assertIs(False, self.settings_now()[claude_settings.AUTO_MEMORY])
+        self.assertIn("[SET] autoMemoryEnabled false in ~/.claude/settings.json", out)
+        self.assertIn('"autoMemoryEnabled": true', out)
+        self.assertTrue(cmd_install._auto_memory_added())
+
+    def test_a_clone_with_no_memory_folder_gets_no_setting_and_no_line(self):
+        out = self.install(keeps=False)
+        self.assertNotIn(claude_settings.AUTO_MEMORY, self.settings_now())
+        self.assertNotIn("autoMemoryEnabled", out)
+        self.assertFalse(cmd_install._auto_memory_added())
+
+    def test_a_value_the_owner_set_stays_and_install_says_so(self):
+        for value in (True, False):
+            self.settings.write_text(json.dumps({claude_settings.AUTO_MEMORY: value}))
+            out = self.install(keeps=True)
+            self.assertIs(value, self.settings_now()[claude_settings.AUTO_MEMORY])
+            self.assertIn(f"[KEPT] autoMemoryEnabled in ~/.claude/settings.json is {json.dumps(value)}", out)
+            self.assertFalse(cmd_install._auto_memory_added())
+
+    def test_auto_memory_already_written_holds_the_setting_back_and_install_counts_the_folders(self):
+        (self.projects / "a" / "memory").mkdir(parents=True)
+        (self.projects / "a" / "memory" / "MEMORY.md").write_text("x\n")
+        (self.projects / "b" / "memory").mkdir(parents=True)
+        (self.projects / "b" / "memory" / "notes.md").write_text("y\n")
+        (self.projects / "c" / "memory").mkdir(parents=True)  # empty, so it holds no file and is not counted
+        out = self.install(keeps=True)
+        self.assertNotIn(claude_settings.AUTO_MEMORY, self.settings_now())
+        self.assertIn("[HELD] autoMemoryEnabled not set in ~/.claude/settings.json: 2 folder(s) under ~/.claude/projects", out)
+        self.assertFalse(cmd_install._auto_memory_added())
+
+    def test_uninstall_takes_out_only_the_setting_install_added(self):
+        self.settings.write_text(json.dumps({"model": "opus"}))
+        self.install(keeps=True)
+        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added()))
+        self.assertEqual({"model": "opus"}, self.settings_now())
 
 
 class RetiredCityShortcut(unittest.TestCase):

@@ -43,7 +43,7 @@ class TestAutoModeSettings(unittest.TestCase):
     def test_remove_restores_the_owners_autoMode(self):
         before = {"autoMode": {"allow": ["$defaults", "mine"]}, "model": "x"}
         self.path.write_text(json.dumps(before))
-        cs.install(self.path)
+        cs.install(self.path, auto_memory=False)  # the checkout's own memory folder must not decide what this test compares (#1686)
         cs.install_automode(self.path)
         cs.remove(self.path)
         after = json.loads(self.path.read_text())

@@ -442,6 +442,19 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(claude_settings.install(path), "already")
         self.assertEqual(json.loads(path.read_text())["model"], "opus")
 
+    def test_auto_memory_is_false_only_where_the_checkout_keeps_its_memory_and_the_owner_set_no_value(self):
+        # #1686: a checkout with .claude-optimization/memory turns Claude Code's auto memory off unless the owner set it.
+        root = temp_dir(self, "olivercode-automemory-")
+        hooks = root / "oc" / "scripts" / "hooks"
+        with_memory = {"model": "opus"}
+        self.assertNotIn(claude_settings.AUTO_MEMORY, claude_settings.merge(with_memory, hooks, auto_memory=True))
+        (root / "oc" / ".claude-optimization" / "memory").mkdir(parents=True)
+        self.assertIs(False, claude_settings.merge(with_memory, hooks, auto_memory=True)[claude_settings.AUTO_MEMORY])
+        self.assertNotIn(claude_settings.AUTO_MEMORY, claude_settings.merge(with_memory, hooks, auto_memory=False))
+        for owner_value in (True, False):
+            kept = claude_settings.merge({claude_settings.AUTO_MEMORY: owner_value}, hooks, auto_memory=True)
+            self.assertIs(owner_value, kept[claude_settings.AUTO_MEMORY])
+
 
 class TestWatchGuard(unittest.TestCase):
     """#1490: a watch that wakes a session on every drain event is refused, and a one-off read or a foreground watch passes."""
@@ -678,6 +691,18 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertTrue(self.path.is_symlink(), "remove replaced the link with a plain file")
         self.assertEqual(oct(real.stat().st_mode & 0o777), oct(0o600))
         self.assertEqual(json.loads(real.read_text()), self.OWNER)
+
+    def test_uninstall_takes_out_the_auto_memory_value_install_set_and_keeps_the_owners(self):
+        # #1686: only a false that install added (auto_memory=True) goes; a value the owner set stays.
+        self.path.write_text(json.dumps({**self.OWNER, claude_settings.AUTO_MEMORY: False}))
+        self.assertEqual(claude_settings.remove(self.path, auto_memory=True), "removed")
+        self.assertEqual(json.loads(self.path.read_text()), self.OWNER)
+        self.path.write_text(json.dumps({**self.OWNER, claude_settings.AUTO_MEMORY: True}))
+        claude_settings.remove(self.path, auto_memory=True)
+        self.assertIs(True, json.loads(self.path.read_text())[claude_settings.AUTO_MEMORY])
+        self.path.write_text(json.dumps({**self.OWNER, claude_settings.AUTO_MEMORY: False}))
+        claude_settings.remove(self.path, auto_memory=False)  # no record says install added it, so the owner's false stays
+        self.assertIs(False, json.loads(self.path.read_text())[claude_settings.AUTO_MEMORY])
 
     def test_a_file_only_oliver_code_filled_is_deleted_unless_it_is_a_link(self):
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
