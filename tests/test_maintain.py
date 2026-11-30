@@ -1049,6 +1049,26 @@ class TestStateFolder(Base):
         self.assertFalse(any(p.exists() for p in dead))
         self.assertTrue(live.exists())
 
+    def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):  # #1726
+        old = [self.home / name for name in ("hook-fires", "long-thread-s1", "owner-shown-400", "validate-runs.jsonl", "validate-timings.json")]
+        old[0].mkdir()
+        (old[0] / "fire").write_text("x")
+        for path in old[1:]:
+            path.write_text("x")
+        (self.home / "marks").mkdir()
+        kept = [self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
+        for path in kept:
+            path.write_text("x")
+        found = maintain.check_state(False, self.home, self.LIMITS)
+        self.assertEqual([f"5 file(s) no code reads: {', '.join(p.name for p in old)}"], [p.text for p in found])
+        self.assertFalse(found[0].fixed)
+        self.assertTrue(all(p.exists() for p in old))
+        found = maintain.check_state(True, self.home, self.LIMITS)
+        self.assertTrue(found[0].fixed)
+        self.assertTrue(found[0].removed.startswith("5 file(s) no code reads: "), found[0].removed)
+        self.assertFalse(any(p.exists() for p in old))
+        self.assertTrue(all(p.exists() for p in kept))
+
     def test_a_log_over_its_limit_is_cut_to_its_newest_whole_lines(self):
         log = self.home / "maintenance.log"
         lines = [f"line {n:03d}\n" for n in range(40)]  # 9 bytes each, so 11 whole lines fit in 100 bytes

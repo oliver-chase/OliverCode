@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
-from lib import cmd_handoff, cmd_owner  # noqa: E402  (the hint's load puts scripts/ on the path)
+from lib import cmd_handoff, cmd_owner, health_checks  # noqa: E402  (the hint's load puts scripts/ on the path)
 
 DIGEST = """# Status digest
 Written 2026-11-23 13:00 UTC.
@@ -304,7 +304,7 @@ class LongThread(unittest.TestCase):
     def test_a_chat_under_200_000_tokens_gets_no_line(self):
         self.size(199_999)
         self.assertEqual("", self.added())
-        self.assertEqual([], list(self.tmp.glob("long-thread-*")))
+        self.assertFalse((self.tmp / "marks").exists())
 
     def test_the_first_prompt_past_200_000_says_to_write_the_handoff_without_asking(self):
         self.size(200_000)
@@ -331,7 +331,7 @@ class LongThread(unittest.TestCase):
         self.assertIn("past 200,000", self.added())
         self.size(249_999)
         self.assertEqual("", self.added())
-        (self.tmp / "long-thread-s1").write_text("190000", encoding="utf-8")  # a mark from the old limit holds nothing back
+        (self.tmp / "marks" / "long-thread-s1").write_text("190000", encoding="utf-8")  # a mark from the old limit holds nothing back
         self.assertIn("past 200,000", self.added())
 
     def test_a_prompt_the_owner_did_not_type_repeats_only_after_50_000_more_tokens(self):
@@ -474,7 +474,7 @@ class LongThread(unittest.TestCase):
         for size in (210_000, 400_000):
             self.size(size)
             self.assertEqual("", self.run_hook(headless=True))
-        self.assertEqual([], list(self.tmp.glob("long-thread-*")))
+        self.assertFalse((self.tmp / "marks").exists())
 
     def test_an_unreadable_transcript_counts_as_short(self):
         self.assertEqual(0, hint.context_tokens(self.tmp / "absent.jsonl"))
@@ -521,6 +521,20 @@ class HandedBack(unittest.TestCase):
         self.assertEqual("", self.added(session="s2"))
         cmd_owner.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
+
+    def test_two_long_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
+        self.hand_back(7)
+        self.hand_back(8)
+        (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 210_000}}}) + "\n", encoding="utf-8")
+        before = set(os.listdir(self.tmp))
+        first, second = self.added(session="s1"), self.added(session="s2")
+        for out in (first, second):
+            self.assertIn("past 200,000", out)
+        self.assertIn(self.line(7), first)
+        self.assertIn(self.line(8), first)
+        self.assertEqual({"marks"}, set(os.listdir(self.tmp)) - before)
+        limits = {"stateEntries": len(before) + 1, "stateBytes": None, "stateLogBytes": None}
+        self.assertEqual((1, 0, 0), quiet(health_checks._check_state_folder, self.tmp, limits)[0])
 
     def test_a_slowdown_line_is_said_once_with_its_figures_and_fix_and_names_no_handed_back_story(self):  # #1695
         step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."
