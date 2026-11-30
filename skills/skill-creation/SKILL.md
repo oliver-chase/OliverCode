@@ -1,6 +1,6 @@
 ---
 name: skill-creation
-description: "Intake walkthrough for a new skill in the skills folder. Checks for overlap with an existing skill first. Holds the baseline every new skill meets, so each skill is personal and portable. Trigger on 'new skill', 'build a skill for X', 'should this be a new skill', 'I need a skill that does Y', 'repair this skill', 'update this skill', 'make this skill portable' or 'bring this skill up to the baseline'."
+description: "Intake walkthrough for a new skill. Checks overlap with existing skills first and holds the baseline every skill meets. Trigger on 'new skill', 'build a skill for X', 'should this be a new skill', 'I need a skill that does Y', 'repair this skill', 'update this skill', 'make this skill portable' or 'bring this skill up to the baseline'."
 ---
 
 # Skill creation
