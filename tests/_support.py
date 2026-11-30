@@ -67,6 +67,12 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def recorded_writes(home):
+    """The stamps of the GitHub writes recorded in the OliverCode `home` (gh-writes.json), or [] when none were."""
+    path = Path(home) / "gh-writes.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
 def quiet(fn, *args, **kwargs):
     """Run fn with stdout captured; return (result, printed text)."""
     import contextlib

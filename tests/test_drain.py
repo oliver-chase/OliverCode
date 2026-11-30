@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
@@ -1850,10 +1850,6 @@ class RunnerWrites(unittest.TestCase):
         self.sent.append(args)
         return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
 
-    def stamps(self):
-        path = self.home / "gh-writes.json"
-        return json.loads(path.read_text()) if path.exists() else []
-
     def keep_open(self):
         with mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
             self.io.keep_open(7)
@@ -1870,15 +1866,15 @@ class RunnerWrites(unittest.TestCase):
                 del self.sent[:]
                 act()
                 self.assertEqual(writes, sum("-X" in args for args in self.sent))
-                self.assertEqual([int] * writes, [type(t) for t in self.stamps()])
+                self.assertEqual([int] * writes, [type(t) for t in recorded_writes(self.home)])
 
     def test_a_claim_and_a_release_comment_each_record_one_write(self):
         self.io.claim(7)
-        self.assertEqual(1, len(self.stamps()))
+        self.assertEqual(1, len(recorded_writes(self.home)))
         self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
-        self.assertEqual(2, len(self.stamps()))
+        self.assertEqual(2, len(recorded_writes(self.home)))
         self.assertTrue(self.io.release(7))
-        self.assertEqual((3, 3), (len(self.stamps()), len(self.sent)))
+        self.assertEqual((3, 3), (len(recorded_writes(self.home)), len(self.sent)))
 
     def test_at_the_share_or_the_cap_the_runners_writes_are_sent_and_recorded(self):
         for name, seeded in (("share", [int(time.time()) - 120] * 150), ("cap", [time.time() - 120] * 250)):
@@ -1888,7 +1884,7 @@ class RunnerWrites(unittest.TestCase):
                 self.assertTrue(self.io.comment(7, "x"))
                 self.keep_open()
                 self.assertEqual(2, sum("-X" in args for args in self.sent))
-                self.assertEqual(len(seeded) + 2, len(self.stamps()))
+                self.assertEqual(len(seeded) + 2, len(recorded_writes(self.home)))
 
     def test_a_queued_comment_records_nothing_until_the_replay_sends_it_in_the_drains_share(self):
         cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
@@ -1896,9 +1892,9 @@ class RunnerWrites(unittest.TestCase):
         with mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
             self.assertTrue(io.comment(7, "x"))
         run.assert_not_called()
-        self.assertEqual([], self.stamps())
+        self.assertEqual([], recorded_writes(self.home))
         cmd_drain.gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
-        self.assertEqual([int], [type(t) for t in self.stamps()])
+        self.assertEqual([int], [type(t) for t in recorded_writes(self.home)])
 
     def test_the_drains_bug_intake_records_its_writes_in_the_drains_share(self):  # #1693
         def intake_run(repo, gh):
@@ -1906,7 +1902,7 @@ class RunnerWrites(unittest.TestCase):
 
         with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.intake.subprocess, "run") as run:
             self.io.find_bugs()
-        self.assertEqual((1, [int]), (run.call_count, [type(t) for t in self.stamps()]))
+        self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
 
     def test_the_landing_the_log_entry_and_the_close_are_told_their_writes_are_the_drains(self):
         scratch_repo(self.repo, branch="main")
@@ -3359,6 +3355,13 @@ class OwnerNotice(unittest.TestCase):
         self.assertEqual(([1], [1], [], []), tuple(io.newly_gated(gated) for io in (first, second, first, second)))
 
 
+def closes_two_blocks_one(io, st, sleep=None):
+    """A fake drain run: it closes stories 1 and 2 and blocks story 3."""
+    st["closed"] += [1, 2]
+    st["blocked"].append(3)
+    return 0
+
+
 class DetachedRun(unittest.TestCase):
     """#1276: a drain starts as its own process, logs how it ended and can be watched."""
 
@@ -3394,11 +3397,7 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual(1, out.count("\n"))
 
     def test_the_run_end_row_counts_the_stories_landed_and_stopped_and_status_shows_it_with_its_time(self):
-        def work(io, st, sleep=None):
-            st["closed"] += [1, 2]
-            st["blocked"].append(3)
-            return 0
-        with mock.patch.object(cmd_drain, "drain", side_effect=work):
+        with mock.patch.object(cmd_drain, "drain", side_effect=closes_two_blocks_one):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
         end = self.rows()[-1]
         self.assertEqual(("run-end", 2, 1), (end["stage"], end["landed"], end["stopped"]))
@@ -3426,11 +3425,7 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual("run-end", self.rows()[-1]["stage"])
 
     def test_a_run_end_sends_one_notification_with_the_counts(self):
-        def work(io, st, sleep=None):
-            st["closed"] += [1, 2]
-            st["blocked"].append(3)
-            return 0
-        with mock.patch.object(cmd_drain, "drain", side_effect=work), mock.patch.object(cmd_drain.subprocess, "run") as run:
+        with mock.patch.object(cmd_drain, "drain", side_effect=closes_two_blocks_one), mock.patch.object(cmd_drain.subprocess, "run") as run:
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
         calls = [c for c in run.call_args_list if c.args and c.args[0][0] == "osascript"]
         self.assertEqual(1, len(calls))
