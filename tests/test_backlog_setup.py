@@ -508,6 +508,8 @@ class TestNextSteps(SetupCase):
     def test_workflows_are_optional_and_never_asked_off(self):
         self.run_setup()
         self.assertIn("are optional", self.text)
+        self.assertIn("closing it sets Status to Complete", self.text)
+        self.assertIn("opened or closed elsewhere, as does a board sweep", self.text)
         self.assertNotIn("turn those off", self.text)
         self.assertNotIn("need you", self.text)
         self.assertNotIn("Open the Project's Workflows page and turn", self.text)

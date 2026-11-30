@@ -111,6 +111,8 @@ python3 scripts/olivercode health
 
 The scheduled jobs (`maintain`, `gh-limit`, `version-cut`) take `--schedule` to install a launchd job and `--unschedule` to remove it.
 
+Filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, turn on the built-in GitHub workflows "Item closed" and "Auto-add to project", or ask for a board sweep ([setup](docs/SETUP.md#board-workflows-are-set-at-install)).
+
 ## Skills
 
 Say what you want to Claude Code and the matching skill loads, for example "audit this". `python3 scripts/olivercode guide` lists every skill with the phrases that load it, and [`skills/INDEX.md`](skills/INDEX.md) is the catalog.

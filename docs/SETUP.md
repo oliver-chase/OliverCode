@@ -249,7 +249,10 @@ Install links `olivercode` into `~/.local/bin` and adds that folder to the PATH 
 
 ### Board workflows are set at install
 
-A board needs no web toggles. Filing a story adds its card through `batch_project.py`, and closing one sets Status to Complete. The `olivercode backlog-setup --apply` output still names the two built-in GitHub workflows ("Item closed" and "Auto-add to project"), and turning them on is optional.
+Filing a story adds its card through `batch_project.py`, and closing it with the `backlog` skill or the runner sets Status to Complete, so those need no web toggles. An issue opened or closed elsewhere, such as one a commit closes, is covered by either of these:
+
+- The two built-in GitHub workflows, "Item closed" and "Auto-add to project". They are optional, GitHub has no API to turn them on, and `olivercode backlog-setup --apply` prints the steps
+- A board sweep (ask for "board hygiene"), which reports each card that is missing or has the wrong Status and changes it only after you approve
 
 ### The deploy template
 
