@@ -1,5 +1,5 @@
-"""Daily repair of adopted repos: a clean fast-forward to the default branch, one repair story for their setup gaps (#1643) and the repair
-of their managed files, permission policy and ignore rules (#1644).
+"""Daily repair of adopted repos: a clean fast-forward to the default branch, one repair story for their setup gaps (#1643), the repair
+of their managed files, permission policy and ignore rules (#1644) and the update of their hook files and test runner copy (#1645).
 
 An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. An archived repo, or one that belongs to another
 device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded through
@@ -10,6 +10,11 @@ exception leaves its gap out of both the story and the repair.
 With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
 missing permission policy and the missing ignore lines, in one commit of those paths that cites the repair story. Nothing is repaired where
 one of those paths holds uncommitted work or while an earlier repair commit waits to be pushed, and a refused commit puts the files back.
+
+Then its hook files and its test runner copy are updated by cmd_fleet.repair_hooks, in one commit of the hook files and one of the runner
+copy, each citing the repair story, when cmd_fleet.hook_plan finds that no check would go. The hook update counts as a setup gap, so it
+files the story too. Nothing is updated where a check would go, where the files hold uncommitted work, where the visibility cannot be read
+or where the repo runs its own hooks folder, and the report says why.
 The repair never pushes. Nothing is queued for the owner: a repo that stays unrepaired is named in the report and tried again on the next
 daily run.
 """
@@ -118,13 +123,6 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | Non
     return None
 
 
-def _shipped(source: str, copy: Path) -> bool:
-    """True when COPY is byte for byte a version an OliverCode commit held at SOURCE, so nobody edited it."""
-    oc_root = local_config.OC_ROOT
-    blob = gitfiles.out(oc_root, "hash-object", "--no-filters", str(copy.resolve()), timeout=60).strip()
-    return bool(blob) and blob in gitfiles.out(oc_root, "log", "--format=", "--raw", "--no-abbrev", "--", source, timeout=60).split()
-
-
 def _plain(repo: Path, rel: str) -> bool:
     """True when writing REL changes a file of the repo itself: it is no link and no folder, and its folder does not lead outside."""
     target = repo / rel
@@ -144,7 +142,7 @@ def _plan(repo: Path, gaps: list) -> tuple[dict[str, Callable], list[str]]:
         if gap.requirement == "managed-files":
             for rel, source in zip(gap.paths, gap.needs):
                 target = repo / rel
-                if _plain(repo, rel) and (not target.exists() or _shipped(source, target)):
+                if _plain(repo, rel) and (not target.exists() or gitfiles.shipped(local_config.OC_ROOT, source, target)):
                     writes[rel] = lambda target=target, source=source: target.write_bytes((local_config.OC_ROOT / source).read_bytes())
                 else:
                     kept.append(rel)
@@ -221,16 +219,40 @@ def _repair(path: Path, gaps: list, story: int | None, fix: bool, problems: list
         problems.append(_problem(text, fixable=True, fixed=done))
 
 
+def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list) -> None:
+    """Update the hook files and test runner copy the plan names, citing the repair story, or report why they are left (#1645)."""
+    from lib import cmd_fleet
+    problems.extend(_problem(note) for note in plan.notes)
+    if not plan.due:
+        return
+    what = ", ".join((["hook files"] if plan.hooks else []) + ([cmd_fleet.RUNNER] if plan.runner else []))
+    if not fix:
+        problems.append(_problem(f"{path.name}: {what} would be updated and committed (run with --fix)", fixable=True))
+    elif not story:
+        problems.append(_problem(f"{path.name}: {what} not updated, because there is no repair story to cite"))
+    else:
+        problems.extend(_problem(text, fixable=True, fixed=done) for text, done in cmd_fleet.repair_hooks(local_config.OC_ROOT, path, plan, story))
+
+
 def _problem(text: str, fixable: bool = False, fixed: bool = False):
     from lib import maintain
     return maintain.Problem(STEP, text, fixable=fixable, fixed=fixed)
 
 
 def check(cfg, fix: bool) -> list:
-    """The daily repair of every adopted repo: its fast-forward, its repair story, then its setup files. Each repo is reported as fixed or reported."""
+    """The daily repair of every adopted repo: its fast-forward, its repair story, its setup files, then its hook files and runner copy.
+    Each repo is reported as fixed or reported."""
+    from lib import cmd_fleet
+    from lib.health_checks import Gap
     problems: list = []
+    listed = {path.resolve() for path in local_config.private_repos().values()}
     for path in adopted(cfg):
         _fast_forward(path, fix, problems)
         gaps = _gaps(path)
-        _repair(path, gaps, _file_repair(path, gaps, fix, problems), fix, problems)
+        plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed)
+        if plan.due:
+            gaps.append(Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
+        story = _file_repair(path, gaps, fix, problems)
+        _repair(path, gaps, story, fix, problems)
+        _hooks(path, plan, story, fix, problems)
     return problems

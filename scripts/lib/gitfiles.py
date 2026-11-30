@@ -35,6 +35,12 @@ def changed_paths(repo: Path, *paths: str) -> list[str]:
     return [line[3:].split(" -> ")[-1].strip('"') for line in lines]
 
 
+def shipped(oc_root: Path, source: str, copy: Path) -> bool:
+    """True when COPY is byte for byte a version an OliverCode commit held at SOURCE, so nobody edited it. A history git cannot read holds none."""
+    blob = out(oc_root, "hash-object", "--no-filters", str(copy.resolve()), timeout=60).strip()
+    return bool(blob) and blob in out(oc_root, "log", "--format=", "--raw", "--no-abbrev", "--", source, timeout=60).split()
+
+
 def commit_changes(repo: Path, paths: list[str], message: str) -> str:
     """The one commit helper for adoption commands (#775): commit PATHS with MESSAGE in one commit and say what happened.
 

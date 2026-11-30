@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import backlog_setup as _backlog_setup
 from lib import gitfiles, placement, repo_gates, repo_profiles, update_state
@@ -130,14 +132,17 @@ def _remove_queue_block(repo_path: Path) -> None:
             script.write_bytes(kept)
 
 
-def _stale_runner(oc_root: Path, repo_path: Path) -> bool:
-    """True when the repo holds a test runner that differs from OliverCode's."""
+def _runner_state(oc_root: Path, repo_path: Path) -> str:
+    """"" when the repo holds no test runner or OliverCode's copy, "older" when its copy is an earlier shipped version, which an update
+    replaces, and "edited" when it matches no shipped version or its history cannot be read, which an update leaves (#1645)."""
     copy = repo_path / RUNNER
-    return copy.is_file() and copy.read_bytes() != (oc_root / RUNNER_SOURCE).read_bytes()
+    if not copy.is_file() or copy.read_bytes() == (oc_root / RUNNER_SOURCE).read_bytes():
+        return ""
+    return "older" if gitfiles.shipped(oc_root, RUNNER_SOURCE, copy) else "edited"
 
 
 def _update_runner(oc_root: Path, repo_path: Path) -> None:
-    if _stale_runner(oc_root, repo_path):
+    if _runner_state(oc_root, repo_path) == "older":
         (repo_path / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
 
 
@@ -166,10 +171,28 @@ def _has_queue_block(repo_path: Path) -> bool:
     return script.is_file() and _without_queue_block(script.read_bytes()) is not None
 
 
-def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None) -> None:
+def _differs(repo_path: Path, rel: str, was: dict) -> bool:
+    """True when the file at REL no longer holds the bytes and executable bit the snapshot WAS recorded with."""
+    path = repo_path / rel
+    return (path.read_bytes() if path.is_file() else None, path.is_file() and os.access(path, os.X_OK)) != (was["data"], was["exec"])
+
+
+def _put_back(repo_path: Path, before: dict, rels: list[str]) -> None:
+    """Write each of RELS back as the snapshot BEFORE holds it: its bytes and executable bit, or no file when it had none."""
+    for rel in rels:
+        was, path = before[rel], repo_path / rel
+        if was["data"] is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(was["data"])
+            path.chmod(0o755 if was["exec"] else 0o644)
+
+
+def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None, kept: tuple[str, ...] = ()) -> None:
     """Commit the files sync changed in one repo, by explicit path, and print one line about it.
 
-    Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged."""
+    Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged. A path in KEPT is one sync
+    leaves as it is, such as an edited test runner, so uncommitted work there is the owner's and is never committed (#1645)."""
     def say(text: str) -> None:
         print(f"  [COMMIT] {name}: {text}")
 
@@ -182,23 +205,16 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
     foreign = []  # uncommitted edits that sync overwrote, so they were not the template (#1032)
     for rel, was in before.items():
         path = repo_path / rel
-        now = (path.read_bytes() if path.is_file() else None, path.is_file() and os.access(path, os.X_OK))
-        differs = now != (was["data"], was["exec"])
+        differs = _differs(repo_path, rel, was)
         deleted = was["dirty"] and was["data"] is None  # the owner deleted it to accept the new hook (docs/GATES.md, "Kept hooks")
-        if differs and was["dirty"] and not deleted:
+        if (differs and was["dirty"] and not deleted) or (rel in kept and was["dirty"]):
             foreign.append(rel)
         elif differs:
             changed.append(rel)
         elif was["dirty"] and (path.is_file() or (deleted and rel == ".githooks/pre-commit-private")):
             already.append(rel)  # uncommitted but already what sync leaves there, so commit it
     if foreign:  # put the owner's edits back, so a re-run asks again instead of committing the template over them
-        for rel in foreign:
-            path, was = repo_path / rel, before[rel]
-            if was["data"] is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(was["data"])
-                path.chmod(0o755 if was["exec"] else 0o644)
+        _put_back(repo_path, before, foreign)
         return say(f"not committed, {', '.join(foreign)} already had uncommitted changes that are not the template, so they are kept as they were. "
                    "Tell me whether those edits are yours, then commit or discard them and re-run")
     changed += already
@@ -211,14 +227,15 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
     say(commit_changes(repo_path, changed, message))
 
 
-def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: str, commit: bool, story: str | None) -> bool:
+def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: str, commit: bool, story: str | None,
+              kept: tuple[str, ...] = ()) -> bool:
     """Run one repo's install, print `ok_line` and commit the change when asked; a repo whose git config fails is reported and the rest still sync."""
     before = _hook_snapshot(repo_path) if commit else {}
     try:
         install()
         print(ok_line)
         if commit:
-            _commit_synced(name, repo_path, before, story)
+            _commit_synced(name, repo_path, before, story, kept=kept)
         return True
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"  [FAIL] {name}: {exc}")
@@ -297,7 +314,8 @@ def _left_alone(name: str, root: Path, listed: bool) -> str:
 def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
-    A repo that holds scripts/smoke_runner.py gets OliverCode's current copy. A repo without the file is given none.
+    A repo that holds scripts/smoke_runner.py gets OliverCode's current copy when its copy is an earlier shipped version, and a copy
+    that matches no shipped version is left and named (#1645). A repo without the file is given none.
 
     An adopted repo is a checkout under repoRoot that holds QUALITY_BASELINE.md. It needs no list entry, and its GitHub
     visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
@@ -334,11 +352,13 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         is_private = visibility != "public"
         hooks_match = (not repo_gates.hook_problems(root, templates_dir, is_private, committed=False)
                        and not (root / ".githooks" / "pre-commit-private").exists() and not _has_queue_block(root))
-        stale_runner = _stale_runner(oc_root, root)
-        matches = hooks_match and not stale_runner
+        runner = _runner_state(oc_root, root)
+        if runner == "edited":
+            print(f"  [NOT SYNCED] {name}: {RUNNER} in {root} matches no shipped copy, so it is left unchanged")
+        matches = hooks_match and runner != "older"
         read_only = from_update and not listed
         if read_only and not matches:
-            differ = ([] if hooks_match else ["the hooks"]) + ([RUNNER] if stale_runner else [])
+            differ = ([] if hooks_match else ["the hooks"]) + ([RUNNER] if runner == "older" else [])
             print(f"  [NOT SYNCED] {name}: {' and '.join(differ)} in {root} differ{'s' if differ == [RUNNER] else ''}, "
                   "and update writes into no repo outside privateRepos. Sync with: olivercode sync-hooks")
             unsynced += 1
@@ -356,13 +376,13 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             kept += 1
             continue
         line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
-        if stale_runner:
+        if runner == "older":
             line += f", {RUNNER} updated"
         if unread:
             line += f" (public because {unread})"
         install = (lambda: None) if matches else (lambda: (_install_hook_pair(root, templates_dir, private_repo=is_private),
                                                           _remove_queue_block(root), _update_runner(oc_root, root)))
-        if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story):
+        if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story, kept=(RUNNER,) if runner == "edited" else ()):
             current += matches
             updated += not matches
     _name_unsynced(oc_root, adopted)
@@ -370,6 +390,100 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))
     return 1 if failed_repos else 0
+
+
+class HookPlan(NamedTuple):
+    """What the daily repair would update in one adopted repo: its hook files, its test runner copy and the variant its hooks take (#1645)."""
+    hooks: bool
+    runner: bool
+    private: bool
+    notes: list[str]  # what is left alone and why, one report line each
+
+    @property
+    def due(self) -> bool:
+        return self.hooks or self.runner
+
+
+def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
+    """Read only: what the daily repair would update in one adopted repo. Nothing is updated where a check would go (docs/GATES.md,
+    "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where the visibility cannot be read, or where the repo runs
+    its own hooks folder. The notes name each of those that applies."""
+    if _left_alone(root.name, root, listed):
+        return HookPlan(False, False, False, [])
+    visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
+    if unread:
+        return HookPlan(False, False, False, [f"{root.name}: its visibility cannot be read ({unread}), so its hooks and test runner are not updated"])
+    private = visibility != "public"
+    templates = repo_gates.hook_templates(oc_root)
+    hooks = (bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
+             or _has_queue_block(root))
+    runner = _runner_state(oc_root, root)
+    notes = [f"{root.name}: {RUNNER} matches no shipped copy, so it is left unchanged"] if runner == "edited" else []
+    if not hooks and runner != "older":
+        return HookPlan(False, False, private, notes)
+    dirty = [rel for rel, was in _hook_snapshot(root).items() if was["dirty"]]
+    if dirty:
+        return HookPlan(False, False, private, notes + [f"{root.name}: {', '.join(dirty)} holds uncommitted work, so its hooks and test runner are not updated"])
+    try:
+        losses = (repo_gates.hook_losses(root, templates, private, HOOK_FILES) + repo_gates.stranded_hooks(root)) if hooks else []
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return HookPlan(False, False, private, notes + [f"{root.name}: its hooks could not be read ({exc}), so they are not updated"])
+    if losses:
+        return HookPlan(False, False, private, notes + [f"{root.name}: {loss}" for loss in losses]
+                        + [f"{root.name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check"])
+    return HookPlan(hooks, runner == "older", private, notes)
+
+
+def _message(kind: str, story: int, name: str) -> str:
+    return (f"Sync the managed {kind} from OliverCode (#{story})\n\nDaily maintenance copies OliverCode's current {kind} into {name}.\n\n"
+            f"No test: managed {kind} copied from OliverCode\nSize: XS\n")
+
+
+def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int) -> list[tuple[str, bool]]:
+    """Write the hook files and the runner copy PLAN names, and commit each set alone, citing STORY. Nothing is pushed. A refused commit puts
+    back every file it held and the repo's core.hooksPath, and the file's folder if the repair made it. Returns one (report line, committed)
+    pair for each set (#1645)."""
+    before = _hook_snapshot(root)
+    done: list[tuple[str, bool]] = []
+    if plan.hooks:
+        hooks_path = gitfiles.out(root, "config", "--get", "core.hooksPath", timeout=60).strip()
+        folder = (root / ".githooks").is_dir()
+        rels = [rel for rel in before if rel != RUNNER]
+        changed, said = [], "nothing to commit"
+        try:
+            _install_hook_pair(root, repo_gates.hook_templates(oc_root), private_repo=plan.private)
+            _remove_queue_block(root)
+            changed = [rel for rel in rels if _differs(root, rel, before[rel])]
+            if changed:
+                said = gitfiles.commit_changes(root, changed, _message("hook files", story, root.name))
+        except (OSError, subprocess.CalledProcessError) as exc:
+            changed, said = rels, f"not committed, a file could not be written ({exc})"
+        if said.startswith("committed "):
+            done.append((f"{root.name}: updated the hook files {', '.join(changed)} and {said}, citing #{story}. The commit waits to be pushed", True))
+        elif changed:
+            _put_back(root, before, rels)
+            if hooks_path:
+                gitfiles.run(root, "config", "core.hooksPath", hooks_path, timeout=60)
+            else:
+                gitfiles.run(root, "config", "--unset", "core.hooksPath", timeout=60)
+            if not folder:
+                with contextlib.suppress(OSError):  # only an empty folder: a kept file stops the removal
+                    (root / ".githooks").rmdir()
+            done.append((f"{root.name}: the hook files {said}, so the files are back as they were", False))
+        else:
+            done.append((f"{root.name}: its hook files already matched, and core.hooksPath is now .githooks", True))
+    if plan.runner:
+        try:
+            (root / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
+            said = gitfiles.commit_changes(root, [RUNNER], _message("test runner", story, root.name))
+        except OSError as exc:
+            said = f"not committed, the file could not be written ({exc})"
+        if said.startswith("committed "):
+            done.append((f"{root.name}: updated {RUNNER} and {said}, citing #{story}. The commit waits to be pushed", True))
+        else:
+            _put_back(root, before, [RUNNER])
+            done.append((f"{root.name}: {RUNNER} {said}, so the file is back as it was", False))
+    return done
 
 
 def command_update(oc_root: Path | None = None, story: str | None = None) -> int:

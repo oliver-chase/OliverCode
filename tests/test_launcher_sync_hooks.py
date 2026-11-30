@@ -542,9 +542,16 @@ class TestSyncHooksAdopted(ScratchHome):
         self.hook_is(listed, "pre-commit-private")
 
     def with_runner(self, repo, text="# an older runner\n"):
-        """Give the fake OliverCode the real runner and the repo a committed copy holding `text`."""
-        (self.oc / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
-        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        """Give the fake OliverCode a history holding `text` as an earlier runner and the real runner as its copy, and the repo a
+        committed copy holding `text`, which is therefore a shipped version (#1645)."""
+        if not (self.oc / ".git").exists():
+            scratch_repo(self.oc)
+        path = self.oc / "scripts" / "lib" / "smoke_runner.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship an earlier runner")
+        shutil.copy(RUNNER, path)
+        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship the runner")
         copy = repo / "scripts" / "smoke_runner.py"
         copy.parent.mkdir(exist_ok=True)
         copy.write_text(text)
@@ -579,6 +586,23 @@ class TestSyncHooksAdopted(ScratchHome):
         self.assertIn("open: not committed, scripts/smoke_runner.py already had uncommitted changes", out)
         self.assertEqual("# the owner's own edit\n", copy.read_text())
         self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+
+    def test_a_runner_copy_no_shipped_version_holds_is_left_and_named(self):
+        """OliverCode's history holds no such copy, so the owner's edit stays and is named, and the hooks are still synced (#1645)."""
+        repo = self.repo("open")
+        (self.oc / "scripts" / "lib").mkdir(parents=True)
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        (repo / "scripts").mkdir()
+        copy = repo / "scripts" / "smoke_runner.py"
+        copy.write_text("# an earlier runner\n")
+        git(repo, "add", "scripts/smoke_runner.py")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add the runner")
+        code, out = self.sync(commit=True, story="acme/widgets#7")
+        self.assertEqual(0, code, out)
+        self.assertIn(f"[NOT SYNCED] open: scripts/smoke_runner.py in {repo} matches no shipped copy, so it is left unchanged", out)
+        self.assertEqual("# an earlier runner\n", copy.read_text())
+        self.assertNotIn("smoke_runner.py updated", out)
+        self.assertNotIn("scripts/smoke_runner.py", git(repo, "log", "-1", "--name-only", "--format=").stdout)
 
     def test_a_repo_with_no_runner_is_given_none(self):
         repo = self.repo("open")
