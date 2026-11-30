@@ -2640,6 +2640,36 @@ class StaleCode(unittest.TestCase):
             _, spawned, _ = self.command(io, ["r", "--foreground"])
         self.assertEqual(([1, 2], [1, 2], 1), (sorted(io.started), sorted(io.closed), len(spawned)))
 
+    def test_a_restarted_drain_leaves_a_stopped_story_until_its_text_changes_and_a_new_run_takes_it(self):  # #1783
+        envs = []
+
+        def run(*stories):
+            io = FakeIo(stories, cap=1, builds={1: [{"done": False, "fatal": True, "reason": "x"}]})
+            io.moves_on_land = True
+            build = io.build
+
+            def base_fails_on_2(i, wt, note):
+                if i["number"] == 2:
+                    raise cmd_drain.BaseFails("FAIL: x")
+                return build(i, wt, note)
+
+            io.build = base_fails_on_2
+            quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: envs.append(kw["env"]))
+            return io
+
+        run(issue(1), issue(2), issue(3))  # 1 stops, 2 is held for the base, and 3 lands, which moves the head
+        handed = {cmd_drain.STOPPED_ENV: envs[0][cmd_drain.STOPPED_ENV]}
+        with mock.patch.dict(os.environ, handed):
+            io = run(issue(1), issue(2), issue(4))
+            self.assertNotIn(cmd_drain.STOPPED_ENV, os.environ)  # no builder inherits it
+        self.assertEqual([4], io.started)
+        self.assertEqual(json.loads(handed[cmd_drain.STOPPED_ENV]), json.loads(envs[1][cmd_drain.STOPPED_ENV]))  # a second restart gets them too
+        log = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        self.assertEqual((2, 1), (log[-1]["stopped"], cmd_status.run_total(cmd_status.run_rows(log, "r"))["stopped"]))
+        for name, env, story in (("edited", handed, issue(1, "A new scenario.")), ("new run", {}, issue(1))):
+            with self.subTest(name), mock.patch.dict(os.environ, env):
+                self.assertEqual([1], run(story).started)
+
     def test_an_unmoved_head_restarts_nothing(self):
         _, spawned, rows = self.command(FakeIo([issue(1)]), ["r", "--foreground"])
         self.assertEqual(([], []), (spawned, rows))

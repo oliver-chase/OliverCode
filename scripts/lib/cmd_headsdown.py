@@ -358,7 +358,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
     landed = sum(row.get("landed", 0) for row in ends)
     repo["landed"] += landed
-    repo["stopped"] += sum(row.get("stopped", 0) for row in ends)
+    repo["stopped"] += sum(row.get("stopped", 0) - row.get("carried", 0) for row in ends)  # a restart's carried stories count once (#1783)
     drain["lost"] = not ends and bool(run_lock.active(repo["slug"], io.now()))  # it found another drain holding the repo
     check_end(io, record, counted)  # a cap, a stop or the time met by now stays the run's reason ahead of the limit's
     limited = check_limit(io, record, repo, ends, drain)

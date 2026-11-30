@@ -170,8 +170,8 @@ class FakeProcess:
         return self.code
 
 
-def run_end(name, landed=0, stopped=0, **extra):
-    agent_loop.log_stage(f"run-{name}", name, "run-end", slug=f"o/{name}", landed=landed, stopped=stopped, **extra)
+def run_end(name, landed=0, stopped=0, carried=0, **extra):
+    agent_loop.log_stage(f"run-{name}", name, "run-end", slug=f"o/{name}", landed=landed, stopped=stopped, carried=carried, **extra)
 
 
 def cost_row(cost, slug="o/a", at=None, story="story-1"):
@@ -180,7 +180,7 @@ def cost_row(cost, slug="o/a", at=None, story="story-1"):
 
 
 class FakeDrains(cmd_headsdown.Io):
-    """Fake drains and a fake clock. A started drain ends at the next sleep with its repo's next (landed, stopped) in `plan`, or (0, 0) when none is left.
+    """Fake drains and a fake clock. A started drain ends at the next sleep with its repo's next (landed, stopped[, carried]) in `plan`, or (0, 0) when none is left.
     `ticks` are run one per sleep before that, and a drain a tick returns True for stays running."""
 
     def __init__(self, plan=None, ticks=()):
@@ -285,11 +285,11 @@ class TestHeadsDown(HeadsDownCase):
         self.assertFalse(cmd_drain.past_end(io, state, say=self.fail))
 
     def test_a_drain_starts_again_after_a_landing_until_one_makes_no_progress(self):
-        io = FakeDrains({"a": [(1, 1), (2, 0), (0, 3)]})
+        io = FakeDrains({"a": [(1, 1), (2, 0), (0, 3, 1)]})  # one of the last three was carried over a restart (#1783)
         record = self.run_it(io)
         self.assertEqual(["a", "b", "a", "a"], io.started())
         a, b = record["repos"]
-        self.assertEqual((3, 4, 3, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
+        self.assertEqual((3, 3, 3, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
         self.assertEqual((1, cmd_headsdown.NO_PROGRESS), (b["starts"], b["why"]))
 
     def test_a_drain_starts_again_after_the_run_returned_a_story_to_ready(self):
