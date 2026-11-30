@@ -165,3 +165,148 @@ class PortabilityTest(unittest.TestCase):
     def test_signals_name_personal_account_terms(self):
         root = repo({"README.md": "Reads Apple Notes and iCloud.\n", "LICENSE": "x\n"}, email=NOREPLY)
         self.assertIn("apple notes", portability.scan(root)[1])
+
+
+# Built from parts so this file holds no literal path for the commit PII gate to block.
+MAC_HOME = "/Us" + "ers/realperson"
+HEAD = "---\nname: s\ndescription: x\n---\n"
+SETUP = "## Setup\nCopy the example and fill it in.\n"
+
+
+def folder(files):
+    root = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, root, True)
+    for rel, body in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(body if isinstance(body, bytes) else body.encode())
+    return root
+
+
+def skill(files, body=""):
+    return folder({"SKILL.md": HEAD + body, **files})
+
+
+def found(root):
+    return {(kind, where) for kind, where, _ in portability.skill_scan(root)[0]}
+
+
+def run_main(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = portability.main(["portability.py", *map(str, argv)])
+    return code, out.getvalue()
+
+
+class SkillRulesTest(unittest.TestCase):
+    def test_a_skill_and_a_folder_of_skills_name_file_position_and_fix(self):
+        many = folder({"one/SKILL.md": HEAD + "cd " + MAC_HOME + "\n", "family/two/SKILL.md": HEAD,
+                       "family/two/notes.md": "x\nRun pbcopy.\n"})
+        code, out = run_main("--skills", many)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"home-path +one/SKILL.md:5  names realperson; write the path")
+        self.assertRegex(out, r"platform +family/two/notes.md:2  `pbcopy` .*add this line to SKILL.md: `Needs macOS.`")
+        self.assertIn("portability: 2 blocker(s)", out)
+        self.assertNotIn("signals:", out)
+        code, out = run_main("--skills", many / "one")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"home-path +SKILL.md:5 ")
+        self.assertEqual(run_main("--skills", folder({"a.md": "x\n"}))[0], 2)
+
+    def test_the_default_run_holds_the_repo_rows_and_the_skill_rows(self):
+        root = repo({"skills/s/SKILL.md": HEAD + "cd " + MAC_HOME + "/x\n"}, email=NOREPLY)
+        code, out = run_main(root)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"home-path +skills/s/SKILL.md  names realperson")
+        self.assertRegex(out, r"home-path +skills/s/SKILL.md:5  names realperson")
+        self.assertRegex(out, r"missing +LICENSE")
+        # A skill folder inside the repo prints the path an accepted row takes.
+        self.assertRegex(run_main("--skills", root / "skills" / "s")[1], r"home-path +skills/s/SKILL.md:5 ")
+
+    def test_cases_the_checks_missed_are_refused(self):
+        cases = {
+            "home path before a backtick": ({"a.md": "Open `" + MAC_HOME + "`.\n"}, ("home-path", "a.md:1")),
+            "linux home path with no ending": ({"a.md": "/ho" + "me/alice\n"}, ("home-path", "a.md:1")),
+            "windows user path": ({"a.py": "p = r'C:" + "\\Users\\realperson'\n"}, ("home-path", "a.py:1")),
+            "yaml": ({"a.yaml": "dir: " + MAC_HOME + "\n"}, ("home-path", "a.yaml:1")),
+            "plist": ({"a.plist": "<string>" + MAC_HOME + "</string>\n", "modes/setup.md": "x\n"}, ("home-path", "a.plist:1")),
+            "examples file": ({"examples/a.txt": MAC_HOME + "\n"}, ("home-path", "examples/a.txt:1")),
+            "email": ({"a.md": "Mail " + PERSONAL.replace("test2.org", "org") + ".\n"}, ("email", "a.md:1")),
+            "macOS command": ({"a.sh": 'open -a Notes\n'}, ("platform", "a.sh:1")),
+            "argument list": ({"a.py": 'run(["defaults", "write", k])\n'}, ("platform", "a.py:1")),
+            "applescript": ({"a.applescript": "beep\n"}, ("platform", "a.applescript:1")),
+            "example config": ({"config.example.json": "{}\n"}, ("setup", "SKILL.md:1")),
+            "cache folder": ({"cache/a.json": "{}\n"}, ("cache-folder", "cache")),
+            "dot cache folder": ({"scripts/.cache/deep/a": "x\n"}, ("cache-folder", "scripts/.cache")),
+            "parent path": ({"a.md": "Read `../other/x.md`.\n"}, ("outside-read", "a.md:1")),
+            "another skill": ({"a.md": "Run `~/.claude/skills/other/scripts/x.py`.\n"}, ("outside-read", "a.md:1")),
+        }
+        for name, (files, row) in cases.items():
+            with self.subTest(name):
+                self.assertEqual({row}, found(skill(files)))
+
+    def test_setup_is_needed_only_for_what_a_fresh_copy_lacks(self):
+        needs = {".env.example": "A=\n", ".env.local.example": "A=\n", "settings.yaml.template": "a: 1\n", "Brewfile": "brew 'jq'\n",
+                 "requirements.txt": "requests\n", "package.json": '{"dependencies": {"x": "1"}}', "job.plist": "<plist/>\n",
+                 "a.sh": "launchctl bootstrap gui/501 j  # macOS\n", "b.sh": "(crontab -l; echo x) | crontab -\n",
+                 "c.py": 'run(["crontab", "-"])\n', "d.sh": "crontab jobs.cron\n"}
+        for name, body in needs.items():
+            for text in ("", "## Setup\n\n## Use\nGo.\n", "```\n# setup\nx\n```\n"):
+                with self.subTest(name, text=text):
+                    self.assertEqual({("setup", "SKILL.md:1")}, found(skill({name: body}, text)))
+            for text, files in ((SETUP, {}), ("## First setup\n### Install\nRun it.\n", {}), ("", {"references/setup.md": "Do.\n"})):
+                with self.subTest(name, text=text):
+                    self.assertEqual(set(), found(skill({name: body, **files}, text)))
+        self.assertEqual({("setup", "SKILL.md:1")}, found(skill({"requirements.txt": "x\n", "modes/setup.md": "\n"})))
+        rows = portability.skill_scan(skill({"requirements.txt": "x\n", ".env.example": "A=\n"}, "Reads requirements.txt.\n"))[0]
+        self.assertEqual(1, len(rows))
+        self.assertIn(".env.example, requirements.txt", rows[0][2])
+        plain = {"package.json": '{"name": "x"}', "report.md.template": "x\n", "a.sh": "crontab -l\n", "config.json": "{}\n"}
+        self.assertEqual(set(), found(skill(plain, "Needs macOS.\n")))
+
+    def test_ordinary_content_passes(self):
+        root = repo({"s/SKILL.md": HEAD + "Install from requirements.txt.\ncd /" + "Users/you and /" + "home/<name>/x\n"
+                                   "See https://example.org/home/page, ~/home/notes, lodash" + AT + "4.17.21 and git" + AT + "github.com:o/r.git\n",
+                     "s/requirements.txt": "requests\n", "s/a.sh": "# macOS only\npbpaste\n", "s/b.py": "if sys.platform == 'darwin': run('pmset')\n",
+                     "s/vendor/lib.js": "require('../../x'); // osascript\n", "s/vendor/requirements.txt": "x\n",
+                     "s/tests/t.md": MAC_HOME + "\n", "s/test_a.py": MAC_HOME + "\n", "s/image.bin": b"\0".decode() + MAC_HOME,
+                     "s/node_modules/m.js": MAC_HOME + "\n", ".gitignore": "*.log\nout/\nbuilt/\n"}, email=NOREPLY)
+        for rel in ("s/.env.local", "s/.env", "s/run.log", "s/out/a.md", "built/SKILL.md", "built/a.md"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(MAC_HOME + "\n")
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), run_main("--skills", root))
+        (root / "s" / "out" / "cache").mkdir()
+        (root / "s" / "out" / "cache" / "a").write_text("x")
+        self.assertEqual({("cache-folder", "s/out/cache")}, found(root))
+
+    def test_skills_are_found_at_any_depth_through_links_and_not_in_skipped_folders(self):
+        other = skill({"a.md": MAC_HOME + "\n"})
+        root = folder({"a/b/c/d/SKILL.md": HEAD + MAC_HOME + "\n", "a/b/c/d/inner/SKILL.md": HEAD + MAC_HOME + "\n",
+                       ".claude/skills/p/SKILL.md": HEAD + MAC_HOME, "tests/t/SKILL.md": HEAD + MAC_HOME,
+                       "fixtures/f/SKILL.md": HEAD + MAC_HOME})
+        (root / "linked").symlink_to(other)
+        (root / "a" / "loop").symlink_to(root)
+        self.assertEqual({("home-path", "a/b/c/d/SKILL.md:5"), ("home-path", "a/b/c/d/inner/SKILL.md:5"),
+                          ("home-path", "linked/a.md:1")}, found(root))
+
+    def test_an_opted_out_skill_is_named_and_the_other_is_checked(self):
+        out_head = '---\nname: s\nmetadata:\n  author: x\n  portable: "false"\n---\n'
+        root = repo({"kept/SKILL.md": out_head + MAC_HOME + "/x\n", "checked/SKILL.md": HEAD + 'portable: "false"\n' + MAC_HOME + "\n"},
+                    email=NOREPLY)
+        code, out = run_main("--skills", root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("opted-out: kept/SKILL.md\n", out)
+        self.assertEqual({("home-path", "checked/SKILL.md:6")}, found(root))
+        self.assertRegex(run_main(root)[1], r"home-path +kept/SKILL.md  names")
+
+    def test_an_accepted_row_in_the_skills_repo_is_not_counted(self):
+        root = repo({"s/SKILL.md": HEAD + MAC_HOME + "\n", "s/a.md": MAC_HOME + "\n",
+                     "docs/AUDIT-ACCEPTED.md": "Accepted: home-path s/SKILL.md - kept\n"}, email=NOREPLY)
+        self.assertEqual({("home-path", "s/a.md:1")}, found(root))
+        # The skill's own repo holds the row, also when a link from elsewhere reaches it.
+        links = folder({})
+        (links / "s").symlink_to(root / "s")
+        self.assertEqual({("home-path", "s/a.md:1")}, found(links))
+
+    def test_the_shipped_skills_have_no_finding(self):
+        code, out = run_main("--skills", Path(__file__).resolve().parents[2])
+        self.assertEqual((0, "portability: 0 blocker(s)\n"), (code, out))

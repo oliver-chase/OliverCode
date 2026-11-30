@@ -33,17 +33,17 @@ Usage:
     check_skill_structure.py <path-or-dir>   # scan one folder
     check_skill_structure.py --weight        # print the ranked weight table, then exit
     check_skill_structure.py --routes        # route rows that load more than 2,000 words for one task
-    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 16 and 17
+    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 16 and 17,
+                                             # with every skill finding of portability.py, opted out or accepted
 Tests: python3 -m unittest test_check_skill_structure   (from this scripts/ folder)
 """
 
-import os
 import re
 import sys
 from pathlib import Path
 
 import _fleet
-from portability import HOME, PLACEHOLDER_USERS, SAFE_EMAIL
+import portability
 
 SKILLS_ROOT = _fleet.FLEET_ROOT
 DESCRIPTION_WORD_LIMIT = 150
@@ -175,13 +175,10 @@ from skill_weight import (  # noqa: E402,F401
     print_weight_table, route_rows, skill_files, weight_row, weight_table)
 
 # Baseline rules (skill-creation "Baseline"), checked only with --baseline. Each finding reads `file:line note`.
-OC_SKILLS = Path(__file__).resolve().parents[2]   # OliverCode's own skills/ folder, whose skills may read $OC/
+# The names under which --baseline reports portability.py's skill rules; any other kind reads `baseline-<kind>`.
+SKILL_RULE_NAMES = {"home-path": "baseline-local-path", "email": "baseline-local-path", "setup": "baseline-setup-missing"}
 BASELINE_SUFFIXES = {".md", ".py", ".js", ".json", ".sh", ".txt", ".example"}
 BASELINE_SKIP_DIRS = {"tests", "fixtures", "example", "examples", "__pycache__"}
-HOME_PATH_RES = [HOME, re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z0-9._-]+)\\")]
-EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PARENT_RE = re.compile(r"(?<![\w.])((?:\.\./)+[\w./-]+)")   # a bare `../` in prose is a mention, not a read
-OTHER_SKILL_RE = re.compile(r"(?:\$\{?OC\}?|~|/)[^\s`'\"]*?skills/([\w.-]+)/(?:scripts/|\.env\.local)")
 HISTORY_RES = [re.compile(r"\b(?:DECISIONS?|SPEC|ACT)-\d+\b"), re.compile(r"\b(?:story|issue|PR) #\d+", re.I),
                re.compile(r"^##\s+(?:Known gaps|Change ?log)\b", re.I)]
 # Example people other than the three the baseline allows (Jane Doe, John Smith, Sally May). Stored in lower case and
@@ -237,8 +234,6 @@ def ungated_recurring_run(skill_md):
 def baseline_findings(skill_dir):
     """[(rule, note)] for the mechanical baseline rules over one skill folder."""
     out, files = [], baseline_files(skill_dir)
-    inside_oc = skill_dir.resolve().is_relative_to(OC_SKILLS.resolve())
-    skill_root = os.path.normpath(skill_dir.resolve())
     for f in files:
         rel = f.relative_to(skill_dir).as_posix()
         stems = [skill_dir.name] if f.parent == skill_dir and f.name == "SKILL.md" else []
@@ -252,29 +247,13 @@ def baseline_findings(skill_dir):
             continue
         for n, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
             where = f"{rel}:{n}"
-            for rx in HOME_PATH_RES:
-                for u in rx.findall(line):
-                    if u not in PLACEHOLDER_USERS:
-                        out.append(("baseline-local-path", f"{where} absolute home path of `{u}`"))
-            for a in EMAIL_RE.findall(line):
-                if not SAFE_EMAIL.search(a.rstrip(".")):
-                    out.append(("baseline-local-path", f"{where} personal email address"))
-            for tok in PARENT_RE.findall(line):
-                target = os.path.normpath(os.path.join(f.resolve().parent, tok))
-                if target != skill_root and not target.startswith(skill_root + os.sep):
-                    out.append(("baseline-outside-read", f"{where} `{tok}` leaves the skill folder"))
-            for other in ([] if inside_oc else OTHER_SKILL_RE.findall(line)):
-                if other != skill_dir.name:
-                    out.append(("baseline-outside-read", f"{where} reads files of the `{other}` skill"))
             if any(rx.search(line) for rx in HISTORY_RES):
                 out.append(("baseline-history-note", f"{where} decision or ticket ID or change-log text"))
             for m in SAMPLE_NAME_RE.findall(line):
                 out.append(("baseline-sample-name", f"{where} sample name `{m}`"))
+    for kind, rel, n, fix in portability.skill_findings(skill_dir):
+        out.append((SKILL_RULE_NAMES.get(kind, f"baseline-{kind}"), f"{rel}:{n} {fix}" if n else f"{rel} {fix}"))
     skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
-    has_setup = any("setup" in p.name.lower() for p in files if p.relative_to(skill_dir).parts[0] in ("modes", "references")) \
-        or re.search(r"^#+.*Setup", skill_md, re.M)
-    if any(p.name == ".env.local.example" for p in files) and not has_setup:
-        out.append(("baseline-setup-missing", "SKILL.md ships `.env.local.example` and has no setup mode"))
     ships_scripts = any(p.suffix in (".py", ".sh", ".js") and p.relative_to(skill_dir).parts[0] == "scripts" for p in files)
     gap = unscripted_procedure(skill_md) if ships_scripts else None
     if gap:
