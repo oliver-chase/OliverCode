@@ -168,6 +168,7 @@ def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
 PARTIAL = "Partial work from a stopped builder"  # opens the subject of the commit the drain makes to save a stopped builder's work (#1328)
 RESUME_NOTE = ("Earlier partial work is present on branch story/{n}. Run `git status` and `git log` first, check what the earlier session already did, "
                "and continue from it without redoing it.")
+MERGE_NOTE = "Merge the landing branch in with `git merge {base}`, resolve the conflicts and commit with (#{n}) in the message."
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
 
 
@@ -191,7 +192,7 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str = "") -> tuple[list[
         return problems, note
     if gitfiles.run(wt, "rebase", "--autostash", base).returncode:
         gitfiles.run(wt, "rebase", "--abort")
-        note += f" The branch conflicts with {base}, so it was left where it was and not rebased."
+        note += f" The branch conflicts with {base}, so it was left where it was and not rebased. {MERGE_NOTE.format(base=base, n=n)}"
     else:
         note += f" The branch was rebased onto {base}."
     return problems, note

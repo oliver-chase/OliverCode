@@ -67,6 +67,7 @@ IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log (#1539)
 JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it (#1655)
 POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts (#1058)
+CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict (#1715)
 SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts (#1328)
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
@@ -207,7 +208,7 @@ class Io:
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed (#1306)
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records (#1291)
-        self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N (#1328), its rounds changed nothing (#1531), or its landing was refused (#1539)
+        self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N (#1328), its rounds changed nothing (#1531), its landing was refused (#1539), or its build ended on a conflict (#1715)
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit (#1058)
 
     def gh(self, args: list[str]):
@@ -445,8 +446,12 @@ class Io:
         self.built_at[n] = failure_log.stamp()
         agent_loop.log_stage(f"story-{n}", self.repo.name, "building")
 
+        base, conflicts = f"origin/{self.branch()}", []  # the files the latest check found in conflict
+
         def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model (#1480)
-            self.onto_base(cwd, n)
+            conflicts[:] = self.onto_base(cwd, n)
+            if conflicts:  # this work cannot land, so no validation or reader is spent on it (#1715)
+                return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
             code, tail = validate_twice(cwd, n)
             if code:
                 self.blame(tail, n)
@@ -458,26 +463,34 @@ class Io:
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             return cmd_land.weakening(worktree, since, issue.get("body") or "" if body is None else body)[0]
 
-        return agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
+        out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
+        if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog (#1715)
+            self.saved.add(n)
+            out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
+        return out
 
-    def onto_base(self, worktree: Path, n: int) -> None:
+    def onto_base(self, worktree: Path, n: int) -> list[str]:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks (#1689).
-        A failed fetch, uncommitted changes, a detached HEAD, such as in an unfinished rebase, or a conflict leaves the branch and the files as they were."""
+        A failed fetch, uncommitted changes, a detached HEAD, such as in an unfinished rebase, or a failed rebase leaves the branch and the files as they were.
+        Returns the files in which the branch conflicts with the fetched base after a failed rebase, else none (#1715)."""
         base = f"origin/{self.branch()}"
         if gitfiles.run(worktree, "fetch", "-q", "origin", self.branch()).returncode:
-            return
+            return []
         status = gitfiles.run(worktree, "status", "--porcelain")
         if status.returncode or status.stdout.strip() or gitfiles.run(worktree, "symbolic-ref", "-q", "HEAD").returncode:
-            return
+            return []
         if not gitfiles.run(worktree, "merge-base", "--is-ancestor", base, "HEAD").returncode:
-            return
+            return []
         head = gitfiles.out(worktree, "rev-parse", "HEAD").strip()
         # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does (#1585)
         if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not cmd_land.squash(worktree, str(n), sys.stdout):
-            return
-        if gitfiles.run(worktree, "rebase", base).returncode:
-            gitfiles.run(worktree, "rebase", "--abort")
-            gitfiles.run(worktree, "reset", "-q", "--keep", head)
+            return []
+        if not gitfiles.run(worktree, "rebase", base).returncode:
+            return []
+        gitfiles.run(worktree, "rebase", "--abort")
+        gitfiles.run(worktree, "reset", "-q", "--keep", head)
+        merged = gitfiles.run(worktree, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, head)
+        return merged.stdout.splitlines()[1:] if merged.returncode == 1 else []  # 1 means conflicts, and the first line is the tree
 
     def blame(self, tail: str, n: int = 0) -> None:
         """Raise when a failed validation is not the story's own: it calls a command that is gone (#1480), or the base, validated now, fails with the same failing line (#1481)."""
@@ -647,7 +660,7 @@ class Io:
         for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
             if body.startswith(JUDGED):  # it parks nothing and ends no parking, whatever words it quotes (#1655)
                 continue
-            if body.startswith(IDLE) or REFUSED in body or RETURNED in body:  # a stop for rounds that changed nothing (#1531) or a refused landing (#1539) ends any earlier parking, so no drain returns the card to Ready
+            if body.startswith(IDLE) or REFUSED in body or CONFLICTED in body or RETURNED in body:  # a stop for rounds that changed nothing (#1531), a refused landing (#1539) or a conflict (#1715) ends any earlier parking, so no drain returns the card to Ready
                 cause = ""
             elif m := PARKED.search(body):
                 cause = "overlap" if "Files area" in m.group(0) else "size"
@@ -667,7 +680,7 @@ class Io:
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
         cfg = backlog_config(self.repo)
-        status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split (#1328) and a refused landing for a fix (#1539), not a rebuild
+        status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split (#1328), and a refused landing (#1539) or a conflict (#1715) for a fix, not a rebuild
         cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status}}]}]))
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
