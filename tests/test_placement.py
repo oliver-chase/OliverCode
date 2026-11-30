@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, placement, repo_gates  # noqa: E402
+from lib import cmd_land, local_config, maintain, placement, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
@@ -244,6 +244,31 @@ class TestClean(unittest.TestCase):
         path = self.add("done")
         placement.clean(self.cfg, apply=True)
         self.assertFalse(path.exists())
+
+    def test_the_worktree_that_holds_the_running_code_is_kept(self):  # #1724
+        path = self.add("engine")
+        with mock.patch.object(placement, "OC_ROOT", path):
+            for apply in (False, True):
+                self.assertIn(f"KEEP   {path} (OliverCode runs from it)", placement.clean(self.cfg, apply=apply))
+        self.assertTrue(path.exists())
+
+    def test_the_worktree_the_installed_rules_link_points_into_is_kept_whatever_its_state(self):  # #1724
+        path = self.add("installed")
+        (path / "CLAUDE.md").write_text("rules\n")  # uncommitted, and the line still names OliverCode
+        home = temp_dir(self)
+        (home / ".claude").mkdir()
+        (home / ".claude" / "CLAUDE.md").symlink_to(path / "CLAUDE.md")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            for apply in (False, True):
+                self.assertIn(f"KEEP   {path} (OliverCode runs from it)", placement.clean(self.cfg, apply=apply))
+        self.assertTrue(path.exists())
+
+    def test_the_daily_tidy_keeps_the_engine_worktree_and_asks_nothing_about_it(self):  # #1724
+        path = self.add("engine")
+        with mock.patch.object(placement, "OC_ROOT", path), mock.patch.object(local_config, "delete_merged_remote_branches", return_value=False):
+            problems = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.cfg.root / "none")
+        self.assertTrue(path.exists())
+        self.assertEqual([], problems)
 
     def test_uncommitted_work_is_kept(self):
         path = self.add("busy")
