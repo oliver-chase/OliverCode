@@ -11,6 +11,7 @@ calls, queued for the reset replay while GraphQL is held). A story in the Oliver
 once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
 behind) and the hook entry or launchd job the story's files define or schedule is loaded; the evidence comment names that proof.
 After each close, and in the daily job, close_epics closes every finished epic (docs/RULES.md, "The backlog").
+Neither writes anything in a repo log_action.write_refusal gives a reason for.
 Exits 0 when all three writes succeeded or queued, 1 on a refusal or a
 failed call, 2 on a usage error.
 """
@@ -30,7 +31,7 @@ import repo_name_guard  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
-from log_action import commit_pushed, gh_api, own_people  # noqa: E402  one gh runner and one author rule for the backlog scripts
+from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
 ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
@@ -329,9 +330,12 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
             print(f"complete_story: #{args.story} not completed: {reason}", file=out)
             return 1
         evidence = f"{evidence}\n\n{proof}"
+    if reason := write_refusal(repo, Path(args.config).resolve().parent, runner):
+        print(f"complete_story: #{args.story} not completed: {reason}", file=out)
+        return 1
     code = close(cfg, args.story, f"#{args.story}", evidence, runner, out, err)
     if code == 0:  # the story stays closed whatever the epic check meets (#1713)
-        close_epics(cfg, root, done=[args.story], runner=runner, out=out, err=err, pushed=pushed, live=live, oc=oc)
+        close_epics(cfg, root, done=[args.story], runner=runner, out=out, err=err, pushed=pushed, live=live, oc=oc, allowed=True)
     return code
 
 
@@ -421,10 +425,11 @@ def epic_evidence(repo, subs):
                       "The epic closed on its sub-issues alone. No epic scenario was run."])
 
 
-def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None):
+def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None, allowed=False):
     """Close each finished epic of the config's repo, checked out at `root`, and return their numbers (#1713): docs/RULES.md, "The backlog"
     states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
-    refused read or write: one line names it, and a later check tries again."""
+    refused read or write: one line names it, and a later check tries again. Before its first close it asks write_refusal, unless the
+    caller already did and passes `allowed` (#1744)."""
     from lib.cmd_drain import is_epic  # local imports: only this check needs the drain's modules
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr
@@ -469,7 +474,12 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                     evidence = f"{evidence}\n\n{proof}"
                 if reason:
                     print(f"complete_story: {name} not completed: {reason}", file=err)
-                elif close(cfg, number, name, evidence, runner, out, err, requeue=True) == 0:
+                    continue
+                if not allowed and (why := write_refusal(repo, root, runner)):
+                    print(f"complete_story: the epics of {repo} were not closed: {why}", file=err)
+                    return closed
+                allowed = True
+                if close(cfg, number, name, evidence, runner, out, err, requeue=True) == 0:
                     closed.append(number)
             except failures as exc:
                 judged.add(number)

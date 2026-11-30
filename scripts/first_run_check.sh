@@ -38,7 +38,7 @@ from lib import intake, cmd_dispatch
 from lib.local_config import backlog_config
 dest = intake.destination(root, root)
 if not dest:
-    sys.exit("No gap was filed: this checkout's backlog config names no errorEpic.")
+    sys.exit("No gap was filed: a line above says why nothing is written there, or this checkout's backlog config names no errorEpic that can be read.")
 slug, epic = dest
 batch, cfg = cmd_dispatch.batch_project, backlog_config(root)
 gh = lambda args: subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)

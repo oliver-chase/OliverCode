@@ -54,7 +54,9 @@ with open(path + ".lock", "w") as lock:
     issue, comments = state["issue"], state["issue"]["comments"]
     method = flags["-X"] or ("POST" if fields else "GET")
     out = None
-    if target == "graphql" or "/projectsV2/" in target and target.endswith("/fields"):
+    if target == "repos/{slug}":
+        out = json.dumps({{"permissions": {{"push": True}}}})
+    elif target == "graphql" or "/projectsV2/" in target and target.endswith("/fields"):
         out = "{{}}"
     elif "/projectsV2/" in target:
         out = json.dumps({{"number": issue["number"], "id": "PVTI_canary", "repo": "https://api.github.com/repos/{slug}"}})
@@ -125,10 +127,10 @@ class World:
 
     def __init__(self, case):
         self.root = temp_dir(case, "olivercode-canary-", resolve=True)
-        self.origin, self.fleet, self.home = self.root / "origin.git", self.root / "fleet", self.root / "home"
+        self.origin, self.fleet, self.home = self.root / SLUG.split("/")[0] / "throwaway.git", self.root / "fleet", self.root / "home"
         self.checkout, self.state = self.fleet / "throwaway", self.root / "gh-state.json"
         self.worktree = self.fleet / "_worktrees" / "throwaway-1"
-        self.origin.mkdir()
+        self.origin.mkdir(parents=True)
         git(self.origin, "init", "-q", "--bare", "-b", "main")
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.checkout)], env=git_env(), check=True, capture_output=True)
         for key, value in (("user.name", "Canary"), ("user.email", "canary@example.invalid"), ("gc.auto", "0"), ("maintenance.auto", "false")):
@@ -181,7 +183,7 @@ class World:
             claims = json.loads((self.home / "dispatch-claims.json").read_text())
         except (OSError, ValueError):
             claims = {}
-        held = next((c.get("agent") for key, c in claims.items() if key.endswith(f"#{STORY}")), None)  # the slug is the origin path's, so the key is matched by number
+        held = next((c.get("agent") for key, c in claims.items() if key.endswith(f"#{STORY}")), None)
         if self.on_main():
             step = "closing: the commit is on main and complete_story.py did not close the story"
         elif logs:

@@ -595,6 +595,18 @@ class TestRepoRepair(RepoRepairCase):
         self.assertIn("no errorEpic", problems[0].text)
         self.assertIn("errorEpic", problems[0].text)
 
+    def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
+        def refused(where, root, asked):
+            asked["owner/mine", where] = "this account cannot push to owner/mine"
+            return "owner/mine", 900, "refused"
+
+        self.gaps.return_value = self.GAP
+        self.epic.side_effect = refused
+        problems = repo_repair.check(self.cfg, True)
+        self.file.assert_not_called()
+        self.assertIn("no repair story is filed: this account cannot push to owner/mine", problems[0].text)
+        self.assertNotIn("errorEpic", problems[0].text)
+
     def test_a_repo_left_unrepaired_is_tried_again_on_the_next_run_and_queues_no_owner_line(self):
         from lib import cmd_owner
         self.gaps.return_value = self.GAP

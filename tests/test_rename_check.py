@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, access, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
@@ -34,7 +34,11 @@ def close(body, root):
     config.write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectId": "P", "projectNumber": 1, "projectOwner": "o",
                                   "fields": {"status": {"id": "F", "options": {"Complete": "D"}}}}))
 
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "https://github.com/o/r.git"], capture_output=True)  # a second close keeps it
+
     def runner(args):
+        if reply := access(args):
+            return reply
         text = ""
         if "--slurp" in args:
             text = json.dumps([[{"body": BUILDER, "author_association": "OWNER"}]])

@@ -300,8 +300,8 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
     from lib import cmd_drain  # drain imports this module, so the import waits until a builder runs
     io = io or cmd_drain.Io(Path(repo), slug, agent, runner)
     pid = os.getpid()
-    if not cmd_drain.take_run(io, slug, f"dispatch {n}" + (f" from {sid}" if sid else ""), [n]):  # one run per repo: a second thread's story joins the running queue (#992)
-        return 0
+    if not (taken := cmd_drain.take_run(io, slug, f"dispatch {n}" + (f" from {sid}" if sid else ""), [n])):  # one run per repo: a second thread's story joins the running queue (#992)
+        return 1 if taken is None else 0
     try:
         with run_lock.Heartbeat(slug, pid, also=getattr(io, "refresh_claims", None)):
             refused = _start_checks(runner, slug, n, story, clock, busy)

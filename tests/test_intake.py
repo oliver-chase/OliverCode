@@ -12,10 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
-from _support import REPO_ROOT, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, access, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_owner, intake  # noqa: E402
+from lib import backlog_setup, cmd_owner, intake  # noqa: E402
 from test_status import scheduled_runs  # noqa: E402
 
 
@@ -28,6 +28,12 @@ class TestSizeAndPriority(unittest.TestCase):
         self.assertEqual("P0", intake.priority_of({"title": "A leaked secret", "body": ""}))
         self.assertEqual("P1", intake.priority_of({"title": "The run is broken", "body": ""}))
         self.assertEqual("P2", intake.priority_of({"title": "Add a flag", "body": ""}))
+
+
+def _own_origin(case):
+    """Every checkout's origin reads as o/r, OliverCode's own as its real one, so a test of what bug intake files is not refused (#1744)."""
+    real = backlog_setup.origin_owner_name
+    case.enterContext(mock.patch.object(backlog_setup, "origin_owner_name", lambda where: real(where) if Path(where) == intake.OC_ROOT else ("o", "r")))
 
 
 def _commit(repo, files, message):
@@ -193,6 +199,7 @@ class TestBugIntake(unittest.TestCase):
                                          "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
         p.start()
         self.addCleanup(p.stop)
+        _own_origin(self)
         self.home = home
         self.calls = []
         self.prompts = []
@@ -203,6 +210,8 @@ class TestBugIntake(unittest.TestCase):
             fh.write(json.dumps({"story": "story-9", "repo": repo, "stage": stage, "reason": reason, "at": at}) + "\n")
 
     def gh(self, args):
+        if reply := access(args):
+            return reply
         if args[0].startswith("repos/o/r/issues/") and "POST" not in args:  # the errorEpic's own read: open unless a test says otherwise
             return mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "open"}), stderr="")
         self.calls.append(args)
@@ -532,6 +541,7 @@ class TestSlowValidation(unittest.TestCase):
                                          "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
         p.start()
         self.addCleanup(p.stop)
+        _own_origin(self)
         self.home = home
         self.root = temp_dir(self) / "r"  # the run log names the repo by its folder's name
         self.root.mkdir()
@@ -565,6 +575,8 @@ class TestSlowValidation(unittest.TestCase):
     def gh(self, args):
         if args[0] in self.replies:
             return self.replies[args[0]]
+        if reply := access(args):
+            return reply
         self.calls.append(args)
         return mock.Mock(returncode=0, stdout=json.dumps({"number": 76 + len(self.calls)}), stderr="")
 
@@ -746,6 +758,85 @@ class TestSlowValidation(unittest.TestCase):
                                         cfg={**self.cfg, "validationBudgetSeconds": "fast"})["budget"])
 
 
+class TestOwnRepoOnly(unittest.TestCase):
+    """Bug intake sends an issue or a comment only to the repo its checkout comes from and the account can push to (#1744)."""
+
+    def setUp(self):
+        home = temp_dir(self)
+        settings = home / "local.json"
+        settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install, so nothing else keeps a fork out
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
+                                                       "OLIVERCODE_LOCAL_CONFIG": str(settings)}))
+        self.root = temp_dir(self, resolve=True) / "r"
+        (self.root / "docs").mkdir(parents=True)
+        self.config = self.root / "docs" / "backlog-config.json"
+        self.config.write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
+        scratch_repo(self.root, branch="main")
+        rows = [r for n in range(1, 4) for r in TestSlowValidation.drain(n, 400)]
+        (home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        self.calls = []
+
+    def origin(self, url):
+        git(self.root, "remote", "add", "origin", url)
+
+    def bugs(self, may=access):
+        """(stories filed, stderr, the issues and comments sent) of one bug intake run, whose read of the account's access MAY answers."""
+        def gh(args):
+            self.calls.append(args)
+            if reply := may(args):
+                return reply
+            return mock.Mock(returncode=0, stdout=json.dumps({"number": 77, "state": "open"}), stderr="")
+
+        read = mock.Mock()
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(intake, "ci_candidate", return_value=None), \
+                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err, mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
+            filed = intake.bugs(self.root, gh=gh, read=read, say=lambda *_: None)
+        read.assert_not_called()
+        return filed, err.getvalue(), [c for c in self.calls if "POST" in c or "PATCH" in c]
+
+    def nothing_sent(self, *said, may=access):
+        filed, err, sent = self.bugs(may)
+        self.assertEqual((0, [], 1), (filed, sent, len(err.splitlines())), err)
+        for part in said:
+            self.assertIn(part, err)
+        self.assertFalse(intake.seen_path().exists())  # nothing is recorded as read
+
+    def test_a_fork_set_as_maintainer_sends_nothing_and_names_the_config_and_the_command(self):
+        self.origin("git@github.com:me/r.git")
+        self.nothing_sent(str(self.config), "`olivercode backlog-setup --apply`", "me/r")
+        self.assertEqual([], self.calls)
+
+    def test_a_copied_config_or_a_folder_with_no_origin_sends_nothing_and_says_why(self):
+        self.nothing_sent("has no origin")
+        self.origin("https://github.com/me/other.git")
+        self.nothing_sent("origin is me/other, not o/r")
+        self.assertEqual([], self.calls)
+
+    def test_a_clone_of_a_repo_the_account_cannot_push_to_sends_nothing(self):
+        self.origin("https://github.com/o/r.git")
+        self.nothing_sent("cannot push to o/r", "point origin at your own repo", may=lambda args: access(args, push=False))
+
+    def test_an_unread_access_sends_and_records_nothing(self):
+        self.origin("https://github.com/o/r.git")
+        failed = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502") if access(args) else None
+        self.nothing_sent("push access to o/r could not be read: HTTP 502", may=failed)
+        self.assertEqual([["repos/o/r"]], self.calls)
+
+    def test_the_users_own_repo_files_as_before_after_one_read_of_its_access(self):
+        self.origin("ssh://github.com/O/R.git")
+        filed, err, sent = self.bugs()
+        self.assertEqual((1, "", 1), (filed, err, len(sent)))
+        self.assertEqual(1, self.calls.count(["repos/o/r"]))
+
+    def test_a_repair_story_or_first_run_gap_has_no_destination_without_push_access(self):
+        self.origin("https://github.com/o/r.git")
+        for push, expected in ((False, None), (True, ("o/r", 5))):
+            gh = lambda args, push=push: access(args, push) or mock.Mock(returncode=0, stdout='{"state": "open"}', stderr="")
+            with self.subTest(push=push), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(expected, intake.destination(self.root, self.root, gh))
+                self.assertEqual(not push, "cannot push" in err.getvalue())
+
+
 FIX = "REGRESSION\nProposed fix: scripts/lib/a.py reads every row twice, so read it once.\n" + BODY
 
 
@@ -762,6 +853,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log"),
                                                        "OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
         _, self.seed, self.root = _origin_and_clone(self, ["scripts/lib/a.py"])
+        _own_origin(self)
         self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
         self.prompts, self.calls, self.queued = [], [], []
         self.epic = mock.Mock(returncode=0, stdout=json.dumps({"state": "open"}), stderr="")
@@ -792,6 +884,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         git(self.seed, "push", "-q", str(self.root.parent / "origin.git"), "main")
 
     def gh(self, args):
+        if reply := access(args):
+            return reply
         if args[0] == "repos/o/r/issues/5":
             return self.epic
         self.calls.append(args)

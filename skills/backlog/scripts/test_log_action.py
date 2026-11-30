@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -21,12 +22,21 @@ ARGS = ["--repo", "o/r", "--story", "53", "--agent", "builder-1", "--role", "bui
         "--commit", "abc1234", "--files", "4", "--result", "tests pass"]
 
 
+def access(args, push=True):
+    """The reply to the read of the account's push access (#1744), or None for any other call."""
+    if len(args) == 1 and re.fullmatch(r"repos/[^/]+/[^/]+", args[0]):
+        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
+    return None
+
+
 class Recorder:
     def __init__(self, returncode=0, stdout="https://example.invalid/c/1\n", stderr=""):
         self.calls = []
         self.reply = subprocess.CompletedProcess([], returncode, stdout, stderr)
 
     def __call__(self, args):
+        if reply := access(args):
+            return reply
         self.calls.append(args)
         return self.reply
 
@@ -41,6 +51,72 @@ def run_unpushed(argv, runner):
     out, err = io.StringIO(), io.StringIO()
     code = la.main(argv, runner=runner, out=out, err=err, pushed=lambda commit: f"commit {commit} is not on origin/main; push it first")
     return code, out.getvalue(), err.getvalue()
+
+
+def checkout(folder, owner, name, origin=""):
+    """The backlog config naming OWNER/NAME in a fresh git repo at FOLDER, whose origin is ORIGIN when one is given."""
+    subprocess.run(["git", "init", "-q", folder], check=True)
+    if origin:
+        subprocess.run(["git", "-C", folder, "remote", "add", "origin", origin], check=True)
+    cfg = Path(folder) / "docs" / "backlog-config.json"
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"repoOwner": owner, "repoName": name}))
+    return cfg
+
+
+class OwnRepoOnly(unittest.TestCase):
+    """A comment goes only to the repo the config's checkout comes from and the account can push to (#1744)."""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name}))
+
+    def post(self, origin, reply=None, repo=()):
+        """(exit code, stderr, the calls made) of a builder entry for o/r from a checkout whose origin is ORIGIN."""
+        reply = reply or access(["repos/o/r"])
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return reply if access(args) else subprocess.CompletedProcess(args, 0, "https://example.invalid/c/1\n", "")
+        with tempfile.TemporaryDirectory() as tmp:
+            where = ["--config", str(checkout(tmp, "o", "r", origin))]
+            argv = [a for a in ARGS if a not in ("--repo", "o/r")] + (list(repo) or where)
+            code, _, err = run(argv, runner)
+        return code, err, calls
+
+    def refused(self, said, calls_made, *post, **kw):
+        code, err, calls = self.post(*post, **kw)
+        self.assertEqual((1, 1, calls_made), (code, len(err.splitlines()), calls), err)
+        self.assertIn(said, err)
+
+    def test_another_origin_or_none_posts_nothing(self):
+        self.refused("origin is me/r, not o/r", [], "git@github.com:me/r.git")
+        self.refused("has no origin", [], "")
+
+    def test_a_repo_the_account_cannot_push_to_gets_no_comment_and_the_line_says_to_repoint_origin(self):
+        self.refused("point origin at your own repo", [["repos/o/r"]], "https://github.com/o/r.git", access(["repos/o/r"], push=False))
+
+    def test_a_reply_with_no_permissions_or_a_failed_read_posts_nothing(self):
+        reply = lambda code, out, err="": subprocess.CompletedProcess([], code, out, err)
+        self.refused("cannot push to o/r", [["repos/o/r"]], "https://github.com/o/r", reply(0, "{}"))
+        self.refused("could not be read: HTTP 502", [["repos/o/r"]], "https://github.com/o/r", reply(1, "", "HTTP 502"))
+        self.refused("push access to o/r could not be read", [["repos/o/r"]], "https://github.com/o/r", reply(0, "not JSON"))
+
+    def test_a_held_rest_share_reads_and_posts_nothing(self):
+        with mock.patch.object(la.gh_budget, "refusal", return_value="GitHub's rate limit was hit"):
+            self.refused("could not be read: GitHub's rate limit was hit", [], "https://github.com/o/r")
+
+    def test_the_users_own_repo_posts_whatever_the_host_form_and_letter_case(self):
+        for origin in ("https://github.com/O/R.git", "git@github.com:o/r.git", "ssh://github.com/o/r", "git@github-work:o/r.git"):
+            with self.subTest(origin=origin):
+                code, err, calls = self.post(origin)
+                self.assertEqual((0, "", "repos/o/r/issues/53/comments"), (code, err, calls[-1][0]))
+
+    def test_repo_with_no_config_checks_push_access_only(self):
+        self.assertEqual(0, self.post("", repo=("--repo", "o/r"))[0])
+        self.refused("cannot push to o/r", [["repos/o/r"]], "", access(["repos/o/r"], push=False), repo=("--repo", "o/r"))
 
 
 class LogAction(unittest.TestCase):
@@ -66,7 +142,7 @@ class LogAction(unittest.TestCase):
     def test_a_builder_entry_for_an_unpushed_commit_is_refused_and_a_pushed_one_posts(self):
         argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         posted = []
-        runner = lambda a: (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
+        runner = lambda a: access(a) or (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
         code, _, err = run_unpushed(argv, runner)
         self.assertEqual((2, []), (code, posted))
         self.assertIn("not on origin/main", err)
@@ -113,8 +189,7 @@ class LogAction(unittest.TestCase):
 
     def test_the_repo_comes_from_the_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = Path(tmp) / "c.json"
-            cfg.write_text(json.dumps({"repoOwner": "own", "repoName": "name"}))
+            cfg = checkout(tmp, "own", "name", "https://github.com/own/name.git")
             argv = [a for a in ARGS if a not in ("--repo", "o/r")] + ["--config", str(cfg)]
             rec = Recorder()
             self.assertEqual(0, run(argv, rec)[0])
@@ -146,6 +221,8 @@ class LogAction(unittest.TestCase):
         posted = []
 
         def rec(args):  # a post is kept, and the reread returns it as the one claim
+            if reply := access(args):
+                return reply
             if "-f" in args:
                 posted.append(args)
                 return subprocess.CompletedProcess([], 0, "https://example.invalid/c/1\n", "")

@@ -346,6 +346,16 @@ class TestOneMoreJudgement(unittest.TestCase):
         self.assertEqual([], [i for i in self.queued() if i["story"] == 1])  # the drain's line for the same ask closed too
         self.assertEqual(["Judged #1 in o/r: retry."], said)
 
+    def test_an_answer_about_a_repo_oliver_code_may_not_write_in_is_not_judged_and_one_line_says_why(self):  # #1744
+        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        io_.write_refusal = lambda: "this account cannot push to o/r"
+        said = []
+        with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+            settle_stopped.judge_answer({"id": 3, "key": "settle:o/r#1", "step": "Q", "answer": "Yes."}, say=said.append)
+        self.assertEqual(["#1 was not judged: this account cannot push to o/r. The answer stays on owner step #3."], said)
+        self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
+
     def test_a_run_judges_an_answer_once(self):
         io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
         self.stop(1)

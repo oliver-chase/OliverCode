@@ -1792,6 +1792,16 @@ class TestGroom(unittest.TestCase):
         self.assertIn("[fields] #2 has no Size", tail)
         self.assertEqual(2, self.repo["groom"]["count"])
 
+    def test_a_repo_oliver_code_may_not_write_in_is_not_groomed_and_a_later_call_grooms_it(self):  # #1744
+        io = GroomIo(test_drain.issue(1, "Priority: P1."))
+        io.write_refusal = lambda: "this account cannot push to o/r"
+        self.reply = "VERDICT: groom\nASK: #1 | Keep it? | Keep"
+        self.assertFalse(self.groom(io))
+        self.assertEqual(([], [], [], {}), (self.asked, io.writes, self.queued(1), self.repo["groom"]))
+        self.assertEqual(["The backlog of o/r is not groomed: this account cannot push to o/r."], self.said)
+        io.write_refusal = lambda: ""
+        self.assertTrue(self.groom(io))
+
     def test_a_backlog_that_grows_by_a_quarter_is_groomed_once_more_and_no_more(self):
         io = GroomIo(*(test_drain.issue(n, "Priority: P1.") for n in range(1, 5)))
         self.groom(io)

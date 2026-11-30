@@ -439,17 +439,33 @@ def epic_state(slug: str, epic: int, gh=gh_api) -> str:
     return state if state in ("open", "closed") else "unreadable"
 
 
-def epic_of(where: Path, root: Path, gh=gh_api) -> tuple[str, int, str] | None:
-    """(repo slug, error epic, epic_state) a story files under: ROOT's own repo, or the origin of the user's OliverCode checkout for a fault in
-    OliverCode's code. None when no epic is named."""
+def refused(slug: str, where: Path, gh, asked: dict) -> bool:
+    """True when OliverCode sends no issue or comment to SLUG for checkout WHERE (log_action.write_refusal, #1744). ASKED keeps each answer, so
+    one run reads a repo once and says why once, on stderr, which the daily job keeps."""
+    from log_action import write_refusal  # noqa: PLC0415
+    if (slug, where) not in asked:
+        asked[slug, where] = why = write_refusal(slug, where, gh)
+        if why:
+            config = where / (LOCAL_BACKLOG_CONFIG if (where / LOCAL_BACKLOG_CONFIG).is_file() else BACKLOG_CONFIG)
+            print(f"No issue or comment is sent to {slug} for {config}: {why}.", file=sys.stderr)
+    return bool(asked[slug, where])
+
+
+def epic_of(where: Path, root: Path, gh=gh_api, asked: dict | None = None) -> tuple[str, int, str] | None:
+    """(repo slug, error epic, state) a story files under: ROOT's own repo, or the origin of the user's OliverCode checkout for a fault in
+    OliverCode's code. The state is epic_state's, or 'refused' when nothing may be written there. None when no epic is named."""
     cfg = backlog_config(where)
     epic = cfg.get("errorEpic")
     slug = agent_loop.origin_of(where) if where != root else f"{cfg['repoOwner']}/{cfg['repoName']}"
-    return (slug, int(epic), epic_state(slug, int(epic), gh)) if slug and isinstance(epic, int) else None
+    if not (slug and isinstance(epic, int)):
+        return None
+    state = "refused" if refused(slug, where, gh, {} if asked is None else asked) else epic_state(slug, int(epic), gh)
+    return slug, int(epic), state
 
 
 def destination(where: Path, root: Path, gh=gh_api) -> tuple[str, int] | None:
-    """(repo slug, error epic) a story files under, while that epic is open or closed (#1567, #1700). None when no epic is named, or it is deleted or unreadable."""
+    """(repo slug, error epic) a story files under, while that epic is open or closed (#1567, #1700). None when no epic is named, it is deleted or
+    unreadable, or nothing may be written there (#1744)."""
     found = epic_of(where, root, gh)
     return (found[0], found[1]) if found and found[2] in ("open", "closed") else None
 
@@ -683,6 +699,7 @@ def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: st
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
     """Read the new candidates (a drain stop, red CI on staging, a hook crash, then a confirmed rise) with a fresh reader and file a story for each bug or regression.
     Returns how many stories were filed.
+    A repo OliverCode may not write in (refused) gets one line on stderr, and nothing is read, sent or recorded (#1744).
     A signature already in bug-seen.json starts no reader: a covered, not-a-bug or filed one is skipped, a recurrence of a closed story reopens it, and a held bug is filed.
     A bug is held when the daily cap is spent, its repo names no errorEpic, or its errorEpic is deleted. A closed epic still takes the bug (#1694).
     The last two are said once per repo, with the key and the file (#1511, #1567). An epic that cannot be read is held and not said (#1567).
@@ -704,10 +721,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         return 0
     cfg = backlog_config(root)
     slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
+    gh = gh or gh_api
+    asked: dict = {}
+    if refused(slug, root, gh, asked):
+        return 0
     rows = run_rows()
     over = slow_validation(root, rows)
     branch = agent_loop.default_branch(root)
-    gh = gh or gh_api
     opened = open_issues.fetch(slug)
     data = read_seen()
     seen, today = data["seen"], (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d")
@@ -723,7 +743,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             return f"{where} has no backlog config"  # a held bug whose repo was deleted or moved waits and never stops the run (#1511)
         if not maintainer and engine_checkout(where):
             return "this install files nothing for OliverCode's own code"  # held from before this install was a user's, so it waits (#1596)
-        found = epic_of(where, root, gh)
+        found = epic_of(where, root, gh, asked)
         if not found or found[2] not in ("open", "closed"):  # held: a deleted epic is said once per repo, an unreadable one is held silently (#1567, #1694)
             deleted = bool(found) and found[2] == "deleted"
             if not deleted and isinstance(backlog_config(where).get("errorEpic"), int):
@@ -746,7 +766,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
 
     def draft(c: dict, rest: str, where: Path) -> dict:
         """The entry fields of the reader's story for repo WHERE, whose epic is #0 until that repo names an errorEpic."""
-        found = epic_of(where, root, gh)
+        found = epic_of(where, root, gh, asked)
         title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0)
         return {"repo": str(where), "title": title, "body": body}
 

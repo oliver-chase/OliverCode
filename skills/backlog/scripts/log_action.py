@@ -8,7 +8,7 @@ Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (c
        log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
 Posts one comment on the story through the gh REST API: agent, role, commit, files changed
 and result. --dry-run prints the comment and calls nothing. The repo comes from the backlog
-config (repoOwner and repoName), or from --repo OWNER/NAME. A comment on OliverCode that names another repo from the local registry is refused before the post. Exits 1 when the comment could
+config (repoOwner and repoName), or from --repo OWNER/NAME. A comment on OliverCode that names another repo from the local registry is refused before the post, and so is a comment write_refusal gives a reason for. Exits 1 when the comment could
 not be posted and 2 on a usage error.
 """
 import argparse
@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 
 import gh_budget  # noqa: E402
 import repo_name_guard  # noqa: E402
-from lib import agent_loop  # noqa: E402
+from lib import agent_loop, backlog_setup  # noqa: E402
 
 ROLES = ("builder", "claim")
 CLAIM_HOURS = 2
@@ -49,6 +49,29 @@ def gh_api(args):
     else:
         gh_budget.record_if_write(argv)
     return subprocess.run(argv, capture_output=True, text=True)
+
+
+def write_refusal(repo, folder=None, runner=gh_api):
+    """Why OliverCode writes no issue or comment in REPO (OWNER/NAME), or "" when it may (#1744): the origin of FOLDER, the config's folder, is
+    REPO in any host form and letter case, and the account can push to REPO. With no FOLDER only the push access is read."""
+    own = "point origin at your own repo, then run `olivercode backlog-setup --apply`"
+    if folder is not None:
+        origin = "/".join(backlog_setup.origin_owner_name(folder) or ()).lower()
+        if not origin:
+            return f"this checkout has no origin, so {repo} is not shown to be yours: {own}"
+        if origin != repo.lower():
+            return f"this checkout's origin is {origin}, not {repo}: run `olivercode backlog-setup --apply` to name your own repo"
+    why = gh_budget.refusal("rest")
+    if not why:
+        try:
+            done = runner([f"repos/{repo}"])
+            if done.returncode == 0:
+                may = (json.loads(done.stdout).get("permissions") or {}).get("push") is True
+                return "" if may else f"this account cannot push to {repo}: {own}"
+            why = done.stderr or "gh api failed"
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
+            why = str(exc)
+    return f"push access to {repo} could not be read: {' '.join(why.split())}"
 
 
 def commit_pushed(commit, root=None):
@@ -248,6 +271,9 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
     if args.dry_run:
         print(f"Dry run: would comment on {repo}#{args.story}\n\n{body}", file=out)
         return 0
+    if reason := write_refusal(repo, Path(args.config).resolve().parent if args.config else None, runner):
+        print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
+        return 1
     try:
         url = post_comment(repo, args.story, body, runner)
     except RuntimeError as exc:

@@ -18,9 +18,25 @@ from pathlib import Path
 os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
 
 import complete_story as cs  # noqa: E402
+import log_action  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 BODY = str(FIX / "story-scenarios.body")
+
+
+REAL_ORIGIN = log_action.backlog_setup.origin_owner_name
+
+
+def access(args, push=True):
+    """The reply to the read of the account's push access (#1744), or None for any other call."""
+    if len(args) == 1 and re.fullmatch(r"repos/[^/]+/[^/]+", args[0]):
+        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
+    return None
+
+
+def own_origin(case, origin=("o", "r")):
+    """Every config's checkout reads as having ORIGIN, the repo the test configs name."""
+    case.enterContext(unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=origin))
 
 
 class CompleteStory(unittest.TestCase):
@@ -30,6 +46,7 @@ class CompleteStory(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name}))
+        own_origin(self)
         self.copy = Path(home.name) / "board-o-1.json"
 
     def test_a_completed_story_drops_the_shared_board_copy(self):
@@ -40,11 +57,13 @@ class CompleteStory(unittest.TestCase):
         self.run_it("no-builder.json")  # nothing was written, so the copy stays
         self.assertTrue(self.copy.exists())
 
-    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False):
+    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True):
         calls = []
 
         def runner(args):
             calls.append(args)
+            if reply := access(args, push):
+                return reply
             if fail and any(fail in a for a in args):
                 return subprocess.CompletedProcess([], 1, "", failtext)
             text = ""
@@ -141,6 +160,12 @@ class CompleteStory(unittest.TestCase):
         gh_budget.clear()
         gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([int] * 4, [type(t) for t in json.loads(stamps.read_text())])  # the move and archive count when replayed
+
+    def test_a_story_in_a_repo_the_account_cannot_push_to_gets_no_comment_and_stays_open(self):  # #1744
+        code, text, calls = self.run_it("builder-only.json", push=False)
+        self.assertEqual(1, code)
+        self.assertIn("#54 not completed: this account cannot push to o/r: point origin at your own repo", text)
+        self.assertEqual([], [c for c in calls if "-f body" in c or "PATCH" in c or "mutation" in c])
 
     def test_the_evidence_comment_ends_with_the_close_mark_the_sweep_reads(self):
         code, _, calls = self.run_it("builder-only.json")
@@ -338,6 +363,8 @@ class CloseEpics(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         self.enterContext(unittest.mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.issues, self.subs, self.comments, self.calls, self.refuse = {}, {}, {}, [], None
+        self.push = True
+        own_origin(self)
 
     def issue(self, number, subs=(), body="Work type: Epic.", who="OWNER", labels=()):
         """An open issue. `subs` holds (number, close reason) pairs, and a reason of "open" is an open sub-issue."""
@@ -348,6 +375,8 @@ class CloseEpics(unittest.TestCase):
         self.calls.append(" ".join(args))
         if self.refuse and self.refuse in self.calls[-1]:
             return subprocess.CompletedProcess([], 1, "", "HTTP 403:\nrefused")
+        if reply := access(args, self.push):
+            return reply
         path = next((a for a in args if a.startswith("repos/")), "")
         found = re.search(r"issues/(\d+)", path)
         number, rows = int(found.group(1)) if found else 0, []
@@ -390,6 +419,33 @@ class CloseEpics(unittest.TestCase):
         code = cs.main(["--story", str(number), "--config", str(cfg), "--evidence", "done"], runner=self.runner, out=out, err=err,
                        pushed=lambda commit, root=None: None)
         return code, out.getvalue(), err.getvalue()
+
+    def test_an_account_that_cannot_push_closes_no_epic_and_one_line_says_why(self):  # #1744
+        self.issue(5, [(7, "completed")])
+        self.issue(6, [(8, "completed")])
+        self.push = False
+        closed, _, err = self.check()
+        self.assertEqual(([], [], 1), (closed, self.writes(), len(err.splitlines())), err)
+        self.assertIn("point origin at your own repo", err)
+
+    def test_an_unread_access_or_another_origin_closes_no_epic(self):  # #1744
+        self.issue(5, [(7, "completed")])
+        self.refuse = None
+        with unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=("me", "r")):
+            self.assertIn("origin is me/r, not o/r", self.check()[2])
+        failed = self.runner
+        self.runner = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502") if access(args) else failed(args)
+        self.assertIn("could not be read: HTTP 502", self.check()[2])
+        self.assertEqual([], self.writes())
+
+    def test_one_run_reads_the_access_once_whether_it_closes_a_story_and_epics_or_nothing(self):  # #1744
+        self.check()
+        self.assertNotIn("repos/o/r", self.calls)  # nothing to write, so nothing is read
+        self.issue(5, [(54, "open"), (7, "completed")])
+        self.issue(54, body="Epic: #5")
+        self.assertEqual(0, self.close_story(54)[0])
+        self.assertEqual(1, self.calls.count("repos/o/r"))
+        self.assertEqual(2, len(self.posted()))
 
     def test_the_last_sub_story_closing_through_the_script_closes_the_epic_and_calls_no_model(self):
         self.issue(5, [(54, "open"), (7, "completed")])
@@ -533,6 +589,7 @@ class CloseEpics(unittest.TestCase):
                     unittest.mock.patch.object(maintain, "OC_ROOT", engine), unittest.mock.patch.object(maintain.intake, "OC_ROOT", engine), \
                     unittest.mock.patch.object(maintain, "_repos", return_value=[mine, fork]), \
                     unittest.mock.patch.object(maintain.repo_repair, "adopted", return_value=[mine, private]), \
+                    unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", REAL_ORIGIN), \
                     unittest.mock.patch.object(cs, "gh_api", self.runner), unittest.mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual([], maintain.check_epics(None, fix))
             return [c.split("repos/")[1].split("/issues")[0] for c in self.calls if "issues?state=open" in c]

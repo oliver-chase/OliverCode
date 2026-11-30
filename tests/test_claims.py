@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import access, REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -99,6 +99,8 @@ class ClaimRace(unittest.TestCase):
         lock = threading.Lock()
 
         def runner(args):
+            if reply := access(args):
+                return reply
             with lock:
                 if "-f" in args:
                     comments.append(args[2].removeprefix("body="))
