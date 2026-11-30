@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import backlog_setup as _backlog_setup
-from lib import gitfiles, placement, repo_gates, repo_profiles, update_state
+from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, repo_profiles, update_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag
 from lib.cmd_repo import repo_visibility
@@ -505,8 +505,25 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
     it is documented in docs/SETUP.md ("Staying current") and not automated here.
 
     With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
+
+    Every end writes one `update` row to the run log with the exit code, the commit before and after and, on a failure,
+    the step: checkout, pull, install or sync-hooks (#1731).
     """
     root = oc_root or OC_ROOT
+    before = gitfiles.out(root, "rev-parse", "HEAD").strip()
+    at = ["checkout"]  # the step in progress, or the one that failed
+    code = None  # stays None when a step raises
+    try:
+        code = _update(root, story, at)
+        return code
+    finally:
+        code = 1 if code is None else code
+        agent_loop.append_run_log({"check": "update", "code": code, **({"step": at[0]} if code else {}), "before": before,
+                                   "after": gitfiles.out(root, "rev-parse", "HEAD").strip(), "at": failure_log.stamp()})
+
+
+def _update(root: Path, story: str | None, at: list[str]) -> int:
+    """The steps of command_update. Each names itself in at[0] as it starts."""
     stuck = update_state.problem(root)
     detached = update_state.detached(root)  # a steady copy on the stable tag has no branch to rewrite or pull (#1611)
     if not stuck and not detached and update_state.rewritten(root):  # origin replaced commits this checkout holds (#1032)
@@ -533,11 +550,16 @@ def command_update(oc_root: Path | None = None, story: str | None = None) -> int
             print(f"olivercode update: the stable tag moved from {update_state.version_label(root, old)} "
                   f"to {update_state.version_label(root, new)}.")
     else:
+        at[0] = "pull"
         pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
         if pull_code != 0:
             return pull_code
     launcher = [sys.executable, str(root / "scripts" / "olivercode")]
+    at[0] = "install"
     install_code = subprocess.run([*launcher, "install"]).returncode
+    at[0] = "sync-hooks"
     sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
                                env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
+    if install_code:
+        at[0] = "install"  # the first failure names the row
     return install_code or sync_code
