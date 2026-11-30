@@ -6,7 +6,9 @@
 # <Repo> — Agent rules
 
 Read before working here:
-- <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`, and `docs/backlog-config.json` when the repo has a GitHub Project.>
+- <each document that is authoritative for this repo. List only files that exist. The convention is `docs/repo-structure-contract.md`.>
+
+Backlog config: `docs/backlog-config.json` names this repo's board. <Delete this line when the repo has no GitHub Project.>
 
 Run `bash scripts/validate.sh` before every commit. It is this repo's canonical validation.
 

@@ -13,7 +13,7 @@ Every script below runs from this skill's folder, and command shapes live in `re
 
 ## Which repo, which config
 
-Before running anything, read the current repo's `CLAUDE.md` for the line that names its `backlog-config.json`. Never ask the owner for the path when that line exists, and never guess one. A `CLAUDE.md` with no such line means the repo has not adopted this skill. The config lives at `docs/backlog-config.json`: run `olivercode backlog-setup` (add `--apply` to create the Project and write the file) and name the file in `CLAUDE.md` in the same session.
+Before running anything, read the `CLAUDE.md` of the repo the work is in for the line that names its `backlog-config.json`. Never ask the owner for the path when that line exists, and never guess one. A `CLAUDE.md` with no such line means the repo has not adopted the backlog: say so and ask whether to run `backlog-setup`. On a yes, run `olivercode backlog-setup` (add `--apply` to create the Project and write `docs/backlog-config.json`) and name the file in `CLAUDE.md` in the same session.
 
 Verify it with `python3 scripts/check_board_hygiene.py --config CONFIG --verify-config`. It stops a config that holds the example's placeholders, a config whose repo is not the git origin of its folder (a fork that inherited the owner's config) and a repo the account cannot push to or whose push access was not read. On a stop, file, comment and edit nothing. Unless the access was not read, run `olivercode backlog-setup --apply` with origin on the user's own repo, which creates its Project and writes the config. Never hardcode a repo, Project or field ID.
 

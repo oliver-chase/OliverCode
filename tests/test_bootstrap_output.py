@@ -54,6 +54,7 @@ class BootstrapOutput(unittest.TestCase):
             self.assertIn(rel, claude)
         named = set(re.findall(r"`(?:bash )?((?:scripts|docs)/[A-Za-z0-9_./-]+\.(?:sh|json))`", claude))
         self.assertTrue({"scripts/validate.sh", "docs/backlog-config.json"} <= named)
+        self.assertIn("\nBacklog config: `docs/backlog-config.json` names this repo's board.", claude)  # the line a session outside the repo reads (#1752)
         for rel in named:
             self.assertTrue((self.repo / rel).is_file(), rel)
         # The owner is filled in, and no template names an npm script.
