@@ -88,8 +88,8 @@ def repeated_blockers(repeats=None) -> list[str]:
 
 
 # Split open stories by files area so non-overlapping stories go to builders in parallel (#794).
-AREA = re.compile(r"^\W*Files area:\W*(.+)$", re.I | re.M)
-CREATES = re.compile(r"^\W*Creates:\W*(.+)$", re.I | re.M)
+AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)
+CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 WAIT_LINE = re.compile(r"\b(?:wait\w*|until|after|once|data|window)\b", re.I)
 WAIT_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
 WAIT_SPAN = re.compile(r"\b(\d+)[- ]days?\s+(?:of\s+)?(?:data|window|wait)|\bwait\w*\s+(?:for\s+)?(\d+)\s+days?\b", re.I)
@@ -97,9 +97,21 @@ WAIT_DAYS = 14
 SMALL = ("XS", "S")
 
 
+def entries(text: str) -> list[str]:
+    """The entries on a Files area or Creates line. A path in backticks is one entry even when it holds spaces (#1748);
+    outside backticks, commas, semicolons and spaces separate entries."""
+    out = []
+    for part in re.split(r"(`[^`]*`)", text):
+        if len(part) > 1 and part.startswith("`") and part.endswith("`"):
+            out.extend(e for e in [part[1:-1].strip().strip(",;*()")] if e)
+        else:
+            out.extend(e for e in (t.strip("`.,;*()") for t in re.split(r"[,;\s]+", part)) if e)
+    return out
+
+
 def _listed(line: re.Pattern, body: str) -> list[str]:
     m = line.search(body or "")
-    return [t.strip("`.,;*()") for t in re.split(r"[,;\s]+", m.group(1)) if t.strip("`.,;*()")] if m else []
+    return entries(m.group(1)) if m else []
 
 
 def files_area(body: str) -> list[str]:

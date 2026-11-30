@@ -23,7 +23,19 @@ WORK_TYPE = re.compile(r"\bWork type:\s*(\w+)", re.I)
 PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z /|-]*>")
 COVERAGE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:\s*\S", re.I | re.M)
 STEP = re.compile(r"^\s*(Given|When|Then|And|But)\b", re.I)
-AREA = re.compile(r"^\W*Files area:\W*(.+)$", re.I | re.M)
+AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)
+
+
+def _area_entries(text):
+    """The entries on a Files area line: a path in backticks is one entry even with spaces, any other path ends at a comma, semicolon or space (#1748)."""
+    out = []
+    for part in re.split(r"(`[^`]*`)", text):
+        if len(part) > 1 and part.startswith("`") and part.endswith("`"):
+            out.extend(e for e in [part[1:-1].strip().strip(",;*()")] if e)
+        else:
+            out.extend(e for e in (t.strip("`.,;*()") for t in re.split(r"[,;\s]+", part)) if e)
+    return out
+
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
@@ -106,7 +118,8 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
         problems.append((f"Work type is {work_type} but this body is checked as a {kind.lower()}",
                          f"set `Work type: {kind}`"))
     area = AREA.search(body)
-    for entry in [t.strip("`.,;*()") for t in re.split(r"[,;\s]+", area.group(1))] if area else []:
+    # A path in backticks is one entry even when it holds spaces (#1748), read as intake reads it.
+    for entry in _area_entries(area.group(1)) if area else []:
         if entry and (entry.endswith("/") or (root is not None and (Path(root) / entry).is_dir())):
             problems.append((f"Files area names the folder {entry}",
                              "name the files the story changes, because a folder holds back every story that touches a file inside it"))

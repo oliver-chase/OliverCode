@@ -83,6 +83,18 @@ class TestRepeatedBlockers(unittest.TestCase):
     def test_a_refusal_from_a_guard_the_tree_no_longer_has_is_not_reported(self):
         self.assertEqual([], intake.repeated_blockers({("gone_guard", "x"): ["t1", "t2", "t3"]}))
 
+    def test_a_backticked_path_with_spaces_is_one_entry(self):  # #1748
+        self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
+                         intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+
+    def test_the_land_gate_counts_a_spaced_file_as_inside_the_area(self):  # #1748
+        area = intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`\n")
+        self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
+        self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
+
+    def test_a_line_without_backticks_reads_as_before(self):  # #1748
+        self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
