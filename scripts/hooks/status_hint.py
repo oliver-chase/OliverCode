@@ -19,6 +19,8 @@ prompt gets one line telling the session to write the handoff with `olivercode h
 holds the size at the last line. Past 250,000 each prompt the user types gets a line until another chat has read the handoff: to write it, or to start the next
 chat once it is written (#1682). early-stop-guard.py holds the end of a turn past 250,000 with no handoff written. A headless builder is never flagged.
 No prompt is blocked for its thread's length, and the owner is never asked to start or type a handoff (#1572).
+While the user's settings hold the auto-compact window install recorded, a chat is due to be summarized, so each 200,000 here is then 300,000 and
+each 250,000 is 350,000 (#1757).
 
 With autoStartNextChat true in the user's own file, each later prompt the user types in a chat whose handoff no other chat has read gets the start
 steps again, whatever the chat's size. Past 250,000 tokens that is the long chat's one line (#1690).
@@ -46,6 +48,8 @@ from lib import cmd_owner, cmd_status, gh_budget  # noqa: E402
 STALE_SECONDS = 3600  # a digest older than this is labeled with its age
 LONG_TOKENS = 200_000  # a thread past this re-reads more cached context per turn than the turn's work costs, so the handoff starts (#1319, #1682)
 FORCE_TOKENS = 250_000  # past this every typed prompt gets a handoff line, and a turn that ends with no handoff written is held once (#1682)
+SUMMARIZED_LONG_TOKENS = 300_000  # these two replace the two above while settings hold the auto-compact window install recorded (#1757)
+SUMMARIZED_FORCE_TOKENS = 350_000
 REPEAT_TOKENS = 50_000  # a flagged thread gets the line again each time its context grows this much more (#1673)
 TAIL_BYTES = 1_000_000  # the last model call's usage is near the end of the transcript
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
@@ -224,16 +228,31 @@ def new_thread_note(data: dict) -> str:
     return f"This is a new OliverCode chat, thread {number}. Make these calls before the turn's work:\n" + "\n".join(steps)
 
 
-def chat_length(data: dict) -> tuple[str, int, bool | None]:
-    """(session id, context size, handoff state) of an interactive chat at LONG_TOKENS or more, else ('', 0, None). The state is None when the chat
-    wrote no handoff, else whether another chat read it."""
+def handoff_sizes() -> tuple[int, int]:
+    """(long, force): the context sizes the first handoff line and the forced line come at. The summarized pair applies while the user's settings
+    hold the auto-compact window install recorded (#1757)."""
+    from lib import claude_settings, health_checks, local_config  # imported only for a long chat
+    window = health_checks.auto_compact_record().get("window")
+    try:
+        settings = claude_settings._read(local_config.claude_dir() / "settings.json")
+    except (OSError, ValueError):
+        settings = {}
+    if window is not None and settings.get(health_checks.AUTO_COMPACT_KEY) == window:
+        return SUMMARIZED_LONG_TOKENS, SUMMARIZED_FORCE_TOKENS
+    return LONG_TOKENS, FORCE_TOKENS
+
+
+def chat_length(data: dict) -> tuple[str, int, bool | None, int, int]:
+    """(session id, context size, handoff state, long, force) of an interactive chat at its long size or more, else ('', 0, None, 0, 0). The state
+    is None when the chat wrote no handoff, else whether another chat read it. long and force are handoff_sizes()."""
     session = interactive_session(data)
     transcript = str(data.get("transcript_path") or "")
     size = context_tokens(Path(transcript)) if session and transcript else 0
-    if size < LONG_TOKENS:
-        return "", 0, None
+    long, force = handoff_sizes() if size >= LONG_TOKENS else (LONG_TOKENS, FORCE_TOKENS)  # no setting is read for a short chat
+    if size < long:
+        return "", 0, None, 0, 0
     from lib import cmd_handoff  # imported only for a long chat
-    return session, size, cmd_handoff.stored_state()["written"].get(session)
+    return session, size, cmd_handoff.stored_state()["written"].get(session), long, force
 
 
 def handoff_line(size: int, limit: int, tell: str = "Otherwise tell the owner in one line.") -> str:
@@ -246,15 +265,15 @@ def handoff_line(size: int, limit: int, tell: str = "Otherwise tell the owner in
 
 
 def long_thread(data: dict) -> str:
-    """The line a prompt in a long interactive chat gets, or ''. With no handoff written it is given at LONG_TOKENS and again at each REPEAT_TOKENS
-    of growth. A prompt the user typed past FORCE_TOKENS always gets one, until another chat has read the handoff."""
-    session, size, read = chat_length(data)
-    forced = size >= FORCE_TOKENS and from_owner(str(data.get("prompt") or ""))
+    """The line a prompt in a long interactive chat gets, or ''. With no handoff written it is given at the long size and again at each REPEAT_TOKENS
+    of growth. A prompt the user typed past the force size always gets one, until another chat has read the handoff."""
+    session, size, read, long, force = chat_length(data)
+    forced = size >= force and from_owner(str(data.get("prompt") or ""))
     if not session or read or (read is False and not forced):
         return ""
     if read is False:
         from lib import cmd_handoff
-        return (f"This thread's context is {size:,} tokens, past {FORCE_TOKENS:,}, and the next chat has not started: no other chat has read this "
+        return (f"This thread's context is {size:,} tokens, past {force:,}, and the next chat has not started: no other chat has read this "
                 "thread's handoff. Follow the start step `olivercode handoff write` printed. Tell the user in one line that the next chat has not "
                 f"started, asking them nothing. {cmd_handoff.final()} The owner is never asked to start, type or approve a handoff.")
     marker = mark_path(f"long-thread-{session}")
@@ -262,18 +281,18 @@ def long_thread(data: dict) -> str:
         last = int(marker.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         last = 0
-    # shortcut: after a compaction the next line under FORCE_TOKENS waits for the old size plus REPEAT_TOKENS; reset the mark if compacted chats grow unflagged
-    if not forced and last >= LONG_TOKENS and size - last < REPEAT_TOKENS:  # a mark under LONG_TOKENS predates this limit
+    # shortcut: after a compaction the next line under the force size waits for the old size plus REPEAT_TOKENS; reset the mark if compacted chats grow unflagged
+    if not forced and last >= long and size - last < REPEAT_TOKENS:  # a mark under the long size predates this limit
         return ""
     marker.write_text(str(size), encoding="utf-8")
     if forced:
-        return handoff_line(size, FORCE_TOKENS, "Tell the user in one line that the handoff is not written yet, asking them nothing.")
-    return handoff_line(size, LONG_TOKENS)
+        return handoff_line(size, force, "Tell the user in one line that the handoff is not written yet, asking them nothing.")
+    return handoff_line(size, long)
 
 
 def next_chat_note(data: dict) -> str:
     """The start steps again for a prompt the user typed in the chat that wrote a handoff no chat has read, when their own file saves
-    autoStartNextChat as true, or ''. Past FORCE_TOKENS it takes the long chat line's place, so the prompt gets one line (#1690)."""
+    autoStartNextChat as true, or ''. Past the force size it takes the long chat line's place, so the prompt gets one line (#1690)."""
     session = interactive_session(data)
     if not session or not from_owner(str(data.get("prompt") or "")):
         return ""
@@ -285,8 +304,9 @@ def next_chat_note(data: dict) -> str:
     if not steps:
         return ""
     size = context_tokens(Path(str(data.get("transcript_path") or "")))
-    forced = size >= FORCE_TOKENS
-    head = f"This thread's context is {size:,} tokens, past {FORCE_TOKENS:,}, and the next chat" if forced else "The next chat"
+    force = handoff_sizes()[1]
+    forced = size >= force
+    head = f"This thread's context is {size:,} tokens, past {force:,}, and the next chat" if forced else "The next chat"
     tell = (" If it still has not started after that, tell the user in one line, asking them nothing. The owner is never asked to start, type or "
             "approve a handoff." if forced else "")
     return "\n".join([f"{head} has not started: no other chat has read this thread's handoff. Follow the start step below before the turn's work.{tell}",
@@ -294,9 +314,9 @@ def next_chat_note(data: dict) -> str:
 
 
 def held_note(data: dict) -> str:
-    """The line the Stop hook holds a turn with: an interactive chat at FORCE_TOKENS or more that wrote no handoff, or ''."""
-    session, size, read = chat_length(data)
-    return handoff_line(size, FORCE_TOKENS) if session and size >= FORCE_TOKENS and read is None else ""
+    """The line the Stop hook holds a turn with: an interactive chat at its force size or more that wrote no handoff, or ''."""
+    session, size, read, _, force = chat_length(data)
+    return handoff_line(size, force) if session and size >= force and read is None else ""
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:

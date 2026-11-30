@@ -8,9 +8,9 @@ the closing sentence of the last assistant turn for future-intent language
 user, and asks the session to continue.
 
 It also holds the end of a turn once when an interactive chat is at 250,000 tokens of context or more
-and has written no handoff, with the line to write it and make the calls it prints (#1682).
-status_hint.py judges the size and gives the line. The next stop of that turn passes, and a headless
-session is never held.
+(350,000 while settings hold the auto-compact window install recorded, #1757) and has written no
+handoff, with the line to write it and make the calls it prints (#1682). status_hint.py judges the
+size and gives the line. The next stop of that turn passes, and a headless session is never held.
 
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
 because of its own bug is worse than a missed catch.
