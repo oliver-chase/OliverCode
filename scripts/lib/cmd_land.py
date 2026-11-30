@@ -78,7 +78,7 @@ class _Stop(Exception):
 def _validates(wt: Path, log, say=print, after_wait=None) -> bool:
     """Validate up to twice, each run holding a validation turn (#1714), in a temp folder of its own and held to the runner's time limit (#1615). Every
     line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
-    `after_wait` with the seconds, and is not needed when that returns True."""
+    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log (#1730)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
         log.flush()
@@ -88,20 +88,28 @@ def _validates(wt: Path, log, say=print, after_wait=None) -> bool:
         with agent_loop.turn(waiting) as (waited, env):
             if waited and after_wait and after_wait(waited):
                 return True
+            began, output, code = time.monotonic(), [], None
             try:
                 with run_scope.popen(agent_loop.validation_command(wt) or ["false"], timeout=agent_loop.VALIDATE_TIMEOUT, env=env, cwd=wt,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
                     for line in proc.stdout:
                         log.write(line)
+                        output.append(line)
                         if line.startswith(PROGRESS):
                             say(line.rstrip("\n"), flush=True)
                     code = proc.wait()
                 if proc.timed_out:
                     log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
-                elif code == 0:
-                    return True
             except OSError as exc:
                 log.write(f"validate: {exc}\n")
+            if code is not None:  # a command that never started has no exit code, so it gets no row
+                text = "".join(output)
+                tail = agent_loop.gate_tail(text)
+                if proc.timed_out:
+                    code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
+                agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text)
+                if code == 0:
+                    return True
         log.write("--- validate failed, rerun\n")
         log.flush()
     return False
