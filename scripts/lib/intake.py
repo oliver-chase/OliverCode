@@ -6,8 +6,10 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -482,8 +484,10 @@ def run_rows() -> list[dict]:
     return rows
 
 
-VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds (#1640)
+VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds and no usual time is measured (#1640)
+VALIDATION_FLOOR = 60  # seconds, the least a measured budget may be (#1766)
 SLOW_RUNS = 3  # the newest counted drain validations that must each run past the budget before a repo is reported slow
+USUAL_RUNS = 10  # counted drain validations that measure a repo's usual time on this computer (#1766)
 
 
 def counted_validations(rows: list[dict], name: str, slug: str, timed: bool = False) -> list:
@@ -518,22 +522,47 @@ def slowest_modules(root: Path) -> list[str]:
     return [f"{module} at {seconds:.1f}s" for module, seconds in ranked]
 
 
+def measured_usual(root: Path, counted: list[int]) -> int | None:
+    """ROOT's usual validation time on this computer (#1766), kept in bug-seen.json under "usual": the lower of the recorded one and the median of
+    the newest USUAL_RUNS counted validations, so it only tightens. None until a repo has USUAL_RUNS counted validations and no record."""
+    data = read_seen()
+    recorded = data.setdefault("usual", {}).get(root.name)
+    if len(counted) >= USUAL_RUNS:
+        median = round(statistics.median(counted[-USUAL_RUNS:]))
+        if recorded is None or median < recorded:
+            recorded = data["usual"][root.name] = median
+            failure_log.write_private(seen_path(), json.dumps(data, indent=1))
+    return recorded
+
+
+def validation_budget(root: Path, cfg: dict, counted: list[int]) -> tuple[float, str]:
+    """(budget, where it came from) for ROOT (#1766): the backlog config's validationBudgetSeconds, else 1.25 times the usual time rounded up to 10 and
+    kept between 60 and 300, else 300. Every reader of the budget calls this."""
+    budget = cfg.get("validationBudgetSeconds")
+    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0:
+        return budget, "validationBudgetSeconds in the backlog config"
+    usual = measured_usual(root, counted)
+    if usual is None:
+        return VALIDATION_BUDGET, "the default; validationBudgetSeconds in the backlog config overrides it"
+    budget = min(VALIDATION_BUDGET, max(VALIDATION_FLOOR, math.ceil(usual * 1.25 / 10) * 10))
+    return budget, f"1.25 times the usual {usual}s on this computer; validationBudgetSeconds in the backlog config overrides it"
+
+
 def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
-    """{"repo", "times", "budget", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None. The budget is the
-    repo's validationBudgetSeconds, else 300. `times` are those 3, oldest first, and `slowest` is slowest_modules (#1640).
+    """{"repo", "times", "budget", "budget_from", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None.
+    `times` are those 3, oldest first, `budget_from` is validation_budget's source and `slowest` is slowest_modules (#1640).
     It reads the run log and the repo's files, and it makes no model call."""
     try:
         cfg = backlog_config(root)
     except (OSError, ValueError):
         return None
-    budget = cfg.get("validationBudgetSeconds")
-    if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
-        budget = VALIDATION_BUDGET
     slug = f"{cfg.get('repoOwner')}/{cfg.get('repoName')}"
-    newest = counted_validations(run_rows() if rows is None else rows, root.name, slug)[-SLOW_RUNS:]
+    counted = counted_validations(run_rows() if rows is None else rows, root.name, slug)
+    budget, source = validation_budget(root, cfg, counted)
+    newest = counted[-SLOW_RUNS:]
     if len(newest) < SLOW_RUNS or min(newest) <= budget:
         return None
-    return {"repo": root.name, "times": newest, "budget": budget, "slowest": slowest_modules(root)}
+    return {"repo": root.name, "times": newest, "budget": budget, "budget_from": source, "slowest": slowest_modules(root)}
 
 
 def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
@@ -542,7 +571,8 @@ def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
     from lib import cmd_fleet  # local import: cmd_fleet loads the modules that import this one
     name, budget = slow["repo"], f"{slow['budget']:g}"
     older = cmd_fleet._runner_state(OC_ROOT, root) == "older"
-    facts = [f"Budget: {budget}s.", f"The newest {SLOW_RUNS} counted drain validations, oldest first: {', '.join(f'{s}s' for s in slow['times'])}.",
+    facts = [f"Budget: {budget}s, from {slow['budget_from']}.",
+             f"The newest {SLOW_RUNS} counted drain validations, oldest first: {', '.join(f'{s}s' for s in slow['times'])}.",
              f"Slowest test modules the test runner saved: {', '.join(slow['slowest']) or 'none recorded'}."]
     if older:
         facts.append(f"{cmd_fleet.RUNNER} is an older copy of OliverCode's test runner.")
