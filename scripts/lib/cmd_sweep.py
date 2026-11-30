@@ -1,4 +1,4 @@
-"""The boards the sweep keeps in order: OliverCode, when its board has a backlog config (#982)."""
+"""The boards the outsider check reads: OliverCode, when its board has a backlog config (#982)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def boards() -> list[tuple[str, Path]]:
         try:
             key = tuple(backlog_config(path)[k] for k in ("projectOwner", "projectNumber"))
             _verify(config)
-        except (OSError, ValueError, KeyError, SystemExit):  # a config that names another repo's Project is never swept (#687)
+        except (OSError, ValueError, KeyError, SystemExit):  # a config that names another repo's Project is never read (#687)
             continue
         if key not in seen:
             seen.add(key)
