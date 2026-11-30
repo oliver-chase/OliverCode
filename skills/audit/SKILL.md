@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The one audit for anything: a whole repo or suite, a skill or skill family, the docs, a commit range before it closes, or a plan before it runs. Reads every line, verifies each finding against the code, files every fix with a priority, and on a whole repo stops at the report and the filed issues, and fixes them all too when asked for audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable' or 'pressure test this plan'."
+description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files every fix with a priority, and fixes them only when asked to audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable' or 'pressure test this plan'."
 ---
 
 # Audit
