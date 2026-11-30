@@ -1,10 +1,10 @@
 ---
 name: backlog
 description: >
-  Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files a Story or Epic,
-  closes an item with evidence and sweeps its gaps, drift and duplicates. Trigger on "file this",
-  "add a story", "add an epic", "close this out", "backlog status", "groom the backlog", "board hygiene",
-  "heads down", or new scope a skill names to track.
+  Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files, closes and sweeps
+  the board's items. Trigger on "file this", "add a story", "add an epic", "close this out", "backlog status",
+  "groom the backlog", "board hygiene", "heads down", "I'll be away", "finish everything", or new scope a
+  skill names to track.
 ---
 
 # Backlog
@@ -63,12 +63,22 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 
 ## Heads down
 
+**Offer it once** when the owner says they will be away, or asks to finish all the open work, in a repo whose CLAUDE.md names a backlog config. Offer only when no run is in progress, the owner has not said no to heads down in this chat, and the session is not headless. A message that says neither gets no offer. The offer is one chat question that gives these four facts:
+
+- **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, tidies the backlog without asking and asks only the questions that are the owner's to answer.
+- **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left.
+- **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress.
+- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. New work stops at 100 US dollars at API prices unless another cap is named, and work in progress can pass that figure. Chat turns do not count against it.
+
+The offer also says the computer has to stay on, and that a Mac is kept from sleeping while the run lasts. Start a run only after the owner's yes.
+
 When the owner says "heads down", with a time, a spending cap, both or neither, run each `python3` line from `$OC/scripts`.
 
-1. **Start at once** with what was said, asking nothing first: `python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS] [--goal "TEXT"]`. Name the owner's repos in their order, else this one. Show a refusal as printed.
+1. **Start at once** with what was said, asking nothing first: `python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS] [--goal "TEXT"]`. Name the owner's repos in their order, else this one. Show a refusal as printed. Then tell the owner the cap in force and that stop ends the run.
 2. **Follow in the background** with no time limit (a persistent Monitor, where a background command has one): `python3 -m lib.cmd_headsdown follow`. It prints only a new question or the run's end, so never poll or add a watch. If the app stops it, run the same line again.
 3. **On a question**, ask it in the chat with its recommendation and what waits on it, and follow again as the output says. The run carries on. At the end, give the report.
 4. **Record each answer** in the owner's words, in the background: `olivercode owner done ID --answer "TEXT"`. Its story gets one more judgement.
+5. **On stop**, when the owner says stop while a run is in progress, run `olivercode drain --stop` and say the run ends after the work in progress.
 
 **Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run. A run's groom (#1667), before its first drain and once its backlog grows by a quarter, applies its P1/P2 moves, blocker changes and exact duplicates without asking; every other sweep still asks.
 

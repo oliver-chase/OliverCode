@@ -637,3 +637,44 @@ class TestBareUsage(unittest.TestCase):
         self.assertGreater(promote.count(". "), 0)
         self.assertEqual(cli.first_sentence(promote), promote.split(". ")[0] + ".")
         self.assertIn(promote, cmd_guide.explain(REPO_ROOT, "promote")[0])
+
+
+class TestHeadsDown(unittest.TestCase):
+    """#1746: the guide, the first install and the tour say what heads down does, and the backlog skill offers it, stops it and stays quiet otherwise."""
+    SKILL = (REPO_ROOT / "skills" / "backlog" / "SKILL.md").read_text(encoding="utf-8")
+
+    def _section(self):
+        return self.SKILL.split("## Heads down", 1)[1].split("\n## ", 1)[0]
+
+    def test_the_line_says_what_it_does_how_to_ask_stop_and_what_it_spends(self):
+        for want in ("Say heads down", "for a set time or until none is left", "pushed", "drain --stop", "API prices", "100 US dollars", "another cap"):
+            self.assertIn(want, cmd_guide.HEADS_DOWN)
+
+    def test_the_guide_the_first_install_and_the_tour_print_the_line(self):
+        _, guide = quiet(cmd_guide.command_guide, REPO_ROOT)
+        self.assertIn(cmd_guide.HEADS_DOWN, guide)
+        self.assertIn(cmd_guide.HEADS_DOWN, cmd_install.INTRODUCTION)
+        _, tour = quiet(cmd_guide.command_guide, REPO_ROOT, "tour")
+        self.assertIn(f"  heads down: {cmd_guide.HEADS_DOWN}", tour.splitlines())
+
+    def test_the_backlog_description_names_the_away_and_finish_cues_and_holds_no_more_words(self):
+        desc = next(text for name, text in cmd_guide.skill_triggers(REPO_ROOT) if name == "backlog")
+        self.assertIn("I'll be away", desc)
+        self.assertIn("finish everything", desc)
+        frontmatter = re.search(r"^description:\s*>\n((?:  .*\n)+)", self.SKILL, re.M).group(1)
+        self.assertLessEqual(len(frontmatter.split()), 59, "the description held 59 words before #1746")  # the always-loaded text does not grow
+
+    def test_the_skill_offers_once_with_the_four_facts_and_starts_only_after_a_yes(self):
+        section = self._section()
+        for want in ("**Offer it once**", "whose CLAUDE.md names a backlog config", "no run is in progress", "the session is not headless",
+                     "A message that says neither gets no offer", "**What it does:**", "**How to ask:**", "**How it stops:**",
+                     "**What it spends:**", "100 US dollars at API prices", "the computer has to stay on", "a Mac is kept from sleeping",
+                     "Start a run only after the owner's yes"):
+            self.assertIn(want, section)
+
+    def test_the_skill_says_the_phrase_starts_at_once_with_the_cap_and_the_stop_ends_the_run(self):
+        section = self._section()
+        self.assertIn("**Start at once**", section)
+        self.assertIn("tell the owner the cap in force and that stop ends the run", section)
+        self.assertIn("**On stop**", section)
+        self.assertIn("run `olivercode drain --stop` and say the run ends after the work in progress", section)
