@@ -4,7 +4,7 @@ It lists open stories through REST (epics, claimed and owner-gated stories are s
 and never two whose stories name the same files, then drives each one run -> validate -> `olivercode land` -> comment and close on REST. A builder that crashes
 or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
-that is gone starts no new story (#1480). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
+that is gone starts no new story (#1480). The restarted drain leaves each story already stopped unless its text changed (#1783). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
 an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
 while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
 clears what runs leave (#1712). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
@@ -12,6 +12,7 @@ clears what runs leave (#1712). Every outside effect goes through the `Io` objec
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -73,6 +74,7 @@ SAVED = "Builder stopped without landing, and its work is kept on branch"  # how
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
+STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark (#1783)
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner (#1481)
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
@@ -135,6 +137,11 @@ def failing_line(tail: str) -> str:
             line = "smoke tests FAILED: " + ", ".join(sorted({name.split("#")[0] for name in smoke[1].split(", ")}))
         lines.append(line)
     return ([line for line in lines if "FAIL" in line or "BLOCKED" in line] or lines or ["validation failed"])[-1]
+
+
+def text_mark(issue: dict) -> str:
+    """A digest of the story's title and body, which differs once either is edited (#1783)."""
+    return hashlib.sha256(f"{issue.get('title')}\n{issue.get('body')}".encode()).hexdigest()
 
 
 def skip_reason(issue: dict, repo: Path | None = None) -> str:
@@ -1253,6 +1260,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 return 1
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too (#1496)
                 notify(f"#{n} needs you. The story says what to do.")
+            for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again (#1783)
+                if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
+                    del state["carried"][n]
+                    state["blocked"].remove(n)
             skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | {i["number"] for i in running.values()} | set(committed)
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
@@ -1332,6 +1343,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 skipped.pop(issue["number"], None)  # a story that starts was not skipped at the run's end
                 reasons.pop(issue["number"], None)
                 io.claim(issue["number"], issue.get("size") or "")
+                state.setdefault("texts", {})[issue["number"]] = text_mark(issue)  # the text its builder was given
                 running[pool.submit(work_story, io, issue, state, enqueue)] = issue
                 io.last_start = time.monotonic()
                 busy.append(areas)
@@ -1478,6 +1490,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
     holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
+    STOPPED_ENV goes to the restart the same way. Its run-end row counts the stories it names as stopped, and `carried` says how many of them
+    its count holds, so a total over both runs counts none twice (#1783).
     The run-end row of a run that met a usage limit holds `usage_limit`, and `reset` in epoch seconds when one was read (#1677).
     A run that ends without restarting reads bug intake, and one that also was not stopped and did not crash then clears what runs leave (#1712).
     `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
@@ -1513,6 +1527,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
     code, state, ran, restart = 0, new_state(), False, False
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it (#1650)
+    state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
+    state["blocked"], state["texts"] = list(state["carried"]), dict(state["carried"])
     try:
         if not (taken := take_run(io, slug, f"drain {repo.name}")):
             return 1 if taken is None else 0
@@ -1545,7 +1561,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
-                                **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit)
+                                **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
+                                **({"carried": len(state["carried"])} if state["carried"] else {}))
             try:
                 from lib import cmd_status
                 cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends (#1313)
@@ -1574,5 +1591,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         exit_now(130)
     if restart:  # the lock is gone, so the new process can take it
         ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
-        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends})
+        stopped = {n: state["texts"][n] for key in ("blocked", "base", "gone") for n in state.get(key, ())}
+        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends, STOPPED_ENV: json.dumps(stopped)})
     return code

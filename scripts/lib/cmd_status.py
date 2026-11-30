@@ -310,9 +310,10 @@ def run_end_line(row: dict) -> str:
 
 
 def run_total(rows: list[dict]) -> dict:
-    """The last row of ROWS, one run from run_rows, with its landed and stopped counts summed over the run and the runs that restarted into it (#1490, #1570)."""
+    """The last row of ROWS, one run from run_rows, with its landed and stopped counts summed over the run and the runs that restarted into it (#1490, #1570). A story a restart carried over counts once (#1783)."""
     ends = [r for r in rows if r["stage"] == "run-end"]
-    return {**rows[-1], **{key: sum(r.get(key, 0) for r in ends) for key in ("landed", "stopped")}}
+    landed = sum(r.get("landed", 0) for r in ends)
+    return {**rows[-1], "landed": landed, "stopped": sum(r.get("stopped", 0) - r.get("carried", 0) for r in ends)}
 
 
 def last_run(log: list[dict], slug: str = "") -> list[str]:
