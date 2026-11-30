@@ -697,11 +697,11 @@ class Transcripts(HealthBase):
         super().setUp()
         self.claude = self.root / ".claude"
         self.claude.mkdir()
-        self.set_window(183000)
+        self.set_window(283000)
         home = self.root / "oc-home"
         home.mkdir()
         self.record = home / health.AUTO_COMPACT_RECORD
-        self.record.write_text(json.dumps({"window": 183000, "at": self.SET_AT}))
+        self.record.write_text(json.dumps({"window": 283000, "at": self.SET_AT}))
         clean = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
         for patch in (mock.patch.dict(os.environ, {**clean, "OLIVERCODE_HOME": str(home)}, clear=True),
                       mock.patch.object(health, "MANAGED_SETTINGS", self.root / "managed.json")):
@@ -729,7 +729,7 @@ class Transcripts(HealthBase):
 
 
 class AutoCompact(Transcripts):
-    """After install set the window, health counts the chats summarized and the ones that grew past 250,000 tokens unsummarized (#1749)."""
+    """After install set the window, health counts the chats summarized and the ones that grew past 300,000 tokens unsummarized (#1749, #1758)."""
 
     def check(self):
         return quiet(health._check_auto_compact, self.claude)
@@ -739,7 +739,7 @@ class AutoCompact(Transcripts):
         self.assertEqual(((0, 0, 0), ""), self.check())
 
     def test_no_chat_long_enough_yet(self):
-        self.chat("short", self.reply(90_000))
+        self.chat("short", self.reply(90_000), self.reply(290_000, "m3"))  # past the window, under 300,000: no warning
         self.chat("before", self.reply(900_000, "m2", after=-60), self.summary(900_000, after=-60))
         result, out = self.check()
         self.assertEqual((0, 0, 0), result)
@@ -747,15 +747,15 @@ class AutoCompact(Transcripts):
         self.assertNotIn("[WARN]", out)
 
     def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
-        self.chat("long", self.reply(149_000), self.summary(150_000), self.reply(40_000, "m2"))
-        self.chat("copy", self.summary(150_000))  # a resumed chat holds the same marker
+        self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
+        self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
         result, out = self.check()
         self.assertEqual((1, 0, 0), result)
-        self.assertIn("[OK] 1 chat(s) summarized automatically since install set autoCompactWindow 183000", out)
+        self.assertIn("[OK] 1 chat(s) summarized automatically since install set autoCompactWindow 283000", out)
         self.assertNotIn("secret", out)
 
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
-        self.chat("a", self.reply(260_000, "a"), self.reply(300_000, "a2"))
+        self.chat("a", self.reply(260_000, "a"), self.reply(310_000, "a2"))
         self.chat("b", self.summary(960_000, uuid="b"))  # summarized only far past the window
         self.chat("asked", self.summary(120_000, trigger="manual", uuid="c"))
         self.chat("side", self.reply(400_000, "s", isSidechain=True))
@@ -764,7 +764,7 @@ class AutoCompact(Transcripts):
         result, out = self.check()
         self.assertEqual((0, 0, 1), result)
         self.assertIn("no chat has been summarized early", out)
-        self.assertIn("[WARN] 2 chat(s) passed 250,000 tokens", out)
+        self.assertIn("[WARN] 2 chat(s) passed 300,000 tokens", out)
 
     def test_another_window_set_since_is_named_and_nothing_is_counted(self):
         self.set_window(900000)
@@ -785,12 +785,12 @@ class ChatStart(Transcripts):
     def test_a_heavy_median_start_warns_with_the_point_and_the_servers(self):
         (self.root / ".claude.json").write_text(json.dumps({"mcpServers": {"github": {}},
                                                             "projects": {"/work/repo": {"mcpServers": {"db": {}}}}}))
-        self.chat("a", self.reply(84_000, cwd="/work/repo"), self.reply(90_000, "m2"))
-        self.chat("b", self.reply(80_000, "b", cwd="/work/repo"))
+        self.chat("a", self.reply(124_000, cwd="/work/repo"), self.reply(130_000, "m2"))
+        self.chat("b", self.reply(120_000, "b", cwd="/work/repo"))
         result, out = self.check()
         self.assertEqual((0, 0, 1), result)
-        self.assertIn("[WARN] the median chat starts at 82,000 tokens", out)
-        self.assertIn("183,000-token auto-compact point", out)
+        self.assertIn("[WARN] the median chat starts at 122,000 tokens", out)
+        self.assertIn("283,000-token auto-compact point", out)
         self.assertIn("db, github", out)
         self.assertIn("`/mcp`", out)
         self.assertNotIn("secret", out)
