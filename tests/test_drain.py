@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from _support import REPO_ROOT, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
@@ -68,6 +68,7 @@ class FakeIo:
     def landed_lead(self, i): return self.leads.get(i["number"])
     def newly_gated(self, issues): return []
     def staged(self): return False
+    def write_refusal(self): return ""
     def stopped(self, n, reason): self.stops_logged = getattr(self, "stops_logged", []) + [(n, reason)]
 
     def blockers(self, i, still_open):
@@ -1802,8 +1803,9 @@ class TestRealIo(unittest.TestCase):
 
     def test_a_release_that_cannot_be_posted_keeps_the_claim_until_a_run_that_can_write(self):  # #1603
         budget, claim = cmd_drain.gh_budget, cmd_drain.cmd_dispatch._local_claim
+        git(self.repo, "remote", "add", "origin", "https://github.com/o/r.git")
         posted = []
-        ok = lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", "")
+        ok = lambda args: access(args[1:]) or posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", "")
         failed = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502:\nbad gateway")
         for n, (cause, patch, runner, agent) in enumerate((
                 ("rate limit was hit", mock.patch.object(budget, "refusal", lambda resource="": "GitHub's rate limit was hit" if resource != "graphql" else ""), ok, "drain"),
@@ -1833,6 +1835,64 @@ class TestRealIo(unittest.TestCase):
         sent = []
         cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append((argv, cwd)) or subprocess.CompletedProcess(argv, 0, "", ""))
         self.assertEqual([(["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=Drain blocked: validation failed."], str(self.repo))], sent)
+
+
+class OwnRepoOnly(unittest.TestCase):
+    """A drain or dispatch of a repo OliverCode may not write in takes no lock, posts no claim or release and starts no builder (#1744)."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        self.repo = temp_dir(self)
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
+        scratch_repo(self.repo, branch="main")
+        cmd_drain.cmd_dispatch._local_claim("o/r", 9, time.time(), write="drain")  # a claim a stopped run left
+        self.sent = []
+
+    def runner(self, reply):
+        """A gh whose read of the account's access gets REPLY, and whose other calls read story 7."""
+        def gh(args):
+            self.sent.append(args)
+            if access(args[1:]):
+                return reply
+            story = {**issue(7), "state": "open", "comments": []}
+            return subprocess.CompletedProcess(args, 0, json.dumps([[]] if "--slurp" in args else story), "")
+        return gh
+
+    def runs(self, reply):
+        """(exit code, output) of a drain, then of a dispatch of story 7."""
+        no_builder = mock.patch.object(cmd_drain, "work_story", side_effect=AssertionError("a builder started"))
+        with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a run started")), \
+                mock.patch.object(cmd_drain.run_lock, "acquire", side_effect=AssertionError("the lock was taken")), no_builder:
+            yield quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: cmd_drain.Io(repo, slug, runner=self.runner(reply)))
+            yield quiet(cmd_drain.cmd_dispatch.command_dispatch, ["7"], runner=self.runner(reply), repo=self.repo)
+
+    def refused(self, said, reply=None):
+        for code, out in self.runs(reply or access(["repos/o/r"])):
+            self.assertEqual((1, 1), (code, len(out.splitlines())), out)
+            self.assertIn("Refused: no run starts for ", out)
+            self.assertIn(said, out)
+        self.assertEqual([], [a for a in self.sent if any(x.startswith("body=") for x in a)])
+        self.assertEqual("held by drain", cmd_drain.cmd_dispatch._local_claim("o/r", 9, time.time()))
+
+    def test_a_folder_with_no_origin_starts_nothing(self):
+        self.refused("has no origin")
+
+    def test_a_repo_the_account_cannot_push_to_starts_nothing(self):
+        git(self.repo, "remote", "add", "origin", "https://github.com/o/r.git")
+        self.refused("cannot push to o/r", access(["repos/o/r"], push=False))
+
+    def test_an_unread_access_starts_nothing(self):
+        git(self.repo, "remote", "add", "origin", "https://github.com/o/r.git")
+        self.refused("could not be read: HTTP 502", subprocess.CompletedProcess([], 1, "", "HTTP 502"))
+
+    def test_the_users_own_repo_takes_its_run_and_releases_the_stale_claim(self):
+        git(self.repo, "remote", "add", "origin", "git@github.com:o/r.git")
+        io = cmd_drain.Io(self.repo, "o/r", runner=self.runner(access(["repos/o/r"])))
+        with mock.patch.object(cmd_drain, "status_page", return_value=""):
+            self.assertTrue(quiet(cmd_drain.take_run, io, "o/r", "drain r")[0])
+        self.assertEqual(1, len([a for a in self.sent if any(x.startswith("body=Claim released") for x in a)]))
+        cmd_drain.run_lock.release("o/r", os.getpid())
 
 
 class RunnerWrites(unittest.TestCase):
@@ -2504,6 +2564,15 @@ class SettleStopped(unittest.TestCase):
             io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, code, "", stderr))
             with mock.patch.object(cmd_drain.gh_budget, "enqueue"):
                 self.assertEqual(posted, io.comment(1, "x"), stderr)
+
+    def test_a_repo_oliver_code_may_not_write_in_gets_no_reviewer_and_no_write_and_one_line_says_why(self):  # #1744
+        io = SettleIo([issue(1)])
+        io.write_refusal = lambda: "this account cannot push to o/r"
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual(([], 0, {}), (self.asked, io.sent, self.repo["seen"]))
+        self.assertEqual(["No stopped story of o/r is judged: this account cannot push to o/r."], self.said)
+        self.assertUntouched(io)
 
     def test_a_fault_in_the_judging_never_ends_the_run(self):
         with mock.patch.object(settle_stopped, "settle", side_effect=ValueError("boom")), mock.patch.object(sys, "stderr") as err:

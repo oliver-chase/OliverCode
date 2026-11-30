@@ -67,6 +67,13 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def access(args, push=True):
+    """The reply to the read of the account's push access (log_action.write_refusal, #1744), or None for any other `gh api` call."""
+    if len(args) == 1 and args[0].startswith("repos/") and args[0].count("/") == 2:
+        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
+    return None
+
+
 def recorded_writes(home):
     """The stamps of the GitHub writes recorded in the OliverCode `home` (gh-writes.json), or [] when none were."""
     path = Path(home) / "gh-writes.json"

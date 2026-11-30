@@ -325,13 +325,20 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     back on Ready. `may_review` is asked before each reviewer, a rewrite's second one included, and says whether the run has the time and money for one.
     For an answered story it is asked with True, since a run that is ending still judges that one. `only` is one answered
     question, whose story alone is judged. `repo` is the run record's entry: `seen` holds the time of each story's last recorded stop, `judgements` each
-    story's newest try in the run, and `answers` the answered questions already judged on."""
+    story's newest try in the run, and `answers` the answered questions already judged on. Where OliverCode may write nothing, no reviewer starts and
+    nothing is written: the reason is said, or kept as `refused` for the caller that passed `only` (#1744)."""
     seen, judgements = repo.setdefault("seen", {}), repo.setdefault("judgements", {})
     answered = {int(QUESTION_KEY.fullmatch(only["key"])[2]): only} if only else answers(repo, record["start"])
     found = stopped_stories(repo, record["start"])
     new = {} if only else {n: rows for n, rows in found.items() if seen.get(str(n)) != rows[-1].get("at")}
     stops = {**new, **{n: found.get(n, []) for n in answered}}
     if not stops or gh_budget.refusal():
+        return []
+    if why := io.write_refusal():
+        if only:
+            repo["refused"] = why  # judge_answer says it in its own line
+        else:
+            say(f"No stopped story of {io.slug} is judged: {why}.")
         return []
     io.send_cards()  # the drain only queued where it put each card
     issues = read_open(io)
@@ -426,7 +433,7 @@ def judge_answer(item: dict, say=print) -> None:
         except Exception as exc:  # noqa: BLE001 -- the answer is already recorded, so the fault is only said
             why = f"{type(exc).__name__}: {exc}"
     if str(n) not in repo.get("judgements", {}):
-        say(f"#{n} was not judged: {why}. The answer stays on owner step #{item['id']}.")
+        say(f"#{n} was not judged: {repo.get('refused') or why}. The answer stays on owner step #{item['id']}.")
 
 
 def sweep_findings(repo: dict) -> list[str] | None:
@@ -659,17 +666,21 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
 def groom(record: dict, repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
     """Groom the repo's open stories once when the run starts, and once more when their number has grown by a quarter (#1667). One fresh reviewer, never
     below Sonnet, reads the repo's own stories and the board sweep's findings, and proposes operations. Each is read again and its claim checked before it
-    is written, and a reply with no verdict, a secret or another repo's name changes nothing. `may_review` is asked before the reviewer starts. Returns True
-    when the reviewer was asked, which the growth groom counts as the run's one."""
+    is written, and a reply with no verdict, a secret or another repo's name changes nothing. `may_review` is asked before the reviewer starts. Where
+    OliverCode may write nothing, one line says why, no reviewer starts and a later call tries again (#1744). Returns True when the reviewer was asked,
+    which the growth groom counts as the run's one."""
     state = repo.setdefault("groom", {})
     if gh_budget.refusal() or (issues := read_open(io)) is None:
         return False
     count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
     first = "count" not in state
+    if not first and (state.get("grown") or not (count > state["count"] and count >= state["count"] * GROW)):
+        return False
+    if why := io.write_refusal():
+        say(f"The backlog of {io.slug} is not groomed: {why}.")
+        return False
     if first:
         state["count"] = count
-    elif state.get("grown") or not (count > state["count"] and count >= state["count"] * GROW):
-        return False
     stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
     if not stories or not may_review():
         return False

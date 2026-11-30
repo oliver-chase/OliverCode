@@ -264,11 +264,20 @@ def story_body(wt: Path, story: str) -> str | None:
     return _gh(f"repos/{slug}/issues/{story}", "--jq", '.body // ""') if slug else None
 
 
-def _story_comment(wt: Path, story: str, text: str, told: set[str]) -> None:
+def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
     """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment. A failed post changes nothing about
-    the landing, whose log already says it (#1073)."""
+    the landing, whose log already says it (#1073). Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
+    why once and the landing goes on (#1744)."""
     if text not in told and (slug := _story_slug(wt)):
         told.add(text)
+        from log_action import write_refusal  # noqa: PLC0415 -- backlog_setup puts the backlog scripts on the path
+        if why := write_refusal(slug, _main_checkout(wt) or wt, intake.gh_api):
+            line = f"No comment is posted on story #{story}: {why}."
+            if line not in told:
+                told.add(line)
+                log.write(line + "\n")
+                print(line, flush=True)
+            return
         _gh(f"repos/{slug}/issues/{story}/comments", "-f", f"body={text}")
 
 
@@ -806,7 +815,7 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         if outside:
             names = ", ".join(outside)
             log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area ({', '.join(area)}).\n")
-            _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. The Files area is {', '.join(area)}.", told)
+            _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. The Files area is {', '.join(area)}.", told, log)
         refused, gone = weakening(wt, f"origin/{base}", body)
         if refused:
             log.write(refused + "\n")
@@ -814,7 +823,7 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         if gone:
             names = ", ".join(gone)
             log.write(f"Removed tests that story #{story} names: {names}.\n")
-            _story_comment(wt, story, f"This commit removes the tests the story names: {names}.", told)
+            _story_comment(wt, story, f"This commit removes the tests the story names: {names}.", told, log)
         tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
         passed = validated.recorded_pass(tree) if tree else None  # a pass on record for this tree stands; a rebase that changed it has none (#910)
         if passed:

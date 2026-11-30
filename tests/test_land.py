@@ -1,5 +1,6 @@
 """`olivercode land` pushes a worktree to main and keeps the main checkout level with it (#608)."""
 
+import io
 import json
 import os
 import shutil
@@ -12,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
@@ -1627,10 +1628,40 @@ class TestStoryReads(Base):
             self.assertIsNone(REAL_STORY_BODY(self.wt, "9"))
 
     def test_the_comment_posts_to_the_story_over_rest(self):
-        with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), \
+        with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), mock.patch("log_action.write_refusal", return_value=""), \
                 mock.patch.object(cmd_land.subprocess, "run") as run:
-            REAL_STORY_COMMENT(self.wt, "9", "Landing refused.", set())
+            REAL_STORY_COMMENT(self.wt, "9", "Landing refused.", set(), io.StringIO())
         self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9/comments", "-f", "body=Landing refused."], run.call_args.args[0])
+
+
+class TestLandingCommentsOnlyInTheUsersRepo(Base):
+    """A landing posts its story comment only in a repo the account can push to, and lands as before (#1744)."""
+
+    def setUp(self):
+        super().setUp()
+        self.comment.side_effect = REAL_STORY_COMMENT
+        self.body = "Files area: a.txt"  # b.txt is outside it, so the landing has a comment to post
+        slug = "/".join(cmd_land.backlog_setup.origin_owner_name(self.main)).lower()
+        self.read = f"repos/{slug}"
+        p = mock.patch.object(cmd_land, "_gh"); self.sent = p.start(); self.addCleanup(p.stop)
+
+    def land_with(self, push):
+        with mock.patch.object(cmd_land.intake, "gh_api", side_effect=lambda args: access(args, push)) as gh:
+            code, out = self.land()
+        self.assertEqual((0, [mock.call([self.read])]), (code, gh.call_args_list), out)
+        self.assertIn("Add b (#9)", git(self.root / "origin.git", "log", "main", "--format=%s").stdout)
+        return out
+
+    def test_a_repo_the_account_cannot_push_to_lands_with_one_line_and_no_comment(self):
+        out = self.land_with(False)
+        self.sent.assert_not_called()
+        lines = [line for line in out.splitlines() if line.startswith("No comment is posted on story #9")]
+        self.assertEqual(1, len(lines), out)
+        self.assertIn("point origin at your own repo", lines[0])
+
+    def test_the_users_own_repo_gets_the_comment_as_before(self):
+        self.assertNotIn("No comment is posted", self.land_with(True))
+        self.assertIn("outside the Files area: b.txt", self.sent.call_args.args[2])
 
 
 class TestLandingWritesAreCounted(Base):
@@ -1640,13 +1671,14 @@ class TestLandingWritesAreCounted(Base):
         super().setUp()
         self.home = temp_dir(self)
         for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""}),
-                  mock.patch.object(cmd_land, "_story_slug", return_value="o/r")):
+                  mock.patch.object(cmd_land, "_story_slug", return_value="o/r"), mock.patch.object(cmd_land, "_main_checkout", return_value=None),
+                  mock.patch("log_action.write_refusal", return_value="")):
             p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"check_runs": []}'))
         self.sent = p.start(); self.addCleanup(p.stop)
 
     def test_a_comment_and_a_label_each_record_one_write(self):
-        REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
+        REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
         self.assertEqual(1, len(recorded_writes(self.home)))
         cmd_land._gh("repos/o/r/issues/9/labels", "-f", "labels[]=on-main")
         self.assertEqual(2, len(recorded_writes(self.home)))
@@ -1661,7 +1693,7 @@ class TestLandingWritesAreCounted(Base):
             with self.subTest(lane=lane), mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": lane}):
                 (self.home / "gh-writes.json").write_text(json.dumps(seeded))
                 self.sent.reset_mock()
-                REAL_STORY_COMMENT(self.wt, "9", "Landed.", set())
+                REAL_STORY_COMMENT(self.wt, "9", "Landed.", set(), io.StringIO())
                 self.assertEqual((1, len(seeded) + 1), (self.sent.call_count, len(recorded_writes(self.home))))
                 self.assertEqual({kind}, {type(t) for t in recorded_writes(self.home)})
 

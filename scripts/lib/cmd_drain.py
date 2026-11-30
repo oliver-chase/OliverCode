@@ -239,6 +239,10 @@ class Io:
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
         return (self.runner or cmd_dispatch.gh)(args)
 
+    def write_refusal(self) -> str:
+        """Why this run may write nothing in its repo, or "" when it may (#1744)."""
+        return cmd_dispatch.log_action.write_refusal(self.slug, self.repo, lambda args: self.gh(["api", *args]))
+
     def write(self, args: list[str]):
         """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
         story wrong (#1692). While REST is held nothing is sent, so nothing is recorded. A claim or release comment reserves its own write instead."""
@@ -1380,9 +1384,13 @@ def local_claims(slug: str) -> list[int]:
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") in ("drain", "dispatch") or mine.get("release")))
 
 
-def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool:
+def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool | None:
     """Take the repo's run lock, or join the run that holds it (#992). True when this process now holds the run. When another run is live, `want` is
-    appended to its queue, the holder is named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board."""
+    appended to its queue, the holder is named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
+    None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released (#1744)."""
+    if why := io.write_refusal():
+        say(f"Refused: no run starts for {slug}: {why}.")
+        return None
     now = time.time()
     held, taken, why = run_lock.acquire(slug, who, now, page=status_page(), want=want)
     if held:
@@ -1486,8 +1494,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     code, state, ran, restart = 0, new_state(), False, False
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it (#1650)
     try:
-        if not take_run(io, slug, f"drain {repo.name}"):
-            return 0
+        if not (taken := take_run(io, slug, f"drain {repo.name}")):
+            return 1 if taken is None else 0
         ran = True
         with run_lock.Heartbeat(slug, pid, also=getattr(io, "refresh_claims", None)):
             code = drain(io, state, sleep=sleep)

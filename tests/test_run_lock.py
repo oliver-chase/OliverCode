@@ -26,6 +26,7 @@ class FakeIo:
         self.slug, self.released, self.drained = slug, [], 0
 
     def release(self, n): self.released.append(n)
+    def write_refusal(self): return ""
 
 
 class LockCase(unittest.TestCase):

@@ -78,6 +78,7 @@ class RunIo:
     def landed_lead(self, issue): return None
     def save_work(self, wt, n): return []  # a clean worktree, so the stop comment is today's (#1328)
     def staged(self): return False
+    def write_refusal(self): return ""
 
 
 class DispatchCase(unittest.TestCase):

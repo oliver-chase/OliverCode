@@ -145,17 +145,21 @@ def _body(path: Path, gaps: list, epic: int) -> str:
 
 def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | None:
     """File one repair story for the setup gaps, under the repo's errorEpic, and return the number of the filed or already open one.
-    A missing epic is named by its config key."""
+    A missing epic is named by its config key, and a repo OliverCode may not write in by the reason (#1744)."""
     from lib.local_config import OC_ROOT
     if not gaps:
         return None
-    found = intake.destination(path, OC_ROOT) if intake.has_backlog_config(path) else None
-    if not found:
+    asked: dict = {}
+    found = intake.epic_of(path, OC_ROOT, asked=asked) if intake.has_backlog_config(path) else None
+    if found and found[2] == "refused":
+        problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no repair story is filed: {asked[found[0], path]}"))
+        return None
+    if not found or found[2] not in ("open", "closed"):
         config = path / (intake.BACKLOG_CONFIG if (path / intake.BACKLOG_CONFIG).is_file() else intake.LOCAL_BACKLOG_CONFIG)
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no errorEpic to file a repair story under: "
                                          f"set the errorEpic key, to an epic's issue number, in {config}"))
         return None
-    slug, epic = found
+    slug, epic = found[:2]
     title = TITLE.format(name=path.name)
     opened = open_issues.fetch(slug)
     waiting = [issue for issue in opened or [] if str(issue.get("title", "")).startswith(title)]
