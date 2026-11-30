@@ -557,6 +557,7 @@ def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
             "Second opinion skipped: bug intake wrote this from the run log with no model call.\n\n"
             "Fit: the smallest change that speeds up the parts named, in the code that exists.\n\n"
             "Repeatable: yes, once for each repo and budget.\n\n"
+            "Left out: the test modules the run log does not name, because the budget breach comes from the slowest ones.\n\n"
             f"Epic: #0\nBlocked by: none.\nPriority: P1. Size: S. Work type: Story.\n\nFound by bug intake ({sig}).\n")
     return f"Speed up {name} validation, which runs past its {budget}s budget"[:120], body
 

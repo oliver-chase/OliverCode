@@ -19,4 +19,6 @@ Priority: P1. Size: S. Work type: Story.
 
 Existing coverage checked: a search of the repo for this behavior finds none.
 
+Left out: a retry of the alert after a failed send, because one same-day message is what the owner asked for.
+
 Files area: skills/backlog/scripts/check_story_format.py
