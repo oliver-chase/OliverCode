@@ -182,18 +182,6 @@ def _show(item: dict) -> str:
     return f"  #{item['id']} {item['step']} ({how}; session {item['session']}, {item['created'][:10]})"
 
 
-def waiting_steps(session: str) -> str:
-    """The two calls that make a session waiting on the owner easy to find: an "Owner ·" title and a pin (#649)."""
-    return (f'Title: call set_session_title for {session} with "{OWNER_PREFIX}" in front of its current title.\n'
-            f"Pin: call set_pinned for {session} with pinned=true.")
-
-
-def answered_steps(session: str) -> str:
-    """The calls that undo waiting_steps once the owner has answered: the prefix comes off and the pin returns to the session's role."""
-    return (f'Title: call set_session_title for {session} with its title without the "{OWNER_PREFIX}" prefix.\n'
-            f"Pin: call set_pinned for {session} with pinned=false.")
-
-
 def resume_steps(item: dict) -> str:
     """What the agent does once the owner says a prepared step is done: check the result, then carry on (#635)."""
     check = item.get("check") or "the page in the tab or the service's API"
@@ -230,7 +218,6 @@ def command_owner(argv: list[str]) -> int:
             print(f"Refused: {exc}. Nothing was written.")
             return 1
         print(f"Queued owner step #{item['id']} in {path()}")
-        print(waiting_steps(item["session"]))
         return 0
     if sub == "list" and not rest:
         open_items = [i for i in items() if i["status"] == "open"]
@@ -249,8 +236,6 @@ def command_owner(argv: list[str]) -> int:
         print(f"Closed owner step #{found['id']}")
         if found.get("tab"):
             print(resume_steps(found))
-        if not any(i["status"] == "open" and i["session"] == found["session"] for i in items()):
-            print(answered_steps(found["session"]))
         if answer:
             from lib import settle_stopped  # it imports this module
             settle_stopped.judge_answer({**found, "answer": answer})
