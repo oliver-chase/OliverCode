@@ -134,7 +134,7 @@ git fetch upstream && git merge upstream/main        # resolve conflicts deliber
 bash scripts/qa/rehearse-install.sh && scripts/olivercode sync-hooks
 ```
 
-Your own state lives outside the tracked files, so an update never touches it. Settings such as the audit mode sit in the git-ignored `olivercode.local.json`, and a key you never set takes the default a release ships. Other state sits under `~/.olivercode`. Your own repo and Project go in `docs/backlog-config.local.json`, which is git-ignored and overrides the tracked example. When a release moves a state file, install moves your copy once and keeps a backup in `~/.olivercode/backups`.
+Your own state lives outside the tracked files, so an update never touches it. Settings such as the audit mode sit in the git-ignored `olivercode.local.json`, and a key you never set takes the default a release ships. Other state sits under `~/.olivercode`. Your own repo and Project go in `docs/backlog-config.local.json`, which is git-ignored and overrides the tracked example.
 
 ### Installed checkout stays level with origin
 
@@ -164,6 +164,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `skillsRoot`: the folder for personal skills, which the skill checks read
 - `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees` and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
+- `timeZone`: the zone times print in. Unless it names a zone, such as `Europe/London`, or `local` for this computer's zone, times show New York time
 - `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo for a folder that has no origin and reports the folder to the owner
 - `watchRoots` and `allowOutside`: the folders `olivercode place` scans for strays, and checkouts allowed to stay elsewhere
 - `liveCopies`: each path a running bot reads, mapped to its agent copy. `install` fails when OliverCode runs from a live path and name the agent copy to use
