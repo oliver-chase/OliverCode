@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from lib import cmd_boardsweep, cmd_ghreplay, launchd, maintain  # noqa: E402
+from lib import cmd_ghreplay, cmd_version, launchd, maintain  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd exists only on macOS")
@@ -28,7 +28,7 @@ class TestJobPath(unittest.TestCase):
         return plistlib.loads(plist.read_bytes())
 
     def test_a_job_built_by_launchd_job_runs_with_the_folder_holding_gh(self):
-        self.assertEqual("/opt/homebrew/bin", self.installed(cmd_boardsweep)["EnvironmentVariables"]["PATH"].split(":")[0])
+        self.assertEqual("/opt/homebrew/bin", self.installed(cmd_version)["EnvironmentVariables"]["PATH"].split(":")[0])
 
     def test_a_job_with_its_own_plist_builder_runs_with_the_folder_holding_gh(self):
         for module in (cmd_ghreplay, maintain):
@@ -49,17 +49,17 @@ class TestSchedulingOffMac(unittest.TestCase):
         return code, "\n".join(out)
 
     def test_every_schedule_prints_the_cron_line_and_exits_one_without_launchctl(self):
-        code, out = self.run_schedule(cmd_boardsweep)
+        code, out = self.run_schedule(cmd_ghreplay)
         self.assertEqual(1, code)
-        self.assertIn("*/30 * * * * ", out)
-        self.assertIn("board sync", out)
+        self.assertIn("*/10 * * * * ", out)
+        self.assertIn("gh-limit replay", out)
 
     def test_a_calendar_job_becomes_a_daily_cron_line(self):
         line = launchd.cron_line({"ProgramArguments": ["py", "oc", "x"], "StartCalendarInterval": {"Hour": 3, "Minute": 30}, "StandardOutPath": "/l/x.out"})
         self.assertEqual("30 3 * * * py oc x >> /l/x.out 2>&1", line)
 
     def test_unscheduling_names_the_cron_line_to_delete(self):
-        code, out = self.run_schedule(cmd_boardsweep, on=False)
+        code, out = self.run_schedule(cmd_ghreplay, on=False)
         self.assertEqual(1, code)
         self.assertIn("crontab -e", out)
 

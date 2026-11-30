@@ -268,17 +268,20 @@ def _schedule_jobs() -> None:
     _removed_callers(Path.home() / ".claude" / "scheduled-tasks", launchd.agents_dir(Path.home()))
 
 
-REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page"))
+REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep"))
 
 
 # Each launcher command an older release had, with what replaces it.
 REMOVED_COMMANDS = {
+    "board sync": "closing a story with the backlog skill sets its card, and a board sweep reports the rest",
     "conform": "`olivercode health` checks this machine and the hooks of your private repos",
+    "decisions": "`olivercode owner done ID --answer` records an answer to a queued question, and the saved records stay",
     "fleet-sync": "nothing pulls or pushes your repos for you, so run git pull and git push in each",
     "gated": "put the check in front of the command in your own job, as `CHECK && COMMAND`",
     "init-fleet": "name your private repos under privateRepos in olivercode.local.json",
     "queue": "validation runs directly and maxBuilders in olivercode.local.json limits the load. "
              "A validate.sh that still looks for validate-queue says so and runs without it",
+    "rule": "put the check in the repo's own validation script and remove the line that runs rule check. owner-rules.json is no longer read",
     "run": "`olivercode dispatch N` or `olivercode drain REPO` builds a story",
 }
 
@@ -351,8 +354,8 @@ def close_fleet_sync_items() -> list[int]:
 
 def _defined_labels() -> list[str]:
     """The labels of the jobs this code creates."""
-    from lib import cmd_boardsweep, cmd_ghreplay, cmd_version, maintain
-    return [m.LABEL for m in (cmd_boardsweep, cmd_ghreplay, cmd_version, maintain)]
+    from lib import cmd_ghreplay, cmd_version, maintain
+    return [m.LABEL for m in (cmd_ghreplay, cmd_version, maintain)]
 
 
 def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:

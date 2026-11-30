@@ -35,11 +35,12 @@ class TestRetiredJobs(Base):
         agents = temp_dir(self)
         for label in cmd_install.REMOVED_JOBS:
             (agents / f"{label}.plist").write_text("<plist/>")
-        (agents / "com.olivercode.board-sweep.plist").write_text("<plist/>")
+        kept = "com.olivercode.gh-replay"
+        (agents / f"{kept}.plist").write_text("<plist/>")
         with mock.patch.object(maintain.subprocess, "run") as ran:
             gone = maintain.check_retired_jobs(True, agents)
         self.assertEqual(len(cmd_install.REMOVED_JOBS), len(gone))
-        self.assertEqual(["com.olivercode.board-sweep.plist"], sorted(p.name for p in agents.iterdir()))
+        self.assertEqual([f"{kept}.plist"], sorted(p.name for p in agents.iterdir()))
         self.assertEqual(len(cmd_install.REMOVED_JOBS), ran.call_count)
         self.assertTrue(all(c.args[0][:2] == ["launchctl", "bootout"] for c in ran.call_args_list))
         for label in ("com.olivercode.gap-sweep", "com.olivercode.burndown", "com.olivercode.sweep", "com.olivercode.lessons"):

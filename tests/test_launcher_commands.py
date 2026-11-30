@@ -350,9 +350,9 @@ class TestUninstall(HomeCase):
         return path
 
     def test_removes_every_job_this_checkout_creates_and_boots_each_out(self):
-        from lib import cmd_boardsweep, cmd_ghreplay, cmd_version, maintain
-        labels = [m.LABEL for m in (cmd_boardsweep, cmd_ghreplay, cmd_version, maintain)]
-        self.assertEqual(4, len(set(labels)))
+        from lib import cmd_ghreplay, cmd_version, maintain
+        labels = [m.LABEL for m in (cmd_ghreplay, cmd_version, maintain)]
+        self.assertEqual(3, len(set(labels)))
         labels.append("com.olivercode.from-a-newer-version")  # not in this code, but it runs this checkout
         plists = [self._plist(label, self.root) for label in labels]
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
@@ -368,9 +368,9 @@ class TestUninstall(HomeCase):
         self.assertIn(f"{len(labels)} scheduled job(s) removed", out)
 
     def test_install_removes_a_job_of_this_checkout_the_code_does_not_define(self):
-        from lib import cmd_boardsweep
+        from lib import cmd_ghreplay
         stale = self._plist("com.olivercode.dropped-job", self.root)
-        kept = self._plist(cmd_boardsweep.LABEL, self.root)
+        kept = self._plist(cmd_ghreplay.LABEL, self.root)
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
         ran = mock.Mock()
         with mock.patch.object(cmd_install.launchd, "supported", return_value=True):
