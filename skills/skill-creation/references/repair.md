@@ -14,7 +14,7 @@ python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 
 `$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs the checker.
 
-The checker covers rules 1, 2, 5, 6, 8, 16 and 17 in full. For rules 3 and 12 it covers only a skill that ships `.env.local.example` with no setup mode, and the rest of those rules is read in step 3. Record the count of findings per rule. This is the before number.
+The checker covers rules 1, 2, 5, 6, 8, 16 and 17 in full. For rules 3, 12 and 13 it covers only a missing setup step and an unnamed macOS command, and the rest of those rules is read in step 3. It also reports each cache folder. Record the count of findings per rule. This is the before number.
 
 ## 3. Read the judgment rules
 

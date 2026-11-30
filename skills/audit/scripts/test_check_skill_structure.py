@@ -395,7 +395,7 @@ class BaselineChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             skill = write_skill(tmp, "fam/doc-skill", "Body.\n")
             (skill / "a.md").write_text("Run `python3 $OC/skills/other-skill/scripts/x.py`.\n", encoding="utf-8")
-            with mock.patch.object(C, "OC_SKILLS", Path(tmp)):
+            with mock.patch.object(C.portability, "OC_SKILLS", Path(tmp)):
                 self.assertEqual(C.baseline_findings(skill), [])
 
     def test_history_notes(self):
@@ -422,6 +422,18 @@ class BaselineChecks(unittest.TestCase):
         self.assert_clean({".env.local.example": "KEY=\n", "references/first-setup.md": "Setup.\n"})
         self.assert_clean({".env.local.example": "KEY=\n", "SKILL.md": SKILL_HEAD.format(n="doc-skill") + "## Setup\nDo it.\n"})
         self.assert_clean({"references/a.md": "No example file here.\n"})
+
+    def test_an_opted_out_and_accepted_skill_still_reports_its_home_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            skill = write_skill(tmp, "doc-skill", "Open " + USERS + "ada/x.\n")
+            (skill / "SKILL.md").write_text('---\nname: doc-skill\ndescription: x\nmetadata:\n  portable: "false"\n---\n\nOpen ' + USERS + "ada/x.\n")
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "AUDIT-ACCEPTED.md").write_text("Accepted: home-path doc-skill/SKILL.md - kept\n")
+            self.assertEqual(C.portability.skill_scan(tmp)[0], [])
+            code, out = run_gate(tmp, "--baseline")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[baseline-local-path] SKILL.md:8 names ada", out)
 
     def test_default_mode_ignores_every_baseline_pattern(self):
         bad = {"references/a.md": USERS + "ada/x " + ADDRESS + " DECISIONS-1 Alice ../../x\n", "references/notes-v2.md": "x\n", ".env.local.example": "K=\n"}

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Portability: what stops a repo from being shared, found with no model.
+"""Portability: what stops a repo or a skill from working for someone else, found with no model.
 
 Usage:
-    portability.py [repo]   # prints one `kind  where  detail` row per blocker; exit 1 when any
-    portability.py --help   # prints this text
-The scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
+    portability.py [repo]            # the repo rows, then the skill rows of each skill in it; exit 1 when any
+    portability.py --skills [path]   # the skill rows alone, for a skill folder or any folder that holds skills
+    portability.py --help            # prints this text
+Each blocker prints as one `kind  where  detail` row. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
 counts and file paths only: never an address, a secret value or a commit hash. A path with a space prints in double quotes. A home-path row names the account folder.
 Kinds:
     secret-file      a tracked credential file (.env, key, token or credentials file)
@@ -13,24 +14,60 @@ Kinds:
     personal-email   `N-addresses`: author or committer addresses in history that are not noreply or example addresses
     history-secret   `N-commits`: commits whose diff changes a secret-shaped value or a private key (an added or a removed one)
     missing          no LICENSE, no README, or a .gitignore that does not ignore .env
+A skill is each folder with a SKILL.md at or below the path, links followed. Test files, binaries, `.env`, `.env.local`, files
+git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folders are not read. A skill row names
+`file:line` and ends with the fix. Under a `vendor` folder only home-path and email apply. Skill kinds:
+    home-path        a macOS, Linux or Windows home path whose account is no placeholder
+    email            an address that is not a noreply, example, test or git@host one
+    platform         a macOS command or AppleScript file, with no Mac or macOS named and no darwin test
+    setup            an example config, dependency file, plist or job-loading script, and no setup step
+    cache-folder     a `cache` or `.cache` folder that holds a file, ignored files included
+    outside-read     a path that leaves the skill folder, or another skill's scripts or .env.local
+`metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
+<file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
+drops a skill row.
 A `signals:` line lists personal-account terms in the docs, which help decide whether the repo should be
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
 
+import json
+import os
 import re
 import sys
 from pathlib import Path
 
-from _fleet import ACCEPTED_FILE, accepted, git, read, scan_root, tracked
+from _fleet import ACCEPTED_FILE, accepted, git, is_test, read, scan_root, tracked
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 HOME = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
-PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "alice", "bob", "jane", "pat", "foo", "test", "x"}
+PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com", re.I)
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
 # done_check.py reads the accepted rows from this file, so it names each accepted address by design.
+
+# Skill rules.
+OC_SKILLS = Path(__file__).resolve().parents[2]   # OliverCode's own skills/ folder, whose skills may read $OC/
+SKIP_DIRS = {"tests", "fixtures", "node_modules", ".venv", "__pycache__"}
+LOCAL_ENV = {".env", ".env.local"}
+SKILL_HOME_RES = [re.compile(r"(?<![\w.~}-])/(?:Users|home)/([A-Za-z0-9._-]+)"),
+                  re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z0-9._-]+)")]
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PARENT = re.compile(r"(?<![\w.])((?:\.\./)+[\w./-]+)")   # a bare `../` in prose is a mention, not a read
+OTHER_SKILL = re.compile(r"(?:\$\{?OC\}?|~|/)[^\s`'\"]*?skills/([\w.-]+)/(?:scripts/|\.env\.local)")
+SEP = r"(?:\s+|[\"'],\s*[\"'])"   # between a command and its next word, in a shell line or an argument list
+# Commands that only macOS has.
+MAC_COMMAND = re.compile(rf"\b(?:osascript|launchctl|pbcopy|pbpaste|mdfind|caffeinate|pmset|open{SEP}-a|defaults{SEP}(?:read|write))\b")
+MAC_NAMED = re.compile(r"(?i:\bmac ?os\b|\bOS X\b)|\bMacs?\b")
+LOADS_JOB = re.compile(rf"\blaunchctl{SEP}(?:load|bootstrap|submit)\b|\|\s*crontab\b(?!{SEP}-[lr])|\bcrontab{SEP}-(?![\w-])"
+                       r"|^\s*crontab\s+[\"']?[\w$./~{}][\w$./~{}-]*[\"']?\s*$", re.M)
+SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".applescript"}
+DEPENDENCY_FILES = {"requirements.txt", "Brewfile", "package.json"}
+EXAMPLE = r"\.(?:example|sample|template)"
+CONFIG_SUFFIX = r"\.(?:json|ya?ml|toml|ini|cfg|conf|env|plist|properties)"
+EXAMPLE_CONFIG = re.compile(rf"(?:^\..*|{CONFIG_SUFFIX}|config|settings|^env){EXAMPLE}$|{EXAMPLE}{CONFIG_SUFFIX}$", re.I)
+OPTED_OUT = re.compile(r"^metadata:[ \t]*\n(?:[ \t]+.*\n|\n)*?[ \t]+portable:[ \t]*([\"'])false\1", re.M)
 
 
 def identities(repo):
@@ -90,14 +127,197 @@ def personal_signals(texts):
     return found
 
 
+def repo_root(folder):
+    """The git repo that holds `folder`, links resolved, or None."""
+    real = Path(folder).resolve()
+    return next((d for d in (real, *real.parents) if (d / ".git").exists()), None)
+
+
+def ignored(folder, memo):
+    """The paths git ignores in the repo that holds `folder`. `memo` keeps one listing per repo."""
+    root = repo_root(folder)
+    if root not in memo:
+        listed = git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory") if root else ""
+        memo[root] = {os.path.join(root, p.rstrip("/")) for p in listed.split("\0") if p}
+    return memo[root]
+
+
+def walk(top, memo=None):
+    """(folder, subfolder names, file names) from `top` down, links followed and each real folder once. With a `memo`,
+    what git ignores is left out. SKIP_DIRS and dot folders are listed and not entered; the caller may clear the list."""
+    seen = set()
+    for folder, dirs, files in os.walk(top, followlinks=True):
+        real = os.path.realpath(folder)
+        if real in seen:
+            dirs.clear()
+            continue
+        seen.add(real)
+        if memo is not None:
+            skip = ignored(real, memo)
+            dirs[:], files = ([n for n in names if os.path.join(real, n) not in skip] for names in (dirs, files))
+        dirs.sort()
+        yield Path(folder), dirs, sorted(files)
+        dirs[:] = [n for n in dirs if n not in SKIP_DIRS and not n.startswith(".")]
+
+
+def own(skill, memo=None):
+    """`walk` over one skill's folders, a skill nested inside it left out."""
+    for folder, dirs, files in walk(skill, memo):
+        if folder != skill and "SKILL.md" in files:
+            dirs.clear()
+        else:
+            yield folder, dirs, files
+
+
+def text_of(path):
+    """A file's text, or None for a binary or unreadable file."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return None if b"\0" in data else data.decode("utf-8", errors="replace")
+
+
+def has_setup_section(text):
+    """Whether a markdown heading that contains "setup" has text under it."""
+    level, fenced = 0, False
+    for line in text.splitlines():
+        fenced ^= line.lstrip().startswith("```")
+        heading = None if fenced else re.match(r"(#{1,6})\s+(.*)", line)
+        if heading:
+            depth = len(heading[1])
+            level = 0 if depth <= level else level
+            if not level and "setup" in heading[2].lower():
+                level = depth
+        elif level and line.strip():
+            return True
+    return False
+
+
+def needs_setup(rel, text):
+    """Whether this file means a fresh copy of the skill needs a setup step."""
+    path = Path(rel)
+    if path.name == "package.json":
+        try:
+            return bool(json.loads(text or "").get("dependencies"))
+        except (ValueError, AttributeError):
+            return False
+    if path.name in DEPENDENCY_FILES or path.suffix == ".plist" or EXAMPLE_CONFIG.search(path.name):
+        return True
+    script = path.suffix in SCRIPT_SUFFIXES or (text or "").startswith("#!")
+    return bool(script and LOADS_JOB.search(text or ""))
+
+
+def setup_finding(texts):
+    """The fix when the skill needs a setup step and has none, else None."""
+    skill_md = texts.get("SKILL.md") or ""
+    needs = [rel for rel, t in texts.items() if "vendor" not in rel.split("/")[:-1] and needs_setup(rel, t)]
+    if not needs or has_setup_section(skill_md) or any(
+            rel.split("/")[0] in ("modes", "references") and "setup" in Path(rel).name.lower() and (t or "").strip()
+            for rel, t in texts.items()):
+        return None
+    names = ", ".join(needs)
+    if all(Path(rel).name in DEPENDENCY_FILES for rel in needs):
+        if all(Path(rel).name in skill_md for rel in needs):
+            return None
+        return f"no setup step for {names}; add this line to SKILL.md: `Before the first run, install from {names}.`"
+    return f"no setup step for {names}; add a `## Setup` heading to SKILL.md with the steps for each under it"
+
+
+def skill_findings(skill, memo=None):
+    """[(kind, path in the skill, line or None, fix)] of every skill rule on one skill folder, whether or not the skill
+    opted out or a row is accepted."""
+    skill, memo = Path(skill), {} if memo is None else memo
+    texts = {}
+    for folder, _, files in own(skill, memo):
+        for name in files:
+            rel = (folder / name).relative_to(skill).as_posix()
+            if name not in LOCAL_ENV and not is_test(rel) and (folder / name).is_file():
+                texts[rel] = text_of(folder / name)
+    skill_md = texts.get("SKILL.md") or ""
+    inside_oc = skill.resolve().is_relative_to(OC_SKILLS.resolve())
+    skill_root = os.path.normpath(skill.resolve())
+    out = {}   # a dict, so one line reports one thing once
+    for rel, text in texts.items():
+        if text is None:
+            continue
+        vendored = "vendor" in rel.split("/")[:-1]
+        mac_ok = vendored or MAC_NAMED.search(skill_md) or MAC_NAMED.search(text) or "darwin" in text.lower()
+        mac_fix = "add this line to SKILL.md: `Needs macOS.`"
+        if rel.endswith(".applescript") and not mac_ok:
+            out["platform", rel, 1, f"AppleScript runs on macOS only; {mac_fix}"] = None
+        for n, line in enumerate(text.splitlines(), 1):
+            for user in (u.rstrip(".") for rx in SKILL_HOME_RES for u in rx.findall(line)):
+                if user and user.lower() not in PLACEHOLDER_USERS:
+                    out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
+            for address in EMAIL.findall(line):
+                if address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and not SAFE_EMAIL.search(address):
+                    out["email", rel, n, "personal address; use an example.com one, or have the skill ask for it"] = None
+            if vendored:
+                continue
+            for command in [] if mac_ok else MAC_COMMAND.findall(line):
+                out["platform", rel, n, f"`{command}` runs on macOS only; {mac_fix}"] = None
+            for token in PARENT.findall(line):
+                target = os.path.normpath(os.path.join((skill / rel).resolve().parent, token))
+                if target != skill_root and not target.startswith(skill_root + os.sep):
+                    out["outside-read", rel, n, f"`{token}` leaves the skill folder; copy that file into the skill"] = None
+            for other in [] if inside_oc else OTHER_SKILL.findall(line):
+                if other not in (skill.name, skill.resolve().name):
+                    out["outside-read", rel, n, f"reads files of the `{other}` skill; copy what it needs into this skill"] = None
+    fix = setup_finding(texts)
+    if fix:
+        out["setup", "SKILL.md", 1, fix] = None
+    for folder, dirs, _ in own(skill):   # no memo: a cache that git ignores still travels with a copied folder
+        for name in dirs:
+            rel = (folder / name).relative_to(skill)
+            if name in ("cache", ".cache") and "vendor" not in rel.parts and any(f for _, _, f in os.walk(folder / name)):
+                out["cache-folder", rel.as_posix(), None, "delete the folder, and have the skill cache outside its own folder"] = None
+    return list(out)
+
+
+def skill_scan(target):
+    """(rows, opted-out skills, skills found) for each skill at or below `target`. A path prints from the repo root when
+    the skill sits in the target's repo, else from the target."""
+    target, memo, rows, opted, found = Path(target), {}, [], [], 0
+    home = repo_root(target)
+    for skill in [folder for folder, _, files in walk(target, memo) if "SKILL.md" in files]:
+        found += 1
+        root = repo_root(skill)
+        shown = lambda rel: ((skill.resolve() / rel).relative_to(root) if root and root == home
+                             else (skill / rel).relative_to(target)).as_posix()
+        front = re.match(r"---\n(.*?\n)---", (text_of(skill / "SKILL.md") or "").replace("\r\n", "\n"), re.S)
+        if front and OPTED_OUT.search(front[1]):
+            opted.append(shown("SKILL.md"))
+            continue
+        kept = accepted(root) if root else set()
+        for kind, rel, line, fix in skill_findings(skill, memo):
+            if root and (kind, (skill.resolve() / rel).relative_to(root).as_posix()) in kept:
+                continue
+            rows.append((kind, f"{shown(rel)}:{line}" if line else shown(rel), fix))
+    return rows, opted, found
+
+
+def quoted(path):
+    return f'"{path}"' if any(c.isspace() for c in path) else path
+
+
 def main(argv):
     if "--help" in argv or "-h" in argv:
         print(__doc__.strip())
         return 0
-    rows, signals = scan(scan_root(argv[1:], Path(".")))
+    target, skills_only = scan_root(argv[1:], Path(".")), "--skills" in argv
+    rows, signals = ([], {}) if skills_only else scan(target)
+    skill_rows, opted, found = skill_scan(target)
+    if skills_only and not found:
+        print(f"portability: no SKILL.md at or below {target}", file=sys.stderr)
+        return 2
+    rows += skill_rows
     for kind, where, detail in rows:
-        print(f"{kind:15} {chr(34) + where + chr(34) if any(c.isspace() for c in where) else where}  {detail}")
-    print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
+        print(f"{kind:15} {quoted(where)}  {detail}")
+    for path in opted:
+        print(f"opted-out: {quoted(path)}")
+    if not skills_only:
+        print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
     print(f"portability: {len(rows)} blocker(s)")
     return 1 if rows else 0
 

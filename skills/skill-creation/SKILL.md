@@ -24,7 +24,7 @@ A request to repair or audit an existing skill against the baseline loads `refer
 
 ## Baseline: every new skill meets this
 
-`python3 $OC/skills/audit/scripts/check_skill_structure.py` enforces the 150-word description cap and that each cited skill and file exists. `check_skill_structure.py --baseline` covers rules 1, 2, 5, 6, 8, 16 and 17, and the `.env.local.example` case of 3 and 12, and the audit skill reads the rest. A skill inside OliverCode may read `$OC/` files and name siblings.
+`python3 $OC/skills/audit/scripts/check_skill_structure.py` enforces the 150-word description cap and that each cited skill and file exists. `check_skill_structure.py --baseline` covers rules 1, 2, 5, 6, 8, 16 and 17, the missing setup step of 3 and 12, the macOS naming of 13 and cache folders, and the audit skill reads the rest. A skill inside OliverCode may read `$OC/` files and name siblings.
 
 1. **Generic at creation.** No name, address, account ID, token or local path in code or prose. A needed value comes from one config file in its folder or a question in the chat
 2. **No read outside the folder.** No `../`, no other skill's script or config, no vault path. The skill carries any rule it needs as its own text
