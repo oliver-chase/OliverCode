@@ -596,7 +596,8 @@ class TestSlowValidation(unittest.TestCase):
 
     def test_three_over_budget_gives_the_times_the_budget_and_the_slowest_parts(self):  # over budget
         rows = self.drain(1, 400) + self.drain(2, 350) + self.drain(3, 500)
-        self.assertEqual({"repo": "r", "times": [400, 350, 500], "budget": 300, "slowest": ["tests/test_b.py at 40.0s", "tests/test_a.py at 12.3s"]}, self.slow(rows))
+        self.assertEqual({"repo": "r", "times": [400, 350, 500], "budget": 300, "budget_from": "the default; validationBudgetSeconds in the backlog config overrides it",
+                          "slowest": ["tests/test_b.py at 40.0s", "tests/test_a.py at 12.3s"]}, self.slow(rows))
 
     def test_over_budget_files_one_story_with_its_card_and_starts_no_model_session(self):  # over budget
         from check_story_format import check_body
@@ -609,7 +610,7 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual(1, len(self.calls))
         self.assertEqual({"status": "Ready", "priority": "P1", "size": "S"}, self.queued[0]["issues"][0]["fields"])
         body = self.body()
-        for part in ("Epic: #5\n", "Priority: P1. Size: S.", "Budget: 300s.", "400s, 350s, 500s.", "tests/test_b.py at 40.0s, tests/test_a.py at 12.3s.",
+        for part in ("Epic: #5\n", "Priority: P1. Size: S.", "Budget: 300s, from the default", "400s, 350s, 500s.", "tests/test_b.py at 40.0s, tests/test_a.py at 12.3s.",
                      "named below are made to run faster", "recorded before and after", "every test and assertion is kept",
                      "does not require reaching the budget", "(speed:o/r:300)"):
             self.assertIn(part, body)
@@ -622,7 +623,7 @@ class TestSlowValidation(unittest.TestCase):
         self.assertNotIn("olivercode overlap", body)  # no tests/test_*.py in this repo
         (self.root / "tests").mkdir()
         (self.root / "tests" / "test_a.py").write_text("")
-        _, with_tests = intake.speed_story_text({"repo": "r", "times": [400], "budget": 300, "slowest": []}, self.root, "speed:o/r:300")
+        _, with_tests = intake.speed_story_text({"repo": "r", "times": [400], "budget": 300, "budget_from": "the default", "slowest": []}, self.root, "speed:o/r:300")
         for part in ("`olivercode overlap .`", "Removes tests line", "every test and assertion is kept"):
             self.assertIn(part, with_tests)
 
@@ -755,13 +756,33 @@ class TestSlowValidation(unittest.TestCase):
         self.timings = {}
         self.assertEqual([], self.slow(rows)["slowest"])
 
-    def test_a_set_budget_is_the_budget_and_300_without_one(self):  # a set budget
+    def test_the_budget_is_the_config_else_the_usual_time_else_300(self):  # a set budget
         rows = self.drain(1, 100) + self.drain(2, 100) + self.drain(3, 100)
         self.assertEqual(60, self.slow(rows, cfg={**self.cfg, "validationBudgetSeconds": 60})["budget"])
         self.assertIsNone(self.slow(rows))  # 100s is within the 300s default
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400))["budget"])
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400),
                                         cfg={**self.cfg, "validationBudgetSeconds": "fast"})["budget"])
+        seen = lambda usual: intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {}, "usual": {"r": usual}}))
+        ten = lambda *seconds: [r for n, s in enumerate(seconds) for r in self.drain(n, s)]
+        slow = lambda rows, **cfg: self.slow(rows, cfg={**self.cfg, **cfg})
+        usual = lambda: json.loads(intake.seen_path().read_text())["usual"]["r"]
+        self.assertIsNone(slow(ten(*[134] * 10)))  # 10 counted validations measure the usual time: 134, and 1.25 times it is 170
+        self.assertEqual(134, usual())
+        found = slow(ten(*[134] * 7, 180, 180, 180))  # the median of the newest 10 is still 134, so the 3 at 180 run past 170
+        self.assertEqual((170, "1.25 times the usual 134s on this computer; validationBudgetSeconds in the backlog config overrides it"),
+                         (found["budget"], found["budget_from"]))
+        seen(134)
+        self.assertEqual(130, slow(ten(*[100] * 10, 150, 150, 150))["budget"])  # faster: the usual time is 100 and the budget 130
+        self.assertEqual(100, usual())
+        seen(134)
+        self.assertEqual(170, slow(ten(*[200] * 10, 180, 180, 180))["budget"])  # slower never loosens the 134 record
+        self.assertEqual(170, slow(ten(180, 180, 180))["budget"])  # fewer than 10 counted keep the record too
+        seen(20)
+        self.assertEqual(60, slow(ten(500, 500, 500))["budget"])  # never under 60
+        seen(400)
+        self.assertEqual(300, slow(ten(500, 500, 500))["budget"])  # never over 300
+        self.assertEqual(60, slow(ten(500, 500, 500), validationBudgetSeconds=60)["budget"])  # the config still names its own
 
 
 class TestOwnRepoOnly(unittest.TestCase):
@@ -1066,7 +1087,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
 
     def test_a_test_run_story_filed_in_the_same_run_leaves_no_speed_story(self):  # #1718
         self.keep(check=155)
-        over = {"repo": "r", "times": [400, 400, 400], "budget": 300, "slowest": []}
+        over = {"repo": "r", "times": [400, 400, 400], "budget": 300, "budget_from": "the default", "slowest": []}
         with mock.patch.object(intake, "slow_validation", return_value=over):
             self.assertEqual(1, self.bugs())
         self.assertEqual(1, len(self.posted("/issues")))
