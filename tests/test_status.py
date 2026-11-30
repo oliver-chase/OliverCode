@@ -37,7 +37,7 @@ def issue(created: str, closed: str | None = None, reason: str = "completed") ->
 def digest_text(home: Path) -> str:
     """The digest cmd_status writes under `home`, for one repo with one open story and nothing else."""
     target = home / "digest.md"
-    cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, decisions=lambda: [], runs=lambda: [],
+    cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, runs=lambda: [],
                       target=target, opened=lambda slug: [], waiting=lambda: [])
     return target.read_text(encoding="utf-8")
 
@@ -167,20 +167,16 @@ class TestWaitingLines(unittest.TestCase):
             self.assertEqual(listed, cmd_status.waiting_lines())
 
 
-def decision(n: int, words: str = "Option A") -> dict:
-    return {"created": "2026-11-22T10:00:00+00:00", "decision": f"D{n}", "thread": "T1", "words": words, "options": ["A", "B"], "choice": "A", "by": "SID"}
-
-
 def round_row(n: int) -> dict:
     return {"story": f"#{n}", "round": 1, "model": "claude-haiku-5-5", "input": 1200, "output": 300, "cache_read": 0, "cache_write": 0, "cost_usd": 0.012}
 
 
 class TestDigest(unittest.TestCase):
-    def write(self, decisions, runs, rows=None, open_now=14, slug="o/r", opened=None, waiting=None):
+    def write(self, runs, rows=None, open_now=14, slug="o/r", opened=None, waiting=None):
         out = io.StringIO()
         target = Path(self.tmp.name) / "status-digest.md"
         code = cmd_status.digest(slug, count=lambda s, state: open_now, fetch=lambda s, since: rows or [issue("2026-11-20")] * 3, now=NOW,
-                                 out=lambda t: out.write(t + "\n"), decisions=lambda: decisions, runs=lambda: runs, target=target,
+                                 out=lambda t: out.write(t + "\n"), runs=lambda: runs, target=target,
                                  opened=lambda slug: opened if opened is not None else [], waiting=lambda: waiting or [])
         return code, out.getvalue(), target
 
@@ -192,27 +188,18 @@ class TestDigest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_the_digest_is_written_within_the_token_limit(self):
-        decisions = [decision(n, words="Option A " * 60) for n in range(1000)]
         runs = [round_row(n) for n in range(1000)]
-        code, text, target = self.write(decisions, runs)
+        code, text, target = self.write(runs)
         self.assertEqual(0, code)
         body = target.read_text(encoding="utf-8")
         self.assertLessEqual(cmd_status.tokens(body), cmd_status.DIGEST_TOKENS)
         self.assertIn(f"tokens, limit {cmd_status.DIGEST_TOKENS}", text)
 
-    def test_the_newest_decisions_are_kept_when_the_digest_trims(self):
-        decisions = [decision(n, words="Option A " * 60) for n in range(1000)]
-        _, _, target = self.write(decisions, [])
-        body = target.read_text(encoding="utf-8")
-        self.assertIn("## Decisions, 5 of 1000", body)
-        self.assertIn("D999", body)
-        self.assertNotIn("D0:", body)
-
-    def test_the_board_line_and_both_logs_appear(self):
-        _, _, target = self.write([decision(1)], [round_row(7)])
+    def test_the_board_line_and_the_run_log_appear_and_no_decisions_section(self):
+        _, _, target = self.write([round_row(7)])
         body = target.read_text(encoding="utf-8")
         self.assertIn("o/r: 14 open.", body)
-        self.assertIn("- D1: chose A on 2026-11-22 in thread T1. Words: Option A", body)
+        self.assertNotIn("Decisions", body)
         self.assertIn("- #7 round 1 on claude-haiku-5-5: 1200 input, 300 output, 0 cache read and 0 cache write tokens, cost $0.01 (API-price equivalent, not billed)", body)
 
     def test_a_digest_round_line_counts_every_token_and_labels_the_cost(self):
@@ -221,13 +208,13 @@ class TestDigest(unittest.TestCase):
         self.assertEqual("- #7 round 2 on m: 1 input, 2 output, 3 cache read and 4 cache write tokens, cost $0.50 (API-price equivalent, not billed)", cmd_status._run_line(row))
 
     def test_a_review_row_names_its_findings(self):
-        _, _, target = self.write([], [{"story": "#7", "review": "findings", "findings": "The gate fails on line 3."}])
+        _, _, target = self.write([{"story": "#7", "review": "findings", "findings": "The gate fails on line 3."}])
         self.assertIn("- #7 review findings. Findings: The gate fails on line 3.", target.read_text(encoding="utf-8"))
 
     def test_the_digest_lists_open_stories_by_priority_the_last_five_landed_and_what_waits(self):
         opened = [{"number": 3, "title": "Low", "body": "Priority: P2.", "labels": []}, {"number": 9, "title": "First", "body": "Priority: P0.", "labels": []}]
         rows = [{"number": n, "title": f"Done {n}", "closed_at": f"2026-11-{10 + n}T00:00:00Z", "state_reason": "completed", "created_at": "2026-11-01T00:00:00Z"} for n in range(1, 8)]
-        _, _, target = self.write([], [], rows=rows, opened=opened, waiting=["- #4 Approve the push"])
+        _, _, target = self.write([], rows=rows, opened=opened, waiting=["- #4 Approve the push"])
         body = target.read_text(encoding="utf-8")
         self.assertLess(body.index("P0 #9 First"), body.index("P2 #3 Low"))
         landed = body.split("## Landed, the last five\n")[1].split("\n\n")[0].splitlines()
@@ -238,7 +225,7 @@ class TestDigest(unittest.TestCase):
         hint = load_script("scripts/hooks/status_hint.py")
         opened = [{"number": n, "title": "An open story " * 5, "body": "Priority: P1.", "labels": []} for n in range(cmd_status.OPEN_SHOWN)]
         rises = [f"rise {n} " + "x" * 230 for n in range(3)]
-        plain, risen = (cmd_status.build_digest("o/r: 10 open.", [], [], NOW, opened, rises=r) for r in (None, rises))
+        plain, risen = (cmd_status.build_digest("o/r: 10 open.", [], NOW, opened, rises=r) for r in (None, rises))
         self.assertEqual(hint.open_part(plain), hint.open_part(risen))
         self.assertIn(cmd_status.open_lines(opened)[-1], hint.open_part(risen))
         for line in rises:
@@ -251,7 +238,7 @@ class TestDigest(unittest.TestCase):
         self.assertIn("No story landing is recorded", cmd_status.session_lines("o/r", 0, [], Path("/x"))[1])
 
     def test_no_origin_writes_nothing_and_exits_one(self):
-        code, text, target = self.write([], [], slug=None)
+        code, text, target = self.write([], slug=None)
         self.assertEqual(1, code)
         self.assertIn("no GitHub origin", text)
         self.assertFalse(target.exists())
@@ -260,7 +247,7 @@ class TestDigest(unittest.TestCase):
         out = io.StringIO()
         target = Path(self.tmp.name) / "status-digest.md"
         code = cmd_status.digest("o/r", count=lambda s, state: None, fetch=lambda s, since: [], now=NOW, out=lambda t: out.write(t + "\n"),
-                                 decisions=lambda: [], runs=lambda: [], target=target, opened=lambda slug: [], waiting=lambda: [])
+                                 runs=lambda: [], target=target, opened=lambda slug: [], waiting=lambda: [])
         self.assertEqual(1, code)
         self.assertIn("were not read", out.getvalue())
         self.assertFalse(target.exists())
@@ -377,7 +364,7 @@ class TestDigest(unittest.TestCase):
         self.assertEqual([], cmd_status.size_lines([r for n in range(6) for r in self.sized(n, "XS")], NOW.timestamp() + 8 * 86400))
 
     def test_a_stage_row_is_not_listed_as_a_round_in_the_digest(self):
-        text = cmd_status.build_digest("b", [], [stage("story-1", "claimed", "09:00")], NOW)
+        text = cmd_status.build_digest("b", [stage("story-1", "claimed", "09:00")], NOW)
         self.assertNotIn("story-1", text)
 
     def test_an_idle_runner_says_so_and_names_the_command_that_starts_it(self):
@@ -951,7 +938,7 @@ class TestUsageReport(unittest.TestCase):
         text = self.report()[1]
         self.assertIn("Tokens: input 300, output 0", text)
         self.assertIn("Unknown for 2 of 3 sessions.", text)
-        shown = [text, cmd_status.build_digest("board", [], old + new, NOW), *cmd_status.activity(NOW.timestamp(), {}, old + new, False, 0, ""),
+        shown = [text, cmd_status.build_digest("board", old + new, NOW), *cmd_status.activity(NOW.timestamp(), {}, old + new, False, 0, ""),
                  *cmd_status.size_lines(old + new, NOW.timestamp())]
         self.assertNotIn("secret-session", "\n".join(shown))
 
@@ -1360,7 +1347,7 @@ class TestUsageReleases(unittest.TestCase):
     def test_daily_checks_are_left_out_of_every_other_reader_of_the_run_log(self):
         self.rows(self.runs())
         self.assertTrue(all("check" not in r for r in cmd_status.kept_rows()))
-        digest = cmd_status.build_digest("board", [], cmd_status.kept_rows(), NOW)
+        digest = cmd_status.build_digest("board", cmd_status.kept_rows(), NOW)
         self.assertNotIn("Daily", digest)
 
     def test_a_checkout_with_no_origin_main_reads_every_release_unknown(self):

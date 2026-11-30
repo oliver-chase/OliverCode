@@ -3,8 +3,8 @@
 `olivercode status [--root DIR]` reads the repo's open count and the stories opened and closed in the last seven days. A falling count prints the stories
 landed per day and the date the count reaches zero at that pace. A flat or rising count prints the same figures and says the date is not reachable.
 
-`olivercode status digest [--root DIR]` writes the same board figures with the open stories in priority order, the last five landed, what waits on the owner,
-the latest decisions and the run-log rows to `status-digest.md` in the OliverCode home, at most DIGEST_TOKENS tokens. A new owner thread starts from that file
+`olivercode status digest [--root DIR]` writes the same board figures with the open stories in priority order, the last five landed, what waits on the owner
+and the run-log rows to `status-digest.md` in the OliverCode home, at most DIGEST_TOKENS tokens. A new owner thread starts from that file
 alone (#892), and the session-start hook refreshes it and prints `session_lines` (#985). It calls no model.
 
 `olivercode status usage [--days N | --hours N]` compares the last N days or hours with the same length before, and each OliverCode release the rows name, from
@@ -32,7 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, relay, repo_state, run_lock, schedules, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, repo_state, run_lock, schedules, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -45,7 +45,7 @@ CLEAN_STOPS = ("", "end_turn", "completed")  # the stop reasons that end a round
 DIGEST_TOKENS = 1500
 DIGEST_CHARS = 3  # characters per token in the estimate: English runs near four, and ids, paths and code run shorter, so three keeps the digest under the limit
 OPEN_SHOWN = 10  # the open stories the digest lists, highest priority first
-DIGEST_ITEMS = 5  # the latest decisions and the latest run-log rows the digest keeps before it trims to the limit
+DIGEST_ITEMS = 5  # the latest landed stories, run-log rows and owner items the digest keeps before it trims to the limit
 MIN_SIZED = 5  # stories of one size that must reach staging in the window before status compares them (#1301)
 PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed (#1526)
 YARDSTICK_NOTE = "API-price yardstick, not spend"  # the label on a benchmark or ceiling dollar figure
@@ -696,11 +696,6 @@ def _text(value, limit: int = 160) -> str:
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
-def _decision_line(rec: dict) -> str:
-    return (f"- {_text(rec.get('decision'), 40)}: chose {_text(rec.get('choice'), 40)} on {str(rec.get('created', ''))[:10]}"
-            f" in thread {_text(rec.get('thread'), 40)}. Words: {_text(rec.get('words'))}")
-
-
 def _run_line(row: dict) -> str:
     story = _text(row.get("story"), 20)
     if "review" in row:
@@ -745,8 +740,8 @@ def session_lines(slug: str, open_now: int, log: list[dict], path: Path) -> list
     return [f"{slug}: {open_now} open stories.", done, f"Read {path} before acting."]
 
 
-def _render(head: list[str], decisions: list[str], decision_total: int, runs: list[str], run_total: int) -> str:
-    lines = head + [f"## Decisions, {len(decisions)} of {decision_total}"] + decisions + ["", f"## Run log, {len(runs)} of {run_total}"] + runs
+def _render(head: list[str], runs: list[str], run_total: int) -> str:
+    lines = head + [f"## Run log, {len(runs)} of {run_total}"] + runs
     return "\n".join(lines) + "\n"
 
 
@@ -754,25 +749,21 @@ def _section(title: str, lines: list[str], none: str) -> list[str]:
     return [f"## {title}"] + (lines or [none]) + [""]
 
 
-def build_digest(board: str, decisions: list[dict], runs: list[dict], now: datetime, opened: list[dict] | None = None,
+def build_digest(board: str, runs: list[dict], now: datetime, opened: list[dict] | None = None,
                  rows: list[dict] | None = None, waiting: list[str] | None = None, rises: list[str] | None = None) -> str:
     """The digest text: the board line, the open stories in priority order, the last five landed, up to DIGEST_RISES of the confirmed RISES, what waits on the
-    owner, then the latest decisions and run-log rows, oldest first. It drops the oldest decisions and run rows until it fits DIGEST_TOKENS."""
+    owner, then the latest run-log rows, oldest first. It drops the oldest run rows until it fits DIGEST_TOKENS."""
     head = ["# Status digest", f"Written {now:%Y-%m-%d %H:%M} UTC.", f"Board: {board}", ""]
     head += _section(f"Open, {len(opened or [])} in priority order", open_lines(opened or []), "None.")
     head += _section("Landed, the last five", [_story_line(r, True) for r in landed(rows or [])[:DIGEST_ITEMS]], f"None in the last {DAYS} days.")
     if rises:  # below "## Landed", so they never push open stories out of the status hook's answer
         head += _section("Confirmed rises", [f"- {line}" for line in rises[:DIGEST_RISES]] + ["Figures: `olivercode status usage`."], "")
     head += _section("Waits on the owner", waiting or [], "Nothing.")
-    dec = [_decision_line(r) for r in decisions[-DIGEST_ITEMS:]]
     run = [_run_line(r) for r in [r for r in runs if "stage" not in r][-DIGEST_ITEMS:]]
-    text = _render(head, dec, len(decisions), run, len(runs))
-    while tokens(text) > DIGEST_TOKENS and (dec or run):
-        if len(dec) >= len(run):
-            dec = dec[1:]
-        else:
-            run = run[1:]
-        text = _render(head, dec, len(decisions), run, len(runs))
+    text = _render(head, run, len(runs))
+    while tokens(text) > DIGEST_TOKENS and run:
+        run = run[1:]
+        text = _render(head, run, len(runs))
     return text[: DIGEST_TOKENS * DIGEST_CHARS]
 
 
@@ -789,7 +780,7 @@ def digest_rises() -> list[str]:
 
 
 def write_digest(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print,
-                 decisions=relay.records, runs=run_log, target: Path | None = None, opened=open_issues.fetch, waiting=waiting_lines):
+                 runs=run_log, target: Path | None = None, opened=open_issues.fetch, waiting=waiting_lines):
     """Write the status digest. Returns (path, text, session lines), or None after printing why through OUT. It reads gh REST and local logs and calls no model."""
     if not slug:
         out("Error: this repo has no GitHub origin.")
@@ -807,7 +798,7 @@ def write_digest(slug: str | None, count=issue_count.count_issues, fetch=recent,
         return None
     path = target or digest_path()
     log = runs()
-    text = build_digest(f"{slug}: " + summary(open_now, rows, now), decisions(), log, now, stories, rows, waiting(), digest_rises())
+    text = build_digest(f"{slug}: " + summary(open_now, rows, now), log, now, stories, rows, waiting(), digest_rises())
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as err:
