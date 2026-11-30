@@ -1,6 +1,7 @@
 # Block commits containing personal identifiers: home folder paths and email addresses.
 # A repo whose own files must hold a pattern, such as a gate that names the patterns it blocks, lists
-# those files under "exempt" in docs/PII-GATE.json, each with a line in "reasons".
+# those files under "exempt" in docs/PII-GATE.json, each with a line in "reasons". A personal address from git
+# history or user.email blocks even there, unless "publicAddresses" covers it, and so does a personal commit identity.
 echo "[pre-commit] Gate {{N}}/{{TOTAL}}: PII scan..."
 PII_EXEMPT="$(gate_list docs/PII-GATE.json exempt)"
 
@@ -13,6 +14,66 @@ strip_fixture_placeholders() {
     *) cat ;;
   esac
 }
+
+# personal_rows and my_rows read tab-separated lines that start with an address and a name. pre-push.sh holds the
+# same two functions, and its safe pattern is SAFE_EMAIL in the audit's portability.py.
+# personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
+# PUBLIC entry, an address or an @domain, covers it.
+personal_rows() {
+  PUBLIC="$1" SAFE='noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com' awk -F'\t' '
+    BEGIN { n = split(tolower(ENVIRON["PUBLIC"]), entry, "\n"); for (i = 1; i <= n; i++) published[entry[i]] = 1 }
+    { address = tolower($1); domain = address; sub(/^.*@/, "@", domain) }
+    domain ~ /^@.*\./ && address !~ ENVIRON["SAFE"] && !(address in published) && !(domain in published)'
+}
+# my_rows keeps each line whose address is user.email or whose name is user.name. Git trims punctuation from the
+# ends of a name it records, so both names are compared without it.
+my_rows() {
+  MAIL="$(git config user.email || true)" NAME="$(git config user.name || true)" awk -F'\t' '
+    function bare(s) { gsub(/^[ .,:;"\047\\]+|[ .,:;"\047\\]+$/, "", s); return tolower(s) }
+    tolower($1) == tolower(ENVIRON["MAIL"]) || (bare($2) != "" && bare($2) == bare(ENVIRON["NAME"]))'
+}
+PII_PUBLIC="$(gate_list docs/PII-GATE.json publicAddresses)"
+
+# A tree scan commits nothing, so it reads no commit identity.
+if [ "${OLIVERCODE_SCAN_TREE:-}" != 1 ]; then
+  # ident_row ROLE prints the personal address and the name git would record for ROLE, or nothing.
+  ident_row() {
+    local ident mail
+    ident="$(git var "GIT_$1_IDENT" 2>/dev/null || true)"
+    mail="${ident##*<}"
+    printf '%s\t%s\n' "${mail%%>*}" "${ident% <*}" | personal_rows "$PII_PUBLIC"
+  }
+  PII_REFUSED=""
+  [ -z "$(ident_row COMMITTER)" ] || PII_REFUSED="committer"
+  [ -z "$(ident_row AUTHOR | my_rows)" ] || PII_REFUSED="${PII_REFUSED:+$PII_REFUSED and }author"
+  if [ -n "$PII_REFUSED" ]; then
+    echo "  BLOCKED: personal $PII_REFUSED address on a commit in a public repo."
+    echo "  Fix: git config user.email <your GitHub noreply address>. An amend keeps the old author, so add --reset-author."
+    echo "  An address published on purpose goes under \"publicAddresses\" in docs/PII-GATE.json, committed first under a noreply address."
+    VIOLATIONS=$((VIOLATIONS + 1))
+  fi
+fi
+
+# Publishing a file publishes the address in it, so no exemption or skipped path covers a personal address that
+# history or user.email holds. The list sits where no staged path can, and leaves with the snapshot.
+mkdir -p "$OC_SNAPSHOT/.git"
+PII_KNOWN="$OC_SNAPSHOT/.git/personal-addresses"
+{ git log --all --format='%ae%n%ce' 2>/dev/null || true; git config user.email || true; } \
+  | personal_rows "$PII_PUBLIC" | sort -u > "$PII_KNOWN"
+PII_HELD=$'\n'   # the files that hold one; the patterns below skip them, so no matching line prints the address
+if [ -s "$PII_KNOWN" ]; then
+  while IFS= read -r file; do
+    case "$file" in ''|docs/PII-GATE.json) continue ;; esac
+    # grep reads to the end, so staged_content never gets SIGPIPE, which pipefail would read as no match.
+    [ -n "$(staged_content "$file" 2>/dev/null | grep -iF -f "$PII_KNOWN")" ] || continue
+    echo "  BLOCKED: $file holds a personal address from git history or user.email."
+    PII_HELD="$PII_HELD$file"$'\n'
+    VIOLATIONS=$((VIOLATIONS + 1))
+  done <<< "$(search_snapshot -iF -f "$PII_KNOWN")"
+  if [ "$PII_HELD" != $'\n' ]; then
+    echo "  Fix: remove the address. One published on purpose goes under \"publicAddresses\" in docs/PII-GATE.json, committed first under a noreply address."
+  fi
+fi
 
 PII_PATTERNS=(
   '(^|[^[:alnum:]._/-])/Users/[A-Za-z0-9._-]+([/"'\'' ]|$)'                   # macOS home directory paths, with or without a trailing slash
@@ -33,6 +94,7 @@ for pattern in "${PII_PATTERNS[@]}"; do
         *.env.example|.gitignore|docs/PII-GATE.json|.githooks/*) continue ;;
       esac
       matches_glob "$file" "$PII_EXEMPT" && continue
+      case "$PII_HELD" in *$'\n'"$file"$'\n'*) continue ;; esac
       # Strip known non-PII strings before matching. `git@github.com` is the SSH form npm
       # writes into package-lock.json for a git dependency, a protocol user on a public host,
       # so a lockfile with a git dependency stays committable.

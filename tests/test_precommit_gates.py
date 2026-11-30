@@ -8,7 +8,9 @@ Nothing touches this checkout.
 Every `exit 1` in a gate has a test that fails when it becomes `true`.
 """
 
+import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -180,6 +182,164 @@ class TestPublicHook(GateHarness):
         self.assertBlocked("secret")
 
 
+# Personal addresses, built at runtime under the reserved .example ending: mine and an outside contributor's.
+MINE, THEIRS = "pat" + "@" + "mail.example", "ada" + "@" + "post.example"
+NOREPLY = "1+pat" + "@" + "users.noreply.github.com"
+EXEMPT = '{"exempt": ["notes/*", "tests/*", ".gitignore"]}\n'
+
+
+def published(*entries):
+    return {"docs/PII-GATE.json": json.dumps({"exempt": ["notes/*"], "publicAddresses": list(entries)}) + "\n"}
+
+
+class PersonalAddressCases(GateHarness):
+    """A scratch repo whose git settings name me with a noreply address, committing through the installed hook."""
+
+    def setUp(self):
+        super().setUp()
+        for key, value in (("user.name", "Pat Example"), ("user.email", NOREPLY), ("core.hooksPath", ".githooks")):
+            git(self.tmp, "config", key, value)
+
+    def past(self, author, *args):
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "past", "--author", author, *args)
+
+    def commit(self, *args, **env):
+        done = subprocess.run(["git", "commit", "--allow-empty", "-m", "change", *args], cwd=self.tmp,
+                              env=git_env(**env), capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    def assertSilentOn(self, out):
+        for address in (MINE, THEIRS):
+            self.assertNotIn(address.lower(), out.lower())
+
+
+class TestPersonalAddresses(PersonalAddressCases):
+    def test_no_exemption_covers_a_history_address(self):
+        for config_first in (False, True):
+            for path in ("notes/who.txt", "tests/who.py", ".gitignore"):
+                with self.subTest(path, config_first=config_first):
+                    self.tearDown()
+                    self.setUp()
+                    self.past(f"Ada <{THEIRS}>")
+                    self.stage("docs/PII-GATE.json", EXEMPT)
+                    if config_first:
+                        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+                    self.stage(path, f"contact {THEIRS.upper()}\n")
+                    code, out = self.commit()
+                    self.assertNotEqual(0, code, out)
+                    self.assertIn(f"BLOCKED: {path} holds a personal address", out)
+                    self.assertSilentOn(out)
+                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "slipped")
+                    scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
+                    self.assertIn(f"BLOCKED: {path} holds a personal address", scan.stdout)
+                    self.assertSilentOn(scan.stdout + scan.stderr)
+
+    def test_the_address_in_user_email_is_searched_for_before_any_commit_uses_it(self):
+        self.stage("docs/PII-GATE.json", EXEMPT)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+        git(self.tmp, "config", "user.email", MINE)
+        self.stage("notes/me.txt", MINE + "\n")
+        out = self.assertBlocked("user.email").stdout
+        self.assertIn("BLOCKED: notes/me.txt holds a personal address", out)
+        self.assertSilentOn(out)
+
+    def test_the_config_file_and_other_exempt_content_keep_their_exemption(self):
+        self.past(f"Ada <{THEIRS}>")
+        self.stage("docs/PII-GATE.json", EXEMPT)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+        self.stage("notes/other.txt", "write to someone" + "@" + "else.example\n")
+        self.stage("docs/PII-GATE.json", EXEMPT.replace("}", f', "note": "{THEIRS}"}}'))
+        self.assertAllowed()
+
+    def test_a_personal_committer_is_refused_with_the_fix(self):
+        for settings, env in (({"user.email": MINE}, {}), ({}, {"GIT_COMMITTER_EMAIL": THEIRS, "GIT_COMMITTER_NAME": "Ada"})):
+            with self.subTest(env=env):
+                self.tearDown()
+                self.setUp()
+                for key, value in settings.items():
+                    git(self.tmp, "config", key, value)
+                code, out = self.commit(**env)
+                self.assertNotEqual(0, code, out)
+                for words in ("personal committer", "git config user.email", "noreply", "publicAddresses"):
+                    self.assertIn(words, out)
+                self.assertSilentOn(out)
+
+    def test_a_personal_author_is_refused_only_when_it_is_mine(self):
+        rows = [({}, f"PAT EXAMPLE <{MINE}>", 1),
+                ({"user.name": "Pat Example Jr."}, f"Pat Example Jr. <{MINE}>", 1),
+                ({}, f"Ada <{THEIRS}>", 0)]
+        for settings, author, expected in rows:
+            with self.subTest(expected=expected, settings=settings):
+                self.tearDown()
+                self.setUp()
+                for key, value in settings.items():
+                    git(self.tmp, "config", key, value)
+                code, out = self.commit("--author", author)
+                self.assertEqual(expected, min(code, 1), out)
+                if expected:
+                    self.assertIn("personal author", out)
+                    self.assertSilentOn(out)
+
+    def test_an_author_that_equals_user_email_is_refused(self):
+        git(self.tmp, "config", "user.email", MINE)
+        code, out = self.commit("--author", f"Someone <{MINE.upper()}>", GIT_COMMITTER_EMAIL=NOREPLY)
+        self.assertNotEqual(0, code, out)
+        self.assertIn("personal author", out)
+        self.assertNotIn("committer", out.split("BLOCKED:")[1].splitlines()[0])
+        self.assertSilentOn(out)
+
+    def test_amending_another_persons_commit_passes(self):
+        self.past(f"Ada <{THEIRS}>")
+        code, out = self.commit("--amend")
+        self.assertEqual(0, code, out)
+
+    def test_a_published_address_or_domain_passes_every_check(self):
+        for entry in (MINE.upper(), "@mail.example"):
+            with self.subTest(entry):
+                self.tearDown()
+                self.setUp()
+                self.past(f"Pat Example <{MINE}>")
+                for rel, body in published(entry).items():
+                    self.stage(rel, body)
+                code, out = self.commit()
+                self.assertEqual(0, code, out)
+                git(self.tmp, "config", "user.email", MINE)
+                self.stage("notes/contact.txt", MINE + "\n")
+                code, out = self.commit()
+                self.assertEqual(0, code, out)
+                self.assertEqual(0, self.run_hook(OLIVERCODE_SCAN_TREE="1").returncode)
+
+    def test_an_entry_the_commit_adds_does_not_count_yet(self):
+        git(self.tmp, "config", "user.email", MINE)
+        for rel, body in published(MINE).items():
+            self.stage(rel, body)
+        code, out = self.commit()
+        self.assertNotEqual(0, code, out)
+        self.assertIn("personal committer", out)
+
+    def test_a_tree_scan_refuses_no_identity(self):
+        self.past(f"Ada <{THEIRS}>")
+        self.stage("notes.txt", "Plain notes.\n")
+        git(self.tmp, "config", "user.email", MINE)
+        self.assertAllowed(OLIVERCODE_SCAN_TREE="1")
+
+    def test_the_hooks_share_the_audits_safe_address_pattern(self):
+        audit = (REPO_ROOT / "skills/audit/scripts/portability.py").read_text()
+        safe = re.search(r'SAFE_EMAIL = re\.compile\(r"([^"]+)"', audit).group(1)
+        for source in ("core/hooks/gates/pii.sh", "core/hooks/pre-push.sh"):
+            self.assertIn(f"SAFE='{safe}'", (REPO_ROOT / source).read_text(), source)
+
+
+class TestPersonalAddressPrivateHook(PersonalAddressCases):
+    HOOK_FILE = "core/templates/project/pre-commit-private"
+
+    def test_a_private_repo_commits_with_a_personal_address(self):
+        git(self.tmp, "config", "user.email", MINE)
+        self.stage("notes.txt", MINE + "\n")
+        code, out = self.commit()
+        self.assertEqual(0, code, out)
+
+
 class TestPrivateRepoLocalGate(GateHarness):
     """The private variant runs a repo's own .githooks/pre-commit.local after its gates."""
 
@@ -244,7 +404,7 @@ class SharedSearchCases:
             log.write_text("")
             self.assertAllowed(PATH=path)
             runs.append(Counter(log.read_text().split()))
-        self.assertEqual(runs[0]["shared"], len(self.GATES))
+        self.assertEqual(runs[0]["shared"], self.SEARCHES)
         self.assertEqual(runs[0], runs[1])
 
     def test_a_link_and_an_awkward_name_are_each_read(self):
@@ -283,12 +443,17 @@ class SharedSearchCases:
 
 
 class TestSharedSearchPublicHook(SharedSearchCases, GateHarness):
-    pass
+    SEARCHES = 4  # the PII gate also searches for the personal addresses history holds
+
+    def setUp(self):
+        super().setUp()
+        git(self.tmp, "commit", "-q", "--no-verify", "--allow-empty", "-m", "outside", "--author", f"Ada <{THEIRS}>")
 
 
 class TestSharedSearchPrivateHook(SharedSearchCases, GateHarness):
     HOOK_FILE = "core/templates/project/pre-commit-private"
     GATES = ("secret", "owner")  # the private hook has no PII gate
+    SEARCHES = 2
 
 
 class TestLinkedWorktree(unittest.TestCase):
