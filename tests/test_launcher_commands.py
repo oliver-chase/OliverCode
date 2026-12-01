@@ -568,8 +568,9 @@ class TestBootstrap(unittest.TestCase):
         return quiet(launcher.command_bootstrap, oc, self.tmp, dry)
 
     def test_dry_run_writes_nothing(self):
-        rc, _ = self._run(dry=True)
+        rc, out = self._run(dry=True)
         self.assertEqual(rc, 0)
+        self.assertIn("[NEW      ] .olivercode/policy.json", out)  # #1802
         written = [p for p in self.tmp.rglob("*") if p.is_file() and ".git" not in p.parts]
         self.assertEqual(written, [], "dry run must not write")
 

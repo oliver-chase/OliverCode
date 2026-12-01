@@ -16,7 +16,7 @@ from pathlib import Path
 from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop  # noqa: E402
+from lib import agent_loop, policy  # noqa: E402
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
@@ -50,8 +50,13 @@ class BootstrapOutput(unittest.TestCase):
         done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)],
                               env=self.env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.out = done.stdout
 
     def test_every_file_claude_md_names_exists(self):
+        self.assertEqual(policy.DEFAULT, json.loads((self.repo / policy.POLICY_FILE).read_text()))
+        self.assertIn(f"olivercode backlog-setup {self.repo} --apply", self.out)
+        self.assertNotIn("Add this line", self.out)  # the new CLAUDE.md names the command
+        self.assertNotIn("public set", self.out)  # the repo has an origin
         claude = (self.repo / "CLAUDE.md").read_text()
         for rel in ("scripts/validate.sh", "docs/backlog-config.json"):
             self.assertIn(rel, claude)
@@ -113,10 +118,12 @@ class BootstrapOutput(unittest.TestCase):
         self.assertNotEqual(0, done.returncode, done.stdout)
 
     def test_files_in_presence_mode_survive_a_second_bootstrap(self):
-        mine = {"CLAUDE.md": "MY REPO RULES\n", "docs/backlog-config.json": '{"mine": true}\n'}
+        mine = {"CLAUDE.md": "MY REPO RULES\n", "docs/backlog-config.json": '{"mine": true}\n', policy.POLICY_FILE: '{"mine": true}\n'}
         for rel, text in mine.items():
             (self.repo / rel).write_text(text)
-        subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=self.env, check=True, capture_output=True)
+        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=self.env, check=True, capture_output=True, text=True)
+        self.assertIn(f"Add this line to {self.repo / 'CLAUDE.md'}: Run `bash scripts/validate.sh` before every commit.", done.stdout)
+        self.assertIn("olivercode backlog-setup", done.stdout)
         for rel, text in mine.items():
             self.assertEqual(text, (self.repo / rel).read_text(), rel)
 
@@ -157,8 +164,11 @@ class TestCodeOwnersFile(unittest.TestCase):
         (self.repo / ".github").mkdir()
         owners = b"* @maintainer-team\n"
         (self.repo / ".github" / "CODEOWNERS").write_bytes(owners)
-        self.bootstrap()
+        out = self.bootstrap().stdout
         self.assertEqual(owners, (self.repo / ".github" / "CODEOWNERS").read_bytes())
+        # #1802: this repo has no origin
+        self.assertIn("The hooks written now are the public set, because the repo has no origin remote.", out)
+        self.assertIn(f"add its origin, delete {self.repo / '.githooks' / 'pre-commit'}, then run `olivercode bootstrap ", out)
 
     def test_an_npm_validation_command_stays_the_repos_command(self):
         (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))

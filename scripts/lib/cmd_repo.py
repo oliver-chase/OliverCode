@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -215,7 +216,8 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     byte-identity with the template) unless hand_changes names them or they match no
     shipped version. `presence` files are only created when missing so
     repo-specific content is never clobbered, and scripts/validate.sh is not created
-    where an npm script already validates the repo.
+    where an npm script already validates the repo. A missing permission policy gets the default one,
+    and a run that writes ends by naming the steps left.
     Nothing is written through a link that leaves the repo.
     """
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
@@ -310,6 +312,16 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
             if src.suffix == ".sh" or dst_rel.startswith(".githooks/"):
                 dst.chmod(0o755)
 
+    from lib import policy
+    if not (target / policy.POLICY_FILE).exists():
+        if left := _outside(target, policy.POLICY_FILE):
+            print(f"  [KEPT] {left}")
+        else:
+            new += 1
+            print(f"  [NEW      ] {policy.POLICY_FILE}")
+            if not dry_run:
+                policy.write_default(target)
+
     print(f"\n  {new} new, {overwritten} overwritten (strict), {kept} kept (presence, already present)")
     for rel in missing_src:
         print(f"  [FAIL] template source missing from this checkout: {rel}")
@@ -318,6 +330,13 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print("\nRe-run without --dry-run to apply.")
     else:
         print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
+        run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
+        if claude.is_file() and run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):  # as health reads it
+            print(f"Add this line to {claude}: Run `{run}` before every commit.")
+        print(f"Set up the repo's board with `olivercode backlog-setup {shlex.quote(str(target))} --apply`.")
+        if not target_origin and not losses:
+            print("The hooks written now are the public set, because the repo has no origin remote. For a private repo, add its origin, "
+                  f"delete {target / '.githooks' / 'pre-commit'}, then run `olivercode bootstrap {shlex.quote(str(target))}` again.")
     _report_protections(target_origin, visibility, why)
     return 1 if missing_src else 0
 

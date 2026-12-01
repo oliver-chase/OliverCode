@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -30,7 +31,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
+from lib import agent_loop, backlog_setup, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated, rank
 from lib.cmd_land import command_land
 from lib.validate_gates import PROGRESS
@@ -1524,6 +1525,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     its count holds, so a total over both runs counts none twice (#1783).
     The run-end row of a run that met a usage limit holds `usage_limit`, and `reset` in epoch seconds when one was read (#1677).
     A run that ends without restarting reads bug intake, and one that also was not stopped and did not crash then clears what runs leave (#1712).
+    A config that still holds the example's placeholders is refused with the setup command, except in a heads down run's own drains (#1802).
     `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
     the run's own end-time file, which its drains and their restarts carry (#1652)."""
     if (options := parse_args(argv)) is None:
@@ -1544,8 +1546,21 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     if cmd_dispatch.is_engine(repo):
         print(cmd_dispatch.ENGINE_REFUSAL)
         return 1
+    by_run = os.environ.get(END_ENV) == str(cmd_headsdown.end_path())  # the heads down run started this drain
+    config = repo / BACKLOG_CONFIG
+    # shortcut: a repo with a local config is not checked, check the two merged when placeholders are seen to get past one.
+    if not by_run and config.is_file() and not (repo / LOCAL_BACKLOG_CONFIG).is_file():
+        try:
+            unset = backlog_setup.load_config(config) is None
+        except backlog_setup.SetupError as error:
+            print(f"Refused: {error}")
+            return 1
+        if unset:
+            print(f"Refused: {name} has no board yet, because {BACKLOG_CONFIG} still holds the example's placeholders. "
+                  f"Run `olivercode backlog-setup {shlex.quote(str(repo))} --apply`, then drain it again.")
+            return 1
     slug = slug_of(repo)
-    if os.environ.get(END_ENV) != str(cmd_headsdown.end_path()) and any(r["slug"] == slug for r in cmd_headsdown.active(time.time()).get("repos", [])):
+    if not by_run and any(r["slug"] == slug for r in cmd_headsdown.active(time.time()).get("repos", [])):
         print(f"Refused: the heads down run in progress names {slug} and starts that repo's drains itself. Stop the run with `olivercode drain --stop`.")
         return 1
     if "foreground" not in options:
