@@ -1275,7 +1275,7 @@ class TestDrainClaims(unittest.TestCase):
 
 
 class TestRealIo(unittest.TestCase):
-    """How a headless builder finishes a story (docs/SETUP.md), #877: the real Io builds the real brief, makes a prepared worktree and reads the landing from git."""
+    """How a headless builder finishes a story (docs/REFERENCE.md), #877: the real Io builds the real brief, makes a prepared worktree and reads the landing from git."""
 
     def setUp(self):
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})

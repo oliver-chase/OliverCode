@@ -301,7 +301,7 @@ class TestValidationCommand(unittest.TestCase):
 
 
 class TestRunLogRounds(unittest.TestCase):
-    """What a headless run costs (docs/SETUP.md), #878: one JSON line per round under the OliverCode home folder."""
+    """What a headless run costs (docs/REFERENCE.md), #878: one JSON line per round under the OliverCode home folder."""
 
     def test_each_round_appends_one_line_with_story_round_model_tokens_and_cost(self):
         home, repo = temp_dir(self), temp_dir(self)
