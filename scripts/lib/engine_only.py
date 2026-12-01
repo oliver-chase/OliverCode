@@ -37,7 +37,10 @@ def _read(root: Path, rel: str, staged: bool) -> str:
 def personal_findings(root: Path, paths: list[str], staged: bool = False) -> list[str]:
     """One line per personal file among PATHS: the file, why it is personal and the fix."""
     names = fleet_names()
-    pattern = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE) if names else None
+    # A bare word such as "ledger" is ordinary text, so a name counts only in owner/name form, as fleet_name_check counts it (#1864).
+    alternatives = "|".join(re.escape(n) for n in names)
+    pattern = re.compile(r"(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?:\.git(?![A-Za-z0-9]))?(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
+                         r"|[A-Za-z0-9-]\.[A-Za-z]{2,}[/:][A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?![A-Za-z0-9_-])", re.IGNORECASE) if names else None
     found = []
     for rel in paths:
         if rel.startswith(".secrets/") and rel != ".secrets/README.md":

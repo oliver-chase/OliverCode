@@ -201,7 +201,7 @@ Bug intake, the daily repair story, `olivercode land`, `drain`, `dispatch`, the 
 
 ## Engine-only check
 
-The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone free of personal files. The commit gate runs it through `docs/SUITE-CHECKS.json` and refuses a staged config, memory file, story, queue item or file that names another of the owner's repos, with a message that points at a private repo. Validation runs the same check on the whole checkout and fails with the file and the fix
+The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone free of personal files. The commit gate runs it through `docs/SUITE-CHECKS.json` and refuses a staged config, memory file, story, queue item or file that names another of the owner's repos in owner/name form (a bare word that equals a repo name passes), with a message that points at a private repo. Validation runs the same check on the whole checkout and fails with the file and the fix
 
 ## Rename check
 
