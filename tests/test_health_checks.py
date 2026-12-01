@@ -16,7 +16,7 @@ from unittest import mock
 from _support import git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import health_topology  # noqa: E402
+from lib import backlog_setup, health_topology  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -178,6 +178,60 @@ class OversizedTracked(HealthBase):
         plain = self.root / "plain"
         plain.mkdir()
         self.assertEqual((0, 0, 1), self.check([("plain", plain)])[0])
+
+
+class GitHubStandards(HealthBase):
+    """The board and delete-on-merge checks (#1834). GitHub is faked: `gh` answers from the test, and the board's fields are never read live."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / "adopted"
+        scratch_repo(self.repo)
+        git(self.repo, "remote", "add", "origin", "https://github.com/owner/adopted.git")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
+            {"repoOwner": "owner", "repoName": "adopted", "projectOwner": "owner", "projectNumber": 3}), encoding="utf-8")
+
+    def run_checks(self, merge="true", problems=(), stop="", board_error=None):
+        """(the gaps, the subprocess mock, the board read mock) with `gh api` answering `merge` and the board differing by `problems`."""
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd[0] == "gh":
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{merge}\n", stderr="")
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(health.subprocess, "run", side_effect=fake_run) as run, \
+                mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=board_error, return_value={}) as read, \
+                mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=list(problems)):
+            gaps = health._github_gaps(self.repo, {"why": stop})
+        return gaps, run, read
+
+    def test_a_board_that_differs_and_a_kept_branch_each_fail_with_their_fix(self):
+        gaps, _, _ = self.run_checks(merge="false", problems=["Status: missing option Done. Fix: add Done to the Status field."])
+        by = {gap.requirement: gap for gap in gaps}
+        self.assertEqual(set(by), {"board", "delete-on-merge"})
+        self.assertIn("missing option Done", by["board"].why)
+        self.assertIn("olivercode backlog-setup", by["board"].fix)
+        self.assertTrue(by["board"].fix.endswith("--apply"))
+        self.assertEqual(by["delete-on-merge"].fix, "gh repo edit owner/adopted --delete-branch-on-merge")
+        self.assertFalse(any(gap.warn for gap in gaps))
+
+    def test_a_matching_board_and_a_deleted_branch_have_no_gap(self):
+        self.assertEqual(self.run_checks()[0], [])
+
+    def test_a_hold_or_a_failed_read_skips_both_checks_and_makes_no_further_gh_read(self):
+        cases = {
+            "held": {"stop": "GitHub is on a rate-limit hold"},
+            "failed read": {"board_error": SystemExit("gh project field-list failed: no scope")},
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                gaps, run, read = self.run_checks(**case)
+                self.assertEqual([gap.requirement for gap in gaps], ["board", "delete-on-merge"])
+                self.assertTrue(all(gap.warn for gap in gaps))
+                self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "gh"])
+                self.assertEqual(read.call_count, 0 if name == "held" else 1)
 
 
 class PythonVersion(unittest.TestCase):
