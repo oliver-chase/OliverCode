@@ -1084,7 +1084,7 @@ def _ci_refusal(slug: str, sha: str) -> str:
 def promote(repo: Path, say=print) -> int:
     """Fast-forward main to staging's head after CI and one validation, so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again (#1305). Everything that can refuse runs before the push, so a
-    refusal leaves main, staging and every label as they were."""
+    refusal leaves main, staging and every label as they were. A label write GitHub refuses after the push is queued for `gh-limit replay` (#1807)."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
     if not staging or not agent_loop.is_engine_repo(repo):
         say("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
@@ -1150,8 +1150,14 @@ def promote(repo: Path, say=print) -> int:
             say(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
             unlabeled = [n for n in stories if _gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
             if unlabeled:
-                say("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
-                return 1
+                try:
+                    for n in unlabeled:
+                        gh_budget.enqueue(["gh", "api", f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main"], cwd=str(repo))
+                except OSError:
+                    say("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
+                    return 1
+                say(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
+                return 0
             say(f"{len(stories)} stories carry on-main.")
             return 0
         finally:
