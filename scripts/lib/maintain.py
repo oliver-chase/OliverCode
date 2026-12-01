@@ -335,8 +335,19 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
-    failed = [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines] if code else []
+    failed = []
+    if code:
+        hooks = [l for l in lines if l.split(": ", 2)[1:2] == ["hooks"]]
+        failed = [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines if l not in hooks]
+        if hooks:  # every repo whose hooks fail is one owner question, naming each with its fix (#1841)
+            failed.append(Problem("health", _hooks_question(hooks)))
     return failed + [Problem(TEMP_STEP, l) for l in warnings if l.startswith(TEMP_LINE)]
+
+
+def _hooks_question(lines: list[str]) -> str:
+    """One line naming each repo whose health check fails on hooks with its fix command, so the owner answers once (#1841)."""
+    repos = [f"{l.split(': ', 1)[0]} (`{l.rsplit('. Fix: ', 1)[-1]}`)" for l in lines]
+    return f"{len(repos)} repo(s) fail the hooks requirement, each fixed with its command: {'; '.join(repos)}"
 
 
 STRAY_COMMANDS = {"claude", "ffmpeg", "python", "python3", "Python"}

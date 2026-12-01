@@ -833,7 +833,7 @@ class TestSetupRepair(RepoRepairCase):
             _, out = quiet(maintain.report, maintain.check_health(), True)
         for line in lines:
             self.assertIn(f"[REPORTED] repair: {line}", out)
-        self.assertEqual(["maintain health: mine: hooks: core.hooksPath is unset. Fix: x"],
+        self.assertEqual(["maintain health: 1 repo(s) fail the hooks requirement, each fixed with its command: mine (`x`)"],
                          [item["step"] for item in cmd_owner.items() if item["status"] == "open"])
 
 
