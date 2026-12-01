@@ -44,7 +44,6 @@ from pathlib import Path, PurePosixPath
 from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, read, scan_root, tracked
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
-HOME = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com", re.I)
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
@@ -93,7 +92,7 @@ def scan(repo):
         if SECRET_NAME.search(f):
             rows.append(("secret-file", f, "credential file is tracked"))
     for f, t in texts.items():
-        users = {u for u in HOME.findall(t) if u not in PLACEHOLDER_USERS and not u.startswith("<")}
+        users = {u.rstrip(".") for rx in SKILL_HOME_RES for u in rx.findall(t)} - PLACEHOLDER_USERS
         if users:
             rows.append(("home-path", f, "names " + ", ".join(sorted(users))))
     people = identities(repo)
