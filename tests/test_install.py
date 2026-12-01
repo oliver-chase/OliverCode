@@ -191,6 +191,35 @@ class InstallAsksNothing(unittest.TestCase):
         self.assertNotIn("Path to your own design file", out)
         self.assertNotIn("Ask the user once", out)
         self.assertNotIn("autoStartNextChat", out)
+        self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
+
+    def test_a_record_from_a_release_with_no_names_lists_each_mode_and_each_skill_it_did_not_link(self):
+        skills = list(cmd_install.shipped_features(REPO_ROOT)["skills"])
+        self.claude.mkdir(parents=True)
+        (self.claude / cmd_install.INSTALL_RECORD).write_text(json.dumps({"links": {f"skills/{skills[0]}": "x"}}))
+        out = self.install()
+        self.assertIn("New in this OliverCode", out)
+        self.assertIn("    heads down: ", out)
+        self.assertIn(f"    {skills[1]}: ", out)
+        self.assertNotIn(f"    {skills[0]}: ", out)
+        self.assertNotIn("  Commands\n", out)
+        self.assertIn("olivercode guide tour", out)
+
+    def test_a_later_update_names_only_what_the_record_lacks_and_a_repeat_names_nothing(self):
+        self.install()
+        path = self.claude / cmd_install.INSTALL_RECORD
+        record = json.loads(path.read_text())
+        skill = next(iter(record["shipped"]["skills"]))
+        record["shipped"]["commands"].remove("status")
+        record["shipped"]["skills"].remove(skill)
+        record["shipped"]["modes"].remove("ask")
+        path.write_text(json.dumps(record))
+        out = self.install()
+        self.assertIn("    status: ", out)
+        self.assertIn(f"    {skill}: ", out)
+        self.assertIn("    ask: ", out)
+        self.assertNotIn("    heads down: ", out)
+        self.assertNotIn("New in this OliverCode", self.install())
 
     def test_a_design_file_in_the_config_is_linked_and_a_leftover_designAsked_is_tolerated(self):
         own = self.root / "mine.md"
