@@ -23,10 +23,9 @@ because it looks redundant — redundancy is their call.
 OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"
 [ -f "$OC/docs/RULES.md" ] || OC="$(git -C "$(dirname "$(readlink -f ~/.claude/skills/olivercode-adoption/SKILL.md 2>/dev/null)" 2>/dev/null)" rev-parse --show-toplevel 2>/dev/null)"
 [ -f "$OC/docs/RULES.md" ] || echo "Cannot find the OliverCode checkout. Ask the user where it is and set OC to that folder."
-bash "$OC/scripts/qa/rehearse-install.sh"
 ```
 
-If it fails, stop and report the fork as broken. Everything below assumes a sound checkout.
+The OliverCode checkout stays as it was cloned: edit no file in it, commit nothing in it, and file no story on it. Its rehearsal and validation (`bash "$OC/scripts/qa/rehearse-install.sh"`, `bash "$OC/scripts/validate.sh"`) are maintainer-only, so do not run them for the user.
 
 After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store `auditMode` with `python3 "$OC/skills/audit/scripts/audit_mode.py" set full|gated`. Store any other by editing its key in `$OC/olivercode.local.json` in the form `docs/SETUP.md` ("Folder structure") gives, and keep every other key.
 
@@ -36,7 +35,7 @@ Bring the user exactly these two, each with your recommendation and its evidence
 
 **1. For each existing rules file: global, repo-specific, or personal?**
 The whole adoption. Most setups tangle all three in one file.
-- *machine-global* (applies everywhere) → the fork's `CLAUDE.md`
+- *every project* (applies everywhere) → `~/.claude/rules/`, one new file per topic, which Claude Code loads in each session
 - *repo-specific* (true of one product only) → that repo's `CLAUDE.md`
 - *personal/business* (voice, GTM, hiring) → their own user-skills area, outside the framework
 - *cannot classify* → leave it exactly where it is and say so
@@ -52,15 +51,15 @@ which they do not want governed. Do not name a repo they did not confirm.
 
 ## Procedure
 
-Follow `docs/SETUP.md` Steps 0 to 8 in order, from the OliverCode checkout. It holds every command. At each step, an agent also does this:
+Follow `docs/SETUP.md` Steps 0 to 8 in order, from the OliverCode checkout. It holds every command. Skip each line it marks maintainer-only. At each step, an agent also does this:
 
 - **Step 1, inventory.** Pass every root the user's code lives under to `discover`. Then tell the user two things they rarely know. A rules file named `AGENTS.md` or `.cursorrules` never auto-loads in Claude Code. A real directory in `~/.claude/skills/` has no backup anywhere. Any repo under `~/Documents`, `~/Desktop` or a cloud-sync folder moves to `~/Developer/Repos` by a fresh clone plus its untracked files, because sync services evict working files when the disk fills. Ask the user to confirm each move before you make it, and leave the original in place until they confirm the new clone. Install nothing unasked
 - **Step 2, install.** Run `olivercode install --show-allow` first and show the user the proposed allow rules with the one line each says it permits. Ask once: "Add these rules to your allow list?" Save the answer with `save_local` before install runs: `True` on a yes, `False` on a no, as `python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from lib.local_config import save_local; save_local({"addAllowRules": False})' "$OC/scripts"`. On a yes, install writes them. On a no, run install and tell the user that `olivercode health` will fail until they are added. Run it only after the user sees decision 1, because their existing `~/.claude/CLAUDE.md` is often their whole ruleset. `install` makes its own backup, so never copy one first
-- **Step 3, merge rules.** Every path added to the fork's `CLAUDE.md` must resolve from any directory, so write OliverCode's own files as `$OC/...`
+- **Step 3, merge rules.** Write each rules file that applies to every project under `~/.claude/rules/` as a new file, and never overwrite or remove one that is there. Every path in a rules file must resolve from any directory, so write OliverCode's own files as `$OC/...`
 - **Step 4, repo `CLAUDE.md` files.** Run `ls` on every path you leave in the file, because an agent silently proceeds past a pointer that does not resolve. Never invent repo content: when a file has none left, say so and ask
 - **Step 5, find the repos.** Run `olivercode discover --root DIR`, name each private repo in `privateRepos`, and record each repo's validation command the user confirmed, since `discover` does not report it
 - **Step 6, enforcement.** Tell the user plainly when hook enforcement fails open (`docs/GATES.md`), and point at `docs/SETUP.md` ("Troubleshooting")
-- **Step 6, board.** Tell the user that filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, they can turn on "Item closed" and "Auto-add to project" with the steps `backlog-setup --apply` prints, or ask for a board sweep, which changes a card only after they approve
+- **Step 6, board.** Each of the user's repos gets its board with `olivercode backlog-setup DIR --apply`, one per confirmed repo. The OliverCode checkout gets none. Tell the user that filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, they can turn on "Item closed" and "Auto-add to project" with the steps `backlog-setup --apply` prints, or ask for a board sweep, which changes a card only after they approve
 - **Step 7, proof.** Quote the probe's actual output. A commit that succeeds means the hooks are not installed
 - **Step 8, reconcile.** Ask before deleting any backup
 - **Keep the machine awake.** Apply the sleep line `olivercode health` prints, because a Mac that sleeps stops every session while the owner is away. Name the System Settings path or the `caffeinate -dimsu` command it gives
