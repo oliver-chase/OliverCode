@@ -16,7 +16,7 @@ from lib import backlog_setup as _backlog_setup
 from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, repo_profiles, update_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag
-from lib.cmd_repo import repo_visibility
+from lib.cmd_repo import hand_changes, repo_visibility
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import OC_ROOT, load_local
 from lib.local_config import private_repos as _private_repos
@@ -146,6 +146,18 @@ def _update_runner(oc_root: Path, repo_path: Path) -> None:
         (repo_path / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
 
 
+def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_repo: bool) -> dict[str, bytes]:
+    """The bytes a sync leaves at each path it may write or delete, for hand_changes."""
+    live = "pre-commit-private" if private_repo else "pre-commit"
+    new = {rel: (templates_dir / (live if name.startswith("pre-commit") else name)).read_bytes()
+           for name, rel in zip(HOOK_FILES, MANAGED_PATHS) if name != "pre-commit-private" or os.path.lexists(repo_path / rel)}
+    if _has_queue_block(repo_path):  # sync takes out only the block and every edit stays, so only a link out of the repo stops it
+        new[VALIDATE] = (repo_path / VALIDATE).read_bytes()
+    if os.path.lexists(repo_path / RUNNER) and _runner_state(oc_root, repo_path) != "edited":  # an edited runner is never written
+        new[RUNNER] = (oc_root / RUNNER_SOURCE).read_bytes()
+    return new
+
+
 def _hook_snapshot(repo_path: Path) -> dict:
     """Each synced file's bytes and executable bit before sync runs, and whether git already saw it changed.
 
@@ -214,7 +226,7 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
         elif was["dirty"] and (path.is_file() or (deleted and rel == ".githooks/pre-commit-private")):
             already.append(rel)  # uncommitted but already what sync leaves there, so commit it
     if foreign:  # put the owner's edits back, so a re-run asks again instead of committing the template over them
-        _put_back(repo_path, before, foreign)
+        _put_back(repo_path, before, [rel for rel in foreign if _differs(repo_path, rel, before[rel])])  # an untouched file is never rewritten
         return say(f"not committed, {', '.join(foreign)} already had uncommitted changes that are not the template, so they are kept as they were. "
                    "Tell me whether those edits are yours, then commit or discard them and re-run")
     changed += already
@@ -321,7 +333,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     visibility picks the variant, public when that cannot be read. A repo listed in privateRepos gets the private one.
     When `update` runs this, an adopted repo outside privateRepos is only read, and one whose hooks or runner differ is named.
 
-    A repo where the sync would drop a check is kept: nothing in it is written or committed (docs/GATES.md, "Kept hooks").
+    A repo where the sync would drop a check or a change made by hand, or write outside the repo, is kept: nothing in it is written
+    or committed (docs/GATES.md, "Kept hooks").
 
     With commit=True each repo's changed files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
@@ -366,6 +379,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         try:
             losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, HOOK_FILES)
                                              + repo_gates.stranded_hooks(root))
+            losses += hand_changes(root, _incoming(oc_root, root, templates_dir, is_private))
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"  [FAIL] {name}: {exc}")
             failed_repos.append(name)
@@ -406,8 +420,8 @@ class HookPlan(NamedTuple):
 
 def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
     """Read only: what the daily repair would update in one adopted repo. Nothing is updated where a check would go (docs/GATES.md,
-    "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where the visibility cannot be read, or where the repo runs
-    its own hooks folder. The notes name each of those that applies."""
+    "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where a path leads outside the repo, where the visibility
+    cannot be read, or where the repo runs its own hooks folder. The notes name each of those that applies."""
     if _left_alone(root.name, root, listed):
         return HookPlan(False, False, False, [])
     visibility, unread = ("private", "") if listed else repo_visibility(_backlog_setup.origin_owner_name(root))
@@ -426,6 +440,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
         return HookPlan(False, False, private, notes + [f"{root.name}: {', '.join(dirty)} holds uncommitted work, so its hooks and test runner are not updated"])
     try:
         losses = (repo_gates.hook_losses(root, templates, private, HOOK_FILES) + repo_gates.stranded_hooks(root)) if hooks else []
+        losses += hand_changes(root, _incoming(oc_root, root, templates, private))  # uncommitted work returned above, so this finds links
     except (OSError, subprocess.CalledProcessError) as exc:
         return HookPlan(False, False, private, notes + [f"{root.name}: its hooks could not be read ({exc}), so they are not updated"])
     if losses:

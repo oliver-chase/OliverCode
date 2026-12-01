@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 try:
     from lib import gitfiles
@@ -32,6 +33,29 @@ def hook_templates(oc_root: Path) -> Path:
         if built.returncode:
             print(f"hook build failed ({(built.stderr or built.stdout).strip().splitlines()[-1:] or ['no output']}); using the templates as they are", file=sys.stderr)
     return oc_root / "core" / "templates" / "project"
+
+
+def shipped_hook(oc_root: Path, copy: Path) -> bool:
+    """True when COPY is byte for byte a hook an OliverCode commit shipped: a tracked template, or the build of that commit's hook sources
+    (HOOK-OUTPUTS-1), newest first. A history git cannot read holds none (#1785)."""
+    names = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")
+    if any(gitfiles.shipped(oc_root, f"core/templates/project/{name}", copy) for name in names):
+        return True
+    text, sources = copy.read_bytes(), ("core/hooks", "scripts/build-hooks.py")
+    if not _BUILT.search(text.decode("utf-8", errors="replace")):
+        return False  # no build holds it, so the history is not rebuilt
+    for commit in gitfiles.out(oc_root, "log", "--format=%H", "--", *sources, timeout=60).split():
+        with tempfile.TemporaryDirectory() as folder:
+            built = Path(folder) / "core" / "templates" / "project"
+            built.mkdir(parents=True)
+            (Path(folder) / ".githooks").mkdir()  # older builders also write OliverCode's own hook there
+            archive = gitfiles.run(oc_root, "archive", commit, "--", *sources, timeout=60, text=False)
+            if archive.returncode or subprocess.run(["tar", "-xf", "-", "-C", folder], input=archive.stdout, capture_output=True).returncode:
+                continue
+            subprocess.run([sys.executable, str(Path(folder) / sources[1])], capture_output=True, timeout=60)
+            if any((built / name).is_file() and (built / name).read_bytes() == text for name in names):
+                return True
+    return False
 
 
 def repo_root(path: Path) -> Path | None:
