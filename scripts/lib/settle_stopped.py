@@ -12,7 +12,8 @@ whose stop only the owner may lift. A label is never changed.
 
 A question the owner answers (`owner done ID --answer`) gives its story one more judgement, which reads the answer (#1659). The answer lifts the hold of
 a policy ask and closes the drain's own line for it. Saved partial work, a weakened-test refusal and a `security` label hold as before. The run in progress
-judges it between drains, also while ending but never past its cap, and with no run to do it `owner done` judges it itself.
+judges it between drains, also while ending but never past its cap, and with no run to do it `owner done` judges it itself. A groom question's answer
+is judged the same way, and an answer that leaves a Ready story a drain can build restarts its repo; with none the repo stays done and says why (#1788).
 
 When a heads down run ends, `goal_check` has one fresh reviewer judge the run's stated goal against the commits that landed during the run and the
 open stories the repo's own people wrote (#1658). A not met verdict is queued for the owner; nothing starts or reopens.
@@ -40,7 +41,7 @@ from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
-QUESTION_KEY = re.compile(r"settle(?:-again)?:(.+)#(\d+)")  # the owner-queue key of a question about one story
+QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
 FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
 FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
@@ -344,7 +345,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     issues = read_open(io)
     if issues is None:
         return []
-    returned, limited = [], False
+    returned, limited, judged = [], False, False
     for n, rows in sorted(stops.items()):
         key, session, question = str(n), f"story-{n}", answered.get(n)
         at = rows[-1].get("at") if rows else None
@@ -374,6 +375,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             continue
         judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
         if question:
+            judged = True
             repo.setdefault("answers", []).append(question["id"])
             for item in cmd_owner.open_items():
                 if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the drain's line for the ask the owner has now answered
@@ -402,9 +404,18 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         say(f"Judged #{n} in {io.slug}: {outcome}.")
         if outcome in ("retry", "rewrite"):
             returned.append(n)
+    if judged:  # an answer may free work already on the board, which restarts the repo too (#1788)
+        returned += [n for n in sorted(issues) if n not in returned and buildable(io, issues[n], set(issues))]
+        if not returned:
+            say(f"{io.slug} stays done: no story is Ready and can build after the answer.")
     if returned:
         io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
     return returned
+
+
+def buildable(io, issue: dict, still_open: set[int]) -> bool:
+    """True when a drain may start the story now: it passes the drain's own checks, no open story blocks it and no one holds it (#1788)."""
+    return not cmd_drain.skip_reason(issue, io.repo) and not io.blockers(issue, still_open) and not io.claimed(issue)
 
 
 def judge_answer(item: dict, say=print) -> None:

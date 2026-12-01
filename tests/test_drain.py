@@ -2458,6 +2458,28 @@ class SettleStopped(unittest.TestCase):
         self.assertEqual([], self.asked)
         self.assertUntouched(io)
 
+    def test_a_groom_answer_is_judged_once_and_restarts_the_repo_only_when_a_story_can_build(self):  # #1788
+        def answer(n, status):
+            cmd_owner.close(cmd_owner.add("headsdown", f"Story #{n} needs your decision: keep?", extra={"key": f"groom:o/r#{n}", "story": n})["id"], answer="Yes, keep it.")
+            return SettleIo([issue(n, status=status)])
+
+        with self.subTest("the answer sends the story back to Ready"):
+            io = answer(1, "Backlog")
+            self.replies["story-1"] = RETRY
+            self.assertEqual(([1], ["story-1"]), (self.settle_answered(io), [a[0] for a in self.asked]))
+        with self.subTest("the cards were already moved and a story can build"):
+            io = answer(2, "Ready")
+            self.assertEqual(([2], ["story-2"]), (self.settle_answered(io), [a[0] for a in self.asked][1:]))
+        with self.subTest("nothing can build, so the repo stays done and says why"):
+            io = answer(3, "Backlog")
+            self.replies["story-3"] = judgement("leave")
+            self.assertEqual(([], ["o/r stays done: no story is Ready and can build after the answer."]), (self.settle_answered(io), self.said[-1:]))
+        with self.subTest("a judged answer is not read again"):
+            self.assertEqual(([], 3), (self.settle_answered(SettleIo([issue(1)])), len(self.asked)))
+
+    def settle_answered(self, io):
+        return settle_stopped.settle(self.record, self.repo, io, lambda *_: True, review=self.review, say=self.said.append)
+
     def test_a_stuck_blocker_this_run_stopped_is_the_one_judged(self):
         io = SettleIo([issue(1, status="Backlog"), issue(2)])
         io.deps = {2: [1]}
