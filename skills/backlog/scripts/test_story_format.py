@@ -164,6 +164,16 @@ class StorySize(unittest.TestCase):
         self.assertIn("scripts/lib/a.py", part)
         self.assertIn("remove the tests in their own story", fix)
 
+    def test_a_do_bullet_that_deletes_a_test_needs_its_removes_line_and_other_deletions_pass(self):  # #1794
+        good = body("story-good.body")
+        [(part, fix)] = sf.check_body(good + "\n**Do**\n- Delete `test_old_thing` from `tests/test_a.py`.\n")
+        self.assertEqual("Removes tests line for the tests the Do list deletes", part)
+        self.assertIn("Removes tests: tests/test_x.py::test_a_thing, or tests/test_x.py::Class::test_a_thing", fix)
+        named = good.replace("Files area: skills/backlog/scripts/check_story_format.py",
+                             "Removes tests: tests/test_a.py::test_old_thing\nFiles area: tests/test_a.py")
+        self.assertEqual([], sf.check_body(named + "\n**Do**\n- Delete `test_old_thing` from `tests/test_a.py`.\n"))
+        self.assertEqual([], sf.check_body(good + "\n**Do**\n- Delete the unused helper `_make_row` and the import of `os`.\n"))
+
     def test_a_removes_tests_entry_without_a_file_is_refused_with_the_form(self):
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py",
                                                 "Removes tests: test_a_thing\nFiles area: tests/test_x.py")
