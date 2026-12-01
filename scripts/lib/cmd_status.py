@@ -1765,7 +1765,7 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
         if found is None:
             lines.append("- Landed stories: unknown, because the run log could not be read.")
         else:
-            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed" else f"- Closed #{_number(r)}, which had already landed." for r in found["done"]]
+            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed" else f"- Closed #{_number(r)}: {_text(r.get('reason')) or 'it had already landed'}." for r in found["done"]]
             if not found["done"]:
                 lines.append("- The run log names no landed story.")
             if repo.get("landed", 0) > len(found["done"]):

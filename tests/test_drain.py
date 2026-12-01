@@ -148,6 +148,7 @@ class FakeIo:
         return self.land_ok, "RESULT pushed abc1234" if self.land_ok else "RESULT validate-failed"
     def comment(self, n, body): self.comments.append((n, body))
     def close_by_script(self, wt, n, why, stage="landed"):
+        self.close_args = (why, stage)
         if self.refuse_close:
             return False, self.refuse_close
         self.closed.append(n)
@@ -162,6 +163,7 @@ class FakeIo:
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
     def landed(self, wt, n): return self.already or (n in self.on_main)
     def policy_stop(self, n, wt): return self.stops.get(n)
+    def read_report(self, i, wt, report): return self.verdict
     def queue_owner(self, n, stop): self.owner.append((n, stop))
 
 
@@ -755,6 +757,24 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([1], [n for n, _ in io.comments])
         self.assertIn("scripts/a.py: no test", io.comments[0][1])
         self.assertIn("nothing was pushed", io.comments[0][1])
+
+    def test_a_builder_with_no_commit_closes_on_a_report_the_reader_passes_and_else_waits(self):  # #1793
+        report = "Scenario: A\nRun output:\nOK"
+        built = {"done": False, "stuck": True, "no_commit": True, "reason": "no commit", "summary": report}
+        for verdict, refuse, closed, saved, cards, said in (
+                ({"verdict": "pass", "text": "PASS"}, "", [1], set(), None, ""),
+                ({"verdict": "findings", "text": "Scenario B has no run output"}, "", [], {1}, None, "Unproven:\nScenario B has no run output"),
+                ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Backlog"})], "holds a commit"),
+                ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), None, "reader failed")):
+            with self.subTest(verdict=verdict["verdict"], refuse=refuse):
+                io = FakeIo([issue(1)], builds={1: [dict(built)]})
+                io.verdict, io.refuse_close = verdict, refuse
+                with mock.patch.object(cmd_drain, "notify"):
+                    self.run_drain(io)
+                self.assertEqual(([1], closed, saved, cards), (io.started, io.closed, io.saved, getattr(io, "cards", None)))
+                self.assertIn(said, " ".join(body for _, body in io.comments))
+                if closed:
+                    self.assertEqual(((report, "met"), []), (io.close_args, io.comments))
 
     def test_a_failed_reader_stops_the_story_with_its_cause_and_is_never_read_back_as_a_finding(self):  # #1489
         cause = "claude exited 1 in attempt 2, stop reason max_turns."
@@ -1628,6 +1648,16 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(sha, logged[logged.index("--commit") + 1])
         done = next(c for c in calls if str(c[1]).endswith("complete_story.py"))
         self.assertIn("\nRun output:\nRESULT pushed abc1234", done[done.index("--evidence") + 1])
+        calls.clear()  # #1793: a report close logs no builder entry and asks for a close with no commit
+        with mock.patch.object(cmd_drain.subprocess, "run", backlog_scripts_only):
+            self.assertEqual((True, ""), self.io.close_by_script(self.repo, 8, "Run output:\nOK", stage="met"))
+        self.assertEqual([("complete_story.py", "--report")], [(Path(c[1]).name, c[-1]) for c in calls])
+        self.assertIn("\n\nRun output:\nOK", calls[0][calls[0].index("--evidence") + 1])
+        with mock.patch.object(cmd_drain.agent_loop, "review", return_value={"verdict": "pass"}) as review:
+            self.assertEqual({"verdict": "pass"}, self.io.read_report(issue(8, "Scenario: A"), self.repo, "Run output:\nOK"))
+        task, _, session, tail = review.call_args.args
+        self.assertEqual(("story-8", "Run output:\nOK", cmd_drain.REPORT_BRIEF), (session, tail, review.call_args.kwargs["brief"]))
+        self.assertIn("Scenario: A", cmd_drain.REPORT_BRIEF.format(task=task, diff="", tail=tail))
 
     def test_a_successful_close_prints_what_the_epic_check_said(self):  # #1713
         git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")

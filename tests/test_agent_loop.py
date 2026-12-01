@@ -1082,7 +1082,7 @@ class TestLoop(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         checks = []
         out = agent_loop.run_loop("do it", self.repo, "s1", run=run, check=lambda cwd: checks.append(cwd) or (True, ""), say=lambda *_: None)
-        self.assertEqual(([], False, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["rounds"], calls))
+        self.assertEqual(([], False, True, True, 1, ["s1"]), (checks, out["done"], out["stuck"], out["no_commit"], out["rounds"], calls))  # no_commit sends it to the report's reader (#1793)
         self.assertIn("reply 1", out["reason"])  # the builder's own reason
 
     def test_a_round_with_a_commit_on_the_branch_starts_the_reader(self):  # #1547

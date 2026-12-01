@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Close a story or epic: check its builder entry or sub-issues, then move it to Complete, comment the evidence and close it.
 
-Usage: complete_story.py --story N --config CONFIG --evidence TEXT
+Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]
 A story needs a builder entry by an owner, member or collaborator of the repo, and every commit such entries name on origin/main. An epic (an issue with sub-issues) needs no
 builder entry: every sub-issue closed, at least one as completed, each other one named in TEXT, and run output in TEXT.
-An open sub-issue, or a run output line starting `FAILED (`, refuses any close. On a refusal it prints the reason and
+An open sub-issue, or a run output line starting `FAILED (`, refuses any close. With --report the story's work was already met and TEXT is
+the checked report: it needs no builder entry, always needs run output, and is refused while branch story/N holds a commit the default branch lacks (#1793). On a refusal it prints the reason and
 changes nothing. On success it finds the story's project item through the REST items list, posts TEXT as a
 comment and closes the issue through REST, then sets Status to Complete by the config's ids and archives the card (the only GraphQL
 calls, queued for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import board_mirror  # noqa: E402
 import gh_budget  # noqa: E402
 import repo_name_guard  # noqa: E402
+from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
@@ -234,6 +236,15 @@ def own_bodies(pages):
     return flatten([c for page in pages for c in page if own_people(c)])
 
 
+def unlanded(story, root):
+    """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None (#1793)."""
+    base = f"origin/{agent_loop.default_branch(root)}"
+    done = _git(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
+    if done.returncode == 0 and done.stdout.strip() == "0":
+        return None
+    return f"branch story/{story} is not shown to be free of commits that are not on {base}; land them first"
+
+
 def finished_lane(cfg):
     """(the Status field's id, the id of its finished option) from the config."""
     status = cfg["fields"]["status"]
@@ -273,6 +284,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     p.add_argument("--story", type=int, required=True)
     p.add_argument("--config", required=True)
     p.add_argument("--evidence", required=True, help="the comment: files touched and what shipped")
+    p.add_argument("--report", action="store_true", help="the work was already met: --evidence is the checked report, and no commit is needed")
     args = p.parse_args(argv)
     if not args.evidence.strip():
         print("complete_story: --evidence is empty; name the files touched and what shipped", file=err)
@@ -297,11 +309,11 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
         return 1
-    if "builder" not in roles and not subs:
+    if "builder" not in roles and not subs and not args.report:
         print(f"complete_story: #{args.story} has no builder entry by an owner, member or collaborator; log one with log_action.py --role builder", file=out)
         print(f"complete_story: #{args.story} not completed", file=out)
         return 1
-    if "builder" not in roles and (reason := epic_refusal(subs, args.evidence)):
+    if "builder" not in roles and subs and (reason := epic_refusal(subs, args.evidence)):
         print(f"complete_story: #{args.story} not completed: {reason}", file=out)
         return 1
     if line := failed_run(args.evidence):
@@ -309,6 +321,9 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
               "Fix it, run the scenario again and pass the new output", file=out)
         return 1
     root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
+    if args.report and (reason := unlanded(args.story, root)):
+        print(f"complete_story: #{args.story} not completed: {reason}", file=out)
+        return 1
     commits = builder_commits(bodies)
     for commit in commits:  # a story closes only on work that reached origin/main or the engine branch
         reason = pushed(commit, root)
@@ -320,7 +335,8 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         print(f"complete_story: #{args.story} not completed: {left}", file=out)
         return 1
     gate_from = cfg.get("closeGateFromIssue")
-    if isinstance(gate_from, int) and not isinstance(gate_from, bool) and args.story >= gate_from and not RUN_OUTPUT.search(args.evidence):
+    gated = isinstance(gate_from, int) and not isinstance(gate_from, bool) and args.story >= gate_from
+    if (gated or args.report) and not RUN_OUTPUT.search(args.evidence):
         print(f"complete_story: #{args.story} not completed: {NO_RUN_OUTPUT}", file=out)
         return 1
     evidence = args.evidence
