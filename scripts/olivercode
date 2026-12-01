@@ -54,7 +54,7 @@ from lib.cmd_health import command_health  # noqa: E402
 from lib.cmd_status import command_status, command_watch  # noqa: E402
 from lib.cmd_commit_check import command_commit_check  # noqa: E402
 from lib.wip import command_wip  # noqa: E402
-from lib.cmd_install import command_install, command_uninstall  # noqa: E402
+from lib.cmd_install import REMOVED_COMMANDS, command_install, command_uninstall  # noqa: E402
 from lib.cmd_repo import (
     command_bootstrap, command_clean, command_discover, command_gh_limit, command_place,
     command_policy, command_worktree,
@@ -76,6 +76,12 @@ def main() -> int:
         # shortcut: only that bare call is answered, delete it once no install predates this release.
         print("Nothing to check here: this release removed this step. `olivercode health` checks this machine.")
         return 0
+    # A removed command, or a removed subcommand such as `board groom`, names its replacement (#1835). The words
+    # "is not a valid command" stay in the line, because cmd_drain reads that phrase from a failed validation's output.
+    gone = next((name for name in (" ".join([cmd, *argv[:1]]), cmd) if name in REMOVED_COMMANDS), None)
+    if gone:
+        print(f"Error: '{gone}' is not a valid command, because this release removed it. Instead, {REMOVED_COMMANDS[gone]}")
+        return 1
     if cmd == "discover":
         roots: list[Path] = []
         rest = argv

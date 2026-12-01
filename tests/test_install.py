@@ -763,7 +763,7 @@ class UpdateExplainsItself(unittest.TestCase):
         self.assertIn("nightly-report runs `olivercode gated`", out)
         self.assertIn("CHECK && COMMAND", out)
         self.assertEqual(skill.read_bytes(), before)
-        for command, replacement in (("board sync", "backlog skill"), ("decisions", "owner done ID --answer"), ("rule", "owner-rules.json")):
+        for command, replacement in (("board groom", "heads down run"), ("board sync", "backlog skill"), ("decisions", "owner done ID --answer"), ("rule", "owner-rules.json")):
             with self.subTest(command):
                 self.task(f"old-{command.replace(' ', '-')}", f"Run `olivercode {command}` each night.\n")
                 out = self.scan()
