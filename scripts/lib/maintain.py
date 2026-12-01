@@ -978,8 +978,9 @@ def command_maintain(argv: list[str]) -> int:
         return 1
     fix = argv == ["--fix"]
     changes = local_config.daily_repo_changes()
-    held = [] if changes else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened, and no finished epic was closed. {TURN_ON}")]
-    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if changes else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader (#1371, #1397)
+    write = changes and fix  # a check only run writes nothing, so bug intake waits for --fix (#1868)
+    held = [] if write else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened, and no finished epic was closed. {TURN_ON if not changes else 'Run with --fix to let it run.'}")]
+    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if write else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader (#1371, #1397)
         try:
             with contextlib.redirect_stdout(io.StringIO()):  # a clean daily run prints nothing, and a failure still reaches stderr
                 intake.bugs(repo)

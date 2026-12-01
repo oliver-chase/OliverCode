@@ -639,6 +639,11 @@ class TestRepoRepair(RepoRepairCase):
                         for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
                                       "bug intake did not run", "no finished epic was closed", "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
+            settings.write_text(json.dumps({"dailyRepoChanges": True}))  # #1868: a check only run files nothing
+            calls = bugs.call_count
+            quiet(maintain.command_maintain, [])
+            self.assertEqual(calls, bugs.call_count)
+            self.assertIn("bug intake did not run", (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1])
 
     def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()
