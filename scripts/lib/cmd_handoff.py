@@ -3,7 +3,7 @@
 `olivercode handoff write PROJECT FILE` files FILE as PROJECT-handoff-DATE.md in the handoff folder and deletes the project's other handoffs, then prints the
 desktop-app calls that start the next thread on Sonnet (#1556) under its name, pin it and unpin this one (#1488). It starts nothing itself. When the app would
 not start it without a card, the steps keep the work in the writing thread and ask the owner nothing (#1572).
-`olivercode handoff read PROJECT` prints the handoff and deletes it, with no archive copy. A thread with no number yet gets the calls that name it
+`olivercode handoff read PROJECT [FOLDER]` prints the handoff in FOLDER (default: the handoff folder) and deletes it, with no archive copy. A thread with no number yet gets the calls that name it
 "PROJECT N", N from 1 to 10 (#1353), and pin it. The thread that takes the number `write` reserved makes
 them only when its title or pin is missing. Only regular files named PROJECT-handoff-*.md count, so
 another project's handoffs and a folder that merely holds the word are left alone. Before write files anything it parses each `olivercode drain`
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from lib import cmd_dispatch, cmd_drain, cmd_headsdown, failure_log, session_reap
 
-USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT | olivercode handoff check"
+USAGE = "Usage: olivercode handoff write PROJECT FILE | olivercode handoff read PROJECT [FOLDER] | olivercode handoff check"
 COMMAND_RE = re.compile(r"`olivercode\s+(drain|dispatch)\b([^`\n]*)`")  # a backticked command, never a sentence that names one
 FENCED_RE = re.compile(r"\s*(?:\$\s*)?olivercode\s+(drain|dispatch)\b(.*)")  # a whole line inside a code fence
 THREAD_NUMBERS = "thread-numbers.json"  # project -> last thread number, in the OliverCode home, never in the handoff folder
@@ -237,7 +237,7 @@ def headsdown_repos(text: str) -> list[str]:
 def read_prompt(project: str, folder: Path) -> str:
     """The next thread's first prompt. It names this launcher by path, since the `olivercode` first on PATH can be another checkout."""
     launcher = shlex.quote(str(Path(__file__).resolve().parents[1] / "olivercode"))
-    return f"Run {launcher} handoff read {shlex.quote(project)} in {folder} and continue from its Next steps. Use that launcher for every olivercode command."
+    return f"Run {launcher} handoff read {shlex.quote(project)} {shlex.quote(str(folder))} and continue from its Next steps. Use that launcher for every olivercode command."
 
 
 def next_thread_steps(project: str, folder: Path) -> list[str]:
@@ -394,8 +394,8 @@ def command_handoff(argv: list[str]) -> int:
     folder = handoff_dir()
     if len(argv) == 3 and argv[0] == "write":
         return write(argv[1], Path(argv[2]).expanduser(), folder)
-    if len(argv) == 2 and argv[0] == "read":
-        return read(argv[1], folder)
+    if len(argv) in (2, 3) and argv[0] == "read":  # the prompt passes its folder, so a shell in another folder finds the handoff (#1874)
+        return read(argv[1], Path(argv[2]).expanduser() if len(argv) == 3 else folder)
     if argv == ["check"]:
         return check()
     print(USAGE)
