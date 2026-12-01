@@ -1,4 +1,5 @@
 """Tests for shared, batched Project writes; they use no network or gh binary."""
+import contextlib
 import io
 import json
 import os
@@ -82,6 +83,24 @@ class BatchProject(unittest.TestCase):
         self.assertIn("kept #7", err.getvalue())
         queued = json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text())
         self.assertEqual([7], [i["number"] for job in queued for i in job["issues"]])
+
+    def test_a_truncated_queue_is_kept_in_a_bad_copy(self):
+        (Path(self.tmp.name) / "gh-project-queue.json").write_text('[{"cfg": {')
+        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=Runner(), out=io.StringIO())
+        self.assertEqual('[{"cfg": {', (Path(self.tmp.name) / "gh-project-queue.json.bad").read_text())
+        self.assertIn("kept as gh-project-queue.json.bad", stderr.getvalue())
+
+    def test_a_hung_gh_call_times_out_and_the_change_stays_queued(self):
+        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
+        err = io.StringIO()
+        with mock.patch.object(bp.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)) as run:
+            bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=err, out=io.StringIO())
+        self.assertEqual(120, run.call_args.kwargs["timeout"])
+        self.assertIn("kept #1 queued", err.getvalue())
+        self.assertEqual([1], [i["number"] for job in self.queue() for i in job["issues"]])
 
     def test_one_bad_number_leaves_the_queue_and_the_good_work_queued_with_it_applies(self):
         bp.gh_budget.note_limit(seconds=60)
