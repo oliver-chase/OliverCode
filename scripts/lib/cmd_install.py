@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
 import os
 import plistlib
@@ -139,10 +141,42 @@ def _read_record(claude_dir: Path) -> dict | None:
     return None if record is None else links if isinstance(links, dict) else {}
 
 
-def _write_record(claude_dir: Path, links: dict[str, str]) -> None:
+# shortcut: only these files and definitions count as install code, with the hook registrations in claude_settings; add one when install sets up something from it
+SETUP_FILES = ("scripts/lib/cmd_install.py", "scripts/lib/claude_settings.py", "scripts/lib/queue_shim.py", "scripts/lib/launchd.py")
+# Files that change for other reasons too, so only the definitions install writes from count: the compaction window and the scheduled jobs.
+SETUP_DEFINITIONS = {"scripts/lib/health_checks.py": ("AUTO_COMPACT_KEY", "AUTO_COMPACT_WINDOW"),
+                     "scripts/lib/maintain.py": ("LABEL", "job_python", "plist"),
+                     "scripts/lib/cmd_ghreplay.py": ("LABEL", "plist")}
+
+
+def _definitions(path: Path, names: tuple[str, ...]) -> str:
+    """The source of the module-level assignments and functions in path that names lists."""
+    source = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return "\n".join(ast.get_source_segment(source, node) for node in ast.parse(source).body
+                     if any(getattr(t, "id", getattr(t, "name", None)) in names for t in getattr(node, "targets", [node])))
+
+
+def setup_stamp(oc_root: Path) -> str:
+    """A digest of what install sets up from this checkout: SETUP_FILES, SETUP_DEFINITIONS and the names of the shipped skills (#1824)."""
+    digest = hashlib.sha256()
+    for path in (oc_root / name for name in SETUP_FILES):
+        digest.update(hashlib.sha256(path.read_bytes() if path.is_file() else b"").digest())
+    for name, names in SETUP_DEFINITIONS.items():
+        digest.update(hashlib.sha256(_definitions(oc_root / name, names).encode()).digest())
+    digest.update("\n".join(skill.name for skill in skill_dirs(oc_root / "skills")).encode())
+    return digest.hexdigest()
+
+
+def install_is_behind(claude_dir: Path, oc_root: Path) -> bool:
+    """True when an install record exists and its stamp is not this checkout's, as after a record from a release that wrote none (#1824)."""
+    record = _load_record(claude_dir)
+    return record is not None and record.get("stamp") != setup_stamp(oc_root)
+
+
+def _write_record(claude_dir: Path, links: dict[str, str], stamp: str = "") -> None:
     path = claude_dir / INSTALL_RECORD
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"links": links}, indent=2, sort_keys=True) + "\n")
+    tmp.write_text(json.dumps({"links": links, **({"stamp": stamp} if stamp else {})}, indent=2, sort_keys=True) + "\n")
     tmp.replace(path)
 
 
@@ -791,8 +825,9 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     _remove_city_shortcut(claude_dir)
     expected = {k: oc_root / rel for k, rel in RULE_LINKS.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
-    _write_record(claude_dir, {k: os.readlink(claude_dir / k) for k, src in expected.items()
-                               if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()})
+    written = {k: os.readlink(claude_dir / k) for k, src in expected.items()
+               if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()}
+    _write_record(claude_dir, written)  # no stamp yet, so an install that stops or fails below still reads as behind
 
     at[0] = "launcher"
     try:
@@ -883,6 +918,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     if first_install:
         print()
         print(INTRODUCTION)
+    if not failed:
+        _write_record(claude_dir, written, setup_stamp(oc_root))
     return 1 if failed else 0
 
 

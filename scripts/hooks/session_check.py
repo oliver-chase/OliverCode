@@ -10,6 +10,7 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - a link that loads OliverCode's rules into ~/.claude is broken
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
+- the checkout's install code, hook registrations or shipped skills changed since install last finished, in a session that is not headless (#1824)
 - a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
 
 The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
@@ -46,7 +47,7 @@ def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
                            "Run `scripts/olivercode install` from the OliverCode folder.")
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: rule link check", exc)
-    out += ([] if headless() else placement_notes()) + job_notes() + gh_notes() + checkout_notes()
+    out += ([] if headless() else placement_notes()) + job_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
     try:
         root = repo_gates.repo_root(cwd)
         if root:
@@ -178,6 +179,20 @@ def checkout_notes() -> list[str]:
         failed_open("session_check: checkout fast-forward", exc)
         return []
     return ([ahead] if ahead else []) + update_notes()
+
+
+def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
+    """One line when install last ran on other setup code than this checkout holds (#1824). It reads local files only and never runs install."""
+    if headless():
+        return []
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from lib import cmd_install
+        behind = cmd_install.install_is_behind(claude_dir, root or Path(__file__).resolve().parent.parent.parent)
+    except Exception as exc:  # noqa: BLE001 -- never blocks a session
+        failed_open("session_check: install check", exc)
+        return []
+    return ["OliverCode changed and install has not run. Run `olivercode update`."] if behind else []
 
 
 STALE_FETCH_SECONDS = 24 * 60 * 60

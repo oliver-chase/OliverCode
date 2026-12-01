@@ -790,6 +790,7 @@ class InstallLeavesARow(unittest.TestCase):
     def test_an_install_that_finishes_leaves_one_row_that_says_it_passed(self):
         self.assertEqual(0, self.install()[0])
         self.assertEqual((0, None), (self.row()["code"], self.row().get("step")))
+        self.assertFalse(cmd_install.install_is_behind(self.claude, REPO_ROOT))  # and the session start has no install line (#1824)
 
     def test_a_step_that_stops_install_is_named(self):
         self.claude.write_text("a file where the folder belongs\n")
@@ -802,6 +803,7 @@ class InstallLeavesARow(unittest.TestCase):
         with mock.patch.object(cmd_install, "_broken_links", return_value=["gone"]):
             self.assertEqual(1, self.install()[0])
         self.assertEqual((1, "settings"), (self.row()["code"], self.row()["step"]))
+        self.assertTrue(cmd_install.install_is_behind(self.claude, REPO_ROOT))
 
     def test_a_step_that_raises_is_named_without_its_error_text(self):
         with mock.patch.object(cmd_install, "close_fleet_sync_items", side_effect=RuntimeError("secret path")), self.assertRaises(RuntimeError):
@@ -852,6 +854,12 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
                     mock.patch.object(self.session, "checkout_notes", return_value=[]), mock.patch("sys.stderr", new_callable=io.StringIO):
                 self.assertEqual(["held"], self.session.notes(REPO_ROOT, self.log.parent))
                 self.assertEqual([f"session_check: {check}: RuntimeError('boom')"], [row[3] for row in self.lines()])
+
+    def test_an_install_check_that_raises_is_recorded_and_says_nothing_to_the_session(self):
+        with mock.patch.object(cmd_install, "install_is_behind", side_effect=OSError("boom")), \
+                mock.patch.object(self.session, "headless", return_value=False), mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual([], self.session.install_notes(self.log.parent))
+        self.assertEqual(["session_check: install check: OSError('boom')"], [row[3] for row in self.lines()])
 
     def test_a_failure_log_that_cannot_be_written_still_lets_the_check_fail_open(self):
         self.log.mkdir()
