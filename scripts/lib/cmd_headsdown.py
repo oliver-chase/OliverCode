@@ -142,7 +142,8 @@ class Io:
 
 def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: str = "", release: str = "", io=None) -> int:
     """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. `release` is a release
-    the owner allowed, which the record only notes. A start while a run is in progress is refused and names it."""
+    the owner allowed, which the record only notes. A start while a run is in progress is refused and names it.
+    An accepted start closes the open unmet-goal lines of earlier runs."""
     io = io or Io()
     if not repos or (hours is not None and not hours > 0) or not cap > 0:
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
@@ -177,6 +178,9 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
                                start_new_session=True)
         awake = io.keep_awake(process.pid)
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
+    for item in cmd_owner.open_items():
+        if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
+            cmd_owner.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: caffeinate is missing or this is not a Mac."
     print(f"Heads down run started on {', '.join(scope)} in its own process, with a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE}). Log: {out.name}. {sleep}")
     return 0

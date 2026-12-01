@@ -254,8 +254,9 @@ def sends_a_write(argv: list[str]) -> bool:
 
 def replay(run=None) -> str:
     """Run the queued gh commands once GraphQL is free. A command that succeeds leaves the queue at once, so it is never sent
-    twice. One that fails stays queued with the failure counted, and after OWNER_AFTER failures it moves to the owner queue. A rate
-    limit stops the run and counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
+    twice. One refused because its card is archived can never be sent, so it leaves the queue at once as dropped (#1810). Any other
+    failure stays queued and counted, and after OWNER_AFTER failures it moves to the owner queue. A rate limit stops the run and
+    counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
     in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs. An empty queue returns '' and makes no gh call."""
     home().mkdir(parents=True, exist_ok=True)
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
@@ -297,6 +298,10 @@ def _replay(run) -> str:
             note_limit(who="replay", resources=limit_resources(cmd, err))
             lines.append(f"held: {cmd} (GitHub's limit stopped the run, so nothing more was sent and this failure is not counted)")
             break
+        if "The item is archived and cannot be updated" in err:
+            _settle(row["id"])
+            lines.append(f"dropped: {cmd} (its card is archived, so GitHub refuses the write)")
+            continue
         attempts = row.get("attempts", 0) + 1
         if attempts >= OWNER_AFTER and _to_owner(argv, err):
             _settle(row["id"])

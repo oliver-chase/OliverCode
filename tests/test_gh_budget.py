@@ -838,6 +838,11 @@ class TestReplay(Isolated):
             gh_budget.replay(run=lambda a, c: bad)
         self.assertEqual([], self.rows())
         self.assertIn("gh issue close 5", (self.home / "owner-queue.jsonl").read_text())
+        (self.home / "owner-queue.jsonl").unlink()
+        self.queue(6)
+        archived = subprocess.CompletedProcess([], 1, "", "gh: The item is archived and cannot be updated")
+        self.assertIn("dropped: gh issue close 6", gh_budget.replay(run=lambda a, c: archived))
+        self.assertEqual(([], False), (self.rows(), (self.home / "owner-queue.jsonl").exists()))
 
     def test_a_write_queued_during_a_replay_stays_queued(self):
         self.queue(1)
