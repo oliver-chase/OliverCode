@@ -807,7 +807,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     # shortcut: a module goes by its file's name, so a new package's folder name is none; upgrade when a move into a package is refused
     modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
                     for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
-    rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout)
+    rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout)
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded)
@@ -1149,8 +1149,11 @@ def promote(repo: Path, say=print) -> int:
             old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
             archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
             if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                say(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
-                return 1
+                archive += f"-{old[:8]}"  # the day's tag is taken by an earlier promote, so this one takes a name of its own
+                say(f"The day's archive tag exists, so main's old head is tagged {archive}.")
+                if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
+                    say(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
+                    return 1
             if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{head}:refs/heads/{main}"], env=env, capture_output=True, text=True).returncode:
                 say(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
                 return 1

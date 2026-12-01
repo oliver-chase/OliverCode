@@ -914,6 +914,7 @@ class TestLandStaysInStory(Base):
 
     def test_a_commit_that_adds_a_skip_to_a_test_is_refused_and_names_the_line(self):
         self.body = "Files area: b.txt, tests/"
+        git(self.wt, "config", "diff.noprefix", "true")  # a git setting must not hide the skip (#1853)
         (self.wt / "tests").mkdir()
         (self.wt / "tests" / "test_b.py").write_text("import unittest\n" + SKIP_LINE + "\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip b (#9)")
@@ -1917,6 +1918,15 @@ class TestPromote(Base):
         self.assertEqual(0, self.promote()[0])
         self.assertEqual(0, self.promote()[0])
         self.assertEqual(2, len(self.labels))
+
+    def test_a_promote_whose_day_tag_is_taken_pushes_a_distinct_tag_and_says_so(self):  # #1853
+        old = self.sha("origin/main")
+        day = f"archive/main-{time.strftime('%Y-%m-%d')}"
+        git(self.main, "push", "-q", "origin", f"{self.sha('origin/staging')}:refs/tags/{day}")
+        code, out = self.promote()
+        self.assertEqual(0, code, out)
+        self.assertIn(f"{day}-{old[:8]}", out)
+        self.assertEqual(old, git(self.root / "origin.git", "rev-parse", f"{day}-{old[:8]}^{{commit}}").stdout.strip())
 
     def test_main_ahead_of_staging_pushes_nothing(self):
         git(self.main, "checkout", "-q", "-B", "m", "origin/main")
