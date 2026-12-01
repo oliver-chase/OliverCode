@@ -6,7 +6,7 @@ Usage:
 Kinds:
     unused-def   a top-level function or class in non-test code that nothing else names
     test-only    a top-level function or class that only its own tests name
-    orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename
+    orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
     oversized    a tracked code file over 400 lines
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
@@ -27,6 +27,8 @@ WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 # Module-level dunders, entry points and the unittest hooks are called by the runtime, never by name. Only top-level defs are scanned.
 RUNTIME = {"main", "setUp", "tearDown", "setUpClass", "tearDownClass"}
+# Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
+READS = {"scripts/version_cut.py", "docs/repo-structure-contract.md"}
 LIMIT = 400
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 
@@ -62,7 +64,11 @@ def sweep(repo):
                 imported = re.compile(r"^[ \t]*(?:(?:import|from)[ \t]+(?:[\w.]+\.)?%s\b|from[ \t]+[\w.]+[ \t]+import[ \t]+[^\n]*\b%s\b)" % (stem, stem), re.M)
                 refs = [o for o in files if o != rel and not is_test(o) and Path(base).stem in text[o]
                         and (named.search(text[o]) or (Path(o).suffix in (".py", ".sh", "") and imported.search(text[o])))]
-                if not refs:
+                # shortcut: folder and name matched as quoted literals, not traced paths, upgrade when a program builds paths from several literals
+                folder = Path(rel).parent.name
+                built = [o for o in files if o != rel and Path(o).suffix in CODE and not is_test(o)
+                         and all(re.search(r"""["']%s["']""" % re.escape(w), text[o]) for w in (folder, Path(base).stem))]
+                if not refs and rel not in READS and not built:
                     rows.append(("orphan", rel, "nothing outside its own tests names it"))
         if Path(rel).suffix in CODE and not is_test(rel):
             n = text[rel].count("\n")
