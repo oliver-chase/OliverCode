@@ -7,6 +7,7 @@ that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc 
 With --fix the daily run keeps one run-log row with each health failure and warning (#1732). On a maintainer's install (one whose settings name an engineBranch) it also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh, records the commit, exit code and test count for `olivercode health`, and adds them to that row.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
 It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
+It gives one owner line to each open pull request of a backlog repo and merges or closes none (#1805).
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
 that no process holds and where nothing changed for 3 days (#1638).
@@ -52,7 +53,7 @@ REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the r
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks")
-MACHINE_STEPS = ("checkout", "outsiders", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
+MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
 GONE_REASON = "the daily job no longer reports it"
 TWICE_REASON = "the hooks step queues the same worktree"
@@ -464,6 +465,38 @@ def check_outsiders(fix: bool) -> list[Problem]:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False, unread=True)]
 
 
+def check_pull_requests(cfg: placement.Config) -> list[Problem]:
+    """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
+    merged or closed, and a pull request whose outsider line is already queued stays with that line (#1805)."""
+    from lib import cmd_owner, outsiders
+    maintainer = bool(local_config.setting("engineBranch"))
+    queued = [i["step"] for i in cmd_owner.items()]
+    checked: set[str] = set()
+    found: list[Problem] = []
+    for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
+        if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
+            continue
+        try:
+            board = local_config.backlog_config(repo)
+            slug = f"{board['repoOwner']}/{board['repoName']}".lower()
+        except (OSError, ValueError, KeyError) as error:
+            found.append(Problem("pull requests", f"the open pull requests of {repo.name} were not checked: {error}", unread=True))
+            continue
+        if slug in checked or slug != agent_loop.origin_of(repo):
+            continue
+        checked.add(slug)
+        pulls = outsiders._rows(f"repos/{slug}/pulls?state=open&per_page=100")
+        if pulls is None:
+            found.append(Problem("pull requests", f"the open pull requests of {slug} were not checked: GitHub is held or the read failed", unread=True))
+        for pr in pulls or []:
+            ref = f"{slug}#{pr['number']}"
+            if any(f"outsider {ref} " in step for step in queued):
+                continue
+            who = (pr.get("user") or {}).get("login") or "unknown"
+            found.append(Problem("pull requests", f"{ref} is an open pull request by {who}: {pr.get('html_url')}"))
+    return found
+
+
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     """With --fix, close each finished epic (complete_story.close_epics, #1713) of each repo with a backlog config that bug intake covers and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
@@ -768,7 +801,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
