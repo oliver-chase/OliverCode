@@ -350,7 +350,7 @@ def _chat_calls(projects: Path, since: float):
     """(path, cwd, kind, size, trigger) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
     with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
     compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
-    owner: dict[str, Path] = {}  # a resumed chat copies earlier lines into its own file, so each counts once
+    seen: set[str] = set()  # a resumed chat copies earlier lines into its own file, and one reply spans several lines: each id counts once
     for path in sorted(projects.glob("*/*.jsonl")):
         try:
             if path.stat().st_mtime < since:
@@ -375,8 +375,10 @@ def _chat_calls(projects: Path, since: float):
                             kind, trigger = "call", None
                         else:
                             continue
-                        if key and owner.setdefault(key, path) != path:
-                            continue
+                        if key:
+                            if key in seen:
+                                continue
+                            seen.add(key)
                         yield path, row.get("cwd"), kind, size, trigger
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
@@ -1107,8 +1109,8 @@ def _check_gh_auth(runner=None) -> tuple[int, int, int]:
         if scopes is None:
             print("  [WARN] gh is signed in and lists no token scopes, as with a fine-grained token, so its project scope is unknown")
             return 0, 0, 1
-        if "project" not in scopes:
-            print("  [FAIL] gh is signed in without the project scope, so no board can take a story. Run: gh auth refresh -s project")
+        if {"project", "repo"} - scopes:
+            print("  [FAIL] gh is signed in without the repo and project scopes, so repos and the board cannot be reached. Run: gh auth refresh -s project,repo")
             return 0, 1, 0
         print("  [OK] gh is signed in with the repo and project scopes")
         return 1, 0, 0
@@ -1125,7 +1127,7 @@ def _scopes(result) -> set[str] | None:
 
 
 def gh_ready() -> str:
-    """"" when gh is installed, signed in and holds the project scope, else the one line that names the fix (#994)."""
+    """"" when gh is installed, signed in and holds the repo and project scopes, else the one line that names the fix (#994)."""
     try:
         result = _gh_auth_status()
     except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -1133,8 +1135,8 @@ def gh_ready() -> str:
     if result.returncode:
         return "gh is not signed in. Run: gh auth login, then gh auth refresh -s project"
     scopes = _scopes(result)
-    if scopes is not None and "project" not in scopes:
-        return "gh is signed in without the project scope. Run: gh auth refresh -s project"
+    if scopes is not None and {"project", "repo"} - scopes:
+        return "gh is signed in without the repo and project scopes. Run: gh auth refresh -s project,repo"
     return ""
 
 
