@@ -57,6 +57,8 @@ SHRINK = re.compile(
     r"\s+(?:removed|cut|merged|consolidated|shrunk|shrinks?)" + NOUN_ENDS, re.I)
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
 REMOVES_TESTS = re.compile(r"^\W*Removes tests:", re.I | re.M)
+DO_LIST = re.compile(r"^\*\*Do\*\*[ \t]*$(.*?)(?=^\*\*[^*\n]+\*\*[ \t]*$|\Z)", re.M | re.S)
+DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test (#1794)
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
@@ -183,6 +185,11 @@ def size_problems(body, size, title=""):
     if REMOVES_TESTS.search(body) and outside:
         problems.append((f"Removes tests: story also changes {', '.join(outside)}",
                          "remove the tests in their own story, whose Files area names only test files"))
+    do = DO_LIST.search(body)
+    if do and DELETES_TEST.search(do.group(1)) and not REMOVES_TESTS.search(body):
+        problems.append(("Removes tests line for the tests the Do list deletes",
+                         "write `Removes tests: tests/test_x.py::test_a_thing, or tests/test_x.py::Class::test_a_thing` above "
+                         "`Files area:`, naming each test it deletes, as in " + TEMPLATE))
     return problems
 
 
