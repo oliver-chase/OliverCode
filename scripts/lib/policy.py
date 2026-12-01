@@ -356,6 +356,16 @@ def _branch_override(env: list[str]) -> bool:
     return "ALLOW_BRANCH_PUSH=1" in env
 
 
+def command_dir(command: str) -> tuple[str, str]:
+    """The first folder a command line aims at as (`cd` or `-C`, folder), from `cd DIR` or `git -C DIR`; empty when it names none."""
+    for _, name, rest in _commands_with_env(command):
+        if name == "cd" and rest and not rest[0].startswith("-"):
+            return "cd", rest[0]
+        if name == "git" and "-C" in rest[:-1]:
+            return "-C", rest[rest.index("-C") + 1]
+    return "", ""
+
+
 def _current_branch(repo: str, rest: list[str]) -> str:
     """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
     where = repo or "."
