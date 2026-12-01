@@ -20,8 +20,8 @@ Health checks its requirements on every adopted repo, which holds `QUALITY_BASEL
 | `permission-policy` | The repo has `.olivercode/policy.json`, the list of what a session may do without asking | `olivercode health` | `olivercode policy init <repo>` |
 | `unfinished-work-snapshot` | The Claude settings on this machine run `wip_save.py`, which saves work not yet landed; the check runs once, on the engine checkout | `olivercode health` | `olivercode install` |
 | `managed-files` | Managed files stay byte-identical to the templates the bootstrap manifest marks strict ("Project structure" in `docs/RULES.md`) | `olivercode health` | `olivercode bootstrap <repo>` |
-| `tests` | A repo with code has at least one tracked test file | a person | Add a test for the code that matters most |
-| `branches` | origin holds only its default branch, so a stray branch is found within a day ("The backlog" in `docs/RULES.md`) | a person, who reads origin with `git ls-remote` | `olivercode clean --apply` for the merged branches, and delete the rest |
+| `tests` | A repo with code has at least one tracked test file | `olivercode health` | Add a test for the code that matters most |
+| `branches` | origin holds only its default branch, so a stray branch is found within a day ("The backlog" in `docs/RULES.md`) | `olivercode health`, which reads origin with `git ls-remote` and skips when origin cannot be reached | `olivercode clean --apply` for the merged branches, and delete the rest |
 | `delete-on-merge` | GitHub deletes a pull request's branch when it merges | a person, who reads the repo's GitHub setting | `gh repo edit OWNER/REPO --delete-branch-on-merge` |
 
 ## What repairs itself

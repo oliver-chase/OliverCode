@@ -130,10 +130,10 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
 
 
 def _gaps(path: Path) -> list:
-    """The repo's setup gaps, without those its contract records an unexpired exception for."""
+    """The repo's setup gaps, without skipped checks and those its contract records an unexpired exception for."""
     from lib import health_checks
     granted = health_checks.contract_exceptions(path)
-    return [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if gap.requirement not in granted]
+    return [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
 
 
 def _body(path: Path, gaps: list, epic: int) -> str:
