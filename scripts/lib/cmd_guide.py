@@ -200,7 +200,9 @@ def status_steps(oc_root: Path) -> list[str]:
 
 def plain_guide(oc_root: Path) -> list[str]:
     """The guide, short enough to read in under a minute. The long parts live behind `olivercode guide skills` and `guide design`."""
-    count = len(local_config.private_repos())
+    from lib import cmd_fleet, placement  # loaded here, since no other topic needs the fleet code
+    adopted = [p for p in cmd_fleet._repos_under_root(oc_root) if (p / "QUALITY_BASELINE.md").is_file() and not placement.is_worktree(p)]
+    count = len({p.resolve() for p in [*local_config.private_repos().values(), *adopted]})  # a listed repo that is also adopted counts once
     out = ["OliverCode", "",
            "OliverCode lets you hand Claude Code work to complete on its own. You keep working normally, and OliverCode runs delegated work, checks it and gets it across the finish line.", "",
            "How work runs"] + [f"  {sentence}" for sentence in HOW_WORK_RUNS] + [f"  {THREAD_LINE}", "",

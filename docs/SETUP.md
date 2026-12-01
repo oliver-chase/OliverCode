@@ -54,31 +54,6 @@ The first `install` on a machine ends with a short introduction to how work runs
 
 Before the install step writes `permissions.allow`, run `scripts/olivercode install --show-allow` and show the user its output. Each line names one rule, whether it is already present, and what it permits. One yes from the user lets `install` write the missing ones beside their own rules, and `olivercode health` fails when any is missing later. A saved `addAllowRules` false in `olivercode.local.json` keeps `install` from adding them, and rules an earlier install added stay until you remove them.
 
-## Step 3: merge your global rules in
-
-Sort your old `~/.claude/CLAUDE.md` into `~/.claude/rules/` (rules for every project, which Claude Code loads in each session), each repo's own `CLAUDE.md` (repo rules) and a skill (personal or business rules). Write each rules file under `~/.claude/rules/` as a new file, and never overwrite or remove one that is there. The OliverCode checkout does not change: none of its files are edited. Anything you cannot classify stays and is flagged for the human. Every path in a rules file must resolve from anywhere, so use `$OC/...` for OliverCode's files.
-
-## Step 4: rewrite each repo's CLAUDE.md
-
-Start from `core/templates/project/CLAUDE.md`, keep only what is specific to the repo and verify every pointer with `ls`. Merge an `AGENTS.md`, `.cursorrules` or similar file into `CLAUDE.md`. If another tool still reads the original, keep it as a one-line pointer to `CLAUDE.md`, and otherwise delete it in the same commit. Never leave both files carrying live rules.
-
-## Step 5: find your repos
-
-`install` asks nothing and makes no repo. Run `scripts/olivercode discover --root <dir>` for each folder that holds the repos the user confirmed. It lists each repo with its rules file and `core.hooksPath`. Name each private repo in `privateRepos` in `olivercode.local.json`, and confirm each repo's validation command with the user, since `discover` does not report it. The command belongs in that repo's `CLAUDE.md`.
-
-Your own stories for your other repos belong in those repos, and this repo's issues stay on the engine.
-
-## Step 6: install enforcement
-
-```bash
-scripts/olivercode sync-hooks            # writes the hooks and sets core.hooksPath in each private and adopted repo
-scripts/olivercode health                # hooks pass now
-```
-
-`sync-hooks` covers each repo in `privateRepos` and each adopted repo: a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, which `bootstrap` writes (Step 6b). An adopted repo needs no list entry. A listed repo gets the private hooks, and any other gets the variant its GitHub visibility names, public when `gh` cannot read it. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP]` is one it did not govern, because it holds no `QUALITY_BASELINE.md`, runs its own hooks path, belongs to another device or is missing, and an archived one prints `skip`. The exit code does not show them, so read that list. `--commit --story REF` commits the files it changed and pushes nothing, so past commits and stories stay as they are. In each repo it covers, it also updates a `<repo>/scripts/smoke_runner.py` the repo holds to OliverCode's copy when the copy is an earlier shipped version, and it writes none into a repo without one. The daily `maintain --fix` runs the same update for each adopted repo when no check would go: the hook files and the runner copy are each committed alone, citing that repo's repair story, and nothing is pushed. It changes nothing in a repo with uncommitted hook work, one whose visibility cannot be read or one with its own hooks folder, and the report names each check that would go (#1645).
-
-Each of your repos gets its board through "set up OliverCode" in Claude Code, or by hand with `gh auth login`, then `gh auth refresh -s project`, then `scripts/olivercode backlog-setup DIR --apply` for that repo. The OliverCode checkout gets no board.
-
 `install` also sets `"autoMemoryEnabled": false` in `~/.claude/settings.json` when the checkout holds its memory folder (the gitignored one the rules load from), because sessions already load that memory and Claude Code's auto memory would only add instructions. It prints a `[SET]` line saying so. It writes nothing when you have set the key yourself, and it holds back when auto memory already sits in a `~/.claude/projects/*/memory` folder, naming how many. To turn auto memory back on, set `"autoMemoryEnabled": true` in that file. `uninstall` removes the setting only when install added it.
 
 `install` also sets `"autoCompactWindow": 283000` in the same file, so Claude Code summarizes a long chat in place near 250,000 tokens. Each later step then sends far less, you need no new chat, and it happens in a chat you follow over Remote Control too. The cost: each summary is a model call that takes time and tokens, and it drops detail, so a chat may read a file again. Near 250,000 tokens a step is projected at $0.039 to $0.043 at published API rates; that projection is not yet measured on chats summarized there. `install` prints a `[SET]` line, moves a window it set on an earlier install to the new number, and writes nothing when a window, a per-model window or `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is already set, or auto-compaction is off, naming what it found in a `[KEPT]` line. To turn early summaries off, set `"autoCompactWindow": 1000000` in that file, which leaves a chat to run near its model's own limit; a deleted key is set again by the next `install`. `"autoCompactEnabled": false` stops all automatic summaries. `uninstall` removes the value only while it is the one install set. While your settings hold that value, a chat is asked to hand off at 300,000 tokens and held at 350,000. Without it, the limits are 200,000 and 250,000. A chat already running may need a restart.
@@ -87,15 +62,39 @@ Each of your repos gets its board through "set up OliverCode" in Claude Code, or
 
 A new chat starts with its system prompt, the rules and memory it loads, and the tool definitions of every connected server, and those fill it before you type. `olivercode health` takes the median first call of the chats from the last 7 days. Past 40% of the auto-compact point (the window your settings set, else the one `install` set), it warns with that median, the point, and the tool servers the chat connects, named only: your user-level servers and the folder's own in `~/.claude.json`, and its `.mcp.json`. To turn one off for a chat, run `/mcp` in that chat and disable it there. Health changes no setting. A chat summarized within its first 20 calls is counted in the same line.
 
-`docs/GATES.md` says when hook enforcement fails open. `olivercode health` finds it.
+## Step 3: merge your global rules in
 
-### Step 6b: stamp the project template into a repo
+Sort your old `~/.claude/CLAUDE.md` into `~/.claude/rules/` (rules for every project, which Claude Code loads in each session), each repo's own `CLAUDE.md` (repo rules) and a skill (personal or business rules). Write each rules file under `~/.claude/rules/` as a new file, and never overwrite or remove one that is there. The OliverCode checkout does not change: none of its files are edited. Anything you cannot classify stays and is flagged for the human. Every path in a rules file must resolve from anywhere, so use `$OC/...` for OliverCode's files.
+
+## Step 4: set up each repo
+
+Take one repo the user confirmed through these in order, then the next, and do the same for any later repo. `<repo>` is its folder under `repoRoot` ("Folder structure"). `install` asks nothing and makes no repo. Your own stories for your other repos belong in those repos, and this repo's issues stay on the engine.
+
+### 4.1 Origin
+
+```bash
+git -C <repo> remote get-url origin
+```
+
+A folder with no origin gets a GitHub repo after the user chooses private or public and says yes. Create it by name, because the guard refuses an agent that creates one from a folder:
+
+```bash
+git -C <repo> init -b main                       # only for a folder git does not track yet
+gh repo create <owner>/<name> --private          # or --public
+git -C <repo> remote add origin https://github.com/<owner>/<name>.git
+```
+
+### 4.2 Rules
+
+Start from `core/templates/project/CLAUDE.md`, keep only what is specific to the repo and verify every pointer with `ls`. Merge an `AGENTS.md`, `.cursorrules` or similar file into `CLAUDE.md`. If another tool still reads the original, keep it as a one-line pointer to `CLAUDE.md`, and otherwise delete it in the same commit. Never leave both files carrying live rules.
+
+### 4.3 Bootstrap
 
 `bootstrap` stamps the full project template declared in `shared/project-bootstrap-manifest.json` (quality baseline, structure contract and supporting scripts), so a repo matches the standard on day one. Look before you write:
 
 ```bash
-scripts/olivercode bootstrap <repo> --dry-run    # prints NEW/OVERWRITE per file, writes nothing
-scripts/olivercode bootstrap <repo>
+olivercode bootstrap <repo> --dry-run    # prints NEW/OVERWRITE per file, writes nothing
+olivercode bootstrap <repo>
 ```
 
 The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source unless they hold work made by hand (`docs/GATES.md`, "Kept hooks"). Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
@@ -106,19 +105,68 @@ On a public repo, both runs end with its comment limit and privacy advice, and s
 
 `<repo>/scripts/smoke_runner.py` is OliverCode's parallel test runner. To use it, call `python3 scripts/smoke_runner.py` from the repo's `scripts/validate.sh`. It runs each `tests/test_*.py` and `skills/*/scripts/test_*.py` module in its own process, from that module's folder and without the machine's global or system git config, so a test that imports code from elsewhere in the repo needs that folder on `sys.path` or `PYTHONPATH`. It prints each failing module in full and exits 1. A run that finds no test module exits 1 and names the folders it searched. To run other folders in place of the defaults, pass them after the repo root, as `python3 scripts/smoke_runner.py . tests/unit skills/x/scripts`; each module in them keeps its own log and timing under a name that includes its folder path. A module still running after 120 seconds is named with its running time, again every 120 seconds, and left running. Each repository keeps its own timings in the OliverCode home, which the run never creates. `sync-hooks` replaces the file only when it is an earlier version of OliverCode's copy, which it finds in OliverCode's git history at `scripts/lib/smoke_runner.py`. A copy that matches no earlier version, or a history git cannot read, is left as it is and the sync names it (#1645). So make changes in OliverCode, and an edit in the repo stays.
 
-## Step 7: verify with evidence
+### 4.4 Validation command
+
+Confirm the repo's real validation command with the user, since `discover` does not report it. The runner runs `scripts/validate.sh`, else an npm script, so call any other command from `scripts/validate.sh`. Name the command and `docs/backlog-config.json` in the repo's `CLAUDE.md`, then run it from the repo, such as `bash scripts/validate.sh`, until it passes.
+
+### 4.5 Board
 
 ```bash
-scripts/olivercode health
-scripts/olivercode guide
-cd <one of your repos> && bash "$OC/scripts/qa/probe-secret-gate.sh"    # writes a fake secret, commits, expects a block
+gh auth login && gh auth refresh -s project      # the user signs in, once per machine
+olivercode backlog-setup <repo>                  # dry run
+olivercode backlog-setup <repo> --apply
 ```
 
-If the probe commit succeeds, your hooks are not installed, so go back to Step 6. A `sync-hooks` message saying `done` confirms only that the hook files were written, and the probe confirms that git runs them. Maintainer-only: `bash scripts/validate.sh` runs OliverCode's own checks on the checkout.
+The OliverCode checkout gets no board.
 
-## Step 8: reconcile
+### 4.6 Commit and push
 
-Confirm anything you moved exists at its new home, tell the human what you could not classify and why, and remove the `.pre-olivercode` backups only after the human confirms.
+With the default branch checked out, file a setup story on the repo's board and commit the setup files alone:
+
+```bash
+git -C <repo> status --short
+git -C <repo> add -- <setup files>
+git -C <repo> commit -m "Set up OliverCode (#N)" -m "No test: setup files written by OliverCode" -- <setup files>
+git -C <repo> push -u origin HEAD
+```
+
+### 4.7 Probe
+
+```bash
+cd <repo> && bash "$OC/scripts/qa/probe-secret-gate.sh"    # writes a fake secret, commits, expects a block
+```
+
+If the probe commit succeeds, your hooks are not installed, so check `core.hooksPath` ("Troubleshooting"). Written hook files prove nothing alone, and the probe confirms that git runs them. `docs/GATES.md` says when hook enforcement fails open.
+
+### 4.8 Repo fixes
+
+`olivercode health` names each standard the repo misses under "Repo standards", with its fix. The `olivercode-adoption` skill ("Fix failing repo standards") gives the order. Push the fix commits.
+
+`sync-hooks` covers each repo in `privateRepos` and each adopted repo: a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, which `bootstrap` writes (4.3). An adopted repo needs no list entry. A listed repo gets the private hooks, and any other gets the variant its GitHub visibility names, public when `gh` cannot read it. `install` already set `core.hooksPath` in OliverCode, and `health` checks that it still holds. A repo reported as `[SKIP]` is one it did not govern, because it holds no `QUALITY_BASELINE.md`, runs its own hooks path, belongs to another device or is missing, and an archived one prints `skip`. The exit code does not show them, so read that list. `--commit --story REF` commits the files it changed and pushes nothing, so past commits and stories stay as they are. In each repo it covers, it also updates a `<repo>/scripts/smoke_runner.py` the repo holds to OliverCode's copy when the copy is an earlier shipped version, and it writes none into a repo without one. The daily `maintain --fix` runs the same update for each adopted repo when no check would go: the hook files and the runner copy are each committed alone, citing that repo's repair story, and nothing is pushed. It changes nothing in a repo with uncommitted hook work, one whose visibility cannot be read or one with its own hooks folder, and the report names each check that would go (#1645).
+
+### 4.9 Health
+
+```bash
+olivercode health
+```
+
+The repo is set up when health reports no failure for it, and `olivercode guide` then counts it as connected. Close the setup story.
+
+### 4.10 privateRepos
+
+To list a private repo, name it under `privateRepos` in `olivercode.local.json`, only after its setup commit is on origin. Its main checkout then takes landed work only: changes are made in a worktree and landed with `olivercode land`.
+
+### 4.11 First story
+
+Ask what to build and file it on the board as Ready, with a Size of S or M and a `Files area:` line. A dispatch builds it and pushes to the repo's default branch:
+
+```bash
+cd <repo> && olivercode dispatch N
+```
+
+## Step 5: reconcile
+
+Confirm anything you moved exists at its new home, tell the human what you could not classify and why, and remove the `.pre-olivercode` backups only after the human confirms. Maintainer-only: `bash scripts/validate.sh` runs OliverCode's own checks on the checkout.
 
 ## Keep the machine awake
 
@@ -167,7 +215,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees` and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
 - `timeZone`: the zone times print in. Unless it names a zone, such as `Europe/London`, or `local` for this computer's zone, times show New York time
-- `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo for a folder that has no origin and reports the folder to the owner
+- `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo from a folder that has no origin: it reports the folder to the owner, and Step 4 creates one by name only after their yes
 - `watchRoots` and `allowOutside`: the folders `olivercode place` scans for strays, and checkouts allowed to stay elsewhere
 - `liveCopies`: each path a running bot reads, mapped to its agent copy. `install` fails when OliverCode runs from a live path and name the agent copy to use
 - `maxBuilders`: how many builder sessions drain and dispatch run at once across every repo on this machine. Unset, it is half the cores or the memory in GB less 4, whichever is smaller, never below 1 or above 4, which is 4 on an 8-core 8 GB Mac. A drain that holds no builder starts one within the limit, however busy the computer is. It adds one more only when 2 minutes have passed since its last start, the 1-minute load is at most the core count and macOS memory pressure reads below warning. Pressure that cannot be read counts as normal. A drain stops no running builder for load or memory, and `dispatch` reads neither
@@ -200,7 +248,7 @@ Each headless session starts with the project's settings only by default: `claud
 
 ## Restoring on a new machine
 
-Clone OliverCode and each fleet repo side by side, copy `olivercode.local.example.json` to `olivercode.local.json`, fill in this machine's paths and name each private repo under `privateRepos`. Then run Step 0, Step 2 for `install`, Step 6 for enforcement and Step 7 to prove a gate blocks. Steps 1, 3, 4 and 5 are done, because the rules come back with the clones. Marketplace plugins, application plugins and MCP server authorization need a person. A restore is finished when `health` is HEALTHY and a planted secret is refused by a real commit.
+Clone OliverCode and each fleet repo side by side, copy `olivercode.local.example.json` to `olivercode.local.json`, fill in this machine's paths and name each private repo under `privateRepos`. Then run Step 0, Step 2 for `install`, `scripts/olivercode sync-hooks` for enforcement and the 4.7 probe to prove a gate blocks. Steps 1, 3 and the rest of 4 are done, because the rules come back with the clones. Marketplace plugins, application plugins and MCP server authorization need a person. A restore is finished when `health` is HEALTHY and a planted secret is refused by a real commit.
 
 ## First-run check (maintainer-only)
 

@@ -480,7 +480,7 @@ class TestLeftOff(LocalFile):
         self.assertNotIn("auditMode", line)
 
 
-class TestGuide(unittest.TestCase):
+class TestGuide(LocalFile):
     def _guide(self):
         return quiet(cmd_guide.command_guide, REPO_ROOT)
 
@@ -502,6 +502,14 @@ class TestGuide(unittest.TestCase):
         _, text = self._guide()
         for line in [*cmd_guide.HOW_WORK_RUNS, *cmd_guide.USING_IT_WELL]:
             self.assertIn(line, text)
+        root = temp_dir(self)
+        for name in ("adopted", "unadopted"):
+            (root / name / ".git").mkdir(parents=True)
+        (root / "adopted" / "QUALITY_BASELINE.md").write_text("")
+        for listed in ({}, {"adopted": str(root / "adopted")}):
+            with self.subTest(privateRepos=listed):
+                self.save({"repoRoot": str(root), "privateRepos": listed})
+                self.assertIn("\n  1 project connected.\n", self._guide()[1])
 
     def test_the_launcher_runs_guide_and_rejects_extra_arguments(self):
         import sys
