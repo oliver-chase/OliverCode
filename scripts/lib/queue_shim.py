@@ -109,7 +109,11 @@ def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
     for f in profile_files():
         if _has_block(f):
             continue
-        old = _read(f) or ""
+        old = _read(f)
+        if old is None and f.exists():
+            out.append(f"  [SKIPPED] {f.name}: cannot read it, so the PATH block is not added")
+            continue
+        old = old or ""
         f.write_text(old + ("" if not old or old.endswith("\n") else "\n") + BLOCK, encoding="utf-8")
         wrote.append(f.name)
     out.append(f"  [{'ADDED' if wrote else 'ALREADY'}] ~/.local/bin on the PATH in new shells" + (f" ({', '.join(wrote)})" if wrote else ""))
