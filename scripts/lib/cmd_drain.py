@@ -1420,6 +1420,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
                 if todo and not started and waits < FULL_WAITS and io.capacity(0) == 0 and not low and not state.get("limited"):
+                    if not waits:  # said once, since `waits` never resets (#1821)
+                        why = f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes"
+                        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
+                        say(f"Waiting {why}.")
                     waits += 1
                     sleep(300)
                     continue
