@@ -95,7 +95,8 @@ class WhoBuilds(unittest.TestCase):
     """The install text and the guide name the commands that build a board story (#1013)."""
 
     def test_the_first_steps_end_on_building_a_story_in_install(self):
-        self.assertIn("3. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`", cmd_install.INTRODUCTION)
+        self.assertIn("1. Set up your repos: say \"set up OliverCode\" in Claude Code", cmd_install.INTRODUCTION)
+        self.assertIn("4. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`", cmd_install.INTRODUCTION)
         # The approved archive copy has no first-story line; its How it works steps name dispatch and drain instead.
         from lib import cmd_guide
         _, out = quiet(cmd_guide.command_guide, REPO_ROOT)
@@ -161,11 +162,21 @@ class InstallAsksNothing(unittest.TestCase):
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=terminal), \
                 mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
-                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
+                mock.patch.object(cmd_install, "board_step") as self.board, mock.patch.object(cmd_install, "_inherit_memory"), \
                 mock.patch("builtins.input", side_effect=AssertionError("install read input")), \
                 mock.patch("sys.stdin", io.StringIO("")):
             _, out = quiet(cmd_install.command_install, REPO_ROOT)
         return out
+
+    def test_a_user_install_gives_the_checkout_no_board_and_names_the_board_line_for_their_repos(self):
+        out = self.install()
+        self.board.assert_not_called()
+        self.assertIn('"set up OliverCode" in Claude Code, or `olivercode backlog-setup DIR --apply`', out)
+
+    def test_a_maintainer_install_in_the_owner_terminal_runs_the_board_step_for_the_checkout(self):
+        self.config.write_text(json.dumps({"engineBranch": "staging"}))
+        self.install()
+        self.board.assert_called_once_with([("OliverCode", cmd_install.OC_ROOT)])
 
     def test_install_from_a_session_or_a_pipe_names_each_step_only_the_owner_can_take(self):
         out = self.install(terminal=False)

@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlparse
 from lib import launchd
 from lib import live_copy as _live_copy
 from lib.local_config import claude_dir as _claude_dir
-from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, voice_file
+from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, setting, voice_file
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
@@ -58,13 +58,13 @@ INTRODUCTION = """How OliverCode works
   The thread that started a run is the one to steer it. `olivercode status` answers status from any thread or terminal at no token cost.
 
 First steps, in order
-  1. Find your repos: olivercode discover --root <folder holding your repos>
-  2. Check this machine: olivercode health
-  3. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
+  1. Set up your repos: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it
+  2. Find your repos: olivercode discover --root <folder holding your repos>
+  3. Check this machine: olivercode health
+  4. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
 
 Using it well
 """ + "\n".join(f"  {habit}" for habit in cmd_guide.USING_IT_WELL) + """
-
 Run `olivercode guide` for the full overview."""
 
 # Install cannot sign the owner in or set their git identity, and a session or a pipe never reaches the board step that checks gh (#1509).
@@ -869,7 +869,10 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     print(OWNER_STEPS)
     print()
     at[0] = "board"
-    if owner_terminal():
+    # Only a maintainer's install (an engineBranch set) gives the OliverCode checkout a board. A user's repos get theirs through the adoption skill.
+    if not setting("engineBranch"):
+        print('Each of your repos gets its board through "set up OliverCode" in Claude Code, or `olivercode backlog-setup DIR --apply` for each repo.')
+    elif owner_terminal():
         board_step([("OliverCode", OC_ROOT)])
     else:
         print("Board step skipped here. Run `olivercode install` in your own terminal, or `olivercode backlog-setup DIR --apply` for each repo.")

@@ -148,7 +148,7 @@ Hooks enforce the rules that must block work. The standards and skills guide the
 
 ## Using OliverCode in your own fork
 
-Four things differ in a fork. This repository is public. Get the code by cloning it or by forking it on GitHub, then cloning your fork. `docs/backlog-config.json` names this repository's board and the `backlog` skill refuses it in any other checkout, so run `olivercode backlog-setup` to create your own. The README names this repository, so edit its issue links. Machine paths live in `olivercode.local.json`, which is gitignored: copy `olivercode.local.example.json` and fill it in. `bash scripts/qa/rehearse-install.sh` proves the install in a sandbox before you trust it.
+Four things differ in a fork. This repository is public. Get the code by cloning it or by forking it on GitHub, then cloning your fork. Each of your own repos gets its board through "set up OliverCode" in Claude Code. Machine paths live in `olivercode.local.json`, which is gitignored: copy `olivercode.local.example.json` and fill it in. Maintainer-only: `bash scripts/qa/rehearse-install.sh` proves the install in a sandbox.
 
 ## Documentation
 
