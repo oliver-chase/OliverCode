@@ -211,7 +211,8 @@ class TestOwnerLines(Base):
                 mock.patch.object(placement, "worktrees", return_value=[]), \
                 mock.patch.object(health_checks, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
             self.daily(real=("failure_gaps", "worktree_hooks"))
-        self.assertEqual([f"maintain hooks: {health_checks.stale_hook_text('/w', 'hooks changed')}"], self.lines())
+        self.assertEqual(["maintain hooks: 1 worktree(s) run commit hooks older than origin/main: /w. Rebase each with `git -C \"<path>\" rebase origin/main`, "
+                          "then run `olivercode worktree fix \"<path>\"` on each"], self.lines())
         self.assertEqual(["the hooks step queues the same worktree"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
         self.assertIn("[REPORTED] gaps: o/r: Rebase w", (self.home / "maintenance.log").read_text())
 

@@ -206,7 +206,11 @@ def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
 def check_worktree_hooks(cfg: placement.Config) -> list[Problem]:
     """Each linked worktree whose commit hooks predate origin/main, named once. Left alone: a rebase is the owner's call."""
     from lib.health_checks import stale_hook_text, stale_worktree_hooks
-    return [Problem("hooks", stale_hook_text(path, why)) for path, why in stale_worktree_hooks(placement.worktrees(cfg))]
+    try:
+        stale = stale_worktree_hooks(placement.worktrees(cfg))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return [Problem("hooks", f"the worktree commit hooks could not be read: {error}", unread=True)]
+    return [Problem("hooks", stale_hook_text(path, why)) for path, why in stale]
 
 
 def check_placement(cfg: placement.Config) -> list[Problem]:
@@ -796,11 +800,20 @@ def _hooks_queues_it(p: Problem) -> bool:
     return p.step == "gaps" and not p.unread
 
 
-def _queue_decision(p: Problem) -> None:
+def _hooks_step(problems: list[Problem]) -> str:
+    """The one owner line for every worktree whose commit hooks predate origin/main, naming each and the fix, so the owner answers once (#1798).
+    "" when none differs or the read failed."""
+    places = [p.text.partition(" runs commit hooks")[0] for p in problems if p.step == "hooks" and not p.unread]
+    if not places:
+        return ""
+    return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than origin/main: {', '.join(places)}. "
+            "Rebase each with `git -C \"<path>\" rebase origin/main`, then run `olivercode worktree fix \"<path>\"` on each")
+
+
+def _queue_decision(step: str) -> None:
     """Queue a problem only the owner can settle, once: not while a line with its text is open, nor while the latest such line holds an answer
     and no run has stopped reporting it."""
     from lib import cmd_owner
-    step = _owner_step(p)
     same = [i for i in cmd_owner.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
@@ -817,7 +830,9 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if not _hooks_queues_it(p)}
+    carried = {_same(_owner_step(p)) for p in problems if not _hooks_queues_it(p) and p.step != "hooks"}
+    if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does (#1798)
+        carried.add(_same(hooks))
     twice = {_same(_owner_step(p)) for p in problems if _hooks_queues_it(p)}
     for item in cmd_owner.items():
         step = str(item.get("step", ""))
@@ -839,16 +854,18 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or _hooks_queues_it(p):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637)
+        elif p.step in REPORT_ONLY or _hooks_queues_it(p) or (p.step == "hooks" and p.unread):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION":
-            _queue_decision(p)
+        if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below (#1798)
+            _queue_decision(_owner_step(p))
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
             failure_log.record("maintain", f"{p.step}: {p.text}", "machine")
+    if hooks := _hooks_step(problems):
+        _queue_decision(hooks)
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)

@@ -12,12 +12,13 @@ import contextlib
 import io
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
-from _support import REPO_ROOT, temp_dir  # noqa: E402
+from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 import test_run_lock  # noqa: E402  its fake heads down run
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_headsdown, cmd_owner, cmd_status, settle_stopped  # noqa: E402
+from lib import cmd_headsdown, cmd_owner, cmd_status, maintain, settle_stopped  # noqa: E402
+from lib.health_checks import stale_hook_text  # noqa: E402
 
 
 class TestOwnerQueue(unittest.TestCase):
@@ -87,6 +88,62 @@ class TestRepeatBlockerItems(unittest.TestCase):
             closed = [i for i in cmd_owner.items() if i["status"] == "done"]
             self.assertEqual({"a repeat gate block stays in the maintenance report (#1569)"}, {i["reason"] for i in closed})
             self.assertEqual(["Pick a price"], [i["step"] for i in cmd_owner.open_items()])
+
+
+class TestHooksOwnerLine(unittest.TestCase):
+    """#1798: one owner line asks about every worktree whose commit hooks differ, and the earlier per-worktree lines close."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.cfg = mock.Mock(root=temp_dir(self))
+
+    def run_daily(self, problems):
+        """One daily run's owner work: close what it no longer reports, then queue its one hooks line. Returns the report it prints."""
+        maintain._close_gone(self.cfg, {"hooks"}, problems)
+        return quiet(maintain.report, problems, True)[1]
+
+    def open_steps(self):
+        return [i["step"] for i in cmd_owner.open_items()]
+
+    def test_one_line_names_every_differing_worktree_and_replaces_the_per_worktree_lines(self):
+        paths = ["/w/app", "/w/api", "/w/tool"]
+        texts = [stale_hook_text(path, "hooks.py changed on origin/main") for path in paths]
+        for text in texts:
+            cmd_owner.add("maintain", f"maintain hooks: {text}")
+        report = self.run_daily([maintain.Problem("hooks", text) for text in texts])
+        [step] = self.open_steps()
+        self.assertTrue(all(path in step for path in paths))
+        self.assertIn("`olivercode worktree fix", step)
+        self.assertEqual(3, report.count("[NEEDS A DECISION] hooks:"))  # the report still lists each difference
+        self.assertEqual({maintain.GONE_REASON}, {i["reason"] for i in cmd_owner.items() if i["status"] == "done"})
+
+        answered = cmd_owner.open_items()[0]["id"]
+        cmd_owner.close(answered, answer="Rebase them")
+        count = len(cmd_owner.items())
+        self.run_daily([maintain.Problem("hooks", text) for text in texts])  # the same places still differ
+        self.assertEqual([], self.open_steps())
+        self.assertEqual(count, len(cmd_owner.items()))  # nothing new is queued
+
+        new = stale_hook_text("/w/new", "hooks.py changed on origin/main")
+        self.run_daily([*(maintain.Problem("hooks", text) for text in texts), maintain.Problem("hooks", new)])
+        [step] = self.open_steps()
+        self.assertIn("/w/new", step)
+        self.assertTrue(any(i.get("gone") for i in cmd_owner.items() if i["id"] == answered))
+
+        self.run_daily([])  # nothing differs any more
+        self.assertEqual([], self.open_steps())
+
+    def test_a_failed_hooks_read_keeps_the_line_open(self):
+        step = "maintain hooks: /w/app runs commit hooks older than origin/main (hooks.py changed on origin/main)."
+        cmd_owner.add("maintain", step)
+        with mock.patch.object(maintain.placement, "worktrees", side_effect=OSError("git is gone")):
+            problems = maintain.check_worktree_hooks(self.cfg)
+        self.assertTrue(problems[0].unread)
+        self.run_daily(problems)
+        self.assertEqual([step], self.open_steps())
 
 
 class TestPreparedOwnerSteps(unittest.TestCase):
