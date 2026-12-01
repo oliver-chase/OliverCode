@@ -60,8 +60,8 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("\nBacklog config: `docs/backlog-config.json` names this repo's board.", claude)  # the line a session outside the repo reads (#1752)
         for rel in named:
             self.assertTrue((self.repo / rel).is_file(), rel)
-        # The owner is filled in, and no template names an npm script.
-        self.assertIn("* @jane-doe", (self.repo / ".github/CODEOWNERS").read_text())
+        # No code owner file is written, and no template names an npm script.
+        self.assertFalse((self.repo / ".github" / "CODEOWNERS").exists())
         self.assertNotIn("<Repo>", (self.repo / "CLAUDE.md").read_text())
         for rel in ("docs/repo-structure-contract.md",):
             self.assertNotIn("npm run -s qa", (self.repo / rel).read_text())
@@ -143,8 +143,8 @@ class ShippedWorkflows(unittest.TestCase):
         self.assertEqual({p.name for p in WORKFLOWS.glob("*.yml")}, shipped)
 
 
-class TestOfferedFiles(unittest.TestCase):
-    """CODEOWNERS and the workflow are offered once, and a repo that dropped them is not told to add them back."""
+class TestCodeOwnersFile(unittest.TestCase):
+    """Bootstrap writes no code owner file, and a repo that holds its own keeps it byte for byte."""
 
     def setUp(self):
         self.repo = temp_dir(self, "olivercode-offered-")
@@ -153,12 +153,12 @@ class TestOfferedFiles(unittest.TestCase):
     def bootstrap(self):
         return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=git_env(), capture_output=True, text=True)
 
-    def test_the_first_run_offers_them_and_a_later_run_does_not_restore_a_deleted_one(self):
+    def test_a_repo_with_its_own_code_owner_file_keeps_it(self):
+        (self.repo / ".github").mkdir()
+        owners = b"* @maintainer-team\n"
+        (self.repo / ".github" / "CODEOWNERS").write_bytes(owners)
         self.bootstrap()
-        self.assertTrue((self.repo / ".github" / "CODEOWNERS").exists())
-        shutil.rmtree(self.repo / ".github")
-        self.bootstrap()
-        self.assertFalse((self.repo / ".github").exists())
+        self.assertEqual(owners, (self.repo / ".github" / "CODEOWNERS").read_bytes())
 
     def test_an_npm_validation_command_stays_the_repos_command(self):
         (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
@@ -172,7 +172,6 @@ class TestOfferedFiles(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):
         self.bootstrap()
-        shutil.rmtree(self.repo / ".github")
         ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
