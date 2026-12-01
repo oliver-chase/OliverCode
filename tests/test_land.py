@@ -976,6 +976,28 @@ class TestAfterLandingStep(Base):
         self.assertEqual([], cmd_owner.items())
         self.assertNotIn(cmd_land.PENDING, out)
 
+    def test_a_section_that_says_there_is_nothing_to_run_queues_no_line(self):  # #1796
+        for body in ("**After landing**\n- Nothing to run on an install\n\nEpic: #1\nBlocked by: none.\n\nPriority: P1. Size: XS.",
+                     "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.", "**After landing**: Nothing"):
+            with self.subTest(body=body), open(os.devnull, "w") as log:
+                _, out = quiet(cmd_land.pending_step, self.wt, "9", body, log)
+                self.assertEqual([], cmd_owner.items())
+                self.assertEqual("", out)
+
+    def test_the_step_holds_only_its_own_sections_text(self):  # #1796
+        ends = ("## Notes\nmore", "**Check before landing**\nmore", "**Notes:**\r\nmore", "Epic: #1", "Blocked by: none.", "**Priority:** P1.",
+                "Existing coverage checked: none.", "Fit: more", "Files area: a.py", "Removes tests: a.py::t")
+        rows = [(f"## After landing\r\n\r\nRun x.\r\n{end}", "Run x.") for end in ends]
+        rows += [("**After landing, on each install**\nRun x.", "Run x."), ("### Machine step (each server)\nRun x.", "Run x."),
+                 ("## After landing\nRun x.\n**Machine step:** run y.", "Run x. run y."),
+                 ("## After landing\nNothing.\n## Machine step\nRun x.", "Run x."),
+                 ("## After landing\nRun x.\n**Note:** run y.", "Run x. **Note:** run y.")]
+        with open(os.devnull, "w") as log:
+            for number, (body, step) in enumerate(rows):
+                with self.subTest(body=body):
+                    quiet(cmd_land.pending_step, self.wt, str(number), body, log)
+                    self.assertEqual(f"{cmd_land.PENDING} for story #{number}: {step}", self.lines()[-1]["step"])
+
     def test_a_refused_landing_adds_no_owner_line(self):
         self.body = self.BODY
         (self.wt / "dirty.txt").write_text("d")
