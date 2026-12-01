@@ -40,6 +40,13 @@ class LocalConfig(unittest.TestCase):
                 self.write({"maxBuilders": bad})
                 self.assertEqual(4, local_config.max_builders(), bad)
 
+    def test_the_example_sets_no_key_that_changes_a_default_and_still_loads(self):
+        """#1872: copied as the local file, the example leaves outsiders, audit mode and builder count at their defaults."""
+        example = json.loads((Path(__file__).resolve().parent.parent / "olivercode.local.example.json").read_text())
+        self.assertFalse({"allowedAuthors", "auditMode", "maxBuilders"} & example.keys())
+        self.write(example)
+        self.assertEqual(local_config.load_local(), example)
+
     def test_unset_means_this_machine_has_none(self):
         self.assertEqual(local_config.private_repos(), {})
         self.assertIsNone(local_config.skills_root())
