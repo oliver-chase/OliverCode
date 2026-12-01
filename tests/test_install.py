@@ -646,7 +646,7 @@ class RetiredCityShortcut(unittest.TestCase):
 
 
 class UninstallLeavesNothing(unittest.TestCase):
-    """Uninstall unsets the hooksPath sync-hooks set in OliverCode and each private repo, and moves the OliverCode home to the Trash last (#1375)."""
+    """Uninstall unsets the hooksPath sync-hooks set in OliverCode, each private repo and each adopted repo, and moves the OliverCode home to the Trash last (#1375)."""
 
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
@@ -658,7 +658,11 @@ class UninstallLeavesNothing(unittest.TestCase):
         self.oc = self.git("oc", ".githooks")
         self.mine = self.git("private", ".githooks")
         self.theirs = self.git("theirs", "custom-hooks")
-        (self.root / "local.json").write_text(json.dumps({"privateRepos": {"private": str(self.mine), "theirs": str(self.theirs)}}))
+        self.added = self.git("added", ".githooks")  # adopted: under repoRoot, not in privateRepos, with the standards file
+        self.added_theirs = self.git("added-theirs", "custom-hooks")
+        for repo in (self.added, self.added_theirs):
+            (repo / "QUALITY_BASELINE.md").write_text("standards\n")
+        (self.root / "local.json").write_text(json.dumps({"repoRoot": str(self.root), "privateRepos": {"private": str(self.mine), "theirs": str(self.theirs)}}))
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.root / "local.json")})
         patch.start()
         self.addCleanup(patch.stop)
@@ -682,16 +686,20 @@ class UninstallLeavesNothing(unittest.TestCase):
             _, out = quiet(cmd_install.command_uninstall, self.oc)
         return out
 
-    def test_the_hooks_path_sync_hooks_set_is_unset_in_olivercode_and_each_private_repo(self):
+    def test_the_hooks_path_sync_hooks_set_is_unset_in_olivercode_each_private_and_each_added_repo(self):
         out = self.uninstall()
         self.assertEqual("", self.hooks_path(self.oc))
         self.assertEqual("", self.hooks_path(self.mine))
+        self.assertEqual("", self.hooks_path(self.added))
         self.assertIn("[OK] OliverCode: core.hooksPath unset", out)
+        self.assertIn("[OK] added: core.hooksPath unset", out)
 
     def test_a_hooks_path_the_owner_set_elsewhere_stays(self):
         out = self.uninstall()
         self.assertEqual("custom-hooks", self.hooks_path(self.theirs))
         self.assertIn("[KEPT] theirs: core.hooksPath is custom-hooks", out)
+        self.assertEqual("custom-hooks", self.hooks_path(self.added_theirs))
+        self.assertIn("[KEPT] added-theirs: core.hooksPath is custom-hooks", out)
 
     def test_the_home_moves_to_the_trash_and_the_last_line_names_it(self):
         out = self.uninstall()

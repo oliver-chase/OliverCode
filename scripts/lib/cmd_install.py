@@ -24,7 +24,7 @@ from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, setting, voice_file
 
 from lib import claude_settings as _claude_settings
-from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
+from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state
 from lib.cli import COMMANDS, first_sentence
 from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                                low_window, low_window_note, role_line)
@@ -1011,7 +1011,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     free, and any older one is listed. The hook entries come out of settings.json by the
     same rule install uses to replace them, and every other key stays. Idempotent.
 
-    `core.hooksPath` is unset in this checkout and each private repo where it names `.githooks`,
+    `core.hooksPath` is unset in this checkout, each private repo and each adopted repo where it names `.githooks`,
     the value sync-hooks set; a value the owner set elsewhere stays. The home folder (run log,
     owner queue, decision ledger) goes last, to the Trash, so it can still be restored.
     """
@@ -1084,7 +1084,10 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     for line in _queue_shim.uninstall_launcher(oc_root):
         print(line)
 
-    hook_lines, broken_hooks = _unset_hooks([("OliverCode", oc_root)] + list(private_repos().items()))
+    named = [("OliverCode", oc_root), *private_repos().items()]
+    seen = {repo.resolve() for _, repo in named}
+    added = [(repo.name, repo) for repo in repo_repair.adopted(placement.config()) if repo.resolve() not in seen]
+    hook_lines, broken_hooks = _unset_hooks(named + added)
     for line in hook_lines:
         print(line)
 
