@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import cli, cmd_fleet, cmd_install, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 class TestRetiredJobs(Base):
@@ -137,7 +137,7 @@ class TestMemory(Base):
     def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
         steps = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout", "check_outsiders",
                  "check_queues", "check_suite", "check_failure_gaps", "check_state", "check_run_folders", "check_hooks_path", "check_retired_jobs",
-                 "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics")
+                 "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics", "check_pull_requests")
         with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in steps}), mock.patch.object(maintain.placement, "config"):
             self.levels = [2, 1, 1]
             texts = [p.text for p in maintain.run(True, health=False)]
@@ -145,6 +145,75 @@ class TestMemory(Base):
             self.assertIn("steps: memory pressure warning", texts[0])
             self.levels = [1]
             self.assertEqual([], maintain.run(False, health=False))
+
+
+class TestPullRequests(Base):
+    """The daily job gives each open pull request of a backlog repo one owner line, and closes it once the pull request settles (#1805)."""
+
+    def pull(self, number, author="me"):
+        return {"number": number, "user": {"login": author}, "html_url": f"https://github.com/o/r/pull/{number}"}
+
+    @contextlib.contextmanager
+    def backlog_repo(self, rows):
+        """A backlog repo whose origin is o/r, whose open pull requests are read as `rows` (None for a failed read)."""
+        repo = self.root / "app"
+        (repo / ".git").mkdir(parents=True, exist_ok=True)
+        (repo / "docs").mkdir(exist_ok=True)
+        (repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
+        with contextlib.ExitStack() as patches:
+            patches.enter_context(mock.patch.object(outsiders, "_rows", return_value=rows))
+            patches.enter_context(mock.patch.object(maintain, "OC_ROOT", self.root / "oc"))
+            patches.enter_context(mock.patch.object(maintain.agent_loop, "origin_of", return_value="o/r"))
+            patches.enter_context(mock.patch.object(maintain.repo_repair, "adopted", return_value=[]))
+            patches.enter_context(mock.patch.object(maintain.intake, "engine_checkout", return_value=False))
+            yield outsiders._rows
+
+    def daily(self, fix=False):
+        """A daily run on this machine's config, with every other check returning nothing, then its report."""
+        others = [n for n in dir(maintain) if n.startswith("check_") and n != "check_pull_requests"]
+        with contextlib.ExitStack() as patches:
+            for name in others:
+                patches.enter_context(mock.patch.object(maintain, name, return_value=[]))
+            for target, name, value in ((maintain.placement, "config", self.cfg), (maintain.repo_repair, "check", []),
+                                        (health_checks, "memory_pressure", None)):
+                patches.enter_context(mock.patch.object(target, name, return_value=value))
+            problems = quiet(maintain.run, fix, None, False)[0]
+            quiet(maintain.report, problems, fix)
+
+    def lines(self):
+        return [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+
+    def test_an_open_pull_request_is_reported_and_queued_once_and_only_read(self):
+        with self.backlog_repo([self.pull(12)]) as read:
+            self.daily()
+            self.daily()
+        self.assertEqual(["maintain pull requests: o/r#12 is an open pull request by me: https://github.com/o/r/pull/12"], self.lines())
+        self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
+
+    def test_a_queued_pull_request_closes_once_it_is_merged_or_closed(self):
+        with self.backlog_repo([self.pull(12)]):
+            self.daily()
+        self.assertEqual(1, len(self.lines()))
+        with self.backlog_repo([]):
+            self.daily(fix=True)
+        self.assertEqual([], self.lines())
+
+    def test_a_pull_request_the_outsider_check_queued_is_held_once(self):
+        outsider = "outsider o/r#12 (pull request, open) by stranger: https://github.com/o/r/pull/12"
+        cmd_owner.add("maintain", outsider)
+        with self.backlog_repo([self.pull(12, "stranger")]):
+            self.daily()
+        self.assertEqual([outsider], self.lines())
+
+    def test_a_failed_read_is_one_problem_and_closes_no_pull_request_line(self):
+        with self.backlog_repo([self.pull(12)]):
+            self.daily()
+        with self.backlog_repo(None):
+            [problem] = maintain.check_pull_requests(self.cfg)
+            self.daily(fix=True)
+        self.assertTrue(problem.unread)
+        self.assertIn("the open pull requests of o/r were not checked: GitHub is held or the read failed", problem.text)
+        self.assertIn("maintain pull requests: o/r#12 is an open pull request by me", self.lines()[0])
 
 
 class TestHooksPath(Base):
@@ -425,7 +494,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
                   "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_memory", "check_epics")
+                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_memory", "check_epics", "check_pull_requests")
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
