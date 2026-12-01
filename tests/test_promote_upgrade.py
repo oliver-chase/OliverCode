@@ -133,17 +133,22 @@ class TestFleetRegistryRepos(SandboxHome):
         registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
         registry.parent.mkdir(parents=True)
         registry.write_text(json.dumps({"profiles": {"listed": {}, "kept": {}, "never-cloned": {}}}))
+        git(registry.parent, "init", "-q")
+        git(registry.parent, "remote", "add", "origin", "https://github.com/owner/fleet.git")
         with mock.patch.object(cmd_fleet, "_private_repos", return_value={"kept": root / "kept"}):
             out = quiet(cmd_fleet._name_unsynced, root / "OliverCode")[1]
         self.assertIn("[NOT SYNCED] listed:", out)
         self.assertNotIn("kept:", out)
         self.assertNotIn("never-cloned", out)
+        self.assertIn("gh repo archive owner/fleet", out)
 
     def test_an_unreadable_registry_is_named_and_never_stops_the_sync(self):
         registry = self.home / ".olivercode" / "fleet" / "repo-profiles.json"
         registry.parent.mkdir(parents=True)
         registry.write_text("not json")
-        self.assertIn(f"[NOT SYNCED] {registry} could not be read", quiet(cmd_fleet._name_unsynced, self.home / "OliverCode")[1])
+        out = quiet(cmd_fleet._name_unsynced, self.home / "OliverCode")[1]
+        self.assertIn(f"[NOT SYNCED] {registry} could not be read", out)
+        self.assertNotIn("gh repo archive", out)  # no git repo in the fleet folder, so no archive line
 
 
 for _name in [n for n in dir(test_land.TestPromote) if n.startswith("test_")]:
