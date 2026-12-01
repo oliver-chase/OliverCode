@@ -16,7 +16,6 @@ import sys
 import time
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import unquote, urlparse
 
 from lib import launchd
 from lib import live_copy as _live_copy
@@ -52,8 +51,6 @@ def _backups(path: Path) -> list[Path]:
 
 
 INSTALL_RECORD = ".olivercode-install.json"
-CITY_SHORTCUT = "OliverCode City.html"
-CITY_SHORTCUT_WEBLOC = "OliverCode City.webloc"  # the shortcut before #1372: macOS refuses to open a web link to a local file, so update replaces it
 
 # The first install's closing text: how work runs, the first steps and the habits that keep it cheap, in 20 lines at most (#972, #991).
 INTRODUCTION = """How OliverCode works
@@ -214,35 +211,6 @@ def _write_record(claude_dir: Path, links: dict[str, str], stamp: str = "", ship
     data = {"links": links, **({"stamp": stamp} if stamp else {}), **({"shipped": shipped} if shipped else {})}
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     tmp.replace(path)
-
-
-def _desktop() -> Path:
-    return Path.home() / "Desktop"
-
-
-def _webloc_opens_city(path: Path) -> bool:
-    """True when a .webloc's plist URL points at city.html. An unreadable file is not the shortcut."""
-    try:
-        url = plistlib.loads(path.read_bytes()).get("URL")
-    except Exception:  # any malformed plist, however it fails, is not the shortcut
-        return False
-    return isinstance(url, str) and Path(unquote(urlparse(url).path)).name == "city.html"
-
-
-def _remove_city_shortcut(claude_dir: Path) -> None:
-    """Remove the City shortcut an earlier install added (#1363). It acts only when the install record says install added it, and
-    only on the link to city.html or the older .webloc that opens city.html; any other file of the owner's stays (#1560)."""
-    if (_load_record(claude_dir) or {}).get("city_shortcut") is not True:
-        return
-    desktop = _desktop()
-    link = desktop / CITY_SHORTCUT
-    if link.is_symlink() and Path(os.readlink(link)).name == "city.html":
-        link.unlink()
-        print(f"  [REMOVED] ~/Desktop/{CITY_SHORTCUT}")
-    legacy = desktop / CITY_SHORTCUT_WEBLOC
-    if legacy.is_file() and _webloc_opens_city(legacy):
-        legacy.unlink()
-        print(f"  [REMOVED] ~/Desktop/{CITY_SHORTCUT_WEBLOC}")
 
 
 def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
@@ -864,7 +832,6 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     for line in _converge_local_config():
         print(f"  {line}")
     print(f"  [INFO] {role_line()}")
-    _remove_city_shortcut(claude_dir)
     expected = {k: oc_root / rel for k, rel in RULE_LINKS.items()}
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
     written = {k: os.readlink(claude_dir / k) for k, src in expected.items()
@@ -1076,8 +1043,6 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     except ValueError as exc:
         print(f"  [FAIL] ~/.claude/settings.json could not be read ({exc}); left as it is, hooks not removed")
         broken_settings = True
-
-    _remove_city_shortcut(claude_dir)
 
     jobs = remove_jobs(oc_root, run=run)
     if not jobs:

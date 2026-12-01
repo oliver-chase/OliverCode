@@ -198,6 +198,7 @@ class InstallAsksNothing(unittest.TestCase):
         self.claude.mkdir(parents=True)
         (self.claude / cmd_install.INSTALL_RECORD).write_text(json.dumps({"links": {f"skills/{skills[0]}": "x"}}))
         out = self.install()
+        self.assertEqual({"links", "shipped", "stamp"}, set(json.loads((self.claude / cmd_install.INSTALL_RECORD).read_text())))  # the record install writes holds only these keys
         self.assertIn("New in this OliverCode", out)
         self.assertIn("    heads down: ", out)
         self.assertIn(f"    {skills[1]}: ", out)
@@ -556,102 +557,12 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertFalse(self.settings.exists())
 
 
-class RetiredCityShortcut(unittest.TestCase):
-    """Install writes no City shortcut and no page, removes the one an earlier install added, and leaves the owner's own files; uninstall removes an earlier one too (#1560)."""
-
-    def setUp(self):
-        root = temp_dir(self)
-        self.claude = root / ".claude"
-        self.desktop = root / "Desktop"
-        self.desktop.mkdir()
-        self.home = root / "home"
-        self.page = self.home / "city.html"
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(root / "olivercode.local.json"), "OLIVERCODE_HOME": str(self.home)})
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def install(self) -> str:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "_desktop", return_value=self.desktop), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"):
-            _, out = quiet(cmd_install.command_install, REPO_ROOT)
-        return out
-
-    def uninstall(self) -> str:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "_desktop", return_value=self.desktop), \
-                mock.patch.object(cmd_install, "_trash_dir", return_value=self.home.parent / "Trash"), \
-                mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
-                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "_claude_settings"), \
-                mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
-            _, out = quiet(cmd_install.command_uninstall, REPO_ROOT)
-        return out
-
-    def record(self, city_shortcut: bool) -> None:
-        """The install record an earlier install left, saying whether that install added the City shortcut."""
-        self.claude.mkdir(parents=True, exist_ok=True)
-        (self.claude / cmd_install.INSTALL_RECORD).write_text(json.dumps({"links": {}, "city_shortcut": city_shortcut}))
-
-    def shortcut(self) -> Path:
-        return self.desktop / cmd_install.CITY_SHORTCUT
-
-    def webloc(self) -> Path:
-        return self.desktop / cmd_install.CITY_SHORTCUT_WEBLOC
-
-    def test_a_new_machine_gets_no_city_shortcut_and_no_page(self):
-        out = self.install()
-        self.assertFalse(self.shortcut().is_symlink() or self.shortcut().exists())
-        self.assertFalse(self.page.exists())
-        self.assertNotIn("City", out)
-
-    def test_an_earlier_shortcut_is_removed_once_and_the_record_drops_the_key(self):
-        self.record(True)
-        self.shortcut().symlink_to(self.page)
-        out = self.install()
-        self.assertFalse(self.shortcut().is_symlink())
-        self.assertEqual(["  [REMOVED] ~/Desktop/OliverCode City.html"], [line for line in out.splitlines() if "REMOVED" in line])
-        self.assertNotIn("city_shortcut", json.loads((self.claude / cmd_install.INSTALL_RECORD).read_text()))
-        self.assertNotIn("City", self.install())
-
-    def test_uninstall_before_the_next_install_removes_an_earlier_link_or_webloc(self):
-        self.record(True)
-        self.shortcut().symlink_to(self.page)
-        out = self.uninstall()
-        self.assertFalse(self.shortcut().is_symlink())
-        self.assertIn("[REMOVED] ~/Desktop/OliverCode City.html", out)
-        self.record(True)
-        with self.webloc().open("wb") as f:
-            plistlib.dump({"URL": self.page.as_uri()}, f)
-        self.uninstall()
-        self.assertFalse(self.webloc().exists())
-
-    def test_the_owners_own_files_stay_through_install_and_uninstall(self):
-        self.shortcut().symlink_to(self.home / "other.html")  # no record: a link to another page
-        with self.webloc().open("wb") as f:
-            plistlib.dump({"URL": "https://example.invalid/"}, f)
-        self.install()
-        self.uninstall()
-        self.assertTrue(self.shortcut().is_symlink())
-        self.assertTrue(self.webloc().is_file())
-        self.shortcut().unlink()
-        self.shortcut().write_text("the owner's own\n")  # a regular file under the shortcut's name, with the record saying install added one
-        self.record(True)
-        self.install()
-        self.assertEqual("the owner's own\n", self.shortcut().read_text())
-        self.record(True)
-        self.uninstall()
-        self.assertEqual("the owner's own\n", self.shortcut().read_text())
-        self.assertTrue(self.webloc().is_file())
-
-
 class UninstallLeavesNothing(unittest.TestCase):
     """Uninstall unsets the hooksPath sync-hooks set in OliverCode, each private repo and each adopted repo, and moves the OliverCode home to the Trash last (#1375)."""
 
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
-        self.claude, self.desktop, self.trash = self.root / ".claude", self.root / "Desktop", self.root / "Trash"
-        self.desktop.mkdir()
+        self.claude, self.trash = self.root / ".claude", self.root / "Trash"
         self.home = self.root / "oc-home"
         self.home.mkdir()
         (self.home / "run.log").write_text("ran\n")
@@ -679,7 +590,6 @@ class UninstallLeavesNothing(unittest.TestCase):
 
     def uninstall(self) -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "_desktop", return_value=self.desktop), \
                 mock.patch.object(cmd_install, "_trash_dir", return_value=self.trash), \
                 mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "_claude_settings"), \
                 mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
