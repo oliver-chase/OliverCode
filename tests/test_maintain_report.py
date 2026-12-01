@@ -46,6 +46,11 @@ class TestReport(Base):
         open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
         self.assertEqual(["maintain placement: repo out of place: /x. move it"], open_steps)
 
+    def test_a_check_only_run_names_a_decision_and_asks_the_owner_nothing(self):  # #1840
+        problems = [maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")]
+        self.assertIn("[REPORTED] tidy: 1 worktree(s) stay", quiet(maintain.report, problems, False)[1])
+        self.assertEqual([], cmd_owner.open_items())
+
     def test_everything_fixed_exits_zero_and_logs_no_failure(self):
         self.assertEqual(quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[0], 0)
         self.assertEqual(failure_log.entries(), [])
@@ -266,6 +271,28 @@ class TestTidy(Base):
         self.assertIn("uncommitted changes", text)
         self.assertIn("commits not on the default branch (s)", text)
         self.assertNotIn("merged (", text)
+
+    def test_a_worktree_in_use_is_named_but_never_queued_and_a_decision_is_queued_once(self):  # #1840
+        from lib import cmd_owner
+        a, b, c = (self.root / n for n in ("busy", "running", "dirty"))
+        for p in (a, b, c):
+            scratch_repo(p)
+        W = placement.Worktree
+        trees = [W(a, "m", False, True, a), W(b, "m", False, True, b), W(c, "d", True, True, c)]
+        with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
+                mock.patch.object(placement, "held_reason", side_effect=lambda wt: "used in the last 2 hours, so a builder may still be working in it" if wt.path == a else ""), \
+                mock.patch.object(placement, "_runs_olivercode", side_effect=lambda p: p == b):
+            for _ in range(2):
+                quiet(maintain.report, maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none"), True)
+        open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+        self.assertEqual(1, len(open_steps))
+        self.assertTrue(open_steps[0].startswith("maintain tidy: 1 worktree(s) stay for the owner's decision"))
+        self.assertIn(str(c), open_steps[0])
+        self.assertNotIn(str(a), open_steps[0])
+        self.assertNotIn(str(b), open_steps[0])
+        log = (self.home / "maintenance.log").read_text()
+        self.assertIn(f"[REPORTED] in use: 1 worktree(s) stay while in use:", log)
+        self.assertIn(f"{a} (used in the last 2 hours", log)
 
     def test_a_stray_process_older_than_a_day_is_listed_with_age_and_owner_and_another_accounts_is_not(self):
         ps = "11 05:00 me claude\n12 2-03:04:05 me /usr/bin/ffmpeg\n13 3-00:00:01 root launchd\n14 4-00:00:00 other /usr/bin/python3\n"
