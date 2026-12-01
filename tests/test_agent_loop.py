@@ -1862,6 +1862,10 @@ class TestGroom(unittest.TestCase):
         io.write_refusal = lambda: ""
         self.assertTrue(self.groom(io))
 
+    def test_a_first_groom_without_a_budget_is_not_spent(self):  # #1869
+        io = GroomIo(test_drain.issue(1, "Priority: P1."))
+        self.assertEqual((False, True, 1), (self.groom(io, may=False), self.groom(io), len(self.asked)))
+
     def test_a_backlog_that_grows_by_a_quarter_is_groomed_once_more_and_no_more(self):
         io = GroomIo(*(test_drain.issue(n, "Priority: P1.") for n in range(1, 5)))
         self.groom(io)
