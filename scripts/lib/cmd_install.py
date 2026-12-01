@@ -23,7 +23,8 @@ from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
-from lib.health_checks import AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, auto_compact_record, compaction_choices, role_line
+from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
+                               low_window, low_window_note, role_line)
 from lib import queue_shim as _queue_shim
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -469,16 +470,17 @@ def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
     return True
 
 
-AUTO_COMPACT_WINDOW = 283_000  # Claude Code summarizes about 33,000 tokens under the window, so near 250,000 (#1749, #1758)
-
-
 def _set_auto_compact(settings_path: Path) -> None:
     """Set the auto-compact window when nothing sets one or turns auto-compaction off, or move the window install set earlier, and record
-    it so uninstall takes out only that. Any other choice stays and is named (#1749, #1758)."""
+    it so uninstall takes out only that. Any other choice stays and is named; a lower window also names its fix (#1749, #1758, #1816)."""
     recorded = auto_compact_record().get("window")
     choices = compaction_choices(settings_path.parent)
     if choices and choices != [f"{AUTO_COMPACT_KEY} {recorded}"]:
-        print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
+        low = low_window(settings_path.parent)
+        if low is not None:
+            print(f"  [KEPT] {low_window_note(low)}")
+        else:
+            print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
         return
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
     (failure_log.home() / AUTO_COMPACT_RECORD).write_text(json.dumps({"window": AUTO_COMPACT_WINDOW, "at": time.time()}) + "\n")

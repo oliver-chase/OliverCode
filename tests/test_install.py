@@ -464,6 +464,14 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertEqual(400000, self.settings_now()["autoCompactWindow"])
         self.assertEqual(record, health_checks.auto_compact_record())
 
+    def test_a_lower_window_install_has_no_record_of_stays_and_its_kept_line_names_the_fix(self):
+        self.settings.write_text(json.dumps({"autoCompactWindow": 200000}))
+        out = self.install()
+        self.assertEqual(200000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual({}, health_checks.auto_compact_record())
+        self.assertIn("[KEPT] autoCompactWindow 200000 in ~/.claude/settings.json is below the 283000 that install sets", out)
+        self.assertIn("delete the autoCompactWindow line from ~/.claude/settings.json, then run olivercode install", out)
+
     def test_each_choice_already_made_stays_and_one_line_names_it(self):
         cases = (({"autoCompactWindow": 500000}, "autoCompactWindow 500000"),
                  ({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}, 'modelSettings.claude-opus-5-5.autoCompactWindow "auto"'),
