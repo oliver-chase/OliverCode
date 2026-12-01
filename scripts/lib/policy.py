@@ -79,9 +79,10 @@ def load(root: Path) -> dict | None:
     except OSError:
         return None
     try:
-        return json.loads(text)
+        data = json.loads(text)
     except ValueError:
         return DEFAULT
+    return data if isinstance(data, dict) else DEFAULT
 
 
 def write_default(root: Path) -> Path:
@@ -596,9 +597,9 @@ def headless_download(command: str) -> Decision | None:
 def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None = None) -> Decision | None:
     """A decision for a Bash command line: deny a command outside the policy, a headless download from another host,
     a recursive delete of the home or root folder, a force push or a write to a denied path, ask at a trigger, else None."""
-    commands = policy.get("commands", {})
-    allow, deny = commands.get("allow", []), commands.get("deny", [])
-    triggers = policy.get("triggers", {})
+    commands = policy.get("commands") or {}
+    allow, deny = commands.get("allow") or [], commands.get("deny") or []
+    triggers = policy.get("triggers") or {}
     views = _pattern_views(command)
     for pattern in deny:
         if any(re.search(pattern, view) for view in views):
