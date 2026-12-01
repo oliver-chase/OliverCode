@@ -106,6 +106,8 @@ To keep a check, move it into `pre-commit.local` in `.githooks/` or list it in `
 
 The gate builds its identifiers from `git log` authors (the full author name as one phrase, plus each email local part), from the owner segment of the `origin` remote, and from the string values of account, shop, store, handle, username, owner, brand and seller keys in the files that `configGlobs` lists. Noreply addresses, bots, Claude, GitHub and Anthropic are ignored. Matching is lowercase on whole words, for identifiers of 5 characters or more.
 
+An org-owned repo shares its org name on purpose, so when `gh` reports the origin owner as an Organization the gate drops the owner segment and reads only the committer's own name and email. The answer is asked once and kept in `.git/oc-owner-type`. A failed lookup (no `gh`, offline) is not kept and applies the personal rule, so the owner segment blocks as for a personal account.
+
 `docs/IDENTIFIER-GATE.json` holds two lists. `configGlobs` names config files to read and ships empty. `localData` names files that may hold an identifier, each with a reason under `localDataReasons`. Built in as local data are `.secrets/`, `scratch/`, `.githooks/`, `docs/backlog-config.json` and the config file itself.
 
 ### Repo-local hook

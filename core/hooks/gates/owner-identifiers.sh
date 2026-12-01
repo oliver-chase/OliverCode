@@ -20,8 +20,19 @@ case "$ID_ORIGIN" in
 esac
 # An org-owned repo shares its org name on purpose, so the org is allowed and only the committer's own identity is checked.
 ID_ORG=0
-if [ -n "$ID_ORIGIN" ] && command -v gh >/dev/null 2>&1; then
-  [ "$(gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)" = "Organization" ] && ID_ORG=1
+if [ -n "$ID_ORIGIN" ]; then
+  # The account type is asked once per owner and kept under .git. A failed lookup is not kept, so it keeps the personal rule and asks again next commit.
+  ID_CACHE="$(git rev-parse --git-path oc-owner-type 2>/dev/null || true)"
+  ID_TYPE=""
+  if [ -f "$ID_CACHE" ]; then
+    IFS=' ' read -r id_cached_owner id_cached_type < "$ID_CACHE" || true
+    [ "${id_cached_owner:-}" = "${ID_ORIGIN%%/*}" ] && ID_TYPE="${id_cached_type:-}"
+  fi
+  if [ -z "$ID_TYPE" ] && command -v gh >/dev/null 2>&1; then
+    ID_TYPE="$(gh api "users/${ID_ORIGIN%%/*}" --jq .type 2>/dev/null || true)"
+    if [ -n "$ID_TYPE" ] && [ -n "$ID_CACHE" ]; then printf '%s %s\n' "${ID_ORIGIN%%/*}" "$ID_TYPE" > "$ID_CACHE" 2>/dev/null || true; fi
+  fi
+  [ "$ID_TYPE" = "Organization" ] && ID_ORG=1
 fi
 id_authors() {
   if [ "$ID_ORG" = 1 ]; then
