@@ -2587,6 +2587,15 @@ class SettleStopped(unittest.TestCase):
             self.assertEqual(([], ["o/r stays done: no story is Ready and can build after the answer."]), (self.settle_answered(io), self.said[-1:]))
         with self.subTest("a judged answer is not read again"):
             self.assertEqual(([], 3), (self.settle_answered(SettleIo([issue(1)])), len(self.asked)))
+        with self.subTest("a review with no verdict keeps the answer and the policy line for the next run"):
+            cmd_owner.close(cmd_owner.add("headsdown", "Story #4 needs your decision: keep?", extra={"key": "settle:o/r#4", "story": 4})["id"], answer="Yes, keep it.")
+            cmd_owner.add("drain", "Story #4 waits on you.", extra={"key": "policy-stop:o/r#4"})
+            io = SettleIo([issue(4, status="Backlog")])
+            self.replies["story-4"] = {"verdict": "none", "text": "no reply"}
+            self.assertEqual(([], {4}), (self.settle_answered(io), set(settle_stopped.answers(self.repo, self.record["start"]))))
+            self.assertEqual(["policy-stop:o/r#4"], [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"])
+            self.replies["story-4"] = RETRY
+            self.assertEqual(([4], []), (self.settle_answered(io), [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"]))
 
     def settle_answered(self, io):
         return settle_stopped.settle(self.record, self.repo, io, lambda *_: True, review=self.review, say=self.said.append)

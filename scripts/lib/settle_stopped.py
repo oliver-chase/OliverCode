@@ -374,12 +374,6 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if spent_out():
             continue
         judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
-        if question:
-            judged = True
-            repo.setdefault("answers", []).append(question["id"])
-            for item in cmd_owner.open_items():
-                if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the drain's line for the ask the owner has now answered
-                    cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
         task = (f"Story #{n}: {issues[n].get('title', '')}\nRepos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
                 f"{issues[n].get('body') or ''}\n\n{cmd_dispatch.comment_section(comments)}")
         said = [f"- {row.get('at')}: {row.get('reason') or 'no reason recorded'}" for row in rows]
@@ -399,7 +393,14 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
                 return None
             return ask(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
 
-        outcome, posted = act(repo, io, issues[n], rows, comments, ask(JUDGE_BRIEF, tail), second, question["answer"] if question else "")
+        reply = ask(JUDGE_BRIEF, tail)
+        if question and reply["verdict"] != "none" and parse(reply["text"]):  # a verdict spends the answer; a review that gives none keeps it for the next run (#1869)
+            judged = True
+            repo.setdefault("answers", []).append(question["id"])
+            for item in cmd_owner.open_items():
+                if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the drain's line for the ask the owner has now answered
+                    cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
+        outcome, posted = act(repo, io, issues[n], rows, comments, reply, second, question["answer"] if question else "")
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
         if outcome in ("retry", "rewrite"):
@@ -690,12 +691,12 @@ def groom(record: dict, repo: dict, io, may_review, review=agent_loop.review, sw
     if why := io.write_refusal():
         say(f"The backlog of {io.slug} is not groomed: {why}.")
         return False
-    if first:
-        state["count"] = count
     stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
     if not stories or not may_review():
         return False
-    if not first:
+    if first:  # counted only once the reviewer may start, so a first groom without a budget is not spent (#1869)
+        state["count"] = count
+    else:
         state["grown"] = True
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     findings = sweep(repo)
