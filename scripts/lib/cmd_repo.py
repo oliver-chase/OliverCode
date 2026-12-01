@@ -359,23 +359,24 @@ def command_place() -> int:
 
 
 def rebuild_stale_hooks(apply: bool) -> list[str]:
-    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate origin/main (#902): rebase it onto origin/main, then build its hooks again.
+    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate origin/main (#902): rebase it onto the landing branch, then build its hooks again.
     A merged worktree is retired by `clean` itself, and a dirty one is kept. A rebase that conflicts is aborted and named."""
-    from lib import cmd_land, health_checks, placement
+    from lib import agent_loop, cmd_land, health_checks, placement
     lines = []
     for wt in placement.worktrees():
         if wt.dirty or wt.merged or not health_checks.stale_hook(wt.path):
             continue
+        base = f"origin/{agent_loop.default_branch(wt.path)}"
         if not apply:
-            lines.append(f"REBUILD {wt.path} (its hooks predate origin/main; run with --apply to rebase it and rebuild them)")
+            lines.append(f"REBUILD {wt.path} (its hooks predate origin/main; run with --apply to rebase it onto {base} and rebuild them)")
             continue
-        rebased = subprocess.run(["git", "-C", str(wt.path), "rebase", "origin/main"], capture_output=True, text=True)
+        rebased = subprocess.run(["git", "-C", str(wt.path), "rebase", base], capture_output=True, text=True)
         if rebased.returncode:
             subprocess.run(["git", "-C", str(wt.path), "rebase", "--abort"], capture_output=True)
-            lines.append(f"FAILED {wt.path}: the rebase onto origin/main conflicts, so rebase it by hand")
+            lines.append(f"FAILED {wt.path}: the rebase onto {base} conflicts, so rebase it by hand")
             continue
         problems = cmd_land.prepare_worktree(wt.path)
-        lines.append(f"FAILED {wt.path}: {problems[0]}" if problems else f"REBUILT {wt.path} (rebased onto origin/main, hooks built)")
+        lines.append(f"FAILED {wt.path}: {problems[0]}" if problems else f"REBUILT {wt.path} (rebased onto {base}, hooks built)")
     return lines
 
 
