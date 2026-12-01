@@ -287,7 +287,7 @@ CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the 
 STORY_ASK = ("a line `Title: <short title>`, "
              "then `**As the owner**, I want ..., so that ...`, a gherkin block in which every scenario has a Given, a When and a Then line, in that order, "
              "`Root cause: <file and line>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
-             "`Existing coverage checked: <what you searched>`, `Size: XS|S|M. Work type: Story.` and `Files area: <five files at most, not folders>`. No scenario sets a line-count target, and the title and story sentence of an M story never ask to remove, cut, shrink, merge or consolidate code. Leave out the Epic, Blocked by and Priority lines, "
+             "`Existing coverage checked: <what you searched>`, `Size: XS|S|M. Work type: Story.` and `Files area: <five code files at most, not folders, with their tests and guides listed in the same story>`. No scenario sets a line-count target, and the title and story sentence of an M story never ask to remove, cut, shrink, merge or consolidate code. Leave out the Epic, Blocked by and Priority lines, "
              "which the runner adds.")
 BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it against this checkout with Read, Grep and Glob, and change nothing. Open the files the failure "
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
