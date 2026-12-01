@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import status_hint  # noqa: E402
 
 AGENT_TOOLS = {"Agent", "Task"}
 FAMILIES = ("opus", "haiku", "fable")
@@ -34,14 +38,14 @@ def _owner_text(transcript: str) -> str:
             except json.JSONDecodeError:
                 continue
             message = entry.get("message") if isinstance(entry, dict) else None
-            if not isinstance(message, dict) or message.get("role") != "user":
-                continue
+            if not isinstance(message, dict) or message.get("role") != "user" or entry.get("isMeta"):
+                continue  # isMeta entries are loaded skills and injected text, not the owner
             content = message.get("content")
             if isinstance(content, str):
                 lines.append(content)
             elif isinstance(content, list):
                 lines.extend(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return "\n".join(lines)
+    return "\n".join(line for line in lines if status_hint.from_owner(line))
 
 
 def _owner_named(data: dict, family: str) -> bool:
