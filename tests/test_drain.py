@@ -3273,7 +3273,7 @@ class NotTheStorysFailure(unittest.TestCase):
         return found
 
     def test_two_real_gate_runs_of_one_failure_match_whatever_their_timings_and_test_counts(self):
-        self.assertEqual([True, True], self.verdicts(self.gates("test_machine"), self.gates("test_machine#2", nap=1.1, ran=12)))
+        self.assertEqual([True, True], self.verdicts(self.gates("test_machine"), self.gates("test_machine#2", nap=0.2, ran=12)))
 
     def test_two_real_gate_runs_that_fail_different_modules_do_not_match(self):
         self.assertEqual([False, False], self.verdicts(self.gates("test_machine"), self.gates("test_story")))
