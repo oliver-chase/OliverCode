@@ -1796,7 +1796,7 @@ class TestPromote(Base):
             (self.main / f"s{n}.txt").write_text(n)
             git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", f"Story {n} (#{n})")
         git(self.main, "push", "-q", "origin", "stg:staging")
-        self.results, self.labels, self.runs = [True, True, True], [], []
+        self.results, self.labels, self.runs, self.refused = [True, True, True], [], [], set()
 
         def validate(wt, started=None):
             if started:
@@ -1811,7 +1811,7 @@ class TestPromote(Base):
                 return mock.Mock(returncode=0, stdout=json.dumps({"check_runs": self.ci}), stderr="")
             if argv[:2] == ["gh", "api"]:
                 self.labels.append(argv[2])
-                return mock.Mock(returncode=0, stdout="", stderr="")
+                return mock.Mock(returncode=int(argv[2] in self.refused), stdout="", stderr="")
             return REAL_RUN(argv, *a, **kw)
 
         for p in (mock.patch.object(cmd_land.local_config, "setting", return_value="staging"),
@@ -1845,6 +1845,34 @@ class TestPromote(Base):
         self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
         self.assertEqual([True, True, True], self.runs)
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
+        self.assertIn("2 stories carry on-main.", out)
+        self.assertFalse(self.queue().exists())
+
+    def queue(self):
+        return Path(os.environ["OLIVERCODE_HOME"]) / cmd_land.gh_budget.QUEUE
+
+    def test_refused_labels_are_queued_and_promote_succeeds(self):
+        (self.main / "s7.txt").write_text("7")
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Story 7 (#7)")
+        git(self.main, "push", "-q", "origin", "stg:staging")
+        self.refused = {"repos/o/r/issues/5/labels", "repos/o/r/issues/7/labels"}
+        code, out = self.promote()
+        self.assertEqual(0, code, out)
+        rows = [json.loads(line) for line in self.queue().read_text().splitlines()]
+        self.assertEqual([(["gh", "api", f"repos/o/r/issues/{n}/labels", "-f", "labels[]=on-main"], str(self.main)) for n in (5, 7)],
+                         [(r["argv"], r["cwd"]) for r in rows])
+        told = [line for line in out.splitlines() if "on-main" in line]
+        self.assertEqual(1, len(told), out)
+        self.assertIn("2 refused", told[0])
+        self.assertIn("olivercode gh-limit replay", told[0])
+
+    def test_a_queue_that_cannot_be_saved_names_the_stories_and_fails(self):
+        self.refused = {"repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"}
+        self.queue().mkdir(parents=True)  # a folder where the queue file belongs refuses the write
+        code, out = self.promote()
+        self.assertEqual(1, code, out)
+        self.assertIn("These stories lack on-main", out)
+        self.assertIn("#5, #6", out)
 
     def test_second_promote_has_nothing_to_do(self):
         self.assertEqual(0, self.promote()[0])
