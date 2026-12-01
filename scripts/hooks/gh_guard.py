@@ -58,6 +58,7 @@ def _shell_options(args: list[str]) -> tuple[list[str], list[str]]:
 def _steps(command: str, repeated: bool = False):
     """(words, words past an interpreter, repeated) for each command the shell would run, with leading shell words,
     wrappers and variable assignments removed. `repeated` marks a command in a loop or run by xargs."""
+    bodies = list(policy._shell_heredoc_bodies(command))  # a heredoc a shell reads is a script of commands
     command = policy.COMMENT.sub(lambda m: m.group(1) or "", strip_heredocs(command)).replace("\\\n", "")
     # Backticks are read as $(...), so a step either form cuts ends in `$`.
     command = BACKTICKS.sub(lambda m: m.group(1) or f"$({m.group(2)})", command)
@@ -101,7 +102,7 @@ def _steps(command: str, repeated: bool = False):
         if words and re.match(r"done(?![\w.-])", words[0]):  # also `done<list`, which the lexer keeps as one word
             loops = max(0, loops - 1)
         raw = words
-        if words and os.path.basename(words[0]).startswith(("python", "bash", "sh", "zsh")):
+        if words and (os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in policy.SHELLS):
             # `bash -c "gh pr merge 1"`: the command string is a command line of its own.
             options, args = _shell_options(words[1:])
             if os.path.basename(words[0]) in policy.SHELLS and args and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", o) for o in options):
@@ -115,6 +116,8 @@ def _steps(command: str, repeated: bool = False):
             yield raw, words, again
         for body in inside:
             yield from _steps(body, again)
+    for body in bodies:
+        yield from _steps(body, repeated)
 
 
 def segments(command: str) -> list[list[str]]:
@@ -152,7 +155,7 @@ def spends_points(command: str) -> bool:
 WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("issue", "comment"), ("issue", "reopen"),
                ("pr", "create"), ("pr", "merge"), ("pr", "comment"), ("pr", "close"), ("pr", "edit"),
                ("project", "item-add"), ("project", "item-edit"), ("project", "item-create"), ("project", "item-delete"),
-               ("project", "create"), ("project", "edit"),
+               ("project", "create"), ("project", "edit"), ("project", "item-archive"), ("project", "link"), ("project", "field-create"),
                ("pr", "review"), ("pr", "ready"), ("pr", "reopen"), ("issue", "delete"), ("issue", "lock"), ("issue", "transfer"),
                ("release", "create"), ("release", "edit"), ("release", "delete"),
                ("repo", "create"), ("repo", "delete"), ("repo", "edit"), ("repo", "archive"), ("repo", "rename"),
@@ -184,10 +187,10 @@ def _step_writes(words: list[str], command: str) -> bool:
     if tuple(rest[:2]) in WRITE_WORDS:
         return True
     graphql_read = rest[1:2] == ["graphql"] and "mutation" not in command  # a query sends its text with -f too
-    api_write_flags = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
+    api_write_flags = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # a prefix, so -XPOST, -fk=v and --field=k=v count
     if words[-1].endswith("$"):  # an unquoted $(...) cut the step, so its later flags are looked for in the whole command
         words = command.split()
-    explicit = any(x in api_write_flags or x.startswith(("--method=", "--input=")) for x in words)
+    explicit = any(x.startswith(api_write_flags) for x in words)
     return rest[:1] == ["api"] and explicit and not any(m in words for m in ("GET", "--method=GET")) and not graphql_read
 
 

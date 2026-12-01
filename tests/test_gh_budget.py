@@ -669,6 +669,7 @@ class TestGuardCheck(Isolated):
 
 class TestUsesGh(unittest.TestCase):
     def test_a_command_is_a_gh_call_when_it_runs_gh_or_a_script_that_does(self):
+        self.assertTrue(gh_guard.uses_gh("bash <<EOF\ngh pr merge 1\nEOF"))
         self.assertTrue(gh_guard.uses_gh("gh issue create --body-file - <<'EOF'\nbody\nEOF"))  # a gh call before a heredoc is still seen
         for command in ("cat <<EOF\nplain text\nEOF\ngh issue list",
                         "cd x && python3 skills/backlog/scripts/complete_story.py --story 1", "timeout 30 gh issue list", "echo $(gh issue list)",
@@ -689,8 +690,10 @@ class TestIsWrite(unittest.TestCase):
                   "gh workflow run ci.yml", "gh label create bug", "gh -R o/r release delete v1", "gh run rerun 9", "x=$(gh pr merge 12)",
                   "echo `gh pr merge 12`", "gh api repos/o/r/issues/1 --method=PATCH", "gh api repos/o/r/issues --input body.json",
                   'gh api graphql -f query="mutation{ x }"', "gh api repos/o/r/issues/$(cat n) -X PATCH",
-                  "gh api repos/o/r/issues/`cat n` -X PATCH", "gh api `cat path` -X PATCH", "bash -o pipefail -ec 'gh issue close 1'")
-        reads = ("cat skills/backlog/scripts/log_action.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
+                  "gh api repos/o/r/issues/`cat n` -X PATCH", "gh api `cat path` -X PATCH", "bash -o pipefail -ec 'gh issue close 1'",
+                  "bash <<EOF\ngh pr merge 1\nEOF", "gh api x -XDELETE", "gh api x -XPOST", "gh api x --field=k=v", "gh api x -fk=v",
+                  "gh project item-archive 1", "gh project link 1", "gh project field-create 1")
+        reads = ("cat skills/backlog/scripts/log_action.py", "shasum scripts/complete_story.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
                  "gh workflow list", "gh label list", "gh api repos/o/r --method=GET", 'gh api graphql -f query="{ repository(owner: \\"o\\") { id } }"')
         self.assertEqual([], [c for c in writes if gh_guard.count_writes(c) != 1], "these should be writes")
         self.assertEqual([], [c for c in reads if gh_guard.count_writes(c) != 0], "these should be reads")
