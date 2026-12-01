@@ -50,8 +50,8 @@ class TestRunLock(LockCase):
         text = run_lock.describe(held, NOW + 10)
         for part in ("drain r", "process 111", "building #42", "/h/status.md"):
             self.assertIn(part, text)
-        self.assertEqual([77], run_lock.take_queue("o/r", 111))
-        self.assertEqual([], run_lock.take_queue("o/r", 111))
+        self.assertEqual([77], run_lock.release("o/r", 111))
+        self.assertEqual([], run_lock.release("o/r", 111))
 
     def test_a_dead_process_or_a_silent_run_does_not_block(self):
         self.acquire("drain r", 111)

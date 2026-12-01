@@ -125,7 +125,7 @@ class TestDispatch(DispatchCase):
         self.assertIn("Story #77 joins its queue", out)
         self.assertIn("drain r", out)
         self.assertIn("/h/status.md", out)
-        self.assertEqual([77], run_lock.take_queue("o/r", os.getpid() + 1))
+        self.assertEqual([77], run_lock.release("o/r", os.getpid() + 1))
 
     def test_a_dispatch_works_the_stories_another_thread_queued_before_it_leaves(self):
         with mock.patch.object(cmd_drain, "work_story", side_effect=queues_78) as w, mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY, number=n), "")):
