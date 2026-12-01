@@ -250,6 +250,18 @@ class TestLandSquash(Base):
         self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
         self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
 
+    def test_a_lone_commit_gains_the_story_number_only_when_it_names_none(self):  # #1819
+        for n, (message, landed) in enumerate((("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."), ("Add d (#90)", "Add d (#9)"),
+                                               ("Add e\n\nRefs #9.", "Add e\n\nRefs #9."))):
+            with self.subTest(message):
+                wt = self.root / f"lone{n}"
+                git(self.main, "fetch", "-q", "origin")
+                git(self.main, "worktree", "add", "-q", "-b", f"story/lone{n}", str(wt), "origin/main")
+                git(wt, "commit", "-q", "--allow-empty", "-m", message)
+                code, out = quiet(cmd_land.command_land, [str(wt), "9"])
+                self.assertEqual(0, code, out)
+                self.assertEqual(landed, git(self.root / "origin.git", "log", "-1", "--format=%B", "main").stdout.strip())
+
     def test_ten_stories_add_ten_commits(self):
         before = int(git(self.main, "rev-list", "--count", "origin/main").stdout)
         for n in range(10):
@@ -1174,6 +1186,16 @@ class TestMovedTests(Base):
             code, out = self.land()
         self.assertEqual(0, code, out)
         self.assertIn("RESULT pushed", out)
+
+    def test_a_skip_moves_with_its_deleted_file_and_an_extra_copy_is_refused(self):  # #1819
+        skipped = MOVE_TESTS.replace("    def test_the_lane_closes", f"    {SKIP_LINE}\n    def test_the_lane_closes")
+        self.put(MOVE_FROM, skipped)
+        self.push()
+        self.assertEqual("", self.move({MOVE_TO: skipped}))
+        self.put(MOVE_TO, skipped + f"\n{SKIP_LINE}\ndef test_more():\n    pass\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip more (#9)")
+        refused = cmd_land.weakening(self.wt, "origin/main", self.body)[0]
+        self.assertEqual(1, refused.count("adds a skip"), refused)
 
     def test_a_split_into_collected_files_at_another_indentation_lands(self):
         head, tail = MOVE_TESTS.split("    def test_the_lane_closes(self):\n")

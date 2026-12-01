@@ -1,9 +1,9 @@
 """Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main (#608).
 
-It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
+It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), adds that number to a lone commit that names no story (#1819), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function and skips rewritten as one name (#1665); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484).
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566), unless the section starts with `Nothing` (#1796).
 
@@ -220,16 +220,19 @@ def _main_checkout(wt: Path) -> Path | None:
 def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
     story (#898) and a conflict a merge commit resolved stays resolved through the rebase (#1585). Its message is the first non-merge commit's subject
-    with the story number, passing over saved partial work, so a finished branch never reads as unfinished (#1642). A branch of one commit keeps its own message. Returns False when the squash failed."""
+    with the story number, passing over saved partial work, so a finished branch never reads as unfinished (#1642). A branch of one commit keeps its own message
+    when that names the story, and else gains the number and keeps its body (#1819). Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
-    if len(commits) < 2:
+    alone = len(commits) == 1
+    if not commits or alone and re.search(rf"#{story}\b", gitfiles.run(wt, "log", "-1", "--format=%B").stdout):
         return True
     subjects = [subject for parents, _, subject in (c.partition("\t") for c in commits) if " " not in parents]  # two parents make a merge
     title = re.sub(r"\s*\(#\d+\)\s*$", "", next((s for s in subjects if not s.startswith(PARTIAL)), "")).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
-    made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})")
+    body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip() if alone else ""
+    made = gitfiles.run(wt, "commit-tree", tree, "-p", fork, "-m", f"{title} (#{story})", *(["-m", body] if body else []))
     new = made.stdout.strip()
     if made.returncode or not new or gitfiles.run(wt, "reset", "--soft", new).returncode:
         log.write(f"--- squash failed: {made.stderr.strip()}\n")
@@ -536,6 +539,19 @@ def _followed_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, i
     return followed
 
 
+def _moved_skips(rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> set[tuple[str, int]]:
+    """(path, line) of each added skip in a new test file that a deleted test file held: each deleted copy of the line pays for one (#1819)."""
+    status = {path: letter for letter, path in changed}
+    spare = Counter(text.strip() for path, _, sign, text, _ in rows
+                    if sign == "-" and status.get(path) == "D" and TEST_FILE.search(path) and SKIP.search(text))
+    moved = set()
+    for path, line, sign, text, _ in rows:
+        if sign == "+" and status.get(path) == "A" and COLLECTED.search(path) and spare[text.strip()]:
+            spare[text.strip()] -= 1
+            moved.add((path, line))
+    return moved
+
+
 def _outside_names(call: ast.expr) -> set[str]:
     """The names an expression reads that no lambda or comprehension inside it binds."""
     inner = set()
@@ -714,7 +730,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one has moved: each new statement
     covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
     still matches when only such a base name became such a new one (#1584). `followed` holds the (file, line) of each added skip that
-    only follows a removed re-export (#1625) or names repeated skips once, and `guarded` that of each line whose every `|| true` ends a guard in a
+    only follows a removed re-export (#1625), names repeated skips once or moved with its file (#1819), and `guarded` that of each line whose every `|| true` ends a guard in a
     stop function (#1665). Neither is counted."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
@@ -793,7 +809,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
                     for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
     rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "-U0", since, "HEAD").stdout)
     guarded, unguarded = _guards(wt, since, rows, changed)
-    followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed)
+    followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
