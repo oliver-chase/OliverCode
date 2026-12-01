@@ -20,7 +20,7 @@ if [ -n "$SECRET_CANDIDATES" ]; then
       # upstream, pipefail turns it into 141, and a large file with a secret passed.
       hits=$(grep -nE -e "$pattern" < "$secret_tmp" | secret_filter "$pattern" || true)
       if [ -n "$hits" ]; then
-        printf '%s\n' "$hits" | sed -n '1,3p'
+        printf '%s\n' "$hits" | cut -d: -f1 | sed -n '1,3p' | sed "s|^|  $file:|"   # the line number only: the line holds the secret
         echo "  BLOCKED: $file matches secret pattern: $pattern"
         VIOLATIONS=$((VIOLATIONS + 1))
       fi

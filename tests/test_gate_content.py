@@ -9,7 +9,9 @@ class TestGate2PII(GateHarness):
         for text in ("cd /Users/someone/projects\n", "cd /home/someone/projects\n", "NOTIFY=person@example.com\n"):
             with self.subTest(text=text):
                 self.stage("run.sh", text)
-                self.assertBlocked("gate 2")
+                out = self.assertBlocked("gate 2").stdout
+                self.assertIn("  run.sh:1\n", out)
+                self.assertNotIn(text.split()[-1].split("=")[-1], out)  # the address or path is not printed
 
     def test_placeholder_path_passes(self):
         self.stage("run.sh", "cd <vault-root>/projects\n")

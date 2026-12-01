@@ -105,7 +105,7 @@ for pattern in "${PII_PATTERNS[@]}"; do
       # place, since a tag name after it could hide an address. The left boundary stops a
       # longer word such as `notgit@github.com` from anchoring the exemption.
       if hits=$(staged_content "$file" 2>/dev/null | sed -E 's#(^|[^A-Za-z0-9._%+-])git\+ssh://git@github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g; s#(^|[^A-Za-z0-9._%+-])git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g' | strip_fixture_placeholders "$file" | grep -nE -e "$pattern"); then
-        echo "$hits"
+        printf '%s\n' "$hits" | cut -d: -f1 | sed "s|^|  $file:|"   # the line number only: the line holds the address
         echo "  BLOCKED: $file contains PII matching pattern: $pattern"
         VIOLATIONS=$((VIOLATIONS + 1))
       fi
