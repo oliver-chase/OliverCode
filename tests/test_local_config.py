@@ -124,13 +124,16 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(self.read(), {"maxBuilders": 3, "repoRoot": str(self.fleet)})
 
-    def test_a_repo_that_moved_points_at_its_checkout_and_one_with_no_checkout_is_removed(self):
+    def test_a_repo_that_moved_points_at_its_checkout_and_one_with_no_checkout_is_kept_and_named_missing(self):
+        """#1873: a folder on an unmounted drive is not forgotten; one warning line names it and the file keeps it."""
         moved = self.checkout("alpha", "alpha")
         self.write({"repoRoot": str(self.fleet), "repoPaths": {"alpha": str(self.root / "gone-alpha"), "beta": str(self.root / "gone-beta")}})
         lines = cmd_install._converge_local_config()
-        self.assertEqual(self.read()["repoPaths"], {"alpha": str(moved)})
-        self.assertTrue(any(line.startswith("[REMOVED] repoPaths.beta") for line in lines), lines)
+        self.assertEqual(self.read()["repoPaths"], {"alpha": str(moved), "beta": str(self.root / "gone-beta")})
         self.assertTrue(any(line.startswith("[MOVED] repoPaths.alpha") for line in lines), lines)
+        self.assertEqual(sum("repoPaths.beta" in line for line in lines), 1, lines)
+        self.assertTrue(any(line.startswith("[MISSING] repoPaths.beta") for line in lines), lines)
+        self.assertEqual(cmd_install._converge_local_config(), [f"[MISSING] repoPaths.beta: no folder at {self.root / 'gone-beta'} and no checkout of beta under {self.fleet}, so it is kept"])
 
     def test_a_list_names_each_repo_once(self):
         self.write({"repoRoot": str(self.fleet), "otherDeviceRepos": ["my-repo", "other", "My-repo"]})
