@@ -490,7 +490,7 @@ class TestRewrite(unittest.TestCase):
                  (put("tests.test_thing -q", "tests.test_other -q"), "changes the Check before landing section"),
                  (put("Scenario: Runs", "Scenario: Starts"), "drops the scenario Runs"),
                  (put("Files area: scripts/thing.py", "Files area: scripts/other.py"), "drops scripts/thing.py from the Files area"),
-                 (put("scripts/thing.py", "scripts/thing.py, a.py, b.py, c.py, d.py, e.py"), "Files area names 6 files"),
+                 (put("scripts/thing.py", "scripts/thing.py, a.py, b.py, c.py, d.py, e.py"), "Files area names 6 code files"),
                  (put("Existing coverage checked:", "Checked:"), "fails the format check: Existing coverage checked line")]
         for body, why in cases:
             with self.subTest(why):
