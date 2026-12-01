@@ -157,6 +157,10 @@ class TestCut(CutCase):
 
 
 class TestVersionFilesGate(GateHarness):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/VERSIONING.md", "rules\n")
+
     def test_an_ordinary_commit_that_edits_version_is_refused(self):
         self.stage("VERSION", "1.0.1\n")
         result = self.run_hook()
@@ -165,7 +169,15 @@ class TestVersionFilesGate(GateHarness):
 
     def test_an_ordinary_commit_that_edits_the_changelog_is_refused(self):
         self.stage("CHANGELOG.md", "# Changelog\n")
-        self.assertNotEqual(0, self.run_hook().returncode)
+        result = self.run_hook()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("CHANGELOG.md belongs", result.stdout)
+
+    def test_a_repo_with_no_cut_rules_may_edit_both_files(self):
+        (self.tmp / "docs" / "VERSIONING.md").unlink()
+        self.stage("VERSION", "1.0.1\n")
+        self.stage("CHANGELOG.md", "# Changelog\n")
+        self.assertEqual(0, self.run_hook().returncode)
 
     def test_the_cut_may_stage_both_and_other_files_pass(self):
         self.stage("VERSION", "1.0.1\n")
