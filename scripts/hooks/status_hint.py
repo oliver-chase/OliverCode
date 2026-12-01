@@ -25,6 +25,9 @@ each 250,000 is 350,000 (#1757).
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
 the same folder keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
+
+It warns of a costly day (#1815): the first prompt the user types after the sessions on this computer record more than the daily cap at API prices since
+local midnight gets one line with the total and its chat and build parts, once a day. It stops nothing, and a status-only prompt that carries it goes through.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
@@ -50,6 +54,7 @@ SUMMARIZED_FORCE_TOKENS = 350_000
 REPEAT_TOKENS = 50_000  # a flagged thread gets the line again each time its context grows this much more (#1673)
 TAIL_BYTES = 1_000_000  # the last model call's usage is near the end of the transcript
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
+SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)
 CHARS = 1200 # the board line and the open list, about three hundred tokens, is what a status answer needs
 FOLLOW = ("`olivercode watch REPO` prints each story's stage live with its time, tokens and API-price equivalent, at no model cost.\n"  # how the owner follows a run (#1518)
           "`olivercode status` shows the open count, pace and what is next, at no model cost.")
@@ -338,6 +343,43 @@ def stop_note(data: dict) -> str:
     return "\n".join(lines)
 
 
+def spend_line(data: dict) -> str:
+    """The day's one spend warning for a prompt the user typed in a chat, or '' (#1815). A headless session's prompt records it as a build's."""
+    if os.environ.get("OLIVERCODE_HEADLESS") == "1":
+        # shortcut: one line per headless prompt, never trimmed; trim by age if the file reaches megabytes
+        failure_log.append_private(mark_path("build-sessions"), f"{data.get('session_id')}\n")  # a running build has no run-log row yet
+        return ""
+    day, marks = date.today(), failure_log.home() / "marks"  # read without making the folder
+    shown = f"spend-shown-{day}"
+    if not interactive_session(data) or not from_owner(str(data.get("prompt") or "")) or (marks / shown).exists():
+        return ""
+    from lib import intake, local_config, usage_sessions
+    try:
+        state = json.loads((marks / "spend-day.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    state, partial = usage_sessions.day_spend(state, datetime.combine(day, datetime.min.time()).timestamp(), SPEND_SECONDS)
+    if state["read"]:
+        failure_log.write_private(mark_path("spend-day.json"), json.dumps(state))
+    total, cap = sum(state["sessions"].values()), local_config.daily_cap()
+    if total <= cap:
+        return ""
+    try:
+        builds = set((marks / "build-sessions").read_text(encoding="utf-8").split())
+    except OSError:
+        builds = set()
+    builds |= {row.get("session") for row in intake.run_rows() if usage_sessions.runner(row) == "drain"}
+    built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
+    try:
+        mark_path(shown).touch(exist_ok=False)
+    except FileExistsError:  # another chat's prompt showed it first
+        return ""
+    money = cmd_status._dollar_words
+    return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
+            f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
+            "and nothing is stopped.")
+
+
 def block_reason(path: Path) -> str:
     """The reason shown to the owner when a status-only prompt is blocked: the digest's lines and the two commands that follow a run, or a note that none is
     written yet, then how to send the message to the model."""
@@ -360,13 +402,14 @@ def main() -> int:
     # So does one with a handed-back story to name, since a block adds no line to the chat (#1532).
     status_only = is_status_only(prompt) and not age_note(cmd_status.digest_path())
     length = long_thread(data)  # read before the block, which adds no line to the chat, so a prompt due one goes through (#1682)
-    if status_only and not length and not handed_back(data):
+    spend = spend_line(data)
+    if status_only and not (length or spend) and not handed_back(data):
         # The block ends the turn, so the context beside it is never read; it keeps the #991 output shape for a status-only prompt.
         print(json.dumps({"decision": "block", "reason": block_reason(cmd_status.digest_path()),
                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context(prompt)}}))
         return 0
     # stop_note comes last: it sees a chat new_thread_note just numbered, and marks nothing shown if an earlier part fails.
-    text = "\n".join(part for part in (context(prompt), new_thread_note(data), length, stop_note(data)) if part)
+    text = "\n".join(part for part in (context(prompt), new_thread_note(data), length, spend, stop_note(data)) if part)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     return 0

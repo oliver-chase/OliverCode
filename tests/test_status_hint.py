@@ -4,9 +4,11 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -14,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
-from lib import cmd_handoff, cmd_owner, health_checks  # noqa: E402  (the hint's load puts scripts/ on the path)
+from lib import cmd_handoff, cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
 
 DIGEST = """# Status digest
 Written 2026-11-23 13:00 UTC.
@@ -476,10 +478,87 @@ class LongThread(unittest.TestCase):
         for size in (210_000, 400_000):
             self.size(size)
             self.assertEqual("", self.run_hook(headless=True))
-        self.assertFalse((self.tmp / "marks").exists())
+        self.assertEqual(["build-sessions"], os.listdir(self.tmp / "marks"))  # no long-thread mark, only its id as a build's
 
     def test_an_unreadable_transcript_counts_as_short(self):
         self.assertEqual(0, hint.context_tokens(self.tmp / "absent.jsonl"))
+
+
+class DailySpend(unittest.TestCase):
+    """#1815: one warning a day when the sessions on this computer record more than the daily cap since local midnight."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self)
+        self.config = self.tmp / "local.json"
+        self.config.write_text("{}", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "HOME": str(self.tmp), "OLIVERCODE_LOCAL_CONFIG": str(self.config)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        self.midnight = datetime.combine(date.today(), datetime.min.time()).timestamp()
+
+    def reply(self, session, mid, dollars, model="claude-sonnet-5-5", at=None, end="\n"):
+        """Append a reply costing DOLLARS at Sonnet's output rate to SESSION's transcript, a subagent's when SESSION holds a slash."""
+        path = self.tmp / ".claude" / "projects" / "p" / f"{session}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        when = datetime.fromtimestamp(self.midnight if at is None else at, timezone.utc).isoformat()
+        usage = {"input_tokens": 0, "output_tokens": dollars * 100_000}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "assistant", "timestamp": when, "message": {"id": mid, "model": model, "usage": usage}}) + end)
+        return path
+
+    def added(self, session="s1", prompt="fix the parser"):
+        out = json.loads(run_in_process(self, {"prompt": prompt, "session_id": session, "cwd": str(self.tmp)}) or "{}")
+        self.assertNotIn("decision", out)
+        return out.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def test_the_first_prompt_past_the_cap_names_chat_and_build_spend_once_a_day(self):
+        self.reply("chat", "a", 50)
+        self.reply("chat/subagents/helper", "b", 20)
+        self.reply("resumed", "a", 50)  # a copy counts once
+        self.reply("chat", "old", 500, at=self.midnight - 1)
+        self.reply("logged", "c", 20)
+        (self.tmp / "run-log.jsonl").write_text(json.dumps({"round": 1, "session": "logged"}) + "\n", encoding="utf-8")
+        self.assertEqual("", self.added())
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual("", self.added("running"))
+        self.assertEqual(0o600, (self.tmp / "marks" / "build-sessions").stat().st_mode & 0o777)
+        self.reply("running", "d", 10)
+        self.assertEqual("", self.added())  # exactly the cap of 100
+        self.reply("chat", "e", 1)
+        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
+        self.assertEqual("Tell the user in one line: today's total on this computer is $101.00, past the daily cap of $100.00. Chats and their "
+                         "helpers spent $71.00 and builds $30.00. The figure is at API prices and is not a bill, and nothing is stopped.",
+                         self.added(prompt="status?").split("End your answer with these two lines:\n" + FOLLOW + "\n")[-1])
+        self.reply("chat", "f", 400)
+        for session in ("s1", "s2"):
+            self.assertEqual("", self.added(session), session)
+
+    def test_a_users_own_cap_applies_and_an_unpriced_or_unreadable_part_says_partial(self):
+        self.config.write_text('{"dailyCapDollars": 5}', encoding="utf-8")
+        self.reply("chat", "a", 6)
+        for case in ("unpriced", "unreadable"):
+            with self.subTest(case):
+                shutil.rmtree(self.tmp / "marks", ignore_errors=True)
+                if case == "unpriced":
+                    other = self.reply("other", "b", 1, model="unknown-model")
+                else:
+                    other.unlink()
+                    other.symlink_to(self.tmp / "gone")  # a transcript that cannot be read
+                self.assertIn("$6.00 (a partial total), past the daily cap of $5.00", self.added())
+
+    def test_a_prompt_stops_reading_at_its_time_limit_and_the_next_reads_only_what_is_new(self):
+        path = self.reply("chat", "a", 101)
+        with mock.patch.object(hint, "SPEND_SECONDS", 0):
+            self.assertEqual("", self.added())
+        self.reply("chat", "b", 1, end="")  # still being written
+        state, partial = usage_sessions.day_spend({}, self.midnight, 5)
+        self.assertEqual(({"chat": 101}, False), (state["sessions"], partial))
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n")
+        state["seen"].clear()  # a line read twice would now count twice
+        self.assertEqual({"chat": 102}, usage_sessions.day_spend(state, self.midnight, 5)[0]["sessions"])
+        self.assertIn("$102.00, past", self.added())
 
 
 class HandedBack(unittest.TestCase):

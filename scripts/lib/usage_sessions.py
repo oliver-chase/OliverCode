@@ -1,10 +1,12 @@
 """Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533) and a timed-out headless run (#1553),
-or all of them inside each of several windows for `status usage` (#1608). For a window's split it prices chat replies from RATES and times each session (#1661)."""
+or all of them inside each of several windows for `status usage` (#1608). For a window's split it prices chat replies from RATES and times each session (#1661).
+It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815)."""
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -50,18 +52,22 @@ def messages(path: Path):
     """(time in epoch seconds, message, the folder it ran in) for each assistant line of a transcript that records usage, read a line at a time. Raises OSError."""
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            if '"usage"' not in line:  # most lines hold none, and parsing them all would take most of a report's time
-                continue
-            try:
-                row = json.loads(line)
-                at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
-                message = row["message"]
-                found = row.get("type") == "assistant" and isinstance(message["usage"], dict)
-                cwd = str(row.get("cwd") or "")
-            except (ValueError, KeyError, TypeError, AttributeError):
-                continue
-            if found:
-                yield at, message, cwd
+            if found := _reply_in(line):
+                yield found
+
+
+def _reply_in(line: str) -> tuple | None:
+    """What `messages` gives for one transcript line, or None for any other line."""
+    if '"usage"' not in line:  # most lines hold none, and parsing them all would take most of a report's time
+        return None
+    try:
+        row = json.loads(line)
+        at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+        message = row["message"]
+        found = row.get("type") == "assistant" and isinstance(message["usage"], dict)
+        return (at, message, str(row.get("cwd") or "")) if found else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def _add(total: dict, message: dict) -> None:
@@ -172,6 +178,47 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
         except OSError as err:
             failed.append(err)
     return found, {_session(path) for path in recent}, min(times, default=None), len(failed)
+
+
+def day_spend(state: dict, since: float, seconds: float, projects: Path | None = None) -> tuple[dict, bool]:
+    """(state, partial): STATE with the API-price dollars of each session's replies written at SINCE or later, under "sessions" (#1815). It reads only what each
+    transcript gained since the call that made STATE, counts a message id once, and stops after SECONDS of reading, so the next call goes on from there. A STATE of
+    another SINCE starts empty. Partial when it stopped early, a file or folder cannot be read or a reply has no rate."""
+    projects = projects or claude_dir() / "projects"
+    if state.get("since") != since:
+        state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
+    failed, late = [], False
+    recent = list(_recent(projects, since, [], failed))
+    deadline = time.monotonic() + seconds
+    for path in recent:
+        key = str(path)
+        try:
+            done = state["read"].get(key, 0)
+            if path.stat().st_size == done:
+                continue
+            with path.open("rb") as fh:
+                fh.seek(done)
+                for line in fh:
+                    late = time.monotonic() >= deadline
+                    if late or not line.endswith(b"\n"):  # a line with no end is still being written
+                        break
+                    state["read"][key] = done = done + len(line)
+                    at, message, _ = _reply_in(line.decode("utf-8", errors="replace")) or (None, None, None)
+                    if at is None or at < since or message.get("id") in state["seen"]:
+                        continue
+                    if message.get("id"):
+                        state["seen"][message["id"]] = 0
+                    if not any(message["usage"].get(field) for field in TOKENS.values()):  # a reply with no token is one the CLI wrote itself
+                        continue
+                    dollars = price(message)
+                    state["unpriced"] |= dollars is None
+                    session = _session(path)
+                    state["sessions"][session] = state["sessions"].get(session, 0) + (dollars or 0)
+        except OSError as err:
+            failed.append(err)
+        if late:
+            break
+    return state, bool(late or failed or state["unpriced"])
 
 
 def runner(row: dict) -> str:
