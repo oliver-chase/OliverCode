@@ -94,6 +94,15 @@ class FakeIo:
         self.fresh_checks = [*getattr(self, "fresh_checks", []), fresh]
         self.base_checks = getattr(self, "base_checks", 0) + 1
         return self.red.pop(0) if self.red else ""
+    fix = None  # the story the failing base's check files, once (#1787)
+    def fix_story(self, line, issues):
+        self.asked_fix = [*getattr(self, "asked_fix", []), line]
+        filed, self.fix = self.fix, None
+        if isinstance(filed, Exception):
+            raise filed
+        if filed:
+            self.issues.append(filed)
+            return filed["number"]
     ci = []  # the failed CI run each read returns, "" once the list is spent (#1482)
     def ci_failure(self):
         self.ci_reads = getattr(self, "ci_reads", 0) + 1
@@ -176,6 +185,16 @@ class DrainCase(unittest.TestCase):
         notify.assert_called_once()
         self.assertIn("FAIL: tests/test_x.py", notify.call_args.args[0])
         self.assertIn("wait until staging passes", notify.call_args.args[0])
+
+    def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
+        fix = issue(9, "Priority: P0")
+        for filed, built in ((fix, [9]), (RuntimeError("boom"), [])):
+            io = FakeIo([issue(1, "Priority: P1")], cap=1, builds={9: [{"done": False, "fatal": True, "reason": "x"}]})
+            io.red, io.fix = ["FAIL: gate"] * 3, filed
+            with mock.patch.object(cmd_drain, "notify"):
+                code, out, _ = self.run_drain(io)
+            self.assertEqual((0, built, "FAIL: gate"), (code, io.started, io.asked_fix[0]))
+        self.assertIn("No fix story was filed for the failing base: RuntimeError: boom.", out)
 
     def test_a_failed_ci_run_builds_only_p0_stories_and_logs_the_run(self):  # #1482
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
@@ -2919,6 +2938,62 @@ class NotTheStorysFailure(unittest.TestCase):
         self.assertIsInstance(out, cmd_drain.BaseFails)
         self.assertEqual((BROKEN, 1, [True]), (str(out), len(models), calls))  # one session, and the base was validated afresh
 
+    def filing(self, line, output, issues=(), post=(0, '{"number": 9}', ""), cfg={"errorEpic": 3}):
+        """Io.fix_story for a base failing on `line` with `output`. Returns (its result, what it printed, the title and body it posted, the queued cards)."""
+        self.io.fixes, posted, self.io.base_output = {}, [], output
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", **cfg}))
+
+        def gh(args):
+            if "POST" in args:
+                posted.extend(a.partition("=")[2] for a in args if a.startswith(("title=", "body=")))
+                return subprocess.CompletedProcess(args, *post)
+            return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": True}, "state": "open"}), "")
+
+        self.io.runner = gh
+        queued = []
+        with mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), \
+                mock.patch.object(self.io, "send_cards"), mock.patch("log_action.backlog_setup.origin_owner_name", return_value=("o", "r")):
+            number, out = quiet(self.io.fix_story, line, list(issues))
+        return number, out, posted, [i["fields"] for job in queued for i in job["issues"]]
+
+    def test_a_failing_base_files_one_ready_p0_story_with_the_line_and_the_fix_command(self):  # #1787
+        number, _, (title, body), cards = self.filing(BROKEN, f"gate\nDocs are stale. Run `make docs`\n{BROKEN}\n")
+        self.assertEqual((9, [{"status": "Ready", "priority": "P0", "size": "S"}], {9: BROKEN}), (number, cards, self.io.fixes))
+        self.assertIn(BROKEN, title)
+        for part in (BROKEN, "Run `make docs`", "Priority: P0. Size: S.", "Epic: #3"):
+            self.assertIn(part, body)
+        sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
+        from check_story_format import check_body
+        self.assertEqual([], check_body(body, files=False, blocker=True, fit=True, title=title, new=True))
+        for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
+            self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
+            self.assertEqual({4: BROKEN}, self.io.fixes)
+        self.assertEqual(9, self.filing(BROKEN, "", [{**issue(4, BROKEN), "author_association": "NONE"}])[0])  # an outsider's story covers nothing
+        with mock.patch.object(self.io, "base_failure", return_value=BROKEN) as base:
+            self.io.blame(BROKEN, 9)  # the fix story's own failure counts, so it gets its fix rounds
+            base.assert_not_called()
+            self.assertRaises(cmd_drain.BaseFails, self.io.blame, BROKEN, 5)
+
+    def test_the_filed_story_holds_no_home_folder_email_or_secret(self):  # #1787
+        home, mail, key = "/Users/someone", "someone" + "@" + "mail.org", "gh" + "p_" + "a1" * 18
+        line = f"FAIL: {home}/repo/check.py for {mail}"
+        _, _, posted, _ = self.filing(line, f"Fix: python3 {Path.home()}/tool.py\nRun `login {key}`\n{line}\n")
+        for private in (home, str(Path.home()), mail, key):
+            self.assertNotIn(private, "\n".join(posted))
+        self.assertIn("FAIL: ~/repo/check.py", posted[0])
+        self.assertIn("Fix: python3 ~/tool.py", posted[1])
+
+    def test_a_fix_story_that_cannot_be_filed_says_why(self):  # #1787
+        for kwargs, why in (({"cfg": {}}, "names no errorEpic"), ({"post": (1, "", "HTTP 403")}, "GitHub did not create the issue: HTTP 403")):
+            number, out, _, cards = self.filing(BROKEN, "", **kwargs)
+            self.assertEqual((None, [], {}), (number, cards, self.io.fixes))
+            self.assertIn("No fix story was filed for the failing base: ", out)
+            self.assertIn(why, out)
+        with mock.patch.object(cmd_drain.gh_budget, "refusal", lambda resource="": "GitHub is held"):
+            _, out, posted, _ = self.filing(BROKEN, "")
+        self.assertEqual(([], "No fix story was filed for the failing base: GitHub is held.\n"), (posted, out))
+
     def test_a_base_that_passes_or_fails_differently_counts_the_failure_and_steps_up(self):
         for base in ("", "FAIL: another gate"):
             out, models, calls = self.build(base)
@@ -2997,10 +3072,12 @@ class NotTheStorysFailure(unittest.TestCase):
     def test_the_runs_last_message_counts_a_story_the_base_held_as_one_that_tries_again(self):
         io = FakeIo([issue(1)], cap=1)
         io.land = mock.Mock(side_effect=cmd_drain.BaseFails(BROKEN))
+        io.red = ["", BROKEN]  # the base passes at the pick and fails once the story is held
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \
                 mock.patch.object(cmd_drain.cmd_dispatch, "is_engine", return_value=False):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
         self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again."), self.notify.call_args)
+        self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)
 
     def test_a_failed_landing_compares_the_validations_last_line_and_not_lands_own(self):
         log = self.home / "land-r-5.log"

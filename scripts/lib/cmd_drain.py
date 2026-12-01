@@ -4,7 +4,8 @@ It lists open stories through REST (epics, claimed and owner-gated stories are s
 and never two whose stories name the same files, then drives each one run -> validate -> `olivercode land` -> comment and close on REST. A builder that crashes
 or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
-that is gone starts no new story (#1480). The restarted drain leaves each story already stopped unless its text changed (#1783). A story whose validation fails the way the base branch's does is held with no restart (#1481). A drain given
+that is gone starts no new story (#1480). The restarted drain leaves each story already stopped unless its text changed (#1783). A story whose validation fails the way the base branch's does is held with no restart (#1481). A base found failing
+files the P0 story that fixes it, unless an open story carries the failing line (#1787). A drain given
 an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
 while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
 clears what runs leave (#1712). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
@@ -231,6 +232,7 @@ class Io:
 
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
     last_start = float("-inf")  # the monotonic clock at this run's last builder start (#1672)
+    base_output = ""  # the whole output of the latest failed base check (#1787)
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
@@ -241,6 +243,7 @@ class Io:
         self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records (#1291)
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N (#1328), its rounds changed nothing (#1531), its landing was refused (#1539), or its build ended on a conflict (#1715)
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit (#1058)
+        self.fixes: dict[int, str] = {}  # story number -> the base's failing line it carries, so that failure counts as its own (#1787)
 
     def gh(self, args: list[str]):
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
@@ -302,7 +305,8 @@ class Io:
             line, detail = "", ""
             if code:
                 line, saved = failing_line(tail), failure_log.home() / "logs" / f"base-{self.repo.name}.log"
-                failure_log.write_private(saved, getattr(tail, "whole", tail))
+                self.base_output = getattr(tail, "whole", tail)
+                failure_log.write_private(saved, self.base_output)
                 detail = f": {line} (whole output: {saved})"
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
@@ -315,6 +319,22 @@ class Io:
         shortcut: a run that cannot be read counts as passing, upgrade when a story is seen to land on red CI after a failed read."""
         run = intake.failed_ci_run(self.slug, lambda args: self.gh(["api", *args]), self.branch(), runs=2)
         return f"CI run {run.get('html_url', '')} failed" if run else ""
+
+    def fix_story(self, line: str, issues: list[dict]) -> int | None:
+        """File the story that fixes a base failing on `line`, unless an open story among `issues` carries it (#1787). Returns the new story's number,
+        else None, and says why when none could be filed."""
+        covering, number = intake.covering_base(line, issues), None
+        if not covering:
+            number, why = intake.file_base_story(self.repo, line, self.base_output, lambda args: self.gh(["api", *args]),
+                                                 lambda args: self.write(["api", *args]))
+            if not number:
+                print(f"No fix story was filed for the failing base: {why}.", flush=True)
+                return None
+            print(f"Filed #{number} to fix the failing base.", flush=True)
+            self.send_cards()  # the next pick reads its card
+            covering = [number]
+        self.fixes.update(dict.fromkeys(covering, line))
+        return number
 
     def list_open(self) -> list[dict] | None:
         """The open stories, each with its board Status and Size attached, or None when either read fails (#1014)."""
@@ -540,10 +560,11 @@ class Io:
         return merged.stdout.splitlines()[1:] if merged.returncode == 1 else []  # 1 means conflicts, and the first line is the tree
 
     def blame(self, tail: str, n: int = 0) -> None:
-        """Raise when a failed validation is not the story's own: it calls a command that is gone (#1480), or the base, validated now, fails with the same failing line (#1481)."""
+        """Raise when a failed validation is not the story's own: it calls a command that is gone (#1480), or the base, validated now, fails with the same
+        failing line (#1481). A story that carries that line is there to fix it, so the failure is its own (#1787)."""
         stop_if_gone(tail)
         line = failing_line(tail)
-        if self.base_failure(fresh=True, story=n) == line:
+        if self.fixes.get(n) != line and self.base_failure(fresh=True, story=n) == line:
             raise BaseFails(line)
 
     def policy_stop(self, n: int, worktree: Path) -> dict | None:
@@ -1305,16 +1326,25 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 todo.append(issue)
             state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so (#1490)
             state.pop("disk", None)  # and this one while a nearly full disk holds the picks (#1712)
-            if todo and (free := low_disk(io, state, say)):
+            held_since = len(state.get("base", ())) > checked[1]  # a held story leaves `todo`, and its base still needs the check and a fix story (#1787)
+            if (todo or held_since) and (free := low_disk(io, state, say)):
                 state["disk"] = free
                 if not low:
                     say(f"No builder starts: the disk that holds the worktrees has {free} free, under {storage.readable(DISK_FLOOR)}.")
             low = state.get("disk", "")
-            if todo and not low:  # a base check writes a worktree, so a nearly full disk gets none
+            if (todo or held_since) and not low:  # a base check writes a worktree, so a nearly full disk gets none
                 counts = len(state["closed"]), len(state.get("base", ()))
                 if checked != counts:  # the base is checked once per run and again after each landing (#1431) or story it held, then afresh (#1481)
                     base_red = io.base_failure(fresh=counts[1] > checked[1])
                     checked = counts
+                    try:
+                        filed = base_red and io.fix_story(base_red, [i for i in issues if not is_epic(i)])
+                    except Exception as exc:  # noqa: BLE001 -- a filing that breaks never ends the drain (#1787)
+                        say(f"No fix story was filed for the failing base: {type(exc).__name__}: {exc}.")
+                        filed = None
+                    if filed:
+                        io.reread = True  # the new card is read live, so this pick can take the story
+                        continue
                 red = "; ".join(filter(None, (base_red, io.ci_failure())))  # CI ends on its own time, so each batch of picks reads it (#1482)
                 if red and red != told:
                     say(f"Staging fails validation: {red}. Only P0 stories build until it passes.")

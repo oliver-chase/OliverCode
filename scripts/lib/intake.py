@@ -1,5 +1,5 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and bug intake. Only bug intake files a story. Standard library only."""
+repeated-blocker report and bug intake. Only bug intake and a drain's failing base file a story. Standard library only."""
 
 from __future__ import annotations
 
@@ -278,6 +278,9 @@ def render(found: dict) -> str:
 DAILY_CAP = 3
 MAX_READS = 3
 LOG_LINES = 40  # the end of a failing CI job's log, which is where the failure is (#1483)
+HOME_FOLDER = re.compile(r"/(?:Users|home)/[^/\s'\"`:]+")
+FIX_COMMAND = re.compile(r"\bfix(?: it)?(?: with)?:\s*\S|\b(?:re-?)?run\b[^`]{0,30}`[^`]+`|\brerun\b[^:]{0,30}:\s*\S", re.I)  # a line of output that says how to fix it (#1787)
+FIX_COMMANDS = 10  # the last ones printed, which sit nearest the failure
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
 OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
 STORY_ASK = ("a line `Title: <short title>`, "
@@ -592,6 +595,68 @@ def speed_story_text(slow: dict, root: Path, sig: str) -> tuple[str, str]:
     return f"Speed up {name} validation, which runs past its {budget}s budget"[:120], body
 
 
+def story_card(cfg: dict) -> dict:
+    """The card fields of a story OliverCode writes with no reader, beside its Ready status. Priority and Size are the caller's."""
+    # a field the config lacks would drop the whole card update
+    return {"workType": "Story"} if "Story" in cfg.get("fields", {}).get("workType", {}).get("options", {}) else {}
+
+
+def public_text(text: str, limit: int) -> str:
+    """TEXT from a command's output, fit for an issue: a home folder becomes ~, and cmd_status._safe leaves out email addresses and secrets (#1787)."""
+    from lib import cmd_status
+    return cmd_status._safe(HOME_FOLDER.sub("~", text.replace(str(Path.home()), "~")), limit)
+
+
+def covering_base(line: str, issues: list[dict]) -> list[int]:
+    """The open stories by the repo's own people that carry a failing base's LINE, or the mark of the story filed for it (#1787)."""
+    from log_action import own_people  # noqa: PLC0415
+    mark = signature("base", line)
+    return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]
+
+
+def file_base_story(root: Path, line: str, output: str, gh, write) -> tuple[int | None, str]:
+    """File the P0 story that fixes a base failing on LINE, written from the validation's OUTPUT with no model call, under ROOT's errorEpic (#1787).
+    `gh` reads and `write` posts. Returns (its number, "") or (None, why none was filed)."""
+    if why := gh_budget.refusal("rest"):
+        return None, why
+    cfg, asked = backlog_config(root), {}
+    found = epic_of(root, root, gh, asked)
+    if not found:
+        return None, "the backlog config names no errorEpic to file it under"
+    slug, epic, state = found
+    if state not in ("open", "closed"):
+        return None, asked[slug, root] if state == "refused" else f"the errorEpic #{epic} is {state}"
+    shown = public_text(line, 600)
+    # shortcut: a fix command printed with none of these words is left out, upgrade when a fix story is seen to lack one
+    commands = list(dict.fromkeys(public_text(raw, 300) for raw in output.splitlines() if FIX_COMMAND.search(raw)))[-FIX_COMMANDS:]
+    body = (f"**As the owner**, I want {root.name}'s default branch to pass its own validation, so that routine stories build again.\n\n"
+            "```gherkin\nFeature: The base passes its validation\n  Scenario: The failure is fixed\n"
+            "    Given the default branch fails the repo's validation on the failing line below\n"
+            "    When the cause is fixed\n"
+            "    Then the validation passes\n"
+            "    And every test and assertion is kept\n```\n\n"
+            "Existing coverage checked: the drain found no open story that carries the failing line. "
+            "Second opinion skipped: the drain wrote this from the validation output with no model call.\n\n"
+            "Fit: the smallest change that makes the validation pass.\n\n"
+            "Repeatable: yes, for each failing line that no open story carries.\n\n"
+            "Left out: other cleanup, because only the failure holds routine stories back.\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\nPriority: P0. Size: S. Work type: Story.\n\n"
+            f"Found by the drain's base check ({signature('base', line)}).\n\n"
+            f"The failing line:\n```text\n{shown}\n```\n"
+            + ("\nFix commands the output prints:\n```text\n" + "\n".join(commands) + "\n```\n" if commands else ""))
+    said = []
+
+    def post(args):
+        done = write(args)
+        said.append(done.stderr or "")
+        return done
+
+    number = file_story(slug, root, f"Fix the failing base of {root.name}: {shown}"[:120], body, post, fields={"priority": "P0", "size": "S", **story_card(cfg)})
+    if number:
+        return number, ""
+    return None, f"GitHub did not create the issue: {public_text(''.join(said), 300) or 'it gave no reason'}"
+
+
 def repo_rows(rows: list[dict], slug: str) -> list[dict]:
     """The ROWS of repo SLUG (owner/name), whatever folder wrote them: each that names it, each with no slug from a folder another row gives it, and each that
     names neither, such as a reader's verdict (#1695)."""
@@ -873,9 +938,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             return False
         if not why:
             title, body = speed_story_text(over, root, sig)
-            card = {"priority": "P1", "size": "S"}
-            if "Story" in cfg.get("fields", {}).get("workType", {}).get("options", {}):
-                card["workType"] = "Story"  # a field the config lacks would drop the whole card update
+            card = {"priority": "P1", "size": "S", **story_card(cfg)}
             entry = {"verdict": "speed", "repo": str(root), "title": title, "body": body, "fields": card}
             if problems := check_body(body, files=False, blocker=True, root=root, fit=True, title=title, new=True):
                 why = f"the story fails the format check ({', '.join(part for part, _ in problems)})"
