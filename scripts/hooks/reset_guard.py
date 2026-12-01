@@ -22,10 +22,10 @@ RULES_DOC = "See docs/RULES.md, Execution."
 
 def reason(command: str, cwd: Path) -> str:
     """The refusal for a `git reset --hard` in a main checkout or a tree with uncommitted changes, or an empty string."""
-    if "reset" not in command or "--hard" not in command:
+    if "reset" not in command or "--ha" not in command:
         return ""
     for where, _keys, _env, args in commit_guard._commits(command, cwd, verbs=("reset",)):
-        if "--hard" not in args:
+        if not any(len(a) > 3 and "--hard".startswith(a) for a in args):  # git takes any unambiguous prefix
             continue
         while not where.is_dir() and where != where.parent:
             where = where.parent

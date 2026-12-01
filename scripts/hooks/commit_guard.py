@@ -50,12 +50,16 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
     exported: list[str] = []  # `export NAME=value` reaches every later command in the line
     hooks_path_changed = False  # an earlier `git config core.hooksPath ...` reaches every later commit
     try:
-        segments = list(policy.lex(command))
+        segments = list(policy._segments(command))  # a heredoc body is data; keep its first line
     except ValueError:
         return found
     if depth > 200:
         return found  # far past any real alias chain; loops end below by name
+    if depth < 2:
+        for body in policy._shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
+            found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
     for words in segments:
+        words = policy._past_keywords(words)  # `then git commit -n`, `! git commit -n`
         # A shell function definition wraps its body: `f() { git commit -n; }; f`.
         while words and (words[0] in ("{", "}") or words[0].endswith("()")):
             words = words[1:]
