@@ -44,9 +44,9 @@ class TestCommandSyncHooks(ScratchHome):
         self.fleet.mkdir()
         self.private = {}
 
-    def sync(self, private=None):
+    def sync(self, private=None, repo=None):
         with mock.patch.object(cmd_fleet, "_private_repos", return_value=private if private is not None else self.private):
-            return quiet(launcher.command_sync_hooks, self.oc)
+            return quiet(launcher.command_sync_hooks, self.oc, repo=repo)
 
     def test_a_private_repo_gets_the_private_variant_as_its_live_hook_and_a_hooks_path(self):
         repo = scratch_repo(self.tmp / "vault")
@@ -71,6 +71,15 @@ class TestCommandSyncHooks(ScratchHome):
     def test_a_private_repo_with_no_git_folder_is_skipped(self):
         _, out = self.sync({"notes": self.tmp / "nowhere"})
         self.assertIn("[SKIP] notes: no .git", out)
+
+    def test_a_named_path_sync_does_not_reach_is_left_alone_and_the_output_says_why(self):
+        listed = scratch_repo(self.tmp / "vault")
+        stranger = scratch_repo(self.tmp / "stranger")
+        code, out = self.sync({"vault": listed}, repo=str(stranger))
+        self.assertEqual(1, code)
+        self.assertIn(f"[SKIP] {stranger}: sync-hooks reaches only privateRepos entries and checkouts under repoRoot", out)
+        self.assertFalse((stranger / ".githooks").exists())
+        self.assertFalse((listed / ".githooks").exists())
 
     def test_with_the_harness_config_it_touches_nothing_outside_the_temp_dir(self):
         """No fixture config: the machine's olivercode.local.json must not reach the run."""
@@ -132,11 +141,11 @@ class CommitCase(ScratchHome):
         git(repo, "commit", "-q", "--no-verify", "-m", "First commit")
         return repo
 
-    def sync(self, *, commit=True, story="acme/widgets#7", archived=None):
-        with mock.patch.object(cmd_fleet, "_private_repos", return_value={"alpha": self.fleet / "alpha"}), \
+    def sync(self, *, commit=True, story="acme/widgets#7", archived=None, private=None, repo=None):
+        with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {"alpha": self.fleet / "alpha"}), \
                 mock.patch.object(cmd_fleet._repo_state, "archived", return_value=archived), \
                 mock.patch.dict(os.environ, git_env(), clear=True):
-            return quiet(launcher.command_sync_hooks, self.oc, commit=commit, story=story)
+            return quiet(launcher.command_sync_hooks, self.oc, commit=commit, story=story, repo=repo)
 
 
 class TestSyncHooksCommit(CommitCase):
@@ -253,6 +262,26 @@ class TestSyncHooksCommit(CommitCase):
         _, out = self.sync()
         self.assertIn("alpha: nothing to commit", out)
         self.assertEqual(2, len(git(repo, "log", "--format=%H").stdout.split()))
+
+    def test_a_named_repo_is_the_only_one_synced_and_the_only_one_committed(self):
+        for commit in (False, True):
+            with self.subTest(commit=commit):
+                alpha, beta = self.repo(f"alpha-{commit}"), self.repo(f"beta-{commit}")
+                beta_head = git(beta, "rev-parse", "HEAD").stdout
+                code, out = self.sync(private={"alpha": alpha, "beta": beta}, repo=str(alpha), commit=commit)
+                self.assertEqual(0, code)
+                self.assertIn("[OK] alpha", out)
+                self.assertTrue((alpha / ".githooks" / "pre-commit").is_file())
+                self.assertEqual(commit, "" == git(alpha, "status", "--porcelain").stdout)
+                self.assertFalse((beta / ".githooks").exists())
+                self.assertEqual(beta_head, git(beta, "rev-parse", "HEAD").stdout)
+                self.assertEqual("", git(beta, "status", "--porcelain").stdout)
+
+    def test_the_command_line_passes_the_repo_path_to_sync(self):
+        with mock.patch.object(launcher, "command_sync_hooks", return_value=0) as run, \
+                mock.patch.object(sys, "argv", ["olivercode", "sync-hooks", "/x/alpha", "--commit", "--story", "acme/widgets#7"]):
+            launcher.main()
+        run.assert_called_once_with(launcher.OC_ROOT, True, "acme/widgets#7", "/x/alpha")
 
     def test_a_commit_the_repo_gates_refuse_is_reported_and_unstaged(self):
         repo = self.repo()

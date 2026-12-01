@@ -180,7 +180,7 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         self.assertEqual(1, built.call_count)
         self.assertEqual(3, out.count(": hooks: core.hooksPath is unset"))
         self.assertIn("[FAIL] notes: hooks:", out)
-        self.assertIn("Fix: olivercode sync-hooks --commit --story N", out)
+        self.assertIn(f"Fix: olivercode sync-hooks {repo} --commit --story N", out)
         with mock.patch.object(health_checks, "install_linked", return_value=False):
             _, out = quiet(health_checks._check_standards, REPO_ROOT, {"notes": repo})
         self.assertIn("[WARN] install has not linked this checkout", out)

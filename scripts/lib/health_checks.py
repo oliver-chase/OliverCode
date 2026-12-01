@@ -923,7 +923,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
                 stopped_hook(path, oc_root, False, templates) and cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"))
             why = stopped_hook(path, oc_root, is_private, templates)
             if why:
-                fix = repo_gates.fix_command(path) if engine else "olivercode sync-hooks --commit --story N"
+                fix = repo_gates.fix_command(path) if engine else f"olivercode sync-hooks {shlex.quote(str(path))} --commit --story N"
                 # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs
                 # from origin/main is never current: it fails (#1753).
                 current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not hook_drift(path)
