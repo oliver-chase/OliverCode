@@ -3,6 +3,7 @@
 import functools
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -1677,6 +1678,7 @@ class TestLoop(unittest.TestCase):
         self.assertIn("never poll", seen["system"])
         self.assertIn("run neither", seen["system"])
         self.assertIn("run every test file that imports a module you changed and fix any failure", seen["system"])
+        self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
         with mock.patch.dict(os.environ, {"OLIVERCODE_MODEL": "haiku"}):
             self.loop(run, [(True, "")])
         self.assertEqual("haiku", seen["model"])
