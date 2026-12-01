@@ -58,11 +58,15 @@ class PortabilityTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(keyed), "commit", "-qam", "drop"], check=True, capture_output=True, env={**ENV, "GIT_AUTHOR_EMAIL": NOREPLY, "GIT_COMMITTER_EMAIL": NOREPLY})
         self.assertTrue({"secret-file", "history-secret"} <= kinds(keyed))
 
-    def test_placeholder_home_paths_and_example_env_pass(self):
+    def test_placeholder_home_paths_and_example_env_pass_and_the_skill_pattern_is_shared(self):
         root = repo({"README.md": "cd /" + "Users/you/repo\n", ".env.example": "A=\n", "LICENSE": "x\n"},
                     email=NOREPLY)
         self.assertNotIn("home-path", kinds(root))
         self.assertNotIn("secret-file", kinds(root))
+        # The repo scan reads the same home-path pattern as the skill scan: a web path passes, a bare cd line is flagged.
+        root = repo({"README.md": "https://example.org/home/dashboard/x\n", "a.sh": "cd /" + "Users/bob\n", "LICENSE": "x\n"},
+                    email=NOREPLY)
+        self.assertEqual({("home-path", "a.sh")}, {(k, w) for k, w, _ in portability.scan(root)[0] if k == "home-path"})
 
     def test_personal_email_and_owner_identity_in_the_tree(self):
         root = repo({"README.md": "Contact " + PERSONAL + "\n", "LICENSE": "x\n"})
