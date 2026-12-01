@@ -5,6 +5,7 @@ OliverCode runs the same files it ships to fleet repos, so the cut and the docs 
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import subprocess
 from datetime import date
@@ -12,6 +13,7 @@ from datetime import date
 from lib import cmd_land, denials, launchd
 from lib.cli import flags
 from lib.local_config import OC_ROOT
+from lib.placement import config as placement_config
 
 LABEL = "com.olivercode.version-cut"
 USAGE = "Usage: olivercode version cut | version-cut --story REF [--day YYYY-MM-DD] [--commit] | version-cut --schedule --story REF | version-cut --unschedule"
@@ -65,7 +67,9 @@ def _cut_and_land(cutter, day: str, story: str) -> int:
     """Commits the cut in a worktree of origin/main and lands it, so the installed checkout only fast-forwards (#785). `land` retries
     while main moves for up to ten minutes and ends sooner only on a rebase conflict or failed validation (#784, #789)."""
     subprocess.run(["git", "-C", str(OC_ROOT), "fetch", "-q", "origin"], capture_output=True)
-    wt = OC_ROOT.parent / "_worktrees" / f"oc-cut-{day}"
+    folder = placement_config().worktrees  # the one worktrees folder, even when the checkout sits in it (#1842)
+    made = not folder.exists()
+    wt = folder / f"oc-cut-{day}"
     if wt.exists():
         print(f"version-cut: {wt} already exists. Land it or remove it, then cut again")
         return 1
@@ -77,10 +81,10 @@ def _cut_and_land(cutter, day: str, story: str) -> int:
         _, version = cutter.cut(wt, day, "origin/main")
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"version-cut: no version cut: {exc}")
-        _discard(wt, day)
+        _discard(wt, day, made)
         return 1
     if not version:
-        _discard(wt, day)
+        _discard(wt, day, made)
         return 0
     cutter.commit_cut(wt, version, story)
     code = cmd_land.command_land([str(wt), story.lstrip("#")])
@@ -89,10 +93,14 @@ def _cut_and_land(cutter, day: str, story: str) -> int:
     return code
 
 
-def _discard(wt, day: str) -> None:
-    """Remove the cut's worktree and branch when nothing was cut, even with half-written files, so the run leaves nothing behind (#1035)."""
+def _discard(wt, day: str, made: bool) -> None:
+    """Remove the cut's worktree and branch when nothing was cut, even with half-written files, so the run leaves nothing behind (#1035).
+    The worktrees folder the cut made goes too once empty (#1842)."""
     subprocess.run(["git", "-C", str(OC_ROOT), "worktree", "remove", "--force", str(wt)], capture_output=True)
     subprocess.run(["git", "-C", str(OC_ROOT), "branch", "-D", f"version-cut-{day}"], capture_output=True)
+    if made:
+        with contextlib.suppress(OSError):  # not empty when another worktree lives there
+            wt.parent.rmdir()
 
 
 def _queue_denial(wt, story: str) -> None:

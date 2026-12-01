@@ -285,8 +285,9 @@ class CutAndLand(unittest.TestCase):
 
     def setUp(self):
         base = temp_dir(self) / "Repos"
+        self.worktrees = base / "_worktrees"
         origin = scratch_repo(base / "origin.git", bare=True, branch="main")
-        self.oc = scratch_repo(base / "oc", branch="main")
+        self.oc = scratch_repo(self.worktrees / "oc", branch="main")  # the installed checkout lives in the worktrees folder (#1842)
         git(self.oc, "remote", "add", "origin", str(origin))
         (self.oc / "docs").mkdir()
         shutil.copy2(REPO_ROOT / "docs" / "VERSIONING.md", self.oc / "docs" / "VERSIONING.md")
@@ -295,6 +296,7 @@ class CutAndLand(unittest.TestCase):
         git(self.oc, "fetch", "-q", "origin")
         self.landed = []
         for patcher in (mock.patch.object(cmd_version, "OC_ROOT", self.oc),
+                        mock.patch.object(cmd_version, "placement_config", return_value=mock.Mock(worktrees=self.worktrees)),
                         mock.patch.object(cmd_version.cmd_land, "command_land", side_effect=lambda argv: self.landed.append(argv) or 0)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -303,7 +305,8 @@ class CutAndLand(unittest.TestCase):
         head = git(self.oc, "rev-parse", "HEAD").stdout.strip()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
-        wt = self.oc.parent / "_worktrees" / "oc-cut-2026-11-01"
+        wt = self.worktrees / "oc-cut-2026-11-01"
+        self.assertFalse((self.worktrees / "_worktrees").exists())  # no nested folder (#1842)
         self.assertEqual(head, git(self.oc, "rev-parse", "HEAD").stdout.strip())
         self.assertFalse((self.oc / "VERSION").exists())
         self.assertEqual([[str(wt), "638"]], self.landed)
@@ -321,10 +324,11 @@ class CutAndLand(unittest.TestCase):
         commit(self.oc, "2026-11-01", "Cut version 1.0.0 (#638)", {"VERSION": "1.0.0\n"})
         git(self.oc, "push", "-q", "origin", "main")
         git(self.oc, "fetch", "-q", "origin")
-        with contextlib.redirect_stdout(io.StringIO()):
+        fresh = self.worktrees.parent / "cuts"  # a worktrees folder the cut itself makes (#1842)
+        with mock.patch.object(cmd_version, "placement_config", return_value=mock.Mock(worktrees=fresh)), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-02", "--commit", "--story", "638"]))
         self.assertEqual([], self.landed)
-        self.assertFalse((self.oc.parent / "_worktrees" / "oc-cut-2026-11-02").exists())
+        self.assertFalse(fresh.exists())  # the empty folder the cut made is removed too (#1842)
         self.assertEqual("", git(self.oc, "branch", "--list", "version-cut-2026-11-02").stdout.strip())
 
     def test_the_cut_holds_the_lock_while_it_lands_and_releases_it_after(self):
@@ -362,7 +366,7 @@ class CutAndLand(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), mock.patch.object(cmd_version.cmd_land, "LOG_DIR", logs), \
                 mock.patch.object(cmd_version.cmd_land, "command_land", side_effect=land), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(1, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
-            wt = self.oc.parent / "_worktrees" / "oc-cut-2026-11-01"
+            wt = self.worktrees / "oc-cut-2026-11-01"
             cmd_version._queue_denial(wt, "638")
             open_lines = [i for i in cmd_owner.items() if i["status"] == "open"]
         self.assertEqual(1, len(open_lines))
