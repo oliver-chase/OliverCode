@@ -205,8 +205,9 @@ def last_changed(repo: Path) -> dict[str, int]:
     """Commit time of each tracked path's latest change, from one `git log` pass."""
     times: dict[str, int] = {}
     stamp = 0
-    for line in gitfiles.out(repo, "log", "--name-only", "--format=@%ct", "--no-renames", timeout=60).splitlines():
-        if line.startswith("@"):
+    # %x00 marks each commit's header: git paths cannot hold NUL, so a path such as "@types/x.d.ts" is never read as a header
+    for line in gitfiles.out(repo, "log", "--name-only", "--format=%x00%ct", "--no-renames", timeout=60).splitlines():
+        if line.startswith("\0"):
             stamp = int(line[1:])
         elif line and line not in times:
             times[line] = stamp
