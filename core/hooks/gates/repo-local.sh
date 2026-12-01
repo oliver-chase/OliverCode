@@ -2,7 +2,11 @@
 # docs/SUITE-CHECKS.json lists each check as {"name", "files": [globs], "command"}; a check runs on the
 # staged files that match its globs, with those files as its arguments, and a non-zero exit blocks the commit
 # (SUITE-CHECKS-1). The unit tests read the same file, so the commit gate and the tests run one list.
-if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ] && command -v python3 >/dev/null 2>&1; then
+if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ] && ! command -v python3 >/dev/null 2>&1; then
+  echo "  BLOCKED: python3 is needed to run docs/SUITE-CHECKS.json and was not found."
+  exit 1
+fi
+if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ]; then
   echo "[pre-commit] Suite checks..."
   STAGED_FILES="$STAGED_FILES" python3 -c '
 import fnmatch, json, os, shlex, subprocess, sys

@@ -169,6 +169,18 @@ PUBLIC = [
 
 
 class TestPublicHook(GateHarness):
+    def test_a_link_replaced_by_a_file_is_scanned_and_a_suite_check_needs_python(self):
+        os.symlink("target", self.tmp / "link")
+        git(self.tmp, "add", "link")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "link")
+        (self.tmp / "link").unlink()
+        self.stage("link", 'KEY = "sk-' + "a" * 32 + '"\n')
+        self.assertIn("secret pattern", self.assertBlocked("type change").stdout)
+        self.tearDown()
+        self.setUp()
+        self.stage("docs/SUITE-CHECKS.json", SUITE % "ok.sh")
+        self.assertIn("python3", self.assertBlocked("no python", PATH=self.path_without("python")).stdout)
+
     def test_each_gate_input_gets_its_verdict(self):
         self.each_verdict(PUBLIC)
 

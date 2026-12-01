@@ -38,6 +38,9 @@ def setUpModule():
 # A file staged as None is deleted. "{sha}" is the first commit. MERGE as a file puts the repo mid-merge.
 MERGE = "MERGE_HEAD"
 TABLE = [
+    # A repo-name finding is listed with the others, and a stub guard that always finds one stands in for the registry.
+    ("Fix the cache", {"scripts/lib/__init__.py": "", "scripts/lib/repo_name_guard.py": "raise SystemExit(1)\n"}, 1,
+     ["names no story", "names another repo", "3 blocking findings"]),
     # STORY-REF-1: a reference is a standalone # and a positive number.
     ("Add a feature", {}, 1, ["names no story", "1 blocking finding", "!findings"]),
     *[(m, {}, 1, ["names no story"]) for m in ("Fix 5#3", "Fix a#53", "Fix x#53b", "Entity &#39; here",
