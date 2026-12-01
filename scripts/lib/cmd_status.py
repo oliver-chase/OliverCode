@@ -1279,6 +1279,18 @@ def token_kinds(total: dict) -> str:
     return ", ".join(f"{key.replace('_', ' ')} {total[key]:,}" for key in usage_sessions.TOKENS) + f". Cache read share of input: {share}"
 
 
+def chat_words(chat: dict) -> str:
+    """A period's chat steps, the cost per step at API prices over the priced ones (partial when some have no price) and its summaries (#1817)."""
+    steps, priced = chat["steps"], chat["priced"]
+    if not priced:
+        cost = f"unknown, {'no chat reply is recorded' if not steps else 'no reply names a model with a price'}"
+    else:
+        partial = f", partial: {steps - priced} of {steps} steps have no price" if priced < steps else ""
+        cost = f"${chat['dollars'] / priced:.2f} ({PRICE_NOTE}{partial})"
+    summaries = chat["summaries"]
+    return f"{steps:,}, cost per step {cost}, and {summaries:,} summar{'y' if summaries == 1 else 'ies'}."
+
+
 def _session_totals(rows: list[dict]) -> tuple[list[dict], dict | None, int]:
     """The session rows among ROWS, the sum of each token kind over those that recorded usage (None when none did) and how many did not. A row marked
     usage_unknown, or with no token that _tokens counts, records none: its zeros are a gap."""
@@ -1508,15 +1520,17 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         if not landed and not checks:
             out("  unknown, because no row in the kept log names a commit.")
 
-    totals, chat_first, failed = usage_sessions.usage_in([(start, end) for _, start, end in periods], projects)
+    builders = {r["session"] for r in rows if usage_sessions.runner(r) == "drain" and "round" in r and "stage" not in r and r.get("session")}
+    totals, chats, chat_first, failed = usage_sessions.usage_in([(start, end) for _, start, end in periods], projects, builders)
     out("")
     out("All Claude Code sessions on this computer, each message counted once, beside the runner's total:")
-    for (name, start, end), total in zip(periods, totals):
+    for (name, start, end), total, chat in zip(periods, totals, chats):
         unknown, since = coverage(start, end, chat_first, "transcript history", stamp)
         if failed:
             unknown, code = f"unknown, because {failed} transcript files or folders could not be read.", 1
         note = f" (from {since} only)" if since else ""
         out(f"  {name}, all sessions{note}: " + (unknown or (f"{token_kinds(total)}." if any(total.values()) else "unknown, no usage is recorded.")))
+        out(f"  {name}, chat steps{note}: " + (unknown or chat_words(chat)))
         unknown, since = (log_error, "") if log_error else coverage(start, end, first, "run log", stamp)
         _, used, gaps = _session_totals([r for r in rows if usage_sessions.runner(r) == "drain" and inside(_epoch(r["at"]), start, end)])
         note = f" (from {since} only)" if since else ""

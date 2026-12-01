@@ -27,16 +27,21 @@ class TestUsageIn(unittest.TestCase):
     def test_sums_each_window_across_files_once_per_message_id_and_skips_a_file_older_than_every_window(self):
         projects = temp_dir(self)
         (projects / "p" / "s" / "subagents").mkdir(parents=True)
-        (projects / "p" / "one.jsonl").write_text("\n".join([_msg(5, "a", 100), _msg(20, "b", 10)]), encoding="utf-8")
-        (projects / "p" / "s" / "subagents" / "two.jsonl").write_text("\n".join([_msg(20, "b", 10), _msg(30, "c", 1)]), encoding="utf-8")
+        compact = json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": "2026-01-01T00:00:07Z"})
+        (projects / "p" / "one.jsonl").write_text("\n".join([_msg(5, "a", 100), _msg(20, "b", 10), compact]), encoding="utf-8")
+        (projects / "p" / "s" / "subagents" / "two.jsonl").write_text("\n".join([_msg(20, "b", 10), _msg(30, "c", 1), compact.replace("00:00:07", "00:00:25")]), encoding="utf-8")
         old = projects / "p" / "old.jsonl"
         old.write_text(_msg(6, "z", 5000), encoding="utf-8")
         start = 1767225600
         os.utime(old, (start - 100, start - 100))
-        totals, first, failed = usage_sessions.usage_in([(start, start + 20), (start + 20, start + 40)], projects)
+        windows = [(start, start + 20), (start + 20, start + 40)]
+        totals, chats, first, failed = usage_sessions.usage_in(windows, projects)
         self.assertEqual([100, 11], [t["input"] for t in totals])
         self.assertEqual((start - 100, 0), (first, failed))
-        self.assertEqual(None, usage_sessions.usage_in([(0, 1)], projects / "none")[1])
+        self.assertEqual(None, usage_sessions.usage_in([(0, 1)], projects / "none")[2])
+        # #1817: the builder "s" is left out of the chat steps and summaries; "a" is the only chat reply, and it has no price
+        self.assertEqual([{"steps": 1, "priced": 0, "dollars": 0.0, "summaries": 1}, {"steps": 0, "priced": 0, "dollars": 0.0, "summaries": 0}],
+                         usage_sessions.usage_in(windows, projects, {"s"})[1])
 
 
 def _reply(at, mid, model="claude-sonnet-5-5", cwd="/x/r", **usage):
