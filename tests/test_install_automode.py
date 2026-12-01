@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,9 +23,13 @@ class TestAutoModeSettings(unittest.TestCase):
     def test_owner_run_writes_rules_beside_existing_keys_and_backs_up(self):
         before = {"theme": "dark", "autoMode": {"allow": ["$defaults", "mine"]}}
         self.path.write_text(json.dumps(before))
+        self.path.chmod(0o600)
+        old_umask = os.umask(0o022)
+        self.addCleanup(os.umask, old_umask)
         result, backup = cs.install_automode(self.path)
         self.assertEqual(result, "added")
         self.assertEqual(json.loads(backup.read_text()), before)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)  # the backup keeps the private mode (#1859)
         now = json.loads(self.path.read_text())
         self.assertEqual(now["theme"], "dark")
         self.assertEqual(now["autoMode"]["allow"][:2], ["$defaults", "mine"])
@@ -45,7 +50,7 @@ class TestAutoModeSettings(unittest.TestCase):
         self.path.write_text(json.dumps(before))
         cs.install(self.path, auto_memory=False)  # the checkout's own memory folder must not decide what this test compares (#1686)
         cs.install_automode(self.path)
-        cs.remove(self.path)
+        cs.remove(self.path, allow=cs.ALLOW)
         after = json.loads(self.path.read_text())
         self.assertEqual(after, before)
 
@@ -100,11 +105,15 @@ class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
 
 
 class TestInstallCommand(unittest.TestCase):
-    def run_install(self, owner):
-        home = temp_dir(self, "oc-automode-home-")
+    def run_install(self, owner, before=None):
+        home = self.home = temp_dir(self, "oc-automode-home-")
         claude = home / ".claude"
+        if before is not None:
+            claude.mkdir()
+            (claude / "settings.json").write_text(before)
         out = io.StringIO()
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), \
+        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home / "oc-home")}), \
+                mock.patch.object(cmd_install, "_claude_dir", return_value=claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=owner), \
                 mock.patch.object(cmd_install, "_schedule_jobs"), \
                 mock.patch.object(cmd_install, "_queue_shim"), \
@@ -117,6 +126,18 @@ class TestInstallCommand(unittest.TestCase):
         path, out = self.run_install(True)
         self.assertIn("autoMode", json.loads(path.read_text()))
         self.assertIn("autoMode rules", out)
+
+    def test_uninstall_leaves_an_allow_rule_the_owner_had_before_install(self):
+        """#1859: install adds only the rules the settings lack and records them, so uninstall keeps SendMessage."""
+        self.run_install(False, before=json.dumps({"permissions": {"allow": ["SendMessage"]}}))
+        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(self.home / "oc-home")}), \
+                mock.patch.object(cmd_install, "_claude_dir", return_value=self.home / ".claude"), \
+                mock.patch.object(cmd_install, "_trash_dir", return_value=self.home / "Trash"), \
+                mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
+                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cmd_install.command_uninstall(REPO_ROOT)
+        self.assertEqual(["SendMessage"], json.loads((self.home / ".claude" / "settings.json").read_text())["permissions"]["allow"])
 
     def test_agent_run_prints_block_and_writes_none(self):
         path, out = self.run_install(False)

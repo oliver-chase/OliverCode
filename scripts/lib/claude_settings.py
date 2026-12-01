@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 from pathlib import Path
 
@@ -41,7 +42,8 @@ TIMEOUT_S = 10
 AUTO_MEMORY = "autoMemoryEnabled"
 MEMORY_DIR = ".claude-optimization/memory"
 # Tools a session needs without a permission prompt: session control, the sidebar, worktree cleanup and the repo's
-# own validation. Install adds them to permissions.allow beside the owner's entries and health reports any missing.
+# own validation. Install adds the ones the owner lacks to permissions.allow beside the owner's entries, records them, and
+# uninstall takes out only those (#1859); health reports any missing.
 ALLOW = (
     "mcp__ccd_session__start_session",
     "mcp__ccd_session__dismiss_task",
@@ -300,15 +302,16 @@ def managed_hooks(settings: dict) -> dict:
     return out
 
 
-def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False) -> dict:
+def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False, allow: tuple | list = ()) -> dict:
     """Return settings with every OliverCode hook entry taken out and everything else as it was.
     An event, or the "hooks" key itself, that only OliverCode's entries filled is dropped.
     `auto_memory` True also drops AUTO_MEMORY when it is false, the value install set (#1686); any other value stays.
+    `allow` names the ALLOW rules install added (its record), so a rule the owner had before install stays (#1859).
     Raises ValueError for a settings shape it cannot read safely."""
     _check_shape(settings)
     out = json.loads(json.dumps(settings))
     perms = out.get("permissions")
-    owned = (*ALLOW, *LEGACY_ALLOW)
+    owned = (*allow, *LEGACY_ALLOW)
     if isinstance(perms, dict) and any(a in (perms.get("allow") or []) for a in owned):
         perms["allow"] = [a for a in perms["allow"] if a not in owned]
         if not perms["allow"]:
@@ -337,15 +340,15 @@ def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False) 
     return out
 
 
-def remove(settings_path: Path, oc_root: Path = OC_ROOT, auto_memory: bool = False) -> str:
-    """Take OliverCode's hook entries out of the settings file, and AUTO_MEMORY when `auto_memory` says install set it.
+def remove(settings_path: Path, oc_root: Path = OC_ROOT, auto_memory: bool = False, allow: tuple | list = ()) -> str:
+    """Take OliverCode's hook entries out of the settings file, the ALLOW rules and AUTO_MEMORY that install added (`allow`, `auto_memory`).
     Returns "removed", "deleted" or "absent". When nothing but OliverCode's entries was in a plain file, the file itself
     goes, since Claude Code reads an absent settings file and `{}` the same way.
     Raises ValueError, leaving the file untouched, when it is not JSON or has a shape it refuses."""
     if not settings_path.is_file():
         return "absent"
     current = _read(settings_path)
-    cleaned = without(current, oc_root, auto_memory)
+    cleaned = without(current, oc_root, auto_memory, allow)
     if cleaned == current:
         return "absent"
     if not cleaned and not settings_path.is_symlink():  # a linked file is the owner's to keep
@@ -371,7 +374,7 @@ def _backup_settings(settings_path: Path) -> Path | None:
     while backup.exists() or backup.is_symlink():
         n += 1
         backup = settings_path.with_name(f"{settings_path.name}.pre-olivercode.{n}")
-    backup.write_text(settings_path.read_text())
+    shutil.copy2(settings_path, backup)  # copies the mode too, so a private 0600 file stays private (#1859)
     return backup
 
 

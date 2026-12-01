@@ -472,22 +472,39 @@ def _install_automode(settings_path: Path) -> bool:
     return False
 
 
-AUTO_MEMORY_RECORD = "auto-memory.json"  # in the OliverCode home: install set autoMemoryEnabled false, so uninstall takes out only that (#1686)
+AUTO_MEMORY_RECORD = "auto-memory.json"  # in the OliverCode home: what install set in settings.json, so uninstall takes out only that (#1686, #1859)
+
+
+def _install_record() -> dict:
+    """What install set in ~/.claude/settings.json: `added` True when it set autoMemoryEnabled false, `allow` the ALLOW rules it added."""
+    try:
+        return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text())
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def _auto_memory_added() -> bool:
-    """True when the install record in the OliverCode home says install set autoMemoryEnabled false."""
-    try:
-        return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text()).get("added") is True
-    except (OSError, ValueError, AttributeError):
-        return False
+    """True when the install record says install set autoMemoryEnabled false."""
+    return _install_record().get("added") is True
 
 
-def _record_auto_memory() -> None:
-    """Record that install set autoMemoryEnabled false, so uninstall takes out only that, and say so and how to turn it back on (#1686)."""
-    (failure_log.home() / AUTO_MEMORY_RECORD).write_text(json.dumps({"added": True}) + "\n")
-    print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory, not auto memory. "
-          'To turn auto memory back on, set "autoMemoryEnabled": true there.')
+def _allow_added() -> list[str]:
+    """The ALLOW rules install added, so uninstall leaves the ones the owner had before (#1859)."""
+    return list(_install_record().get("allow") or [])
+
+
+def _record_install(memory: bool, allow: list[str]) -> None:
+    """Record what install set, so uninstall takes out only that. A rule the owner already had is never in `allow`. Say so when it set
+    autoMemoryEnabled false, and how to turn it back on (#1686)."""
+    prev = _install_record()
+    old = prev.get("allow") or []
+    rules = [*old, *(a for a in allow if a not in old)]
+    if not (memory or rules):
+        return
+    (failure_log.home() / AUTO_MEMORY_RECORD).write_text(json.dumps({"added": memory or prev.get("added") is True, "allow": rules}) + "\n")
+    if memory:
+        print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory, not auto memory. "
+              'To turn auto memory back on, set "autoMemoryEnabled": true there.')
 
 
 def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
@@ -852,12 +869,13 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     # them like the links above; claude_settings leaves the operator's own keys alone.
     at[0] = "settings"
     memory = _auto_memory_plan(oc_root, claude_dir)
+    settings_path = claude_dir / "settings.json"
+    lacking = _claude_settings.missing_allow(settings_path)
     try:
-        result = _claude_settings.install(claude_dir / "settings.json", auto_memory=memory)
+        result = _claude_settings.install(settings_path, auto_memory=memory)
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
-        if memory:
-            _record_auto_memory()
-        _set_auto_compact(claude_dir / "settings.json")
+        _record_install(memory, [a for a in lacking if a not in _claude_settings.missing_allow(settings_path)])
+        _set_auto_compact(settings_path)
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
         failed.append("settings")
@@ -1038,7 +1056,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     broken_settings = False
     _remove_auto_compact(claude_dir / "settings.json")  # first, so a file left with nothing but hooks is still deleted
     try:
-        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_auto_memory_added())
+        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_auto_memory_added(), allow=_allow_added())
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
     except ValueError as exc:
         print(f"  [FAIL] ~/.claude/settings.json could not be read ({exc}); left as it is, hooks not removed")

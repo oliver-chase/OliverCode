@@ -437,7 +437,7 @@ class TestSettingsMerge(unittest.TestCase):
         path = tmp / "settings.json"
         path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)", LEGACY]}}))
         claude_settings.install(path, Path("/oc/scripts/hooks"))
-        self.assertEqual(claude_settings.remove(path), "removed")
+        self.assertEqual(claude_settings.remove(path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Bash(ls)"]}})
 
     def test_show_allow_names_each_rule_with_what_it_permits(self):
@@ -559,7 +559,7 @@ class TestSettingsRemove(unittest.TestCase):
     def test_install_then_remove_gives_back_the_owners_settings(self):
         self.path.write_text(json.dumps(self.OWNER))
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
-        self.assertEqual(claude_settings.remove(self.path), "removed")
+        self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(self.path.read_text()), self.OWNER)
 
     def test_an_owner_hook_sharing_a_group_with_oliver_codes_stays(self):
@@ -735,7 +735,7 @@ class TestSettingsRemove(unittest.TestCase):
 
     def test_a_moved_checkouts_entries_are_still_recognised(self):
         settings = claude_settings.merge({}, Path("/old place/scripts/hooks"))
-        self.assertEqual(claude_settings.without(settings), {})
+        self.assertEqual(claude_settings.without(settings, allow=claude_settings.ALLOW), {})
 
     def test_a_symlinked_private_settings_file_stays_a_private_link(self):
         real = self.path.with_name("dotfiles-settings.json")
@@ -745,7 +745,7 @@ class TestSettingsRemove(unittest.TestCase):
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
         self.assertTrue(self.path.is_symlink(), "install replaced the link with a plain file")
         self.assertEqual(oct(real.stat().st_mode & 0o777), oct(0o600))
-        self.assertEqual(claude_settings.remove(self.path), "removed")
+        self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertTrue(self.path.is_symlink(), "remove replaced the link with a plain file")
         self.assertEqual(oct(real.stat().st_mode & 0o777), oct(0o600))
         self.assertEqual(json.loads(real.read_text()), self.OWNER)
@@ -764,12 +764,12 @@ class TestSettingsRemove(unittest.TestCase):
 
     def test_a_file_only_oliver_code_filled_is_deleted_unless_it_is_a_link(self):
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
-        self.assertEqual(claude_settings.remove(self.path), "deleted")
+        self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "deleted")
         self.assertFalse(self.path.exists())
         real = self.path.with_name("dotfiles-settings.json")
         self.path.symlink_to(real)
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
-        self.assertEqual(claude_settings.remove(self.path), "removed")
+        self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(real.read_text()), {})
 
     def test_a_settings_shape_it_would_guess_at_is_refused_and_left_alone(self):
