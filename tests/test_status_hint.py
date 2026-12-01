@@ -197,7 +197,7 @@ class NewThread(unittest.TestCase):
 
     def test_a_handoff_thread_holds_the_one_number_handoff_read_gives_it(self):
         prompt = cmd_handoff.read_prompt("OliverCode", self.tmp)
-        quoted = "Run '/a b/scripts/olivercode' handoff read OliverCode in /tmp"
+        quoted = "Run '/a b/scripts/olivercode' handoff read OliverCode /tmp"
         for text in (prompt, quoted):
             self.assertEqual("", self.run_hook(text, cwd=REPO_ROOT), text)
         (self.tmp / "OliverCode-handoff-2026-11-27.md").write_text("next", encoding="utf-8")

@@ -110,6 +110,14 @@ class Handoff(Threads, unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertTrue(other.exists())
         self.assertEqual([other], list(self.folder.iterdir()))
+        elsewhere = self.tmp / "elsewhere"  # written in another folder: read takes that folder, while the shell stays in self.folder (#1874)
+        elsewhere.mkdir()
+        far = elsewhere / "OliverCode-handoff-2026-11-26.md"
+        far.write_text("continue there", encoding="utf-8")
+        code, out = self.run_cmd("read", "OliverCode", str(elsewhere))
+        self.assertEqual(0, code)
+        self.assertIn("continue there", out)
+        self.assertFalse(far.exists())
 
     def test_read_of_a_handoff_that_names_a_drain_says_to_watch_it(self):
         self.put("OliverCode-handoff-2026-11-26.md", "Run `olivercode drain OliverCode --parallel 2` next.")
