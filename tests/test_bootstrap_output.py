@@ -15,6 +15,9 @@ from pathlib import Path
 
 from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
 
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import agent_loop  # noqa: E402
+
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
 WORKFLOWS = REPO_ROOT / "core" / "templates" / "project" / ".github" / "workflows"
@@ -156,6 +159,15 @@ class TestOfferedFiles(unittest.TestCase):
         shutil.rmtree(self.repo / ".github")
         self.bootstrap()
         self.assertFalse((self.repo / ".github").exists())
+
+    def test_an_npm_validation_command_stays_the_repos_command(self):
+        (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
+        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))
+        done = self.bootstrap()
+        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))
+        self.assertFalse((self.repo / "scripts" / "validate.sh").exists())
+        self.assertIn("scripts/validate.sh is not written, because `npm run check` already validates this repo", done.stdout)
+        self.assertIn("Run `npm run check` before every commit.", (self.repo / "CLAUDE.md").read_text())
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):

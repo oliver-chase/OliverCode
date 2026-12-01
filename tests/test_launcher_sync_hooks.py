@@ -188,20 +188,29 @@ class TestSyncHooksCommit(CommitCase):
         self.assertIn("needs --story", out)
         self.assertEqual(1, len(git(repo, "log", "--format=%H").stdout.split()))
 
-    def test_a_hook_with_local_edits_before_sync_makes_the_repo_skip(self):
+    def test_a_hook_with_uncommitted_edits_is_kept_and_named_by_each_command(self):
         repo = self.repo()
         self.sync()
-        edited = (TEMPLATES / "pre-push").read_text() + "# local edit\n"
-        (repo / ".githooks" / "pre-push").write_text(edited)
+        path = repo / ".githooks" / "pre-push"
+        edited = path.read_text() + "# local edit\n"
+        path.write_text(edited)
         head = git(repo, "rev-parse", "HEAD").stdout
-        code, out = self.sync()
-        self.assertEqual(0, code, out)
-        self.assertIn("alpha: not committed, .githooks/pre-push already had uncommitted changes that are not the template", out)
-        self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
-        self.assertEqual(edited, (repo / ".githooks" / "pre-push").read_text())
-        code, out = self.sync()  # a re-run asks again and never commits the template over the edit (#1032)
-        self.assertIn("not the template", out)
-        self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+        for command, run in (("sync-hooks", lambda: self.sync(commit=False)), ("sync-hooks --commit", self.sync),
+                             ("bootstrap", lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False))):
+            with self.subTest(command):
+                code, out = run()
+                self.assertEqual(0, code, out)
+                self.assertIn(f"{path} differs from the incoming copy and is a link or holds uncommitted work, so it is left unchanged", out)
+                self.assertIn(f'To discard it, run `git -C "{repo}" checkout HEAD -- .githooks/pre-push`', out)
+                self.assertEqual(edited, path.read_text())
+                self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+        (repo / "scripts" / "smoke_runner.py").unlink()  # bootstrap added it, and this scratch OliverCode ships none
+        path.rename(repo / "mine")
+        path.symlink_to(repo / "mine")
+        git(repo, "add", ".githooks/pre-push", "mine")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Link the hook")
+        _, out = self.sync()
+        self.assertIn("To discard it, delete the link, then run the command again", out)
 
     def test_uncommitted_hooks_that_already_match_the_template_are_committed_with_the_story(self):
         repo = self.repo()
@@ -405,6 +414,88 @@ class TestSyncHooksKeepsChecks(CommitCase):
                     git(repo, "add", "-A")
                     git(repo, "commit", "-q", "--no-verify", "-m", "Take the new hooks")
 
+    def test_bootstrap_updates_an_earlier_shipped_copy_and_keeps_work_made_by_hand(self):
+        repo = self.repo()
+        scratch_repo(self.oc)
+        (self.oc / "shared").mkdir()
+        names = ("edited.md", "older.md", "uncommitted.md")  # the edited one comes first, so the rest show they are still written
+        (self.oc / "shared" / "project-bootstrap-manifest.json").write_text(json.dumps(
+            {"templatedFiles": [{"source": "source.md", "target": name, "mode": "strict"} for name in names]}))
+        for text in ("first\n", "second\n"):
+            (self.oc / "source.md").write_text(text)
+            git(self.oc, "add", "source.md")
+            git(self.oc, "commit", "-q", "--no-verify", "-m", "Ship a version")
+        (repo / "edited.md").write_text("mine\n")
+        (repo / "older.md").write_text("first\n")
+        git(repo, "add", "edited.md", "older.md")
+        git(repo, "commit", "-q", "--no-verify", "-m", "Add managed files")
+        (repo / "uncommitted.md").write_text("first\n")
+        code, out = quiet(launcher.command_bootstrap, self.oc, repo, False)
+        self.assertEqual(0, code, out)
+        self.assertEqual(["mine\n", "second\n", "first\n"], [(repo / name).read_text() for name in names])
+        self.assertIn(f"[KEPT] {repo / 'edited.md'} matches no shipped version", out)
+        self.assertIn(f"[KEPT] {repo / 'uncommitted.md'} differs from the incoming copy", out)
+
+    def test_bootstrap_updates_an_earlier_built_hook_and_keeps_a_committed_edit(self):
+        repo = self.repo()
+        scratch_repo(self.oc)
+        (self.oc / "shared").mkdir()
+        (self.oc / "shared" / "project-bootstrap-manifest.json").write_text(json.dumps(
+            {"templatedFiles": [{"source": "core/templates/project/pre-push", "target": ".githooks/pre-push", "mode": "strict"}]}))
+        source = self.oc / "core" / "hooks" / "pre-push.sh"
+        source.parent.mkdir(parents=True)
+        (self.oc / "scripts").mkdir()
+        (self.oc / "scripts" / "build-hooks.py").write_text(
+            "from pathlib import Path\nroot = Path(__file__).resolve().parent.parent\n"
+            "(root / 'core/templates/project/pre-push').write_bytes((root / 'core/hooks/pre-push.sh').read_bytes())\n")
+        first, second = (f"# Generated from a shared hook source\n# {word}\n" for word in ("first", "second"))
+        for text in (first, second):
+            source.write_text(text)
+            git(self.oc, "add", "core/hooks", "scripts")
+            git(self.oc, "commit", "-q", "--no-verify", "-m", "Ship a hook")
+        for held, left in ((first, second), (first + "true\n", first + "true\n")):
+            with self.subTest(held=held):
+                path = self.hook(repo, "pre-push", commit=False)
+                path.write_text(held)
+                git(repo, "add", ".githooks")
+                git(repo, "commit", "-q", "--no-verify", "-m", "Hold a hook")
+                code, out = quiet(launcher.command_bootstrap, self.oc, repo, False)
+                self.assertEqual(0, code, out)
+                self.assertEqual(left, path.read_text())
+                self.assertEqual(held == left, f"[KEPT] {path} matches no shipped version" in out, out)
+
+    def test_nothing_is_written_through_a_link_that_leaves_the_repo(self):
+        (self.oc / "scripts" / "lib").mkdir(parents=True)
+        shutil.copy(RUNNER, self.oc / "scripts" / "lib" / "smoke_runner.py")
+        older = (TEMPLATES / "pre-push").read_bytes() + b"# an older build\n"
+        # The path that links out, what the target holds (None for no file, "dir" for an empty folder) and whether sync-hooks writes the path.
+        for number, (rel, held, synced) in enumerate((("scripts/validate.sh", VALIDATE_WITH_BLOCK, True), (".githooks/pre-push", older, True),
+                                                      ("scripts/smoke_runner.py", RUNNER.read_bytes(), True), (".githooks", "dir", True),
+                                                      ("QUALITY_BASELINE.md", b"theirs\n", False), ("CLAUDE.md", None, False))):
+            with self.subTest(rel):
+                shutil.rmtree(self.fleet / "alpha", ignore_errors=True)
+                repo = self.repo()
+                target = self.tmp / f"outside-{number}"
+                if held == "dir":
+                    target.mkdir()
+                elif held is not None:
+                    target.write_bytes(held)
+                (repo / rel).parent.mkdir(exist_ok=True)
+                (repo / rel).symlink_to(target)
+                runs = [lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)]
+                if synced:
+                    runs.insert(0, lambda: self.sync(commit=False))
+                    self.assertFalse(cmd_fleet.hook_plan(self.oc, repo, True).hooks)  # the daily repair
+                for run in runs:
+                    code, out = run()
+                    self.assertEqual(0, code, out)
+                    self.assertIn("leads outside the repo", out)
+                    self.assertIn(str(repo / rel), out)
+                    if held == "dir":
+                        self.assertEqual([], list(target.iterdir()))
+                    else:
+                        self.assertEqual(held, target.read_bytes() if target.exists() else None)
+
     def test_an_older_hook_that_holds_no_other_check_is_synced(self):
         repo = self.repo()
         path = self.hook(repo, template="pre-commit-private", extra="# an older build\n")
@@ -586,6 +677,11 @@ class TestSyncHooksAdopted(ScratchHome):
         self.assertIn("open: not committed, scripts/smoke_runner.py already had uncommitted changes", out)
         self.assertEqual("# the owner's own edit\n", copy.read_text())
         self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
+        git(repo, "commit", "-q", "--no-verify", "-am", "Keep the edit")
+        copy.write_text("# an older runner\n")  # a shipped version, put there by hand and not committed
+        _, out = self.sync()
+        self.assertIn(f"[KEPT] open: {copy} differs from the incoming copy", out)
+        self.assertEqual("# an older runner\n", copy.read_text())
 
     def test_a_runner_copy_no_shipped_version_holds_is_left_and_named(self):
         """OliverCode's history holds no such copy, so the owner's edit stays and is named, and the hooks are still synced (#1645)."""
@@ -603,6 +699,14 @@ class TestSyncHooksAdopted(ScratchHome):
         self.assertEqual("# an earlier runner\n", copy.read_text())
         self.assertNotIn("smoke_runner.py updated", out)
         self.assertNotIn("scripts/smoke_runner.py", git(repo, "log", "-1", "--name-only", "--format=").stdout)
+        outside = self.tmp / "outside"
+        outside.write_text("theirs\n")
+        outside.chmod(0o600)
+        copy.unlink()
+        copy.symlink_to(outside)
+        _, out = self.sync(commit=True, story="acme/widgets#7")
+        self.assertIn("open: not committed, scripts/smoke_runner.py already had uncommitted changes", out)
+        self.assertEqual(("theirs\n", 0o600), (outside.read_text(), outside.stat().st_mode & 0o777))
 
     def test_a_repo_with_no_runner_is_given_none(self):
         repo = self.repo("open")

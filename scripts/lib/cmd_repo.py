@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 from lib.cli import require_dir
-from lib import repo_gates, repo_state
+from lib import gitfiles, repo_gates, repo_state
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 
 
@@ -171,6 +171,40 @@ def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: s
     print("  Commit with your GitHub noreply address, and keep secrets and personal data out.")
 
 
+def _outside(root: Path, rel: str) -> str:
+    """The line for a path a link takes out of the repo, where nothing is written, or ""."""
+    if (root / rel).resolve().is_relative_to(root.resolve()):
+        return ""
+    return f"{root / rel} leads outside the repo through a link, so nothing is written there"
+
+
+def hand_changes(root: Path, incoming: dict[str, bytes]) -> list[str]:
+    """One line for each path in INCOMING that must not be written: one that leads outside the repo, or one that differs from its incoming
+    bytes and is a link or holds uncommitted work, an ignored file included. A deleted file is neither (#1785)."""
+    lines = []
+    for rel, new in incoming.items():
+        path, why = root / rel, _outside(root, rel)
+        if not why and path.is_file() and path.read_bytes() != new:
+            status = gitfiles.run(root, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", rel)
+            if path.is_symlink() or status.returncode or status.stdout:
+                discard = ("delete the link" if path.is_symlink()  # a checkout restores a committed link as it was
+                           else f'run `git -C "{root}" checkout HEAD -- {rel}`, or delete an untracked file')
+                why = (f"{path} differs from the incoming copy and is a link or holds uncommitted work, so it is left unchanged. To keep the edit, "
+                       f"leave the file as it is. To discard it, {discard}, then run the command again")
+        if why:
+            lines.append(why)
+    return lines
+
+
+def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
+    """Why bootstrap leaves the strict file at REL, or "": hand_changes names it, or it differs from NEW and SHIPPED finds no version of it."""
+    line = "".join(hand_changes(root, {rel: new}))
+    path = root / rel
+    if not line and path.is_file() and path.read_bytes() != new and not shipped(path):
+        line = f"{path} matches no shipped version, so it is left unchanged. To take the current copy, delete it and run the command again"
+    return line
+
+
 def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     """Stamp the project template into a repo, per shared/project-bootstrap-manifest.json.
 
@@ -178,9 +212,12 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     compliant on day one.
 
     Honours the manifest's modes: `strict` files are overwritten (their contract is
-    byte-identity with the template), `presence` files are only created when missing so
-    repo-specific content is never clobbered. `offered` files (CODEOWNERS) are created
+    byte-identity with the template) unless hand_changes names them or they match no
+    shipped version. `presence` files are only created when missing so
+    repo-specific content is never clobbered, and scripts/validate.sh is not created
+    where an npm script already validates the repo. `offered` files (CODEOWNERS) are created
     only in a repo that was never bootstrapped, so a repo that dropped them as unused is not told to add them back.
+    Nothing is written through a link that leaves the repo.
     """
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
     if not manifest_path.is_file():
@@ -201,7 +238,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     made_dirs = []
     for rel in manifest.get("requiredDirectories", []):
         d = target / rel
-        if not d.is_dir():
+        if not d.is_dir() and not _outside(target, rel):
             made_dirs.append(rel)
             if not dry_run:
                 d.mkdir(parents=True, exist_ok=True)
@@ -221,11 +258,20 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
     losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
+    live = "pre-commit" if visibility == "public" else "pre-commit-private"
+    sources = {name: templates_dir / (live if name == "pre-commit" else name) for name in strict_hooks}
+    for name, src in sources.items():
+        path = target / ".githooks" / name
+        if src.is_file() and not any(loss.endswith(f"delete {path}") for loss in losses):  # each file is named once
+            line = _hand_made(target, f".githooks/{name}", src.read_bytes(), lambda copy: repo_gates.shipped_hook(oc_root, copy))
+            losses += [line] if line else []
     for loss in losses:
         print(f"  [KEPT] {loss}")
     if losses:
         print("  [KEPT] no hook file is written. docs/GATES.md (\"Kept hooks\") says how to keep a check.")
 
+    from lib import agent_loop
+    command = agent_loop.validation_command(target) or []  # read before any write, since a new validate.sh would replace an npm command
     new = overwritten = kept = 0
     first_run = not (target / "QUALITY_BASELINE.md").exists()
     missing_src = []
@@ -238,6 +284,20 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
             continue
         if not src.is_file():
             missing_src.append(entry["source"])
+            continue
+        if command[:1] == ["npm"] and dst_rel == "scripts/validate.sh":
+            print(f"  [SKIP] {dst_rel} is not written, because `{' '.join(command)}` already validates this repo")
+            continue
+        data = src.read_bytes()
+        for placeholder, value in fills.items():
+            data = data.replace(placeholder.encode(), value.encode())
+        if command[:1] == ["npm"] and dst_rel == "CLAUDE.md":
+            data = data.replace(b"bash scripts/validate.sh", " ".join(command).encode())
+        left = _outside(target, dst_rel)
+        if not left and mode == "strict" and not dst_rel.startswith(".githooks/"):  # the hooks were compared above
+            left = _hand_made(target, dst_rel, data, lambda copy: gitfiles.shipped(oc_root, entry["source"], copy))
+        if left:
+            print(f"  [KEPT] {left}")
             continue
         exists = dst.exists()
         if mode == "offered" and (exists or not first_run):
@@ -254,9 +314,6 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print(f"  [{action:<9}] {dst_rel}" + (f"   ({mode})" if exists else ""))
         if not dry_run:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            data = src.read_bytes()
-            for placeholder, value in fills.items():
-                data = data.replace(placeholder.encode(), value.encode())
             dst.write_bytes(data)
             if src.suffix == ".sh" or dst_rel.startswith(".githooks/"):
                 dst.chmod(0o755)

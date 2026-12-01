@@ -90,6 +90,15 @@ Limits:
 
 In a kept repo `sync-hooks` writes and commits nothing, the test runner and `validate.sh` included. `bootstrap` writes no hook file and stamps the other files. `health` still reports the repo as out of date.
 
+Both commands, and the daily repair, also keep work made by hand. Each such path is named:
+
+- A hook file or shipped test runner copy that differs from the incoming copy and holds uncommitted work, or is a link, keeps the whole repo in `sync-hooks`. In `bootstrap` such a hook keeps every hook. Leaving the file keeps the edit. Deleting a link or an untracked file, or restoring any other file's committed copy, discards it
+- `sync-hooks` leaves a runner copy that matches no shipped version, a link to one included, and still syncs the hooks. With `--commit` they stay uncommitted while that copy holds uncommitted work
+- `bootstrap` leaves a strict file that differs from the current copy when it matches no shipped version, holds uncommitted work or is a link. A hook is shipped when an OliverCode commit held it or its hook sources build it, and a kept hook keeps every hook. Deleting the file takes the current copy
+- `sync-hooks` still replaces a committed hook edit that keeps every check
+- Nothing is written through a link that leaves the repo
+- `bootstrap` writes no `scripts/validate.sh` where an npm script already validates the repo
+
 To keep a check, move it into `pre-commit.local` in `.githooks/` or list it in `docs/SUITE-CHECKS.json` (see "Repo-local hook"), then delete the named file. Both run at commit, so a commit message or push check cannot move there. To accept a loss, delete each named file and run the command again, with or without `--commit`. A check that kept its name and now checks less is not seen unless a marker names it, and `backlog-setup` writes `commit-msg` without this comparison.
 
 ### Owner identifiers
