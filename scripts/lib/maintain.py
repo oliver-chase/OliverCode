@@ -11,12 +11,16 @@ It gives one owner line to each open pull request of a backlog repo and merges o
 It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
 It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
 that no process holds and where nothing changed for 3 days (#1638).
-Each adopted repo is fetched and, with --fix, fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
-With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
-With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
 Each problem that needs a decision gets one owner queue line, and a run with --fix closes the line once no problem carries its text (#1723).
 With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
 other large folders without counting that as a failure (storage, #1671).
+Each adopted repo is fetched, whether the setting below is on or off.
+The daily job fast-forwards and commits in adopted repos, files their repair stories, closes epics and runs bug intake only when dailyRepoChanges is true in
+olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure (#1832).
+With it on:
+With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
+With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
+With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
 """
 
 from __future__ import annotations
@@ -48,8 +52,10 @@ LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
+HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP (#1832)
+TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures (#1840)
-UNCOUNTED = {TEMP_STEP, STORAGE_STEP, IN_USE_STEP}
+UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
@@ -519,11 +525,18 @@ def check_pull_requests(cfg: placement.Config) -> list[Problem]:
     return found
 
 
+def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """The daily repair of adopted repos. Without dailyRepoChanges it writes nothing, and each of its lines is a held one that names the setting."""
+    if local_config.daily_repo_changes():
+        return repo_repair.check(cfg, fix)
+    return [Problem(HELD_STEP, f"{p.text.removesuffix(' (run with --fix)')}. {TURN_ON}") for p in repo_repair.check(cfg, False)]
+
+
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix, close each finished epic (complete_story.close_epics, #1713) of each repo with a backlog config that bug intake covers and
+    """With --fix and dailyRepoChanges, close each finished epic (complete_story.close_epics, #1713) of each repo with a backlog config that bug intake covers and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
     returns no problem, since each close and failed check prints its own line and the next run tries again."""
-    if not fix:
+    if not fix or not local_config.daily_repo_changes():
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
     maintainer = bool(local_config.setting("engineBranch"))
@@ -823,7 +836,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(repo_repair.check(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(check_repos(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
@@ -964,10 +977,12 @@ def command_maintain(argv: list[str]) -> int:
         print("Usage: olivercode maintain [--fix | --schedule | --unschedule]")
         return 1
     fix = argv == ["--fix"]
-    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]):  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader (#1371, #1397)
+    changes = local_config.daily_repo_changes()
+    held = [] if changes else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened, and no finished epic was closed. {TURN_ON}")]
+    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if changes else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader (#1371, #1397)
         try:
             with contextlib.redirect_stdout(io.StringIO()):  # a clean daily run prints nothing, and a failure still reaches stderr
                 intake.bugs(repo)
         except Exception as exc:  # noqa: BLE001 -- bug intake never stops the daily repair
             print(f"maintain: bug intake for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return report(run(fix), fix)
+    return report([*held, *run(fix)], fix)

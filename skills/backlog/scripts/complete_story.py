@@ -11,7 +11,7 @@ comment and closes the issue through REST, then sets Status to Complete by the c
 calls, queued for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
 once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
 behind) and the hook entry or launchd job the story's files define or schedule is loaded; the evidence comment names that proof.
-After each close, and in the daily job, close_epics closes every finished epic (docs/RULES.md, "The backlog").
+After each close, and in the daily job when dailyRepoChanges is on, close_epics closes every finished epic (docs/RULES.md, "The backlog").
 Neither writes anything in a repo log_action.write_refusal gives a reason for.
 Exits 0 when all three writes succeeded or queued, 1 on a refusal or a
 failed call, 2 on a usage error.

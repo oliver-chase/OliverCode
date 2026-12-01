@@ -427,6 +427,7 @@ class TestCleanCloneSuite(unittest.TestCase):
 
     def test_the_role_line_names_a_user_or_a_maintainer(self):  # #1596
         self.assertIn("is a maintainer", health_checks.role_line())
+        self.assertIn("only when dailyRepoChanges is true, files its faults", health_checks.role_line())  # #1832
         self.settings.write_text("{}")
         self.assertIn("is a user", health_checks.role_line())
 
@@ -611,6 +612,33 @@ class TestRepoRepair(RepoRepairCase):
         self.assertEqual(before, self.head(self.mine))
         self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
         self.assertIn("1 commit(s) behind origin/main and clean", problems[0].text)
+
+    def test_the_daily_job_writes_to_repos_and_github_only_with_daily_repo_changes_on(self):  # #1832
+        self.push_one_more()
+        before, gone = self.head(self.mine), temp_dir(self) / "gone"
+        self.gaps.return_value = self.GAP
+        settings = temp_dir(self) / "local.json"
+        others = [n for n in dir(maintain) if n.startswith("check_") and n not in ("check_repos", "check_worktrees")]
+        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}), \
+                mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
+                mock.patch.object(health_checks, "memory_pressure", return_value=None), \
+                mock.patch.object(intake, "bugs") as bugs, \
+                mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
+            for on in (False, True):
+                with self.subTest(on=on):
+                    settings.write_text(json.dumps({"dailyRepoChanges": on}))
+                    git(self.mine, "worktree", "add", "-q", "--detach", str(gone))
+                    shutil.rmtree(gone)
+                    code, _ = quiet(maintain.command_maintain, ["--fix"])
+                    report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
+                    self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
+                    self.assertEqual((on, on, on), (self.head(self.mine) != before, self.file.called, bugs.called))
+                    self.assertEqual(not on, "set dailyRepoChanges" in report)
+                    if not on:
+                        self.assertEqual(0, code)
+                        for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
+                                      "bug intake did not run", "no finished epic was closed", "set dailyRepoChanges to true"):
+                            self.assertIn(words, report)
 
     def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()

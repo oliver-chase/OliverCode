@@ -675,7 +675,7 @@ SUITE_STALE_DAYS = 2
 def role_line() -> str:
     """The line install and health print: a maintainer's settings name an engineBranch, and any other install is a user's (#1596)."""
     if branch := setting("engineBranch"):
-        return f"This install is a maintainer: engineBranch is {branch}, so maintain tests OliverCode and files its faults"
+        return f"This install is a maintainer: engineBranch is {branch}, so maintain tests OliverCode and, only when dailyRepoChanges is true, files its faults"
     return "This install is a user: no engineBranch is set, so maintain neither tests OliverCode nor files its faults"
 
 

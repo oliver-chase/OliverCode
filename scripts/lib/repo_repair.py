@@ -16,6 +16,7 @@ Then its hook files and its test runner copy are updated by cmd_fleet.repair_hoo
 copy, each citing the repair story, when cmd_fleet.hook_plan finds that no check would go. The hook update counts as a setup gap, so it
 files the story too. Nothing is updated where a check would go, where the files hold uncommitted work or lead outside the repo, where the
 visibility cannot be read or where the repo runs its own hooks folder, and the report says why.
+The daily job passes fix only when dailyRepoChanges is true (#1832).
 The repair never pushes. Nothing is queued for the owner: a repo that stays unrepaired is named in the report and tried again on the next
 daily run.
 """
