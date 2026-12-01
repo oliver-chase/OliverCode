@@ -6,7 +6,7 @@ or times out restarts once on the same worktree. Every other stop is commented o
 builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
 that is gone starts no new story (#1480). The restarted drain leaves each story already stopped unless its text changed (#1783). A story whose validation fails the way the base branch's does is held with no restart (#1481). A base found failing
 files the P0 story that fixes it, unless an open story carries the failing line (#1787). A drain given
-an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
+an end time starts no new story or restart once it has passed (#1650), and neither does one whose recorded spend reached its cap (#1844). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
 while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
 clears what runs leave (#1712). A builder that made no commit and changed no file closes its story only when a fresh reader passes its report as run output for
 every scenario, and otherwise the story waits in Backlog (#1793). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
@@ -41,7 +41,7 @@ from lib.placement import config as placement_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill (#1014)
 
-USAGE = ("Usage: olivercode drain REPO [--parallel N] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
+USAGE = ("Usage: olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
          "| olivercode drain --stop")
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
@@ -83,6 +83,8 @@ REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the s
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark (#1783)
+SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON (#1844)
+SPEND_LOCK = threading.Lock()  # builder threads and the drain's loop each read the spend, and no row may count twice
 # Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner (#1481)
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
@@ -199,6 +201,22 @@ def clear_leftovers(io, say=print) -> None:
     say(f"Cleanup removed {'; '.join(p.removed for p in problems if p.removed) or 'nothing'}.")
     if failed := [p.text for p in problems if not p.fixed]:
         say(f"Cleanup failed: {' '.join('; '.join(failed).split())}")
+
+
+def at_cap(state: dict, say=print) -> str:
+    """The sentence that says the drain reached its cap, with the spend recorded since it started, else "" (#1844). The first call that finds it so says
+    it. A heads down run's drain holds no spend record, so only the run's cap applies to it."""
+    if not (record := state.get("spend")):
+        return ""
+    from lib import cmd_headsdown, cmd_status  # both import this module
+    with SPEND_LOCK:
+        cmd_headsdown.read_spend(record, state["counted"])
+        if record["spent"] >= record["cap"]:
+            first = "capped" not in state
+            state["capped"] = f"{cmd_headsdown.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({cmd_status.PRICE_NOTE})."
+            if first:
+                say(f"No new story starts. {state['capped']}")
+    return state.get("capped", "")
 
 
 def low_disk(io, state: dict, say=print) -> str:
@@ -1014,8 +1032,8 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         io.comment(n, f"Drain blocked: the worktree was not created: {exc}")
         return False, 0
     for restart in (0, 1):  # one restart, and only after a crash or a timeout (#1515)
-        if restart and past_end(io, state):  # the work stays in the worktree, where a later run's builder finds it (#1650)
-            io.comment(n, f"Drain stopped: the end time was reached, so the builder was not restarted. Last reason: {note}")
+        if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it (#1650, #1844)
+            io.comment(n, f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}")
             return False, tokens
         if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either (#1677)
             state["limited"].append(n)
@@ -1160,8 +1178,8 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
     the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
-    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), or once the
-    end time has passed (#1650). None starts while the disk is nearly full, and `state['disk']` then holds the free space (#1712)."""
+    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), once the
+    end time has passed (#1650), or once the spend reached the cap (#1844). None starts while the disk is nearly full, and `state['disk']` then holds the free space (#1712)."""
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
     lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded (#1317)
@@ -1191,7 +1209,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if ended and not state.get("end_told"):
             state["end_told"] = True
             say(f"No new story starts. {END_REACHED}")
-        return bool(ended or state.get("moved") or state.get("gone"))
+        return bool(at_cap(state, say) or ended or state.get("moved") or state.get("gone"))
 
     def enqueue(issue: dict, worktree: Path) -> None:
         committed[issue["number"]] = issue
@@ -1552,12 +1570,14 @@ def parse_args(argv: list[str]) -> dict | None:
     if "hours" in options:
         fits = options["repos"] and not options.keys() & {"parallel", "foreground"}
     else:
-        fits = len(options["repos"]) == 1 and not options.keys() & {"cap", "goal"}
+        fits = len(options["repos"]) == 1 and "goal" not in options
     return options if fits else None
 
 
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
     """`drain REPO` holds up to the machine-wide builder limit, or up to N with `--parallel N` (#1055), adding one at a time while the computer has room (#1672), detached unless `--foreground` is given (#1276).
+    It starts no new story or restart once the spend recorded since it started reaches the heads down figure, or `--cap`. SPEND_ENV carries that start
+    and spend to a restart, and a drain at its cap does not restart. A heads down run's own drains have only the run's cap (#1844).
     One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
     OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
     holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
@@ -1614,6 +1634,13 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it (#1650)
     state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
     state["blocked"], state["texts"] = list(state["carried"]), dict(state["carried"])
+    carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
+    if not by_run:
+        state["spend"] = {"repos": [{"slug": slug}], "start": carried.get("start", time.time()), "spent": 0.0, "partial": False,
+                          "cap": options.get("cap", cmd_headsdown.CAP)}
+        state["counted"] = set()
+        cmd_headsdown.read_spend(state["spend"], state["counted"])
+        state["spend"]["spent"] = max(state["spend"]["spent"], carried.get("spent", 0.0))  # a row the run log rolled away stays counted
     try:
         if not (taken := take_run(io, slug, f"drain {repo.name}")):
             return 1 if taken is None else 0
@@ -1622,7 +1649,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             code = drain(io, state, sleep=sleep)
             while code == 0 and run_lock.release(slug, pid):  # a story another thread queued as this run ended is worked before the lock goes
                 code = drain(io, state, sleep=sleep)
-            restart = code == 0 and bool(state.get("moved")) and not state.get("limited") and not past_end(io, state)  # a new run would only meet the usage limit again, or start nothing
+            restart = code == 0 and bool(state.get("moved")) and not state.get("limited") and not past_end(io, state) and not at_cap(state)  # a new run would only meet the usage limit again, or start nothing
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below (#1076)
         code = 130
     finally:
@@ -1643,6 +1670,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                    else "")  # `watch --until-exit` prints it (#1490)
             if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again (#1650)
                 why = f"{why} {END_REACHED}".lstrip()
+            if at_cap(state):  # first, since the run log cuts a long reason
+                why = f"{state['capped']} {why}".rstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
@@ -1662,7 +1691,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                     clear_leftovers(io)
             landed, retry = len(state["closed"]), len(state["blocked"]) + len(state.get("base", ()))
             count = f"{landed} {'story' if landed == 1 else 'stories'} landed."
-            ended = f"{limit_stop(state)} {count}" if state.get("limited") else f"Done: {count} {retry} will try again."
+            stops = " ".join(filter(None, (limit_stop(state) if state.get("limited") else "", state.get("capped"))))
+            ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
             notify(f"{ended}{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
@@ -1677,5 +1707,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     if restart:  # the lock is gone, so the new process can take it
         ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
         stopped = {n: state["texts"][n] for key in ("blocked", "base", "gone") for n in state.get(key, ())}
-        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends, STOPPED_ENV: json.dumps(stopped)})
+        spent = {SPEND_ENV: json.dumps({k: state["spend"][k] for k in ("start", "spent")})} if "spend" in state else {}
+        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends, **spent, STOPPED_ENV: json.dumps(stopped)})
     return code

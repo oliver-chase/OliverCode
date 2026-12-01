@@ -302,6 +302,16 @@ def landing_line(row: dict, label: str) -> str:
     return f"{label}: #{row['story'].rsplit('-', 1)[-1]} in {row['repo']} at {local_config.local_time(row['at'], '%Y-%m-%d %H:%M %Z')}. " + landing_detail(row)
 
 
+CAP_NEXT = "Next: ask the owner before another drain starts."
+
+
+def cap_text(row: dict) -> str:
+    """' The spending cap was reached. ... Next: ...' for the run-end row of a drain that reached its cap, else '' (#1844)."""
+    from lib import cmd_headsdown  # it imports this module
+    reason = row.get("reason") or ""
+    return f" {reason} {CAP_NEXT}" if cmd_headsdown.CAP_REACHED in reason else ""
+
+
 def run_end_line(row: dict) -> str:
     """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row (#1276, #1486). It names the row's slug, or its repo
     for a row written before run-end rows carried a slug (#1579)."""
@@ -322,7 +332,7 @@ def last_run(log: list[dict], slug: str = "") -> list[str]:
     for i in range(len(log) - 1, -1, -1):
         row = log[i]
         if row.get("stage") == "run-end" and (not slug or (row["slug"] == slug if "slug" in row else row.get("repo") == slug.rsplit("/", 1)[-1])):
-            return [run_end_line(run_total(run_rows(log[:i + 1], row.get("repo"))))]
+            return [run_end_line(run_total(run_rows(log[:i + 1], row.get("repo")))) + cap_text(row)]
     return []
 
 
@@ -336,7 +346,7 @@ def watch_line(row: dict, log: list[dict]) -> str:
     landed. Building took ...', '14:40 EST #7 in repo: stopped (Landing refused: weakened-test)'. A run-end row already carries its time (#1276),
     counts the runs in LOG that restarted into it (#1570) and is followed by the stories its run skipped (#1510). LOG ends at a run-end ROW."""
     if row["stage"] == "run-end":
-        return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row)
+        return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
     stamp = local_config.local_time(_epoch(row.get("at")) or time.time(), "%H:%M %Z")
     n = str(row.get("story")).rsplit("-", 1)[-1]
     if row["stage"] == "landed":
@@ -366,11 +376,13 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
     return rows[start:]
 
 
-def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False) -> str:
+def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: bool = False) -> str:
     """The `Next:` line after a run's end (#1571). A run that landed a story and left one to build or retry tells the session to start the drain
     again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
     since it never read the queue (#1578). Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
-    never says to start the drain again (#1650)."""
+    never says to start the drain again (#1650). A run that reached its spending cap leaves the next drain to the owner (#1844)."""
+    if capped:
+        return CAP_NEXT
     if ended:
         return "Next: start no new run, since this one reached its end time."
     if held:
@@ -405,7 +417,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = {**last, "landed": len(done), "stopped": len(stopped)}
         why = "It logged no run-end row, so no drain finished it."
         limited = held = False
-    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended)}"
+    return f"{run_end_line(counted)} {' '.join(why.split())}{skip_text(last)}\n{next_step(repo, counted, last.get('skipped', {}), limited, held, ended, bool(cap_text(last)))}"
 
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:
