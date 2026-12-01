@@ -276,6 +276,7 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
 
 
 AUTO_COMPACT_KEY = "autoCompactWindow"  # Claude Code's setting for the context size it summarizes a chat against (#1749)
+AUTO_COMPACT_WINDOW = 283_000  # Claude Code summarizes about 33,000 tokens under the window, so near 250,000 (#1749, #1758)
 AUTO_COMPACT_RECORD = "auto-compact.json"  # in the OliverCode home: the window install set and when
 LARGE_CONTEXT = 300_000  # tokens: with the window install sets, no chat should get this long unsummarized (#1758)
 START_WINDOW = 7 * 86400  # seconds: the recent chats whose starting size health measures (#1756)
@@ -315,6 +316,25 @@ def compaction_choices(claude_dir: Path) -> list[str]:
     if any(s.get("autoCompactEnabled") is False for s in (*both, legacy)):
         found.append("autoCompactEnabled false")
     return found
+
+
+def low_window(claude_dir: Path) -> int | None:
+    """The window the user's settings set when it is under AUTO_COMPACT_WINDOW and nothing else sets a window or turns auto-compaction
+    off, else None. Health and install both use it (#1816)."""
+    try:
+        value = _claude_settings._read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
+        choices = compaction_choices(claude_dir)
+    except (OSError, ValueError):
+        return None
+    if isinstance(value, int) and 0 < value < AUTO_COMPACT_WINDOW and choices == [f"{AUTO_COMPACT_KEY} {value}"]:
+        return value
+    return None
+
+
+def low_window_note(window: int) -> str:
+    """The note health warns with and install keeps a lower window under: both numbers, and the fix (#1816)."""
+    return (f"{AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json is below the {AUTO_COMPACT_WINDOW} that install sets, so long chats "
+            f"are summarized more often. To fix it, delete the {AUTO_COMPACT_KEY} line from ~/.claude/settings.json, then run olivercode install")
 
 
 def _read_json(path: Path) -> dict:
@@ -444,7 +464,12 @@ def _check_chat_start(claude_dir: Path, since: float | None = None) -> tuple[int
 
 def _check_auto_compact(claude_dir: Path) -> tuple[int, int, int]:
     """Once install set the auto-compact window: whether a chat has been summarized since, and a warning that counts the chats that
-    passed LARGE_CONTEXT with no summary (#1749). Prints counts, never chat text."""
+    passed LARGE_CONTEXT with no summary (#1749). Prints counts, never chat text. A lower window warns with its fix (#1816)."""
+    low = low_window(claude_dir)
+    if low is not None:
+        print("\nChat summaries:")
+        print(f"  [WARN] {low_window_note(low)}")
+        return 0, 0, 1
     record = auto_compact_record()
     if not record:
         return 0, 0, 0

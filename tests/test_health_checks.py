@@ -774,6 +774,20 @@ class AutoCompact(Transcripts):
         self.assertIn("what is set now is autoCompactWindow 900000", out)
         self.assertNotIn("[WARN]", out)
 
+    def test_a_lower_window_warns_with_the_fix_and_no_warning_when_it_is_fine(self):
+        self.record.unlink()  # no record of install setting one: the warning does not need it
+        self.set_window(200000)
+        result, out = self.check()
+        self.assertEqual((0, 0, 1), result)
+        self.assertIn("[WARN] autoCompactWindow 200000 in ~/.claude/settings.json is below the 283000 that install sets, "
+                      "so long chats are summarized more often", out)
+        self.assertIn("delete the autoCompactWindow line from ~/.claude/settings.json, then run olivercode install", out)
+        for name, env, window in (("at the number", {}, 283000), ("an env override", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000"}, 200000),
+                                  ("auto-compaction off", {"DISABLE_AUTO_COMPACT": "1"}, 200000)):
+            with self.subTest(name), mock.patch.dict(os.environ, env):
+                self.set_window(window)
+                self.assertNotIn("[WARN] autoCompactWindow", self.check()[1])
+
 
 class ChatStart(Transcripts):
     """Health reports the median tokens a recent chat starts at, warns past 40% of the compact point and names the tool servers, and
