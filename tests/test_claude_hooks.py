@@ -20,7 +20,7 @@ LEGACY = "mcp__ccd_session_mgmt__archive_session"
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import claude_settings  # noqa: E402
-from lib import placement  # noqa: E402
+from lib import cmd_install, placement  # noqa: E402
 
 guard = load_script("scripts/hooks/commit_guard.py")
 session = load_script("scripts/hooks/session_check.py")
@@ -253,6 +253,62 @@ class TestUpdateNotice(unittest.TestCase):
         with mock.patch.object(session, "start_fetch") as popen:
             session.update_notes(self.checkout)
         popen.assert_not_called()
+
+
+class TestInstallNotice(unittest.TestCase):
+    """The session-start line that says the checkout's setup code changed and install has not run (#1824)."""
+
+    LINE = "OliverCode changed and install has not run. Run `olivercode update`."
+
+    def setUp(self):
+        tmp = temp_dir(self, "olivercode-installnote-")
+        self.root, self.claude = tmp / "oc", tmp / "claude"
+        for name in (*cmd_install.SETUP_FILES, "scripts/other.py", "skills/one/SKILL.md"):
+            self.write(name, "first\n")
+        for name in cmd_install.SETUP_DEFINITIONS:
+            self.write(name, (REPO_ROOT / name).read_text())
+        self.claude.mkdir()
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def write(self, name, text):
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_text(text)
+
+    def notes(self):
+        return session.install_notes(self.claude, self.root)
+
+    def test_only_a_change_to_what_install_sets_up_prints_the_line_until_install_runs_again(self):
+        self.assertEqual([], self.notes())  # never installed
+        cmd_install._write_record(self.claude, {})  # an older release's record holds no stamp
+        self.assertEqual([self.LINE], self.notes())
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual([], self.notes())
+        self.assertEqual(self.LINE, session.payload([self.LINE], [self.LINE])["systemMessage"])
+        for name in (*cmd_install.SETUP_FILES, "skills/two/SKILL.md"):
+            with self.subTest(name):
+                cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))
+                self.assertEqual([], self.notes())
+                self.write(name, "changed\n")
+                self.assertEqual([self.LINE], self.notes())
+        for name, old, new in (("health_checks.py", "AUTO_COMPACT_WINDOW = 283_000", "AUTO_COMPACT_WINDOW = 300_000"),
+                               ("maintain.py", '"Hour": 6,', '"Hour": 7,'),
+                               ("maintain.py", 'shutil.which("python3") or', 'shutil.which("python") or'),
+                               ("cmd_ghreplay.py", '"StartInterval": 600', '"StartInterval": 900'),
+                               ("cmd_ghreplay.py", '"com.olivercode.gh-replay"', '"com.olivercode.replay"')):
+            with self.subTest(new):
+                cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))
+                text = (self.root / "scripts/lib" / name).read_text()
+                self.assertIn(old, text)
+                self.write(f"scripts/lib/{name}", text.replace(old, new))
+                self.assertEqual([self.LINE], self.notes())
+        cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))
+        self.write("scripts/other.py", "changed\n")
+        self.write("skills/one/SKILL.md", "changed\n")
+        for name in cmd_install.SETUP_DEFINITIONS:
+            self.write(name, (self.root / name).read_text() + "\nunrelated = 1\n")
+        self.assertEqual([], self.notes())
 
 
 class TestSessionCheck(RepoCase):
