@@ -610,7 +610,7 @@ class CloseEpics(unittest.TestCase):
         self.issue(5, [(7, "completed")])
         settings = self.home / "local.json"
 
-        def daily(fix=True, saved="{}"):
+        def daily(fix=True, saved='{"dailyRepoChanges": true}'):
             settings.write_text(saved)
             self.calls.clear()
             with unittest.mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}), \
@@ -625,7 +625,8 @@ class CloseEpics(unittest.TestCase):
         self.assertEqual([], daily(fix=False))
         self.assertEqual(["o/r", "o/private"], daily())
         self.issue(5, [(7, "completed")])
-        self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"engineBranch": "staging"}'))
+        self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"dailyRepoChanges": true, "engineBranch": "staging"}'))
+        self.assertEqual([], daily(saved="{}"))  # off by default (#1832)
         with unittest.mock.patch.object(maintain, "check_epics", return_value=[]) as step, \
                 unittest.mock.patch.object(maintain.placement, "config"), unittest.mock.patch.multiple(maintain, **{
                     name: unittest.mock.Mock(return_value=[]) for name in dir(maintain) if name.startswith("check_") and name != "check_epics"}), \

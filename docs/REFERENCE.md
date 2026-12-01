@@ -21,12 +21,25 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `maxBuilders`: how many builder sessions drain and dispatch run at once across every repo on this machine. Unset, it is half the cores or the memory in GB less 4, whichever is smaller, never below 1 or above 4, which is 4 on an 8-core 8 GB Mac. A drain that holds no builder starts one within the limit, however busy the computer is. It adds one more only when 2 minutes have passed since its last start, the 1-minute load is at most the core count and macOS memory pressure reads below warning. Pressure that cannot be read counts as normal. A drain stops no running builder for load or memory, and `dispatch` reads neither
 - `dailyCapDollars`: once a day, a prompt in a chat gets one warning line when the sessions on this computer, chats, helpers and builds, have recorded more than this many US dollars at API prices since local midnight, which is not a bill and stops nothing. Unset, it is 100
 - `maxHelpers`: how many helpers one chat runs at once. Unset, it is 1. See `docs/GATES.md`, Helper limit
+- `dailyRepoChanges`: off by default, so the daily job fast-forwards and commits in no adopted repo, files no story and closes no epic. Set it to `true` to turn on what "What daily maintenance changes when you turn it on" lists
 - `clearToolCaches`: the tool caches the daily job may clear, any of `"npm"`, `"pip"` and `"brew"`, such as `["npm", "brew"]`. It ships empty, so no cache is cleared, because your other work shares them. See "What daily maintenance removes and reports"
 - `auditMode`: `full` or `gated`. Unset, the audit stops at its report and filed issues, and `python3 skills/audit/scripts/audit_mode.py set full|gated` stores the opt-in to fix them too
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`
 
 `OLIVERCODE_SKILLS_ROOT` overrides `skillsRoot`. A layout the scripts cannot resolve degrades to WARN and skips, and a WARN is no coverage. If `sync-hooks` reports every repo as skipped, `privateRepos` or `repoRoot` is wrong.
+
+## What daily maintenance changes when you turn it on
+
+`dailyRepoChanges` in `olivercode.local.json` is off by default. Set to `true`, it turns on:
+
+- the fast-forward of each clean adopted repo
+- the local commits that repair setup files, hook files and the test runner copy there (`docs/CONTRACT.md`, "What repairs itself")
+- the repair story filed for a repo's setup gaps
+- the closing of finished epics
+- bug intake, which has a fresh reader judge new failures and slowdowns, files, reopens and comments on stories, and adds slowdown lines to your owner queue
+
+While it is off, `maintain --fix` still fetches each adopted repo, and its report names what it would have done there, says bug intake and epic closing did not run, and names the setting. None of those lines counts as a failure, so a run with no failure writes them only to `maintenance.log`. Local repairs, the fast-forward of a clean OliverCode checkout among them, run either way, and so do bug intake at a drain's end and the epic check after a story closes.
 
 ## What daily maintenance removes and reports
 

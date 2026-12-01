@@ -31,6 +31,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "allowedAuthors": [], "auditMode": None, "clearToolCaches": [], "dailyCapDollars": 100,
+    "dailyRepoChanges": False,
     "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
@@ -59,6 +60,11 @@ def delete_merged_remote_branches() -> bool:
 
 def _path(value: str | None) -> Path | None:
     return Path(value).expanduser() if value else None
+
+
+def daily_repo_changes() -> bool:
+    """True only when the owner set dailyRepoChanges in olivercode.local.json. The daily job repairs adopted repos, closes epics and runs bug intake only with this (#1832)."""
+    return load_local().get("dailyRepoChanges") is True
 
 
 def private_repos() -> dict[str, Path]:
