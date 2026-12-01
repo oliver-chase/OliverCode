@@ -757,7 +757,7 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
         self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
         self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual({"validation"}, {gap.requirement for gap in health_checks._file_gaps(self.mine, self.oc)})
+        self.assertEqual({"validation", "tests"}, {gap.requirement for gap in health_checks._file_gaps(self.mine, self.oc)})
         self.assertIn("citing #42", text)
 
     def test_a_check_only_run_names_the_repair_and_writes_nothing(self):

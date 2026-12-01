@@ -864,6 +864,49 @@ class Gap(NamedTuple):
     fix: str
     paths: tuple[str, ...]  # the repo's files that miss the requirement
     needs: tuple[str, ...] = ()  # managed-files: OliverCode's source of each path. ignore: the patterns .gitignore lacks
+    warn: bool = False  # a skipped check (origin unreachable): printed as WARN, passes nothing and files no repair story
+
+
+CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts", ".tsx", ".sh", ".swift", ".go", ".rs", ".rb", ".java", ".kt")
+TEST_NAME = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.(test|spec)\.[a-z]+$|_(test|spec)\.[a-z]+$|Tests?\.(java|kt)$")
+
+
+def _tests_gap(repo: Path) -> Gap | None:
+    """The gap when a repo with code tracks no test file (#1833, the check conform ran before #1286)."""
+    tracked = gitfiles.tracked_files(repo)
+    if any(f.endswith(CODE_SUFFIXES) and not TEST_NAME.search(f) for f in tracked) and not any(TEST_NAME.search(f) for f in tracked):
+        return Gap("tests", "the repo has code and no tracked test file", f"add a test for the code that matters most to {repo.name}", ())
+    return None
+
+
+def _branches_gap(repo: Path) -> Gap | None:
+    """One gap naming each origin branch besides its default, and whether clean --apply may delete it. When origin cannot be read the
+    check is skipped, a warning and not a pass (#1833, the check conform ran before #1286)."""
+    from lib import placement
+    listing = gitfiles.run(repo, "ls-remote", "--symref", "origin", timeout=60)  # one round trip answers the default branch and the heads
+    if listing.returncode:
+        return Gap("branches", "origin cannot be reached, so the branch check is skipped",
+                   f"git -C {shlex.quote(str(repo))} ls-remote --symref origin", (), warn=True)
+    default = next((line.split()[1].removeprefix("refs/heads/") for line in listing.stdout.splitlines() if line.startswith("ref: ")), "main")
+    others = []
+    for line in listing.stdout.splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/heads/")
+        if not ref.startswith("refs/heads/") or name == default:
+            continue
+        if gitfiles.run(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
+            state = "not safe to delete: its merge state is unknown here"
+        elif gitfiles.run(repo, "merge-base", "--is-ancestor", sha, f"origin/{default}").returncode:
+            state = f"not safe to delete: it has commits not on {default}"
+        elif placement.prunable_remote(repo, name):
+            state = f"safe to delete: merged into {default}"
+        else:
+            state = f"not safe to delete: merged into {default}, and clean keeps it"
+        others.append(f"{name} ({state})")
+    if not others:
+        return None
+    return Gap("branches", f"origin has branches besides {default}: " + "; ".join(others),
+               "olivercode clean --apply deletes the merged story/* branches with no open pull request; delete the rest with git push origin --delete <branch>", ())
 
 
 def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
@@ -906,6 +949,7 @@ def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     if not (repo / policy.POLICY_FILE).is_file():
         gaps.append(Gap("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}",
                         (policy.POLICY_FILE,)))
+    gaps += [gap for gap in (_tests_gap(repo), _branches_gap(repo)) if gap]
     return gaps
 
 
@@ -941,7 +985,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
                 continue
             if repo_state.skipped(name, path):
                 continue
-        gaps = [] if engine else [(*gap[:3], False) for gap in _file_gaps(path, oc_root)]
+        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root)]
         if linked:
             # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one.
             is_private = not engine and (path.resolve() in listed or bool(

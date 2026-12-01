@@ -193,7 +193,7 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
 class TestRepoStandards(unittest.TestCase):
     """Health names each standard an adopted repo misses, honors a recorded exception and changes nothing (#1600)."""
 
-    REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks")
+    REQUIREMENTS = ("ignore", "validation", "managed-files", "permission-policy", "hooks", "tests", "branches")
 
     def setUp(self):
         root = temp_dir(self, "olivercode-standards-", resolve=True)
@@ -202,6 +202,14 @@ class TestRepoStandards(unittest.TestCase):
         (self.repo / "CLAUDE.md").write_text("Run `bash scripts/validate.sh` before every commit.\n")
         quiet(launcher.command_policy, ["init", str(self.repo)])
         cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "test_widgets.py").write_text("")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qn", "-m", "widgets")
+        self.branch = git(self.repo, "branch", "--show-current").stdout.strip()
+        origin = scratch_repo(root / "origin.git", bare=True, branch=self.branch)
+        git(self.repo, "remote", "add", "origin", str(origin))
+        git(self.repo, "push", "-q", "--no-verify", "origin", self.branch)
         self.root = root
         config = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
         for patcher in (mock.patch.object(health_checks, "install_linked", return_value=True),
@@ -218,6 +226,8 @@ class TestRepoStandards(unittest.TestCase):
         (self.repo / ".olivercode" / "policy.json").unlink()
         git(self.repo, "config", "--unset", "core.hooksPath")
         (self.repo / "scripts" / "validate.sh").unlink()
+        git(self.repo, "rm", "-q", "tests/test_widgets.py")
+        git(self.repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/story/9-stray")
 
     def lines(self, out):
         return [line for line in out.splitlines() if "widgets: " in line]
@@ -235,9 +245,24 @@ class TestRepoStandards(unittest.TestCase):
         for requirement in self.REQUIREMENTS:
             (line,) = [text for text in found if f"[FAIL] widgets: {requirement}: " in text]
             self.assertIn(". Fix: ", line)
-        for fix in (f"olivercode bootstrap {self.repo}", f"olivercode policy init {self.repo}", "olivercode sync-hooks"):
+        for fix in (f"olivercode bootstrap {self.repo}", f"olivercode policy init {self.repo}", "olivercode sync-hooks",
+                    "add a test for the code that matters most to widgets"):
             self.assertIn(fix, out)
+        (branches,) = [text for text in found if "[FAIL] widgets: branches: " in text]
+        self.assertIn(f"origin has branches besides {self.branch}: story/9-stray (not safe to delete: merged into {self.branch}, and clean keeps it). Fix: ", branches)
+        with mock.patch.object(placement, "_open_pr", return_value=False):
+            _, out = self.check()
+        self.assertIn(f"story/9-stray (safe to delete: merged into {self.branch})", out)
         self.assertEqual(len(self.REQUIREMENTS), result[1])
+
+    def test_a_branch_check_that_cannot_reach_origin_is_skipped_and_not_passed(self):
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "gone.git"))
+        result, out = self.check()
+        (line,) = self.lines(out)
+        self.assertIn("[WARN] widgets: branches: origin cannot be reached, so the branch check is skipped. Fix: git -C ", line)
+        self.assertEqual((1, 0, 1), result, out)  # OliverCode's own checkout passes; the widgets repo is skipped, not passed
+        git(self.repo, "remote", "remove", "origin")
+        self.assertEqual((1, 0, 1), self.check()[0])
 
     def test_the_printed_commands_close_the_ignore_and_validation_naming_gaps(self):
         (self.repo / ".gitignore").write_text("*.key")  # no final newline
@@ -261,17 +286,21 @@ class TestRepoStandards(unittest.TestCase):
 
     def test_an_exception_not_yet_expired_prints_as_exception_and_fails_nothing(self):
         (self.repo / ".olivercode" / "policy.json").unlink()
+        git(self.repo, "rm", "-q", "tests/test_widgets.py")
         contract = self.repo / "docs" / "repo-structure-contract.md"
-        base = contract.read_text() + "\n## Contract exceptions\n\n- permission-policy: not needed yet. Expires "
-        contract.write_text(base + date.today().isoformat() + "\n")
+        base = contract.read_text() + "\n## Contract exceptions\n\n"
+        contract.write_text(base + f"- permission-policy: not needed yet. Expires {date.today()}\n- tests: no test yet. Expires {date.today()}\n")
         result, out = self.check()
-        (line,) = self.lines(out)
-        self.assertIn("[EXCEPTION] widgets: permission-policy: not needed yet", line)
+        self.assertEqual(2, len(self.lines(out)), out)
+        self.assertIn("[EXCEPTION] widgets: permission-policy: not needed yet", out)
+        self.assertIn("[EXCEPTION] widgets: tests: no test yet", out)
         self.assertEqual(0, result[1], out)
-        contract.write_text(base + (date.today() - timedelta(days=1)).isoformat() + "\n")
+        expired = date.today() - timedelta(days=1)
+        contract.write_text(base + f"- permission-policy: not needed yet. Expires {expired}\n- tests: no test yet. Expires {expired}\n")
         result, out = self.check()
         self.assertIn("[FAIL] widgets: permission-policy", out)
-        self.assertEqual(1, result[1])
+        self.assertIn("[FAIL] widgets: tests", out)
+        self.assertEqual(2, result[1])
 
     def test_a_repo_that_did_not_adopt_gets_one_information_line(self):
         self.break_all()
@@ -283,8 +312,6 @@ class TestRepoStandards(unittest.TestCase):
             self.assertEqual(0, result[1], out)
 
     def test_health_changes_no_file_or_commit_and_names_no_past_commit(self):
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-qn", "-m", "a commit with no story reference")
         self.break_all()
 
         def state():
