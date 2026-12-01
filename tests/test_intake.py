@@ -28,6 +28,9 @@ class TestSizeAndPriority(unittest.TestCase):
         self.assertEqual("P0", intake.priority_of({"title": "A leaked secret", "body": ""}))
         self.assertEqual("P1", intake.priority_of({"title": "The run is broken", "body": ""}))
         self.assertEqual("P2", intake.priority_of({"title": "Add a flag", "body": ""}))
+        self.assertEqual("P2", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}))  # #1867
+        self.assertEqual("P1", intake.priority_of({"title": "x", "body": "**Priority:** P1. Size: S."}))
+        self.assertEqual("P3", intake.priority_of({"title": "A leaked secret", "body": "Priority: P3. Size: S."}))
 
 
 def _own_origin(case):
@@ -406,6 +409,11 @@ class TestBugIntake(unittest.TestCase):
         self.stop("Close refused: no commit")
         self.run_bugs("COVERED #12\nOpen story 12 covers it.", opened=[{"number": 12, "title": "t"}])
         self.assertIn(["-X", "POST", "repos/o/r/issues/12/comments"], [c[:3] for c in self.calls])
+        self.stop("Close refused: other")
+        self.calls.clear()
+        self.run_bugs("COVERED #13\nStory 13 is closed.", opened=[{"number": 12, "title": "t"}])
+        self.assertNotIn("repos/o/r/issues/13/comments", [c[2] for c in self.calls if "POST" in c])  # a closed story is neither commented on nor recorded
+        self.assertNotIn("story", json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: other")])
 
     def test_rows_older_than_bug_seen_json_are_never_read_and_a_run_reads_three(self):
         self.stop("Close refused: old", at="2000-01-01T00:00:00Z")
@@ -511,6 +519,13 @@ class TestBugIntake(unittest.TestCase):
         self.stop(reason)
         self.run_bugs("", opened=[{"number": 30, "title": "t", "author_association": "NONE"}])
         self.assertEqual([], self.calls)
+        reopened = {"verdict": "bug", "story": 31, "repo": str(intake.OC_ROOT), "at": "2998-01-01T00:00:00Z"}
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
+        closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed"}), stderr="")
+        with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):  # a story filed in OliverCode's origin reopens there (#1867)
+            self.run_bugs("", gh=lambda args: closed if args == ["repos/me/oc/issues/31"] else self.gh(args))
+        self.assertEqual([["-X", "PATCH", "repos/me/oc/issues/31", "-f", "state=open"]], [c for c in self.calls if "PATCH" in c])
+        self.assertIn("repos/me/oc/issues/31/comments", [c[2] for c in self.calls if "POST" in c])
 
     def test_a_pull_request_run_is_skipped_and_the_older_runs_are_judged(self):  # #1630
         def failed(rows, runs):

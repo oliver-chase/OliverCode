@@ -27,10 +27,10 @@ FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start
 
 
 def priority_of(story):
-    """The Priority line the story states, else P0 for security and data loss, P1 for a defect, P2 for the rest."""
+    """The Priority the board reads from the story (its Priority line, bold or not, else a label), else P0 for security and data loss, P1 for a defect, P2 for the rest."""
+    if board := open_issues.priority(story):
+        return board
     text = f"{story.get('title') or ''}\n{story.get('body') or ''}"
-    if m := re.search(r"Priority:\s*(P[012])\b", story.get("body") or ""):
-        return m.group(1)
     return "P0" if SECURITY.search(text) else "P1" if DEFECT.search(text) else "P2"
 
 
@@ -983,10 +983,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             elif c.get("own") and not maintainer:
                 continue
             elif entry:
-                if entry.get("story") and entry["story"] not in open_numbers and c["at"] > entry.get("at", ""):
-                    gh(["-X", "PATCH", f"repos/{slug}/issues/{entry['story']}", "-f", "state=open"])
-                    gh(["-X", "POST", f"repos/{slug}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
-                    entry["at"] = c["at"]
+                if entry.get("story") and c["at"] > entry.get("at", ""):
+                    mine = agent_loop.origin_of(Path(entry["repo"])) if "repo" in entry else slug  # a story filed in another origin reopens there (#1867)
+                    closed = entry["story"] not in open_numbers if "repo" not in entry else epic_state(mine, entry["story"], gh) == "closed"
+                    if closed:
+                        gh(["-X", "PATCH", f"repos/{mine}/issues/{entry['story']}", "-f", "state=open"])
+                        gh(["-X", "POST", f"repos/{mine}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
+                        entry["at"] = c["at"]
                 continue
             if reads >= MAX_READS:
                 break
@@ -1013,8 +1016,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             entry = seen[c["sig"]] = {"verdict": answer.split()[0] if answer != "not a bug" else "not a bug", "at": c["at"]}
             if answer.startswith("covered"):
                 number = int(answer.split("#")[1])
-                entry["story"] = number
-                gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
+                if number in open_numbers:  # a closed story gets no comment and is not recorded (#1867)
+                    entry["story"] = number
+                    gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
             elif answer != "not a bug":
                 where = OC_ROOT if own_code(root, rest) else root
                 if where == OC_ROOT and not maintainer:
