@@ -60,6 +60,7 @@ CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
 # Stop before GitHub does: below this many GraphQL points every agent holds until the reset. 0 switches it off.
 POINTS_FLOOR = 500  # OLIVERCODE_GH_POINTS_FLOOR overrides it, read on each call so a test or session can change it
 POINTS_TTL = 60
+REUSE = 5
 LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit", re.IGNORECASE)
 
 
@@ -413,10 +414,10 @@ def _fetch_points() -> dict:
     return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2])}
 
 
-def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:
+def points_reading(fetch=None, now: float | None = None, fresh: bool = False, reuse: float = 0) -> dict:
     """The GraphQL points and REST requests GitHub reports left, saved in ~/.olivercode/gh-points.json. A `fresh` reading asks
     `gh api rate_limit` (which costs no points) and saves the answer. Without `fresh` the saved reading is used while it is under
-    POINTS_TTL old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
+    POINTS_TTL old. A `fresh` reading still reuses the saved one when it is under `reuse` seconds old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
     allows the call. OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all, so a test or offline run uses only the saved reading.
     Fails open."""
     now = now or time.time()
@@ -428,7 +429,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     recent = now - saved.get("at", 0) <= POINTS_TTL
     if os.environ.get("OLIVERCODE_GH_PROBE", "1") == "0":
         return saved if recent else {}
-    if recent and not fresh:
+    if recent and (not fresh or now - saved.get("at", 0) < reuse):
         return saved
     try:
         data = {"at": now, **(fetch or _fetch_points)()}
@@ -480,7 +481,7 @@ def _read_rows(now: float, window: int) -> list[dict]:
 
 def note_before(key: str, fetch=None, now: float | None = None) -> None:
     """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call. The reading is a fresh
-    one, so the drop measured in note_after is real. Fails open."""
+    one unless the refusal check took it under REUSE seconds ago, so the drop measured in note_after is real. Fails open."""
     try:
         now = now or time.time()
         path = home() / "gh-pending.json"
@@ -489,7 +490,7 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
         except (OSError, ValueError):
             pending = {}
         pending = {k: v for k, v in pending.items() if now - v["t"] < 600}
-        left = points_reading(fetch, now, fresh=True)
+        left = points_reading(fetch, now, fresh=True, reuse=REUSE)
         if "remaining" not in left:  # the read failed, so there is nothing to measure this call against
             return
         pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest"), "reset": left.get("reset")}
