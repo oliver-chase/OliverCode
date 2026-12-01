@@ -45,7 +45,7 @@ if [ -n "$GUARD_TOP" ] && [ -f "$GUARD_TOP/scripts/lib/repo_name_guard.py" ] && 
   rm -f "$GUARD_FILE"
   if [ "$GUARD_RC" -ne 0 ]; then
     echo "[commit-msg] BLOCKED: the message names another repo. Write \"another repo\" instead."
-    exit 1
+    block
   fi
 fi
 # sed quits at the first non-blank line, so a long message can close the pipe before printf finishes.
@@ -134,8 +134,8 @@ fi
 # test is anything under tests/ or named test_*, *_test.* or *.test.*, and a check script directly under
 # scripts/ named check-* or live-check*, which is itself the test it runs. An .html page is markup and
 # does not count: script worth a test belongs in a .js file, which does.
-CODE_CHANGED="$(staged_code --diff-filter=AM | grep -vE "$TEST_PATH" || true)"
-TEST_CHANGED="$(git diff --cached --name-only --no-renames --diff-filter=AM | grep -E "$TEST_PATH" || true)"
+CODE_CHANGED="$(staged_code --diff-filter=AMT | grep -vE "$TEST_PATH" || true)"
+TEST_CHANGED="$(git diff --cached --name-only --no-renames --diff-filter=AMT | grep -E "$TEST_PATH" || true)"
 if [ -n "$CODE_CHANGED" ] && [ -z "$TEST_CHANGED" ] \
     && ! printf '%s\n' "$MESSAGE" | grep -Eiq '^[[:space:]]*no test:[[:space:]]*[^[:space:]]'; then
   echo "[commit-msg] BLOCKED: this commit changes code and no test:"
