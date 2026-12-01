@@ -347,11 +347,14 @@ class GhAuth(unittest.TestCase):
     def test_a_signed_in_gh_passes(self):
         self.assertEqual(quiet(health._check_gh_auth, self.fake(0))[0], (1, 0, 0))
 
-    def test_a_token_without_the_project_scope_fails_one_line_naming_the_refresh(self):
-        result, out = quiet(health._check_gh_auth, self.fake(0, "'repo'"))
-        self.assertEqual(result, (0, 1, 0))
-        self.assertEqual(1, out.count("[FAIL]"))
-        self.assertIn("gh auth refresh -s project", out)
+    def test_a_token_without_the_repo_or_project_scope_fails_one_line_naming_both_and_the_refresh(self):
+        for scopes in ("'repo'", "'project'"):
+            with self.subTest(scopes):
+                result, out = quiet(health._check_gh_auth, self.fake(0, scopes))
+                self.assertEqual(result, (0, 1, 0))
+                self.assertEqual(1, out.count("[FAIL]"))
+                self.assertIn("repo and project", out)
+                self.assertIn("gh auth refresh -s project,repo", out)
 
     def test_a_signed_out_gh_warns_and_names_the_fix(self):
         result, out = quiet(health._check_gh_auth, self.fake(1))
@@ -882,8 +885,11 @@ class ChatStart(Transcripts):
     def test_a_summary_within_the_first_calls_is_counted(self):
         self.chat("early", self.reply(40_000), self.summary(120_000, uuid="e"), self.reply(50_000, "m2"))
         self.chat("late", *[self.reply(40_000, f"l{i}") for i in range(21)], self.summary(120_000, uuid="l"))
+        self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
         _, out = self.check()
         self.assertIn("1 chat(s) summarized within their first 20 calls", out)
+        calls = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
+        self.assertEqual(2, len(calls))
 
     def test_no_transcript_says_no_starting_size_is_measured(self):
         result, out = self.check()
