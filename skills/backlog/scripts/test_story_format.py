@@ -81,19 +81,25 @@ class StorySize(unittest.TestCase):
                                                "Files area: a.py, b.py, c.py, d.py, e.py")
         self.assertEqual([], sf.check_body(five))
         [(part, fix)] = sf.check_body(five.replace("e.py", "e.py, f.py"))
-        self.assertEqual("Files area names 6 files", part)
-        self.assertEqual("split it into stories of five files or fewer, one fix each", fix)
+        self.assertEqual("Files area names 6 code files", part)
+        self.assertEqual("split it into stories of five code files or fewer, each with its own tests and guides", fix)
 
     def test_only_paths_are_counted_as_files(self):
         def area(text, extra=""):
             return sf.check_body(body("story-good.body").replace(
                 "Files area: skills/backlog/scripts/check_story_format.py", extra + "Files area: " + text))
         for five in ("a.py, b.py, c.py, d.py and e.py", "a.py (new), b.py, c.py, d.py, `e.py` (a new file).",
-                     "a.py, b.py, c.py, Makefile and LICENSE", "a.py, b.py, c.py, d.py, and the new e.py"):
+                     "a.py, b.py, c.py, Makefile and LICENSE", "a.py, b.py, c.py, d.py, and the new e.py",
+                     "a.py, b.py, c.py, d.py, e.py, tests/test_a.py and README.md"):
             self.assertEqual([], area(five), five)
-        for six in ("a.py, b.py, c.py, d.py, e.py, Makefile", "a.py, b.py, c.py, d.py, Makefile and LICENSE",
-                    "a.py b.py c.py d.py e.py f.py"):
-            self.assertEqual(["Files area names 6 files"], [p for p, _ in area(six)], six)
+        for six, part in (("a.py, b.py, c.py, d.py, e.py, Makefile", "6 code files"),
+                          ("a.py, b.py, c.py, d.py, Makefile and LICENSE", "6 code files"),
+                          ("a.py b.py c.py d.py e.py f.py", "6 code files"),
+                          ("docs/a.md, docs/b/c.md, README.md, CHANGELOG.md, docs/d.md, docs/e.md", "6 files"),
+                          ("tests/test_a.py, tests/test_b.py, tests/test_c.py, tests/test_d.py, tests/test_e.py, tests/test_f.py", "6 files"),
+                          ("skills/backlog/SKILL.md, skills/backlog/references/a.md, skills/backlog/references/b.md, "
+                           "skills/backlog/references/c.md, skills/backlog/references/d.md, skills/backlog/references/e.md", "6 code files")):
+            self.assertEqual([f"Files area names {part}"], [p for p, _ in area(six)], six)
         removes = "Removes tests: tests/test_a.py::test_x\n"
         self.assertEqual([], area("tests/test_a.py and tests/test_b.py (new)", removes))
         [(part, _)] = area("tests/test_a.py and Makefile", removes)
@@ -316,6 +322,9 @@ class StoryFormat(unittest.TestCase):
             self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True))
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotRegex(skill, r"(?i)pull request|\bweekly\b|ask where a config|Which dimension should I check")
+        for text in (TEMPLATE.read_text(encoding="utf-8"), skill):  # the file limit guidance matches (#1828)
+            self.assertRegex(text, r"(?i)only code files count")
+            self.assertRegex(text, r"(?i)carries its tests and guide updates in its own story")
 
     def test_a_story_without_gherkin_is_rejected_with_a_fix(self):
         problems = sf.check_body(body("story-no-gherkin.body"))

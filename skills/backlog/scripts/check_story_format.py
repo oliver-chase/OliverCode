@@ -56,6 +56,7 @@ SHRINK = re.compile(
     + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
     r"\s+(?:removed|cut|merged|consolidated|shrunk|shrinks?)" + NOUN_ENDS, re.I)
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
+GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit (#1828)
 REMOVES_TESTS = re.compile(r"^\W*Removes tests:", re.I | re.M)
 DO_LIST = re.compile(r"^\*\*Do\*\*[ \t]*$(.*?)(?=^\*\*[^*\n]+\*\*[ \t]*$|\Z)", re.M | re.S)
 DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test (#1794)
@@ -172,8 +173,12 @@ def size_problems(body, size, title=""):
         problems.append((f"Size {size} is too large for a Story",
                          "a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group"))
     entries = paths_of(body)
-    if len(entries) > MAX_FILES:
-        problems.append((f"Files area names {len(entries)} files", "split it into stories of five files or fewer, one fix each"))
+    code = [e for e in entries if not TEST_PATH.search(e) and not GUIDE_PATH.search(e)]
+    counted = code or entries  # a story that names no code file counts every file it names (#1828)
+    if len(counted) > MAX_FILES:
+        problems.append((f"Files area names {len(counted)} {'code ' if code else ''}files",
+                         "split it into stories of five code files or fewer, each with its own tests and guides" if code
+                         else "split it into stories of five files or fewer, one fix each"))
     target = LINE_TARGET.search(QUOTED.sub("", "\n".join(SCENARIO_LINE.findall(body))))
     if target:
         problems.append((f"Line target \"{target.group(0)}\" in a scenario",
