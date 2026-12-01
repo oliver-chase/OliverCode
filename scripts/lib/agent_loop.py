@@ -351,12 +351,13 @@ def restart_model(session: str, base: str) -> str:
     so an escalation survives a restart. `base` for a story whose last build did not get that far, or whose log cannot be read. A build the reader
     failed on is left out, so the build before it still decides (#1489)."""
     reached = before = 0
+    slug = STORY_SLUG.get(session)  # rows of another repo's same-numbered story are left out (#1860)
     for line in run_log_lines():
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(row, dict) or row.get("story") != session:
+        if not isinstance(row, dict) or row.get("story") != session or (slug and row.get("slug", slug) != slug):
             continue
         if row.get("review") == "none":
             reached = before
