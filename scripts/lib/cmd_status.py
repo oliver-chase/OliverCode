@@ -278,10 +278,11 @@ def _stage_seconds(rows: list[dict]) -> dict:
 
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
-    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing (#1291)."""
-    found = []
-    for story in dict.fromkeys(str(r.get("story")) for r in log if r.get("stage") == "landed"):
-        rows = _story_rows(log, story, upto="landed")
+    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing (#1291). A story is keyed by
+    its repo as well, so a number two repos reuse is two stories (#1863)."""
+    found, tagged = [], tag_repos(log)
+    for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
+        rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
         done = rows[-1]
         took = {**dict.fromkeys(STAGES, 0), **_stage_seconds(rows)}
         first = next(r for r in rows if r.get("stage"))
@@ -350,7 +351,7 @@ def watch_line(row: dict, log: list[dict]) -> str:
     stamp = local_config.local_time(_epoch(row.get("at")) or time.time(), "%H:%M %Z")
     n = str(row.get("story")).rsplit("-", 1)[-1]
     if row["stage"] == "landed":
-        done = next((f for f in landings(log) if f["story"] == row["story"]), None)
+        done = next((f for f in landings(log) if f["story"] == row["story"] and f["repo"] == row.get("repo")), None)
         return f"{stamp} #{n} in {row.get('repo')}: landed" + (f". {landing_detail(done)}" if done else ".")
     return f"{stamp} #{n} in {row.get('repo')}: {row['stage']}" + (f" ({row['reason']})" if row.get("reason") else "")
 
@@ -1702,7 +1703,11 @@ def _safe(value, limit: int | None = 160) -> str:
     """VALUE as _text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a
     secret. Both are checked before the cut, so no part of one slips through (#1662)."""
     flat = " ".join(str(value or "").split())
-    if cmd_owner._SECRET.search(flat) or any(shape.search(flat) for shape in _secret_shapes()):
+    try:
+        shapes = _secret_shapes()
+    except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes (#1863)
+        return "(left out, since the secret patterns could not be read)"
+    if cmd_owner._SECRET.search(flat) or any(shape.search(flat) for shape in shapes):
         return "(left out, since it looks like it holds a secret)"
     return _text(EMAIL.sub("(email left out)", flat), limit)
 
