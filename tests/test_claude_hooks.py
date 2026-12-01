@@ -108,6 +108,8 @@ class TestCommitGuard(RepoCase):
         "git -c alias.ci='!f() { git commit \"${@}\"; }; f' ci -n -m x",
         "git -c alias.ci='!git -c alias.ci=\"commit -n\" ci' ci -m x", "V='commit -n' git --config-env=alias.ci=V ci -m x",
         "/usr/bin/git commit -n -m x", "echo `git commit -n -m x`",
+        "git commit -n -F - <<EOF\nit's here\nEOF", "if true; then git commit -n; fi", "! git commit -n",
+        "for f in a; do git commit -n; done", "bash <<EOF\ngit commit -n\nEOF",
     )
     OVERRIDES = (
         "git -c core.hooksPath=/dev/null commit -m x", "git -ccore.hooksPath=/dev/null commit -m x",
@@ -126,7 +128,7 @@ class TestCommitGuard(RepoCase):
         "git config core.hooksPath .githooks && git commit -m x",  # the fix the refusal recommends
         "git config --local core.hooksPath ./.githooks; git commit -m x", "git config core.hooksPath && git commit -m x",
         "git commit -m -n", "git commit -mnote", "git commit -F notes.txt", 'echo "git commit -n" > notes.txt',
-        "git commit -uno -m x", "git commit -Snewkey -m x", "git commit -auno -m x", 'bash -c "git commit -m x"',
+        "cat > f <<EOF\ngit commit -n\nEOF", "git commit -uno -m x", "git commit -Snewkey -m x", "git commit -auno -m x", 'bash -c "git commit -m x"',
     )
 
     def test_every_skip_and_override_is_refused_and_ordinary_commits_pass(self):

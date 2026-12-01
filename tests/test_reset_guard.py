@@ -51,6 +51,10 @@ class TestResetGuard(unittest.TestCase):
         self.assertIn("uncommitted", reset_guard.reason(f"git -C {self.wt} reset --hard", self.main.parent))
         self.assertIn("uncommitted", reset_guard.reason("echo x && git reset --hard HEAD", self.wt))
 
+    def test_keywords_and_shortened_flags_are_read(self):
+        for command in ("git reset --har", "if true; then git reset --hard; fi", "! git reset --hard", "for f in a; do git reset --hard; done"):
+            self.assertIn("main checkout", reset_guard.reason(command, self.main), command)
+
     def test_other_resets_and_other_commands_are_allowed(self):
         (self.wt / "f").write_text("b\n", encoding="utf-8")
         for command in ("git reset --soft HEAD~1", "git reset HEAD f", "echo git reset --hard", "git status"):
