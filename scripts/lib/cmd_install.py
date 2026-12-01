@@ -343,7 +343,8 @@ REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "i
 
 # Each launcher command an older release had, with what replaces it.
 REMOVED_COMMANDS = {
-    "board sync": "closing a story with the backlog skill sets its card, and a board sweep reports the rest",
+    "board groom": "a heads down run grooms the board before its first drain, and a board sweep through the backlog skill reports the rest",
+    "board sync":"closing a story with the backlog skill sets its card, and a board sweep reports the rest",
     "conform": "`olivercode health` checks this machine and the hooks of your private repos",
     "decisions": "`olivercode owner done ID --answer` records an answer to a queued question, and the saved records stay",
     "fleet-sync": "nothing pulls or pushes your repos for you, so run git pull and git push in each",
