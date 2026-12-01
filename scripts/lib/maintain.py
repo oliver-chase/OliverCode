@@ -48,7 +48,8 @@ LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
 TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
-UNCOUNTED = {TEMP_STEP, STORAGE_STEP}
+IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures (#1840)
+UNCOUNTED = {TEMP_STEP, STORAGE_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
@@ -368,18 +369,28 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         removed = [l for l in lines if l.startswith("REMOVE")]
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
+    busy = []  # kept while in use: the report names them, the owner is never asked (#1840)
     for wt in trees:
         if str(wt.path) in gone:
             continue
-        why = "uncommitted changes" if wt.dirty else placement.held_reason(wt) if wt.merged else f"commits not on the default branch ({wt.branch or 'detached'})"
+        if placement._runs_olivercode(wt.path):  # the running checkout is never named: the daily tidy asks nothing about it
+            continue
+        if wt.dirty:
+            why, owner = "uncommitted changes", True
+        elif not wt.merged:
+            why, owner = f"commits not on the default branch ({wt.branch or 'detached'})", True
+        else:
+            why, owner = placement.held_reason(wt), False
         if why:
             age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
-            kept.append(f"{wt.path} ({why}; last commit {age})")
+            (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
     if removed:
         what = f"{len(removed)} merged and clean worktree(s)"
         found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
     if kept:
         found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
+    if busy:
+        found.append(Problem(IN_USE_STEP, f"{len(busy)} worktree(s) stay while in use:\n    " + "\n    ".join(busy)))
     if ps_text is None:
         ps_text = subprocess.run(["ps", "-axo", "pid=,etime=,user=,comm="], capture_output=True, text=True, timeout=20).stdout
     stray = _stray_processes(ps_text, os.getpid())
@@ -887,7 +898,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or _hooks_queues_it(p) or (p.step == "hooks" and p.unread):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637)
+        elif p.step in REPORT_ONLY or _hooks_queues_it(p) or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637); a check only run asks nothing about a kept worktree (#1840)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
