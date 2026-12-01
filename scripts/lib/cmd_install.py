@@ -25,6 +25,7 @@ from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_state
+from lib.cli import COMMANDS, first_sentence
 from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                                low_window, low_window_note, role_line)
 from lib import queue_shim as _queue_shim
@@ -173,10 +174,45 @@ def install_is_behind(claude_dir: Path, oc_root: Path) -> bool:
     return record is not None and record.get("stamp") != setup_stamp(oc_root)
 
 
-def _write_record(claude_dir: Path, links: dict[str, str], stamp: str = "") -> None:
+WALKTHROUGH = "Ask Claude for a walkthrough of these, or run `olivercode guide tour` for every feature and setting."
+
+
+def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
+    """Each command, skill and mode this checkout ships, by kind: name -> the one line `olivercode guide tour` gives it (#1825)."""
+    commands: dict[str, str] = {}
+    for cmd, desc in COMMANDS:
+        commands.setdefault(cmd.split()[1], first_sentence(desc))
+    return {"commands": commands, "skills": dict(cmd_guide.skill_triggers(oc_root)),
+            "modes": {name.rstrip(":"): line for name, line in cmd_guide.MODE_LINES.items()}}
+
+
+def new_features(claude_dir: Path, shipped: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """What the checkout ships that the install record does not hold, by kind. A first install has no record and names nothing. A record
+    from a release that kept no names knew every command and the skills it linked, and no mode."""
+    record = _load_record(claude_dir)
+    if record is None:
+        return {}
+    known = record.get("shipped") or {"commands": shipped["commands"], "modes": {},
+                                      "skills": {k.removeprefix("skills/") for k in _read_record(claude_dir) if k.startswith("skills/")}}
+    return {kind: {name: line for name, line in lines.items() if name not in known.get(kind, ())} for kind, lines in shipped.items()}
+
+
+def new_features_text(features: dict[str, dict[str, str]]) -> str:
+    """The section install prints for what it brought: each new mode with how to ask for it, then each new skill and command. Empty when nothing is new."""
+    if not any(features.values()):
+        return ""
+    out = ["New in this OliverCode"]
+    for kind, title in (("modes", "Modes, and how to ask for each"), ("skills", "Skills"), ("commands", "Commands")):
+        if features.get(kind):
+            out += [f"  {title}"] + [f"    {name}: {line}" for name, line in features[kind].items()]
+    return "\n".join(out + ["", WALKTHROUGH])
+
+
+def _write_record(claude_dir: Path, links: dict[str, str], stamp: str = "", shipped: dict | None = None) -> None:
     path = claude_dir / INSTALL_RECORD
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"links": links, **({"stamp": stamp} if stamp else {})}, indent=2, sort_keys=True) + "\n")
+    data = {"links": links, **({"stamp": stamp} if stamp else {}), **({"shipped": shipped} if shipped else {})}
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     tmp.replace(path)
 
 
@@ -742,6 +778,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     _inherit_local_config(oc_root, claude_dir)
     _inherit_memory(oc_root, claude_dir)
     first_install = _read_record(claude_dir) is None
+    shipped = shipped_features(oc_root)
+    features = new_features(claude_dir, shipped)  # read before this install writes the record
     print("OliverCode install — activating this checkout in ~/.claude")
     print("=" * 40)
 
@@ -827,7 +865,8 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     expected.update({f"skills/{name}": source for name, source in wanted.items()})
     written = {k: os.readlink(claude_dir / k) for k, src in expected.items()
                if (claude_dir / k).is_symlink() and (claude_dir / k).resolve() == src.resolve()}
-    _write_record(claude_dir, written)  # no stamp yet, so an install that stops or fails below still reads as behind
+    # no stamp yet, so an install that stops or fails below still reads as behind; the names stay, so what it brought is shown again
+    _write_record(claude_dir, written, shipped=(_load_record(claude_dir) or {}).get("shipped"))
 
     at[0] = "launcher"
     try:
@@ -915,11 +954,14 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         print("Board step skipped here. Run `olivercode install` in your own terminal, or `olivercode backlog-setup DIR --apply` for each repo.")
     at[0] = "closing"
     print(closing_lines(oc_root))
+    if features_text := new_features_text(features):
+        print()
+        print(features_text)
     if first_install:
         print()
         print(INTRODUCTION)
     if not failed:
-        _write_record(claude_dir, written, setup_stamp(oc_root))
+        _write_record(claude_dir, written, setup_stamp(oc_root), {kind: sorted(lines) for kind, lines in shipped.items()})
     return 1 if failed else 0
 
 
