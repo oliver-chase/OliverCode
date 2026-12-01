@@ -402,8 +402,15 @@ class TestHeadsDown(HeadsDownCase):
     def test_a_start_after_a_run_whose_process_is_gone_is_taken(self):
         io = FakeDrains()
         self.start(io)
+        for key in ("goal:1", "other:1"):
+            cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", extra={"key": key})
+        still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
+        self.assertEqual(1, self.start(io)[0])
+        self.assertEqual(["goal:1", "other:1"], still_open())  # a refused start closes nothing
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
+        self.assertEqual(["other:1"], still_open())
+        self.assertEqual("a newer heads down run started", cmd_headsdown.cmd_owner.items()[0]["reason"])
 
     def test_a_start_with_an_unknown_repo_or_a_cap_of_nothing_writes_no_record(self):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
