@@ -5,6 +5,7 @@ appears in this file.
 """
 
 import json
+import os
 import shutil
 
 from _support import git
@@ -118,6 +119,31 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
                     self.assertIn(word, out)
                 for word in case["absent"]:
                     self.assertNotIn(word, out.lower())
+
+    def stub_gh(self, body):
+        """A gh on PATH that logs each call to gh.log, then runs `body`."""
+        bin_dir = self.tmp.parent / (self.tmp.name + "-bin")
+        bin_dir.mkdir(exist_ok=True)
+        stub = bin_dir / "gh"
+        stub.write_text(f'#!/bin/sh\necho "$@" >> "{bin_dir}/gh.log"\n{body}\n')
+        stub.chmod(0o755)
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}, bin_dir / "gh.log"
+
+    def test_the_owner_type_is_asked_once_and_a_failed_lookup_keeps_the_personal_rule(self):
+        git(self.tmp, "remote", "add", "origin", "https://github.com/acme-widgets/repo.git")
+        env, log = self.stub_gh("echo Organization")
+        self.stage("a.txt", "plain\n")
+        self.assertAllowed(**env)
+        self.assertAllowed(**env)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        # An org owner passes where a failed lookup blocks the same file.
+        self.stage("a.txt", "by acme-widgets\n")
+        self.assertAllowed(**env)
+        (self.tmp / ".git" / "oc-owner-type").unlink()
+        env, log = self.stub_gh("exit 1")
+        self.assertIn("a.txt:1", self.assertBlocked("owner identifier", **env).stdout)
+        self.assertFalse((self.tmp / ".git" / "oc-owner-type").exists())
 
     def test_a_missing_python_blocks_because_the_scan_could_not_run(self):
         self.stage("a.txt", "plain\n")
