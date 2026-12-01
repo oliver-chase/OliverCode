@@ -106,7 +106,7 @@ class TestDispatch(DispatchCase):
     def test_a_ready_story_builds_headless_through_drains_sequence_with_no_run_flag(self):
         code, out, io = self.run_dispatch()
         self.assertEqual((0, ["claim", "build", "land", "close", "release"]), (code, io.steps))
-        self.assertIn("Story #77 landed and closed", out)
+        self.assertIn("Story #77 closed", out)
         self.assertEqual("Fixture story title", io.issue["title"])
 
     def test_the_story_runs_the_same_work_story_drain_uses(self):
@@ -373,7 +373,7 @@ class TestDispatchRun(DispatchCase):
         io.commits = lambda wt: 0
         code, out, _ = self.run_dispatch(io=io)
         self.assertEqual((0, ["claim", "close", "release"]), (code, io.steps))
-        self.assertIn("landed and closed", out)
+        self.assertIn("Story #77 closed", out)
 
     def test_a_story_is_never_closed_unless_its_commit_is_on_the_default_branch(self):
         io = RunIo()

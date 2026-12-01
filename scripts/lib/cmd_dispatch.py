@@ -32,6 +32,7 @@ HEADLESS_RULES = """Builder rules:
 - Commit and stop. The runner validates the commit, lands it with `olivercode land`, logs the story and closes it, so you never validate, land, log or close
 - Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
+- When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
 - {model}. When you wait for a result, end your turn and never poll
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
@@ -351,5 +352,5 @@ def _build(io, cmd_drain, story: dict, n: int, worktree) -> int:
     io.claim(n)
     io.beat([n])
     closed, _used = cmd_drain.work_story(io, story, cmd_drain.new_state())
-    print(f"Story #{n} {'landed and closed' if closed else 'stayed open and is back on Ready; the reason is in its comment'}. Branch story/{n} in {worktree}.")
+    print(f"Story #{n} {'closed' if closed else 'stayed open and is back on Ready; the reason is in its comment'}. Branch story/{n} in {worktree}.")
     return 0 if closed else 1

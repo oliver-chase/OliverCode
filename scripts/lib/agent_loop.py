@@ -678,7 +678,7 @@ def exit_reason(reply: dict, n: int, resumed: bool = False, unit: str = "round")
 def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, model_name: str = "",
              run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
-    changed nothing in the worktree, the latter with 'idle' (#1531), or when a round left no commit and no changed file (#1582), and 'capped' when the story's spend reached BACKSTOP (#1513). A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first (#975, #1548), and a reader that gave
+    changed nothing in the worktree, the latter with 'idle' (#1531), or when a round left no commit and no changed file (#1582), which adds 'no_commit' (#1793), and 'capped' when the story's spend reached BACKSTOP (#1513). A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first (#975, #1548), and a reader that gave
     no verdict twice adds 'reader_failed' with the cause (#1489). Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
     with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read (#1299, #1677).
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records (#1026).
@@ -751,7 +751,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
                     "rounds": n, "tokens": tokens, "summary": summary}
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
         if idle and not gitfiles.changed_paths(cwd) and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() == "0":
-            return {"done": False, "stuck": True, "reason": f"The builder finished with no commit on the branch and changed no file, so nothing is validated. Its reason: {summary.strip()[:2000] or 'none'}",
+            return {"done": False, "stuck": True, "no_commit": True, "reason": f"The builder finished with no commit on the branch and changed no file, so nothing is validated. Its reason: {summary.strip()[:2000] or 'none'}",
                     "rounds": n, "tokens": tokens, "summary": summary}
         if repo:
             log_stage(session, repo, "validating")

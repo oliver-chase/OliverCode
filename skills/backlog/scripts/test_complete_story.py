@@ -57,7 +57,35 @@ class CompleteStory(unittest.TestCase):
         self.run_it("no-builder.json")  # nothing was written, so the copy stays
         self.assertTrue(self.copy.exists())
 
-    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True):
+    def test_a_report_closes_with_no_builder_entry_and_only_with_run_output_and_no_unlanded_commit(self):  # #1793
+        for held, evidence, code, said in ((None, "Run output:\nOK", 0, "closed"), (None, "all met", 1, "no run output"),
+                                           ("branch story/54 holds a commit", "Run output:\nOK", 1, "holds a commit")):
+            with self.subTest(held=held, evidence=evidence), unittest.mock.patch.object(cs, "unlanded", return_value=held):
+                got, text, calls = self.run_it("no-builder.json", evidence=evidence, args=["--report"])
+                self.assertEqual(code, got, text)
+                self.assertIn(said, text)
+                self.assertEqual(code == 0, any("state=closed" in c for c in calls))
+
+    def test_a_story_branch_with_a_commit_the_default_branch_lacks_is_unlanded(self):  # #1793
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*a):
+                subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t" + chr(64) + "t.test", *a], capture_output=True, check=True)
+            self.assertIn("not shown to be free", cs.unlanded(7, tmp))  # no repository, so nothing is shown
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "one")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertIsNone(cs.unlanded(7, tmp))
+            git("branch", "story/7")
+            self.assertIsNone(cs.unlanded(7, tmp))
+            for ref in ("refs/heads/story/7", "refs/remotes/origin/story/7"):
+                with self.subTest(ref=ref):
+                    git("checkout", "-q", "--detach", "origin/main")
+                    git("commit", "-q", "--allow-empty", "-m", "two")
+                    git("update-ref", ref, "HEAD")
+                    self.assertIn("not on origin/main", cs.unlanded(7, tmp))
+                    git("update-ref", "-d", ref)
+
+    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=()):
         calls = []
 
         def runner(args):
@@ -89,7 +117,7 @@ class CompleteStory(unittest.TestCase):
         # `real` keeps the script's own gh runner, which counts its writes, and fakes only the process it starts
         faked = unittest.mock.patch.object(cs.subprocess, "run", lambda argv, **_: runner(argv[2:])) if real else contextlib.nullcontext()
         with faked:
-            code = cs.main(["--story", "54", "--config", cfg.name, "--evidence", evidence],
+            code = cs.main(["--story", "54", "--config", cfg.name, "--evidence", evidence, *args],
                            runner=cs.gh_api if real else runner, out=out, err=self.err, pushed=pushed, **({'live': live} if live else {}))
         out.flush()
         return code, out.buffer.getvalue().decode(), [" ".join(c) for c in calls]

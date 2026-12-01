@@ -8,7 +8,8 @@ that is gone starts no new story (#1480). The restarted drain leaves each story 
 files the P0 story that fixes it, unless an open story carries the failing line (#1787). A drain given
 an end time starts no new story or restart once it has passed (#1650). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
 while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
-clears what runs leave (#1712). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
+clears what runs leave (#1712). A builder that made no commit and changed no file closes its story only when a fresh reader passes its report as run output for
+every scenario, and otherwise the story waits in Backlog (#1793). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
 """
 
 from __future__ import annotations
@@ -74,6 +75,11 @@ POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of 
 CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict (#1715)
 SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts (#1328)
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
+MET = "the work was already met"  # the run log's reason for a story closed on its builder's report (#1793)
+REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the story's work is already met. The story may close on its report below only when "
+                "the report holds, for every scenario of the story, a line starting `Run output:` followed by output of a run that proves that scenario. Read or "
+                "search the worktree to check what the report claims. Answer PASS on the first line when every scenario is proven. Otherwise name each unproven "
+                "scenario on its own line and say why. " + agent_loop.VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe builder's report:\n{tail}")
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark (#1783)
@@ -537,6 +543,12 @@ class Io:
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
         return out
 
+    def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
+        """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario (#1793)."""
+        n = issue["number"]
+        task = f"Story #{n}: {issue['title']}\n\n{issue.get('body') or ''}"
+        return agent_loop.review(task, worktree, f"story-{n}", report, model_name=intake.models(issue, f"story-{n}")[1], brief=REPORT_BRIEF)
+
     def onto_base(self, worktree: Path, n: int) -> list[str]:
         """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks (#1689).
         A failed fetch, uncommitted changes, a detached HEAD, such as in an unfinished rebase, or a failed rebase leaves the branch and the files as they were.
@@ -699,25 +711,31 @@ class Io:
 
     def close_by_script(self, worktree: Path, n: int, why: str, stage: str = "landed") -> tuple[bool, str]:
         """Log the builder entry for the commit that names the story on origin's default branch, then close the story through complete_story.py
-        with the landing's output as its Run output (#912). `stage` is the run log row for the close: "landed" for a build, "closed" for a story already waiting in QA (#1377). Returns (closed, the refusal when the close was not made)."""
-        sha = self.landing_sha(n)
-        if not sha:
+        with the landing's output as its Run output (#912). `stage` is the run log row for the close: "landed" for a build, "closed" for a story already waiting in QA (#1377).
+        With "met" there is no commit and no builder entry: `why` is the report a fresh reader passed, which is the evidence, and the row says "closed" (#1793).
+        Returns (closed, the refusal when the close was not made)."""
+        met = stage == "met"
+        sha = "" if met else self.landing_sha(n)
+        if not met and not sha:
             return False, f"no commit for (#{n}) is on origin/{self.branch()}"
-        files = subprocess.run(["git", "-C", str(self.repo), "diff-tree", "--no-commit-id", "--name-only", "-r", sha], capture_output=True, text=True).stdout.split()
         config = self.repo / (LOCAL_BACKLOG_CONFIG if (self.repo / LOCAL_BACKLOG_CONFIG).is_file() else BACKLOG_CONFIG)
         scripts = OC_ROOT / "skills" / "backlog" / "scripts"
-        logged = subprocess.run([sys.executable, str(scripts / "log_action.py"), "--config", str(config), "--story", str(n), "--agent", self.agent,
-                                 "--role", "builder", "--commit", sha, "--files", str(len(files)), "--result", f"landed from {worktree.name}"],
-                                capture_output=True, text=True, cwd=self.repo, env=drain_env())
-        if logged.returncode != 0:
-            return False, (logged.stdout + logged.stderr).strip()[-500:]
-        evidence = f"Landed by {self.agent} from {worktree.name} on branch story/{n}.\n\nRun output:\n{why or 'pushed'}"
-        done = subprocess.run([sys.executable, str(scripts / "complete_story.py"), "--story", str(n), "--config", str(config), "--evidence", evidence],
+        if met:
+            evidence = f"No commit: {MET}, and a fresh reader passed this report of {self.agent}'s builder.\n\n{why}"
+        else:
+            files = subprocess.run(["git", "-C", str(self.repo), "diff-tree", "--no-commit-id", "--name-only", "-r", sha], capture_output=True, text=True).stdout.split()
+            logged = subprocess.run([sys.executable, str(scripts / "log_action.py"), "--config", str(config), "--story", str(n), "--agent", self.agent,
+                                     "--role", "builder", "--commit", sha, "--files", str(len(files)), "--result", f"landed from {worktree.name}"],
+                                    capture_output=True, text=True, cwd=self.repo, env=drain_env())
+            if logged.returncode != 0:
+                return False, (logged.stdout + logged.stderr).strip()[-500:]
+            evidence = f"Landed by {self.agent} from {worktree.name} on branch story/{n}.\n\nRun output:\n{why or 'pushed'}"
+        done = subprocess.run([sys.executable, str(scripts / "complete_story.py"), "--story", str(n), "--config", str(config), "--evidence", evidence, *(["--report"] if met else [])],
                               capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if done.returncode == 0:
             print(done.stdout + done.stderr, end="", flush=True)  # the epic check after the close reports here (#1713)
             size = self.line_counts(sha) if stage == "landed" else {}
-            agent_loop.log_stage(f"story-{n}", self.repo.name, stage, reason=why if stage == "closed" else "", **size)
+            agent_loop.log_stage(f"story-{n}", self.repo.name, "closed" if met else stage, reason=MET if met else why if stage == "closed" else "", **size)
             return True, ""
         return False, (done.stdout + done.stderr).strip()[-500:]
 
@@ -861,13 +879,13 @@ def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
 
 
 def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
-    """Close a landed story through complete_story.py, which accepts a commit on the engine branch as well as the default branch (#1330).
+    """Close a landed story, or with stage "met" one whose report a reader passed, through complete_story.py, which accepts a commit on the engine branch as well as the default branch (#1330).
     A refused close comments the gate's message, logs its one stopped row and raises CloseRefused (#912, #1291)."""
     closed, reason = io.close_by_script(worktree, n, why, stage=stage)
     if not closed:
         io.comment(n, f"Close refused by complete_story.py: {reason}")
         io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix (#1291, #1371)
-        notify(f"#{n} landed but didn't close. Nothing needed from you.")  # the gate's message stays in the comment and the stopped row
+        notify(f"#{n} needs you. The story says what to do." if stage == "met" else f"#{n} landed but didn't close. Nothing needed from you.")  # the gate's message stays in the comment and the stopped row
         raise CloseRefused(reason)
 
 
@@ -1007,6 +1025,24 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
+        if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report (#1793)
+            report = out.get("summary", "").strip()
+            verdict = io.read_report(issue, worktree, report)
+            if verdict["verdict"] == "pass":
+                try:
+                    finish(io, worktree, n, report, stage="met")
+                except CloseRefused:  # a rebuild would meet the same refusal, so it waits in Backlog
+                    io.set_card(n, {"status": "Backlog"})
+                    state["tokens"] += tokens
+                    raise
+                return True, tokens
+            if verdict["verdict"] == "findings":
+                io.saved.add(n)
+                io.comment(n, f"{IDLE} its builder left no commit on the branch, and the fresh reader did not pass the report as proof that the work is already met.\n\n"
+                              f"Unproven:\n{verdict['text'][:2000]}\n\nThe builder's report:\n{report[:2000] or 'none'}")
+                return False, tokens
+            out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
+                   else {"done": False, "reader_failed": verdict["text"]})
         if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted (#975, #1548)
             io.comment(n, held_comment(worktree, out["held"], out.get("earlier", "")))
             return False, tokens
