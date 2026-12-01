@@ -73,10 +73,11 @@ HEALTH="$(cd "$OC" && HOME="$H" oc health 2>&1)"  # read first: the fixes it nam
 FIXES="$(printf '%s\n' "$HEALTH" | sed -nE 's/^ *\[(FAIL|WARN)\] adopted-repo: .*Fix: //p' | awk '!seen[$0]++')"
 while IFS= read -r fix; do
   [ -n "$fix" ] || continue
+  fix="${fix//--story N/--story 1729}"  # the placeholder becomes a real bare story number, as the user would type it (#1820)
   out="$(cd "$OC" && HOME="$H" bash -c "$fix" 2>&1)" || fail "a fix health names for the adopted repo: $fix" "$out"
 done <<< "$FIXES"
 if [ -n "$(git -C "$ADOPTED" status --porcelain)" ]; then
-  out="$(git -C "$ADOPTED" add -A && git -C "$ADOPTED" commit -q -m "The fixes health names for the adopted repo (#1729)" 2>&1)" || fail "commit the fixes in the adopted repo" "$out"
+  out="$(git -C "$ADOPTED" add -A && git -C "$ADOPTED" commit -q -m "The fixes health names for the adopted repo (#1729)" -m "No test: files copied by olivercode bootstrap" 2>&1)" || fail "commit the fixes in the adopted repo" "$out"
 fi
 out="$(cd "$OC" && HOME="$H" oc health 2>&1)" || fail "olivercode health" "$(printf '%s\n' "$out" | grep -F '[FAIL]' || printf '%s\n' "$out")"
 step "olivercode sync-hooks" oc sync-hooks

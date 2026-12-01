@@ -41,6 +41,11 @@ def shipped(oc_root: Path, source: str, copy: Path) -> bool:
     return bool(blob) and blob in out(oc_root, "log", "--format=", "--raw", "--no-abbrev", "--", source, timeout=60).split()
 
 
+def story_ref(story: str) -> str:
+    """The story as the commit-msg gate reads it: a bare number becomes #N, and #N or owner/repo#N is written as given (#1820)."""
+    return f"#{story}" if story.isdigit() else story
+
+
 def commit_changes(repo: Path, paths: list[str], message: str) -> str:
     """The one commit helper for adoption commands (#775): commit PATHS with MESSAGE in one commit and say what happened.
 
