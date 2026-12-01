@@ -4,11 +4,13 @@
 OliverCode keeps this file at scripts/lib/smoke_runner.py. `olivercode bootstrap` copies it to a repo's scripts/smoke_runner.py and
 `olivercode sync-hooks` keeps that copy the same (#1610), so it imports the standard library only.
 
-    smoke_runner.py [REPO_ROOT [FOLDER...]]
+    smoke_runner.py [REPO_ROOT [FOLDER_OR_FILE...]]
 
 Named FOLDERs (relative to REPO_ROOT) replace the default tests/ and skills/*/scripts/ folders; each module in them runs and is
-named by its folder path, so two modules of the same name in two folders keep their own log and timing. A run that finds no
-module, or a named folder with none, exits 1 and says where it looked. A module still running after HANG_SECONDS is named with its
+named by its folder path, so two modules of the same name in two folders keep their own log and timing. A named test_*.py file
+runs alone, under its default name when it is in a default folder. A run that names a file can also import from REPO_ROOT, and it
+keeps the recorded timings of the modules it did not run. A run that finds no module, or a named path with none, exits 1 and says
+where it looked. A module still running after HANG_SECONDS is named with its
 running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
@@ -262,20 +264,36 @@ def share():
         mine.give(0)
 
 
+def tests_in(path: Path) -> list[Path]:
+    """The test modules a named path holds: a test_*.py file itself, or a folder's test_*.py files."""
+    if path.is_file():
+        return [path] if path.match("test_*.py") else []
+    return sorted(path.glob("test_*.py"))
+
+
 def modules(root: Path, folders: list[Path] | None = None) -> list[tuple[str, Path, str]]:
-    """(name, folder, module) for every test module, largest source first: the named folders when there are any, else the defaults."""
+    """(name, folder, module) for every test module, largest source first: those of the named folders and files when there are any,
+    else the defaults."""
+    default = [(p.stem, p) for p in sorted((root / "tests").glob("test_*.py"))]
+    default += [(f"{p.parent.parent.name}-{p.stem}", p) for p in sorted(root.glob("skills/*/scripts/test_*.py"))]
     if folders:
-        found = [("-".join([*Path(os.path.relpath(folder, root)).parts, p.stem]), folder, p.stem)
-                 for folder in folders for p in sorted(folder.glob("test_*.py"))]
+        names, named = {p.resolve(): name for name, p in default}, {}
+        for path in folders:
+            for p in tests_in(path):
+                parts = Path(os.path.relpath(p.parent, root)).parts
+                name = "-".join([*parts, p.stem])
+                if path.is_file():  # a file at the root must not take the name of the same module in tests/
+                    name = names.get(p.resolve(), name if parts else f"root-{name}")
+                named.setdefault(p.resolve(), (name, p.parent, p.stem))  # a file named twice runs once
+        found = list(named.values())
     else:
-        found = [(p.stem, p.parent, p.stem) for p in sorted((root / "tests").glob("test_*.py"))]
-        found += [(f"{p.parent.parent.name}-{p.stem}", p.parent, p.stem) for p in sorted(root.glob("skills/*/scripts/test_*.py"))]
+        found = [(name, p.parent, p.stem) for name, p in default]
     return sorted(found, key=lambda m: -(m[1] / f"{m[2]}.py").stat().st_size)
 
 
 def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
     mods = modules(root, folders)
-    empty = [f for f in folders or [] if not any(f.glob("test_*.py"))]
+    empty = [f for f in folders or [] if not tests_in(f)]
     if empty or not mods:
         where = empty or [root / "tests", root / "skills" / "*" / "scripts"]
         print(f"  No test module found in {', '.join(str(p) for p in where)}", file=out)
@@ -342,6 +360,8 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
         spent: dict[str, float] = {}
         for name, _, took in results:
             spent[name.split("#")[0]] = spent.get(name.split("#")[0], 0.0) + took
+        if any(f.is_file() for f in folders or []):
+            spent = {**load_timings(root), **spent}
         save_timings(spent, root)
         print(f"  Ran {ran} tests across {len(mods)} modules, all passed", file=out)
     return 0
@@ -349,7 +369,10 @@ def run(root: Path, out=sys.stdout, folders: list[Path] | None = None) -> int:
 
 def main(argv: list[str]) -> int:
     root = Path(argv[0]) if argv else ROOT
-    return run(root, folders=[root / a for a in argv[1:]] or None)
+    named = [root / a for a in argv[1:]]
+    if any(p.is_file() for p in named):  # as `python3 -m unittest FILE` at the root, so a test imports the repo's code
+        os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root.resolve()), os.environ.get("PYTHONPATH")]))
+    return run(root, folders=named or None)
 
 
 if __name__ == "__main__":
