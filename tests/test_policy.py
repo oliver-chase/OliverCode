@@ -115,8 +115,11 @@ class TestEvaluate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".olivercode").mkdir()
-            (root / ".olivercode" / "policy.json").write_text("{", encoding="utf-8")
-            self.assertEqual(policy.DEFAULT, policy.load(root))
+            for text in ("{", "[]", "[1, 2]"):
+                (root / ".olivercode" / "policy.json").write_text(text, encoding="utf-8")
+                self.assertEqual(policy.DEFAULT, policy.load(root), text)
+            (root / ".olivercode" / "policy.json").write_text('{"commands": null}', encoding="utf-8")
+            self.assertIsNone(policy.evaluate_bash(policy.load(root), "ls"))
 
     def test_a_shell_flag_cluster_or_eval_does_not_hide_a_force_push(self):
         for command in ('bash -lc "git push --force"', 'zsh -ic "git push -f"', 'sh -ec "git push --force"', 'eval "git push --force"'):
