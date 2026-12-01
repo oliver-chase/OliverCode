@@ -774,10 +774,12 @@ class TestUsageReport(unittest.TestCase):
         return [row("claimed", 0), row("building", 0), session("", 4), *retry, row("validating", 7, 120), session("-review", 8), row("landing", 9, 60),
                 row("landed", 10, 30, **(size or {}))]
 
-    def transcript(self, name: str, *messages):
+    def transcript(self, name: str, *messages, model: str | None = None, summaries: tuple = ()):
         folder = self.projects / "secret-client-folder"
         folder.mkdir(exist_ok=True)
-        lines = [json.dumps({"type": "assistant", "timestamp": at, "message": {"id": mid, "content": "private words", "usage": {"input_tokens": n}}}) for mid, at, n in messages]
+        lines = [json.dumps({"type": "assistant", "timestamp": at, "message": {"id": mid, "content": "private words", "usage": {"input_tokens": n}, **({"model": model} if model else {})}})
+                 for mid, at, n in messages]
+        lines += [json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": at}) for at in summaries]  # a summary in place of older messages (#1817)
         (folder / f"{name}.jsonl").write_text("\n".join(lines), encoding="utf-8")
 
     def report(self, days: int = 7):
@@ -883,8 +885,20 @@ class TestUsageReport(unittest.TestCase):
         self.assertIn("Current period, all sessions: input 101, output 0", chat)
         self.assertIn("Current period, runner: input 20, output 40", chat)
         self.assertIn("Previous period, all sessions: input 7, ", chat)
+        self.assertIn("Current period, chat steps: 2, cost per step unknown, no reply names a model with a price, and 0 summaries.", chat)
+        self.assertIn("Previous period, chat steps: 1, cost per step unknown, no reply names a model with a price, and 0 summaries.", chat)
         for private in ("private words", "secret-client-folder", "resumed.jsonl"):
             self.assertNotIn(private, text)
+
+    def test_chat_steps_average_the_price_of_the_priced_replies_count_summaries_and_leave_builders_out(self):  # #1817
+        self.write("run-log.jsonl", [{"story": "story-1", "repo": "r", "round": 1, "input": 5, "output": 0, "at": "2026-11-10T10:05:00Z", "session": "built"}])
+        self.transcript("priced", ("x", "2026-11-20T00:00:00Z", 1_000_000), model="claude-sonnet-5-5", summaries=("2026-11-20T00:00:05Z",))
+        self.transcript("unpriced", ("y", "2026-11-21T00:00:00Z", 1000))
+        self.transcript("built", ("z", "2026-11-10T00:00:00Z", 1_000_000), model="claude-sonnet-5-5", summaries=("2026-11-10T00:00:05Z",))
+        text = self.report()[1]
+        self.assertIn("Current period, chat steps: 2, cost per step $2.00 (API-price equivalent, not billed, partial: 1 of 2 steps have no price), "
+                      "and 1 summary.", text)
+        self.assertRegex(text, r"Previous period, chat steps[^:\n]*: 0, cost per step unknown, no chat reply is recorded, and 0 summaries\.")  # the note names the start
 
     def test_a_gap_reads_unknown_with_the_first_date_covered_and_never_zero(self):
         self.write("run-log.jsonl", self.story(3, 20, "", cost=None))

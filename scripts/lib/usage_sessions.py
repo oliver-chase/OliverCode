@@ -1,6 +1,7 @@
 """Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533) and a timed-out headless run (#1553),
 or all of them inside each of several windows for `status usage` (#1608). For a window's split it prices chat replies from RATES and times each session (#1661).
-It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815)."""
+It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815), and counts each window's chat steps
+and summaries for `status usage` (#1817)."""
 
 from __future__ import annotations
 
@@ -111,25 +112,51 @@ def _recent(projects: Path, oldest: float, times: list, failed: list):
                 yield path
 
 
-def usage_in(windows: list[tuple[float, float]], projects: Path | None = None) -> tuple[list[dict], float | None, int]:
+def summaries(path: Path) -> list[float]:
+    """The time of each summary Claude Code wrote into a transcript in place of older messages: its compact boundary lines (#1817). Raises OSError."""
+    times = []
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"compact_boundary"' in line:
+                try:
+                    times.append(datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00")).timestamp())
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+    return times
+
+
+def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, logged: set | frozenset = frozenset()) -> tuple[list[dict], list[dict], float | None, int]:
     """Every transcript on this computer summed inside each (start, end) window, start included and end not: the four token counts, each message id once across
-    all files, since a resumed session copies earlier messages into its own. Also the earliest time the transcripts cover, None
-    when there are none, and how many files or folders could not be read. A file last written before every window is not opened."""
+    all files, since a resumed session copies earlier messages into its own. Also each window's chat figures, for the sessions not in LOGGED (the builders):
+    {"steps": replies that record tokens, "priced": those with a rate, "dollars": their API-price dollars, "summaries": compact boundaries (#1817)}. Also the
+    earliest time the transcripts cover, None when there are none, and how many files or folders could not be read. A file last written before every window
+    is not opened. A builder's copy of a message is counted first, so a chat holding the same message adds nothing."""
     projects = projects or claude_dir() / "projects"
     totals = [dict.fromkeys(TOKENS, 0) for _ in windows]
+    chats = [{"steps": 0, "priced": 0, "dollars": 0.0, "summaries": 0} for _ in windows]
     seen, times, failed = set(), [], []
-    for path in _recent(projects, min(start for start, _ in windows), times, failed):
+    for path in sorted(_recent(projects, min(start for start, _ in windows), times, failed), key=lambda p: _session(p) not in logged):
+        builder = _session(path) in logged
         try:
             for at, message, _ in messages(path):
                 times.append(at)
-                total = next((t for t, (start, end) in zip(totals, windows) if start <= at < end), None)
-                if total is None or (message.get("id") and message["id"] in seen):
+                i = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                if i is None or (message.get("id") and message["id"] in seen):
                     continue
                 seen.add(message.get("id"))
-                _add(total, message)
+                _add(totals[i], message)
+                if not builder and any(message["usage"].get(field) for field in TOKENS.values()):  # a reply with no token is one the CLI wrote itself
+                    chat, dollars = chats[i], price(message)
+                    chat["steps"] += 1
+                    if dollars is not None:
+                        chat["priced"], chat["dollars"] = chat["priced"] + 1, chat["dollars"] + dollars
+            for at in () if builder else summaries(path):
+                i = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                if i is not None:
+                    chats[i]["summaries"] += 1
         except OSError as err:
             failed.append(err)
-    return totals, min(times, default=None), len(failed)
+    return totals, chats, min(times, default=None), len(failed)
 
 
 def _session(path: Path) -> str:
