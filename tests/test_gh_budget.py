@@ -636,12 +636,17 @@ class TestPointsReading(Isolated):
     def test_each_cost_reading_asks_the_rate_limit_afresh(self):
         with mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 4000, "reset": 0, "rest": 4900}) as fetch:
             for n in range(5):
-                gh_budget.note_before(f"k{n}", now=100 + n)
+                gh_budget.note_before(f"k{n}", now=100 + 10 * n)
                 self.assertEqual(2 * n + 1, fetch.call_count)
-                gh_budget.note_after(f"k{n}", "s1", "gh x", now=100 + n)
+                gh_budget.note_after(f"k{n}", "s1", "gh x", now=100 + 10 * n)
             self.assertEqual(10, fetch.call_count)
-            gh_budget.note_before("late", now=100 + gh_budget.POINTS_TTL + 1)
+            gh_budget.points_refusal(now=200)
+            gh_budget.note_before("reuse", now=202)
             self.assertEqual(11, fetch.call_count)
+            gh_budget.note_after("reuse", "s1", "gh x", now=202)
+            self.assertEqual(12, fetch.call_count)
+            gh_budget.note_before("late", now=202 + gh_budget.POINTS_TTL + 1)
+            self.assertEqual(13, fetch.call_count)
 
 
 class TestGuardCheck(Isolated):
