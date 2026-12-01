@@ -769,6 +769,23 @@ class TestHealthListsSpentWorktrees(Base):
             self.assertEqual([], cmd_health.spent_worktree_lines())
 
 
+class TestCleanRebasesOntoTheLandingBranch(Base):
+    def test_clean_rebases_a_stale_worktree_onto_the_engine_branch_stories_land_on(self):  # #1862
+        from lib import cmd_repo, health_checks, placement
+        git(self.main, "checkout", "-q", "-B", "staging", "origin/main")
+        (self.main / "c.txt").write_text("c"); git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Stage c (#2)")
+        git(self.main, "push", "-q", "origin", "staging")  # staging holds a commit main does not, so a rebase onto main would not match
+        stale = placement.Worktree(self.wt, "story/9", False, False, self.main)
+        with mock.patch.object(agent_loop, "setting", return_value="staging"), mock.patch.object(agent_loop, "is_engine_repo", return_value=True), \
+                mock.patch.object(placement, "worktrees", return_value=[stale]), mock.patch.object(placement, "clean", return_value=[]), \
+                mock.patch.object(health_checks, "stale_hook", return_value="stale"), mock.patch.object(cmd_land, "prepare_worktree", return_value=[]):
+            code, out = quiet(cmd_repo.command_clean, True)
+        self.assertEqual(0, code, out)
+        self.assertIn("rebased onto origin/staging", out)
+        self.assertEqual(git(self.main, "rev-parse", "origin/staging").stdout, git(self.wt, "rev-parse", "HEAD^").stdout, "the worktree sits on the landing branch")
+        self.assertEqual(["Add b (#9)"], git(self.wt, "log", "--format=%s", "origin/staging..HEAD").stdout.splitlines())
+
+
 class TestWorktreeRunsTheReposHooks(unittest.TestCase):
     """A prepared worktree runs the hooks folder its repo names, and .githooks when it names none (#1576)."""
 
