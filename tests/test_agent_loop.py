@@ -516,6 +516,7 @@ class TestRewrite(unittest.TestCase):
                 self.assertEqual(["spending"], [item["category"] for item in self.queued()])
         for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
             self.assertIn(added, settle_stopped.CHECK_BRIEF)
+        self.assertIn("names five code files at most", settle_stopped.JUDGE_BRIEF)
 
     def test_a_body_that_changed_during_the_reviews_gets_no_write(self):
         for verdict in ("agree", "disagree"):

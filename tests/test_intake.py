@@ -506,6 +506,7 @@ class TestBugIntake(unittest.TestCase):
             self.assertEqual(1, body.count("Fit:"))
 
     def test_a_staging_ci_story_is_p1_and_others_p2(self):
+        self.assertIn("five code files at most, not folders, with their tests and guides listed in the same story", intake.STORY_ASK)
         self.assertIn("Priority: P1.", intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])
         self.assertIn("Priority: P2.", intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
 
