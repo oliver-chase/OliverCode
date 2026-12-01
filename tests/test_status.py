@@ -287,6 +287,9 @@ class TestDigest(unittest.TestCase):
                stage("story-5", "landing", "09:15", 180), stage("story-5", "landed", "09:17", 120)]
         detail = cmd_status.landing_detail(cmd_status.landings(log)[0])
         self.assertIn("Building took 12 minutes and 1.2 million tokens and $2.00 (API-price equivalent, not billed), validation", detail)
+        two = [stage("story-5", "claimed", "09:00", repo="a"), stage("story-5", "landed", "09:05", repo="a"), stage("story-5", "claimed", "10:00", repo="b"),
+               stage("story-5", "landed", "10:05", repo="b")]
+        self.assertEqual(["b", "a"], [f["repo"] for f in cmd_status.landings(two)])  # #1863: a number two repos reuse keeps two rows
 
     def test_token_words_reads_in_plain_numbers(self):
         self.assertEqual("310,000 tokens", cmd_status.token_words(310_000))
@@ -1687,6 +1690,8 @@ class TestRunReport(unittest.TestCase):  # #1662
             self.assertNotIn(leaked, text)
         self.assertIn("(email left out)", text)
         self.assertNotIn("|", text)
+        self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", temp_dir(self)))  # #1863: no pattern file withholds the values and the report still finishes
+        self.assertNotIn(address, self.report(record, boards=boards, changes=[f"links: {address}"]))
 
     def test_speed_and_cost_splits_each_repo_and_the_total_beside_the_earlier_period(self):  # #1661
         cost = self.part(self.report(self.record(held_seconds=3600, awake=True)), "Speed and cost")
