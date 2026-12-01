@@ -34,6 +34,24 @@ class TestInstall(HomeCase):
         self.assertNotIn("validate-queue", out)
 
 
+    def test_unreadable_startup_files_keep_their_bytes_and_a_plain_one_gets_the_block(self):
+        files = [self.home / n for n in (".zshenv", ".bashrc", ".bash_profile")]
+        raw = b"export A=1\xff\n"
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            for f in files:
+                f.write_bytes(raw)
+            out = "\n".join(queue_shim.install_launcher(REPO_ROOT, []))
+            for f in files:
+                self.assertEqual(raw, f.read_bytes())
+                self.assertIn(f"[SKIPPED] {f.name}", out)
+            for f in files:
+                f.unlink()
+            files[0].write_text("export A=1\n", encoding="utf-8")
+            queue_shim.install_launcher(REPO_ROOT, [])
+        text = files[0].read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("export A=1\n") and queue_shim.BLOCK_START in text)
+
+
 class TestHealth(HomeCase):
     def test_health_checks_the_olivercode_link_and_not_the_shim(self):
         self.install()
