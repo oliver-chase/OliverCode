@@ -30,7 +30,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 # Every key this version reads, with the default a release ships (None where the code finds its own, such as repoRoot).
 # Install removes any saved key not listed here (#1295), so a key the code starts reading is listed here in the same change.
 DEFAULTS: dict = {
-    "addAllowRules": True, "allowOutside": [], "allowedAuthors": [], "auditMode": None, "clearToolCaches": [],
+    "addAllowRules": True, "allowOutside": [], "allowedAuthors": [], "auditMode": None, "clearToolCaches": [], "dailyCapDollars": 100,
     "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
@@ -153,6 +153,12 @@ def max_helpers() -> int:
     """How many helpers one chat runs at once: maxHelpers in the local file, else 1 (#1751)."""
     saved = setting("maxHelpers")
     return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else 1
+
+
+def daily_cap() -> float:
+    """The day's spend in US dollars at API prices past which a chat is warned: dailyCapDollars in the local file, else the shipped default (#1815)."""
+    saved = setting("dailyCapDollars")
+    return saved if isinstance(saved, (int, float)) and not isinstance(saved, bool) and saved >= 0 else DEFAULTS["dailyCapDollars"]
 
 
 DEFAULT_ZONE = "America/New_York"  # the zone local_time formats in when the local file names no timeZone (#1386)
