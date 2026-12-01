@@ -552,6 +552,8 @@ def _set_auto_compact(settings_path: Path) -> None:
         else:
             print(f"  [KEPT] auto-compaction is already set ({', '.join(choices)}), so install leaves it")
         return
+    if choices and recorded == AUTO_COMPACT_WINDOW:
+        return  # the window install set is already the current one: a repeat install prints nothing and writes nothing
     _claude_settings._write(settings_path, {**_claude_settings._read(settings_path), AUTO_COMPACT_KEY: AUTO_COMPACT_WINDOW})
     (failure_log.home() / AUTO_COMPACT_RECORD).write_text(json.dumps({"window": AUTO_COMPACT_WINDOW, "at": time.time()}) + "\n")
     earlier = f", replacing {recorded} that install set earlier" if choices and recorded != AUTO_COMPACT_WINDOW else ""

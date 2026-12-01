@@ -467,6 +467,10 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertIn("To change it", out)
         record = health_checks.auto_compact_record()
         self.assertEqual(283000, record["window"])
+        out = self.install()
+        self.assertNotIn("[SET] autoCompactWindow", out)
+        self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
+        self.assertEqual(record, health_checks.auto_compact_record())
 
     def test_install_moves_the_window_it_set_earlier_and_records_the_new_one(self):
         self.settings.write_text(json.dumps({"model": "opus", "autoCompactWindow": 183000}))
