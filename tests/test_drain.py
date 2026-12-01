@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -1883,7 +1884,7 @@ class OwnRepoOnly(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         self.repo = temp_dir(self)
         (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectId": "PVT_x"}))
         scratch_repo(self.repo, branch="main")
         cmd_drain.cmd_dispatch._local_claim("o/r", 9, time.time(), write="drain")  # a claim a stopped run left
         self.sent = []
@@ -2231,7 +2232,7 @@ class HeadsDown(unittest.TestCase):
         self.repos = []
         for name in ("a", "b", "c"):
             (root / name / "docs").mkdir(parents=True)
-            (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name}))
+            (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name, "projectId": "PVT_x"}))
             self.repos.append(str(root / name))
         self.spawned = []
 
@@ -2258,6 +2259,19 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual(0, self.command(self.repos[0], "--parallel", "2")[0])
         self.assertEqual(["drain", self.repos[0], "--parallel", "2", "--foreground"], self.spawned[0][0][-5:])
         self.assertEqual({}, cmd_headsdown.read())
+        b = Path(self.repos[1])  # #1802: a config still holding the example's placeholders is refused before anything detaches
+        shutil.copy(REPO_ROOT / "shared" / "backlog-config.example.json", b / "docs" / "backlog-config.json")
+        for argv in ([str(b)], [str(b), "--foreground"]):
+            with self.subTest(argv=argv):
+                code, out = self.command(*argv)
+                self.assertEqual(1, code, out)
+                self.assertIn(f"`olivercode backlog-setup {b} --apply`", out)
+        self.assertEqual(1, len(self.spawned))
+        with mock.patch.dict(os.environ, {cmd_drain.END_ENV: str(cmd_headsdown.end_path())}):  # a heads down run's own drain is unchanged
+            self.assertEqual(0, self.command(str(b))[0])
+        (b / "docs" / "backlog-config.local.json").write_text("{}")  # a repo with its own local config is not checked
+        self.assertEqual(0, self.command(str(b))[0])
+        self.assertEqual(3, len(self.spawned))
 
     def test_stop_tells_the_run_in_progress_to_stop(self):
         self.command(self.repos[0], "--hours", "2")
