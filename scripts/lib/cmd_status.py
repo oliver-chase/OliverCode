@@ -691,10 +691,10 @@ def _daily_checks(lines: list[str]) -> list[dict]:
     return [row for row in _objects(lines) if row.get("check") == "daily"]
 
 
-def _text(value, limit: int = 160) -> str:
-    """VALUE on one line, cut to LIMIT characters with an ellipsis."""
+def _text(value, limit: int | None = 160) -> str:
+    """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut (#1839)."""
     flat = " ".join(str(value or "").split())
-    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+    return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
 
 
 def _run_line(row: dict) -> str:
@@ -1686,7 +1686,7 @@ def _secret_shapes() -> list[re.Pattern]:
     return [re.compile(found[1].replace("'\\''", "'").replace("[:space:]", r"\s")) for found in re.finditer(r"^  '(.*)'(?:\s+#.*)?$", block, re.M)]
 
 
-def _safe(value, limit: int = 160) -> str:
+def _safe(value, limit: int | None = 160) -> str:
     """VALUE as _text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a
     secret. Both are checked before the cut, so no part of one slips through (#1662)."""
     flat = " ".join(str(value or "").split())
@@ -1764,7 +1764,7 @@ def _record_lines(repo: dict) -> list[str]:
         return "" if item.get("checked") is True else " (unverified)"
 
     def value(item: dict, key: str) -> str:
-        return "unknown" if item.get(key) is None else _safe(item[key], 60) or "empty"
+        return "unknown" if item.get(key) is None else _safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end (#1839)
 
     lines = [f"- Rewrote #{value(i, 'story')}: {_safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
     lines += [f"- Closed epic #{value(i, 'story')}{mark(i)}." for i in repo.get("epics_closed") or []]
@@ -1804,10 +1804,11 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
     for item in queued or []:
         key = re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))
         story = f"story #{item['story']}" + (f" in {key[1]}" if key else "") if item.get("story") else ""
-        waits = story or _safe(item.get("after")) or "unknown"
+        waits = story or _safe(item.get("after"))
         advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
         tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
-        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step')))}{tab} Waits on it: {_sentence(waits)} Recommendation: {_sentence(advice)}")
+        known = f" Waits on it: {_sentence(waits or 'unknown')} Recommendation: {_sentence(advice)}" if waits or item.get("recommend") else ""
+        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))}{tab}{known}")
     for repo in record["repos"]:
         slug = repo["slug"]
         issues = boards[slug][0]
@@ -1902,7 +1903,7 @@ def _goal_line(record: dict) -> str:
         return "No goal was stated."
     check = record.get("goal_check") or {}
     verdict = check.get("verdict") or "unknown"
-    return f"Goal: {_sentence(_safe(record['goal']))} Verdict: {verdict}. {_sentence(_safe(check.get('evidence') or 'The goal was not checked.'))}"
+    return f"Goal: {_sentence(_safe(record['goal']))} Verdict: {verdict}. {_sentence(_safe(check.get('evidence') or 'The goal was not checked.', None))}"
 
 
 def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:

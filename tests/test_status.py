@@ -1581,11 +1581,13 @@ class TestRunReport(unittest.TestCase):  # #1662
     def test_what_we_did_lists_the_runs_landings_and_what_the_record_holds_with_old_and_new_values(self):
         record = self.record()
         record["repos"][0].update(rewrites=[{"story": 3, "what": "new scenarios", "checked": True}], epics_closed=[{"story": 4}],
-                                  changes=[{"story": 6, "field": "Priority", "old": "P2", "new": "P1", "checked": True}, {"story": 6, "field": "Size", "new": "S"}])
+                                  changes=[{"story": 6, "field": "Priority", "old": "P2", "new": "P1", "checked": True}, {"story": 6, "field": "Size", "new": "S"},
+                                           {"story": 6, "field": "Blocker", "old": "#935.", "new": "#936", "checked": True}])
         did = self.part(self.report(record), "What we did")
         a = did.split("### o/b")[0]
         for line in ("- Landed #5.", "- Stopped #7: failed validation.", "- Rewrote #3: new scenarios.", "- Closed epic #4 (unverified).",
-                     "- Changed Priority on #6 from P2 to P1.", "- Changed Size on #6 from unknown to S (unverified)."):
+                     "- Changed Priority on #6 from P2 to P1.", "- Changed Size on #6 from unknown to S (unverified).",
+                     "- Changed Blocker on #6 from #935 to #936."):
             self.assertIn(line, a)
         self.assertNotIn("#1.", a)
         self.assertNotIn("#8", a)
@@ -1603,15 +1605,22 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertIn("Goal: clear the P1s. Verdict: met. #5 landed the P1 fix.", self.report(met))
         missed = self.record(goal="clear the P1s", goal_check={"verdict": "not met", "evidence": "No commit names a P1."})
         self.assertIn("Goal: clear the P1s. Verdict: not met. No commit names a P1.", self.report(missed))
+        long = "#5 landed the P1 fix, then " + "the reviewer read each commit in turn, " * 5 + "and found none left."
+        self.assertIn(f"Verdict: met. {long}", self.report(self.record(goal="clear the P1s", goal_check={"verdict": "met", "evidence": long})))
         capped = self.record(goal="clear the P1s", goal_check={"verdict": "unknown", "evidence": "The spending cap was reached, so no reviewer started."})
         self.assertIn("Verdict: unknown. The spending cap was reached, so no reviewer started.", self.report(capped))
         self.assertIn("No goal was stated.", self.report(self.record()))
         self.assertNotIn("unverified", self.report(met))
 
     def test_where_we_need_you_gives_what_waits_and_a_recommendation_or_says_unknown(self):
+        long = "Which plan, given that " + "the team has asked for each option to be weighed again " * 3 + "and mail kiana@example.test waits?"
         queued = [{"id": 3, "step": "Pick a plan", "story": 7, "key": "policy-stop:o/a#7"},
-                  {"id": 4, "step": "Sign in", "after": "publishes the page", "tab": "https://example.test/in", "recommend": "Use the team account"}]
+                  {"id": 4, "step": "Sign in", "after": "publishes the page", "tab": "https://example.test/in", "recommend": "Use the team account"},
+                  {"id": 5, "step": long, "story": 7, "key": "policy-stop:o/a#7"}, {"id": 6, "step": "Just ask."}]
         need = self.part(self.report(self.record(release="a patch release"), queued=queued), "Where we need you")
+        self.assertIn(f"- Question 5: {long.replace('kiana@example.test', '(email left out)')} Waits on it: story #7 in o/a.", need)
+        self.assertNotIn("kiana@", need)
+        self.assertIn("- Question 6: Just ask.", need.splitlines())
         self.assertIn("- Question 3: Pick a plan. Waits on it: story #7 in o/a. Recommendation: unknown.", need)
         self.assertIn("Waits on it: publishes the page. Recommendation: Use the team account (unverified).", need)
         self.assertIn("- o/a#9 Nine: the run skipped it as owner-gated. Waits on it: #10. Recommendation: unknown.", need)
