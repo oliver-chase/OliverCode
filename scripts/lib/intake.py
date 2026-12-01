@@ -283,8 +283,10 @@ FIX_COMMAND = re.compile(r"\bfix(?: it)?(?: with)?:\s*\S|\b(?:re-?)?run\b[^`]{0,
 FIX_COMMANDS = 10  # the last ones printed, which sit nearest the failure
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
 OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
+CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the cause a reader states, in a slowdown or a bug line (#1813)
 STORY_ASK = ("a line `Title: <short title>`, "
-             "then `**As the owner**, I want ..., so that ...`, a gherkin block, `Root cause: <file and line>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
+             "then `**As the owner**, I want ..., so that ...`, a gherkin block in which every scenario has a Given, a When and a Then line, in that order, "
+             "`Root cause: <file and line>`, the smallest change that fixes the cause (removing or reusing code before adding any), "
              "`Existing coverage checked: <what you searched>`, `Size: XS|S|M. Work type: Story.` and `Files area: <five files at most, not folders>`. No scenario sets a line-count target, and the title and story sentence of an M story never ask to remove, cut, shrink, merge or consolidate code. Leave out the Epic, Blocked by and Priority lines, "
              "which the runner adds.")
 BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it against this checkout with Read, Grep and Glob, and change nothing. Open the files the failure "
@@ -809,6 +811,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     nothing is recorded, so a later run tries again."""
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
+    from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
     maintainer = bool(setting("engineBranch"))
     if not maintainer and engine_checkout(root):
         return 0
@@ -871,13 +874,12 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
 
     def report_slowdown(c: dict, answer: str, rest: str) -> bool:
         """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed (#1695)."""
-        from lib import cmd_status
         series = c["series"]
         before, recent = cmd_status.sides(series["points"], series["newest"])
         then, latest = cmd_status.middle(before, series["floor"]), cmd_status.middle(recent, series["floor"])
         entry = {"verdict": "not a bug" if answer == "not a bug" else answer.split()[0], "at": c["at"], "then": then, "now": latest, "reason": rest}
         created = False
-        stated = re.search(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", rest, re.M)
+        stated = CAUSE.search(rest)
         fix = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
         if "task" in series:
             if answer != "not a bug":
@@ -1016,10 +1018,15 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             where = OC_ROOT if own_code(root, rest) else root
             if where == OC_ROOT and not maintainer:
                 continue  # the verdict stays recorded, so it is not read again, and no story is written for it
-            entry.update(draft(c, rest, where))
-            if format_problems(entry):
-                entry["verdict"] = "not a bug"  # a story that fails the format check is never filed
+            drafted = draft(c, rest, where)
+            if problems := format_problems(drafted):
+                stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it (#1813)
+                entry.update(reason=rest, not_filed=f"the story fails the format check ({', '.join(part for part, _ in problems)})")
+                cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
+                cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status._safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
+                              extra={"key": c["sig"]})
                 continue
+            entry.update(drafted)
             new += file_entry(c["sig"], entry) is None
     if over:  # after the rises, so a story the slowdown check just filed covers it
         new += speed_story()

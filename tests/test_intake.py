@@ -429,6 +429,19 @@ class TestBugIntake(unittest.TestCase):
             self.assertEqual(1, intake.bugs(Path("."), gh=self.gh, read=read, now=now.replace(day=2), say=print))
         self.assertEqual(4, filed.call_count)
 
+    def test_a_bug_story_that_fails_the_format_check_keeps_the_verdict_and_queues_one_line(self):  # #1813
+        self.run_bugs("")
+        self.stop("Close refused: no commit")
+        bad = "BUG\n" + BODY.replace("    Then c\n", "")
+        self.assertEqual(0, self.run_bugs(bad))
+        self.assertEqual(0, self.run_bugs(bad))  # a later run does not read it again
+        entry = json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]
+        line, = [i["step"] for i in cmd_owner.open_items()]
+        self.assertEqual(("bug", 1, [], 'the story fails the format check (Scenario "y" lacks Then)'), (entry["verdict"], len(self.prompts), self.bodies, entry["not_filed"]))
+        self.assertIn("Close refused: no commit", line)
+        self.assertIn('the story fails the format check (Scenario "y" lacks Then)', line)
+        self.assertIn("Root cause: scripts/lib/a.py:1", line)
+
     def test_an_unjudged_reply_is_not_recorded_and_the_next_run_reads_it_again(self):  # #1483
         self.run_bugs("")
         self.stop("Close refused: no commit")
@@ -957,7 +970,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
                      "Earlier change (#3): 1 file changed"):
             self.assertIn(part, task)
         self.assertNotIn("#100", task)
-        for part in ("REGRESSION", "COVERED #<number>", "NOT A BUG", "harder", "model changed", "busier", "meant to do this"):
+        for part in ("REGRESSION", "COVERED #<number>", "NOT A BUG", "harder", "model changed", "busier", "meant to do this",
+                     "every scenario has a Given, a When and a Then line, in that order"):
             self.assertIn(part, brief)
 
     def test_a_regression_files_one_p1_story_in_ready_and_queues_one_line_naming_it(self):
