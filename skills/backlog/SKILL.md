@@ -65,10 +65,10 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 
 **Offer it once** when the owner says they will be away, or asks to finish all the open work, in a repo whose CLAUDE.md names a backlog config. Offer only when no run is in progress, the owner has not said no to heads down in this chat, and the session is not headless. A message that says neither gets no offer. The offer is one chat question that gives these four facts:
 
-- **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, tidies the backlog without asking and asks only the questions that are the owner's to answer.
-- **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left.
-- **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress.
-- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. New work stops at 100 US dollars at API prices unless another cap is named, and work in progress can pass that figure. Chat turns do not count against it.
+- **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, tidies the backlog without asking and asks only the questions that are the owner's to answer
+- **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left
+- **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress
+- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. New work stops at 100 US dollars at API prices unless another cap is named, and work in progress can pass that figure. Chat turns do not count against it
 
 The offer also says the computer has to stay on, and that a Mac is kept from sleeping while the run lasts. Start a run only after the owner's yes.
 
