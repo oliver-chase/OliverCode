@@ -424,7 +424,7 @@ class AutoMemoryOff(unittest.TestCase):
         kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
         self.settings.write_text(json.dumps(kept))
         self.install(keeps=True)
-        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added()))
+        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added(), allow=cmd_install._allow_added()))
         self.assertEqual(kept, self.settings_now())
 
 
