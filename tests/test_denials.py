@@ -8,7 +8,7 @@ from unittest import mock
 from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_owner, denials  # noqa: E402
+from lib import cmd_owner, denials, intake  # noqa: E402
 
 DENIED = "Permission for this action has been denied by the auto mode classifier."
 LOAD = "launchctl bootstrap gui/501 /Users/me/Library/LaunchAgents/com.olivercode.maintain.plist"
@@ -42,6 +42,16 @@ class TestDeniedJob(unittest.TestCase):
             self.assertEqual(0, denials.close_resolved())
         with mock.patch.object(denials, "_run", return_value="state = running"):
             self.assertEqual(1, denials.close_resolved())
+        self.assertEqual([], self.open_lines())
+
+    def test_a_question_closes_once_its_story_closed_and_stays_open_while_it_is_open_or_unreadable(self):
+        cmd_owner.add("s1", "Answer the question about story #2", extra={"key": "settle:o/r#2"})
+        for state, closed in (("open", 0), ("unreadable", 0), ("closed", 1)):
+            with self.subTest(state=state), mock.patch.object(intake, "epic_state", return_value=state) as read:
+                self.assertEqual(closed, denials.close_resolved())
+                read.assert_called_with("o/r", 2)
+        (line,) = [i for i in cmd_owner.items() if i["status"] == "done"]
+        self.assertIn("Story #2 closed", line["reason"])
         self.assertEqual([], self.open_lines())
 
     def test_a_denied_git_push_merge_hard_reset_or_rebase_abort_queues_one_line_each(self):
