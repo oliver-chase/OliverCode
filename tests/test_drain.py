@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import wait
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -2154,9 +2154,9 @@ class EndTime(unittest.TestCase):
         mock.patch.object(cmd_drain, "notify").start()
         self.addCleanup(mock.patch.stopall)
 
-    def command(self, io):
+    def command(self, io, *argv):
         spawned = []
-        code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: spawned.append(kw))
+        code, out = quiet(cmd_drain.command_drain, ["r", "--foreground", *argv], lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: spawned.append(kw))
         rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
         return code, out, spawned, rows
 
@@ -2251,6 +2251,68 @@ class EndTime(unittest.TestCase):
         self.assertNotIn(cmd_drain.END_ENV, spawned[0]["env"])
 
 
+class SpendCap(unittest.TestCase):
+    """#1844: a plain drain starts no new story or restart once the spend recorded since it started reaches its cap."""
+
+    command = EndTime.command
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
+        os.environ.pop(cmd_drain.END_ENV, None)
+        mock.patch("lib.cmd_status.write_digest").start()
+        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        self.notify = mock.patch.object(cmd_drain, "notify").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def spending(self, io, dollars):
+        """`io`, whose every build records `dollars` of spend in the run log."""
+        build = io.build
+
+        def spend(i, wt, note):
+            agent_loop.append_run_log({"story": f"story-{i['number']}", "round": 1, "cost_usd": dollars, "slug": "o/r",
+                                       "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+            return build(i, wt, note)
+
+        io.build = spend
+        return io
+
+    def test_at_the_cap_no_new_story_starts_and_the_log_the_notification_and_watch_say_so(self):
+        for argv, each, figures in (((), 60.0, "$120.00 of $100.00"), (("--cap", "20"), 12.0, "$24.00 of $20.00")):
+            with self.subTest(argv=argv):
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)
+                io = self.spending(FakeIo([issue(1), issue(2), issue(3)], cap=1), each)
+                _, out, _, rows = self.command(io, *argv)
+                self.assertEqual(([1, 2], [1, 2], []), (io.started, io.closed, io.kept))  # the one in progress lands, and #3 stays Ready
+                reached = f"{cmd_headsdown.CAP_REACHED} {figures} ({cmd_status.PRICE_NOTE})."
+                self.assertIn(f"No new story starts. {reached}", out)
+                self.assertEqual(reached, rows[-1]["reason"])
+                self.assertEqual(f"{reached} 2 stories landed.", self.notify.call_args.args[0])
+                for text in (cmd_status.exit_line("r", cmd_status.run_rows(rows, "r")), cmd_status.watch_line(rows[-1], rows),
+                             cmd_status.last_run(rows, "o/r")[0]):
+                    self.assertIn(reached, text)
+                    self.assertTrue(text.endswith(cmd_status.CAP_NEXT), text)
+
+    def test_a_builder_that_crashed_at_the_cap_is_not_restarted(self):
+        io = self.spending(FakeIo([issue(1)], builds={1: [{"done": False, "reason": "crashed"}]}), 100.0)
+        self.command(io)
+        self.assertEqual([1], io.started)
+        self.assertIn("spending cap was reached, so the builder was not restarted. Last reason: crashed", io.comments[0][1])
+
+    def test_a_restart_keeps_the_cap_and_the_spend_and_a_drain_at_its_cap_does_not_restart(self):
+        first = self.spending(FakeIo([issue(1)]), 12.0)
+        first.moves_on_land = True
+        env = self.command(first, "--cap", "20")[2][0]["env"]
+        (self.home / "run-log.jsonl").unlink()  # a row the run log rolled away stays counted
+        second = self.spending(FakeIo([issue(2), issue(3)], cap=1), 12.0)
+        second.moves_on_land = True
+        with mock.patch.dict(os.environ, env):
+            _, _, spawned, rows = self.command(second, "--cap", "20")
+        self.assertEqual(([2], []), (second.started, spawned))
+        self.assertIn("$24.00 of $20.00", rows[-1]["reason"])
+
+
 SHARED = "Files area: scripts/shared.py"
 GONE_LINE = "Error: 'queue' is not a valid command. Guide: olivercode guide"
 
@@ -2290,8 +2352,8 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual((12.5, "clear the P1s"), (record["cap"], record["goal"]))
 
     def test_one_repo_and_no_run_option_drains_as_before(self):
-        self.assertEqual(0, self.command(self.repos[0], "--parallel", "2")[0])
-        self.assertEqual(["drain", self.repos[0], "--parallel", "2", "--foreground"], self.spawned[0][0][-5:])
+        self.assertEqual(0, self.command(self.repos[0], "--parallel", "2", "--cap", "20")[0])
+        self.assertEqual(["drain", self.repos[0], "--parallel", "2", "--cap", "20", "--foreground"], self.spawned[0][0][-7:])
         self.assertEqual({}, cmd_headsdown.read())
         b = Path(self.repos[1])  # #1802: a config still holding the example's placeholders is refused before anything detaches
         shutil.copy(REPO_ROOT / "shared" / "backlog-config.example.json", b / "docs" / "backlog-config.json")
@@ -2320,7 +2382,7 @@ class HeadsDown(unittest.TestCase):
 
     def test_wrong_use_prints_the_use_and_starts_nothing(self):
         a, b, _ = self.repos
-        wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"], [a, "--cap", "5"], [a, "--goal", "x"], [a, "--stop"],
+        wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"], [a, "--goal", "x"], [a, "--stop"],
                  ["--stop", "now"], [a, "--hours"], [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
                  [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"]]
         wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]
@@ -2357,6 +2419,7 @@ class HeadsDown(unittest.TestCase):
             self.assertEqual(0, self.command(self.repos[0], "--foreground", factory=lambda *a, **k: FakeIo([]))[0])
         restart = self.spawned[0][1]["env"]
         self.assertEqual(mine[cmd_drain.END_ENV], restart[cmd_drain.END_ENV])
+        self.assertNotIn(cmd_drain.SPEND_ENV, restart)  # only the run's own cap applies to its drains (#1844)
         with mock.patch.dict(os.environ, restart):
             self.assertEqual(0, self.command(self.repos[0])[0])
         self.assertEqual(2, len(self.spawned))
