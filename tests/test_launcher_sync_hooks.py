@@ -225,11 +225,11 @@ class TestSyncHooksCommit(CommitCase):
         repo = self.repo()
         self.sync(commit=False)  # hooks written but left uncommitted, as an earlier update did
         self.assertNotEqual("", git(repo, "status", "--porcelain", "--", ".githooks").stdout)
-        code, out = self.sync()
+        code, out = self.sync(story="7")  # a bare number is cited as #7, which the commit-msg gate reads (#1820)
         self.assertEqual(0, code, out)
         self.assertRegex(out, r"alpha: committed [0-9a-f]{7,}")
         self.assertEqual("", git(repo, "status", "--porcelain", "--", ".githooks").stdout)
-        self.assertIn("(acme/widgets#7)", git(repo, "log", "-1", "--format=%B").stdout)
+        self.assertIn("(#7)", git(repo, "log", "-1", "--format=%B").stdout)
 
     def test_an_archived_repo_is_skipped_and_nothing_is_staged(self):
         repo = self.repo()

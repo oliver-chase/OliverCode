@@ -333,6 +333,9 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         run, claude = " ".join(command or ["bash", "scripts/validate.sh"]), target / "CLAUDE.md"
         if claude.is_file() and run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):  # as health reads it
             print(f"Add this line to {claude}: Run `{run}` before every commit.")
+        if new or overwritten:  # the commit line names the copied files' story and the test gate's "No test:" reason (#1820)
+            print("Commit the files above: git add <those files> && git commit -m \"Adopt OliverCode's templates (#N)\" "
+                  "-m \"No test: files copied by olivercode bootstrap\", with N the story you cite.")
         print(f"Set up the repo's board with `olivercode backlog-setup {shlex.quote(str(target))} --apply`.")
         if not target_origin and not losses:
             print("The hooks written now are the public set, because the repo has no origin remote. For a private repo, add its origin, "

@@ -42,7 +42,7 @@ def command_backlog_setup(argv: list[str]) -> int:
         return _backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)
     code: list[int] = []
     result = commit_after(target.resolve(), lambda: code.append(_backlog_setup.run_setup(target, apply, _backlog_setup.Api(), OC_ROOT)),
-                          f"Set up the board config and hooks with backlog-setup ({story})", "The repo's backlog config and commit-msg hook now match the board.")
+                          f"Set up the board config and hooks with backlog-setup ({gitfiles.story_ref(story)})", "The repo's backlog config and commit-msg hook now match the board.")
     print(f"  [COMMIT] {target.resolve().name}: {result}")
     return code[0] if code else 1
 
@@ -351,6 +351,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     if commit and not story:
         print("sync-hooks --commit needs --story REF, the story from your backlog that the commit cites.")
         return 1
+    if story:
+        story = gitfiles.story_ref(story)
     templates_dir = repo_gates.hook_templates(oc_root)
     from_update = _run_by_update()
     updated = current = skipped = unsynced = kept = 0

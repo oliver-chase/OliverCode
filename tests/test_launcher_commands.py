@@ -575,8 +575,9 @@ class TestBootstrap(unittest.TestCase):
         self.assertEqual(written, [], "dry run must not write")
 
     def test_stamps_the_manifest(self):
-        rc, _ = self._run()
+        rc, out = self._run()
         self.assertEqual(rc, 0)
+        self.assertIn('-m "No test: files copied by olivercode bootstrap"', out)  # the printed commit passes the test gate (#1820)
         self.assertTrue((self.tmp / "QUALITY_BASELINE.md").is_file())
         self.assertTrue((self.tmp / ".githooks" / "pre-commit").is_file())
         self.assertTrue((self.tmp / ".githooks" / "commit-msg").is_file())
