@@ -33,7 +33,7 @@ def sections(text):
     parts, name = {}, None
     order = []
     for line in text.splitlines():
-        m = re.match(r"^#{1,3}\s+(?:\d+\.\s*)?(.+?)\.?\s*$", line)
+        m = re.match(r"^#{1,2}\s+(?:\d+\.\s*)?(.+?)\.?\s*$", line)
         if m:
             name = m.group(1).strip().lower()
             order.append(name)
@@ -99,7 +99,7 @@ def check(text):
             problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
     # Each lens opens with one or two plain sentences before its first table row, so the owner reads its meaning first.
     for lens, rx in LENSES.items():
-        opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith("|") and re.search(rx, l[:80], re.I)), None)
+        opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith(("|", "#")) and re.search(rx, l[:80], re.I)), None)
         row = next((i for i, l in enumerate(section) if l.lstrip().startswith("|") and re.search(rx, l.strip("| ").split("|")[0], re.I)), None)
         if opener is None or (row is not None and row < opener):
             problems.append(f"lens has no opening sentence: {lens}. Fix: write one or two plain sentences before its table on what its findings mean for the owner and what to do next")

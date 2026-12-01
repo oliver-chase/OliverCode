@@ -58,6 +58,9 @@ Read all files. Not checked: screen widths.
 |---|---|
 | audit script | #24 |
 """
+# The same report with a ### heading before each lens's opening sentence under Findings.
+HEADED_FINDINGS, RECAP = GOOD.split("## 5.")
+HEADED = re.sub(r"(?m)^([^\n|#:]+): ", r"### \1\n\1: ", HEADED_FINDINGS) + "## 5." + RECAP
 
 
 def problems(text):
@@ -67,6 +70,7 @@ def problems(text):
 class ReportCheckTest(unittest.TestCase):
     def test_a_complete_report_passes(self):
         self.assertEqual(problems(GOOD), [])
+        self.assertEqual(problems(HEADED), [])
         # Each lens in references/lenses.md has its own pattern here, so a renamed or added lens fails this test.
         headings = re.findall(r"^## \d+[a-z]?\. (.+)$",(Path(__file__).parent.parent / "references" / "lenses.md").read_text(), re.M)
         for heading in headings:
@@ -98,8 +102,9 @@ class ReportCheckTest(unittest.TestCase):
         import io, sys
         from unittest import mock
         self.assertEqual(1, check_report.main(["check_report.py", "report.md"]))
-        with mock.patch.object(sys, "stdin", io.StringIO(GOOD)):
-            self.assertEqual(0, check_report.main(["check_report.py", "-"]))
+        for report in (GOOD, HEADED):
+            with mock.patch.object(sys, "stdin", io.StringIO(report)):
+                self.assertEqual(0, check_report.main(["check_report.py", "-"]))
 
     def test_an_issue_number_at_the_start_of_a_line_is_not_a_heading(self):
         order, _ = check_report.sections(GOOD.replace("| Voice | contrast framing | #28 |", "#812 holds the voice fix\n| Voice | contrast framing | #28 |"))
