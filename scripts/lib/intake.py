@@ -334,12 +334,12 @@ def read_seen() -> dict:
 def run_candidates(rows: list[dict], repo: str = "") -> list[dict]:
     """Stopped rows of the run log that a crash, a fatal stop or a refused close wrote, for REPO's drain when it is named. A failed test, a cap, a held review, a policy stop and the usage limit never match."""
     return [{"sig": signature("drain", r["reason"]), "at": r.get("at", ""), "branch": "", "own": bool(OWN_CRASH.match(r["reason"])),
-             "text": f"A drain stopped story {r.get('story')}: {r['reason']}"}
+             "text": f"A drain stopped story {r.get('story')}: {public_text(r['reason'], 500)}"}
             for r in rows if (not repo or r.get("repo") == repo) and r.get("stage") == "stopped" and CRASH.match(str(r.get("reason") or ""))]
 
 
 def hook_candidates(repo: str = "") -> list[dict]:
-    return [{"sig": signature("hook", reason), "at": when, "branch": "", "own": True, "text": f"A guard raised and failed open: {reason}"}
+    return [{"sig": signature("hook", reason), "at": when, "branch": "", "own": True, "text": f"A guard raised and failed open: {public_text(reason, 500)}"}
             for when, where, gate, reason in failure_log.entries() if gate == "hook-crash" and (not repo or where == repo)]
 
 
@@ -375,7 +375,7 @@ def ci_candidate(slug: str, gh, branch: str = "staging") -> dict | None:
     step = next((s.get("name") for s in bad.get("steps") or [] if s.get("conclusion") == "failure"), "")
     key = f"{slug} {bad.get('name', 'unknown')} / {step or 'unknown'}"
     log = gh([f"repos/{slug}/actions/jobs/{bad['id']}/logs"]) if bad.get("id") else None
-    tail = "\n".join(log.stdout.splitlines()[-LOG_LINES:]) if log and log.returncode == 0 else ""
+    tail = "\n".join(public_text(line, 500) for line in log.stdout.splitlines()[-LOG_LINES:]) if log and log.returncode == 0 else ""  # a line keeps its own break, so the scrubbed log still reads as lines (#1866)
     return {"sig": signature("ci", key), "at": run.get("created_at", ""), "branch": branch,
             "text": f"CI on {branch} failed ({run.get('html_url', '')}).\n- Job: {bad.get('name', 'unknown')}\n- Failing step: {step or 'unknown'}\n\n"
                     f"The last {LOG_LINES} lines of the job's log:\n{tail or '(the log could not be read)'}"}
@@ -808,7 +808,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     A scheduled task's rise (#1696) is read once across all repos and files no story: its line carries the proposed fix and says why.
     Last, a repo whose validation runs past its budget (slow_validation) gets one speed story for that budget, with no reader (#1718). None is filed while
     the slowdown check has an open story for its test run. Each such run prints one line: on stderr with the reason when the story could not be filed, and
-    nothing is recorded, so a later run tries again."""
+    nothing is recorded, so a later run tries again. bug-seen.json is written even when a GitHub call raises, so a story filed before it is never filed twice (#1866)."""
     from check_story_format import check_body  # noqa: PLC0415
     from log_action import own_people  # noqa: PLC0415
     from lib import cmd_status  # noqa: PLC0415  local: cmd_status loads the modules that import this one
@@ -958,80 +958,82 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             speed_story()
         return 0
     new = 0
-    for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
-        if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
-            new += file_entry(sig, entry) is None
-    rises = []
-    # shortcut: two bug intakes at once can each read one new task rise, lock bug-seen.json when that is seen
-    for what, check in ((slug, lambda: slowdowns(slug)), ("the scheduled tasks", task_slowdowns)):
-        try:
-            series, found = check()
-            close_recovered(seen, series)
-            rises += found
-        except (OSError, ValueError) as exc:  # said on stderr, which the daily job keeps, and the rest is still read
-            print(f"bug intake: the slowdown check for {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-    ci = ci_candidate(slug, gh, branch)
-    reads = 0
-    for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else []), *rises]:
-        entry, slow = seen.get(c["sig"]), "series" in c
-        if slow:
-            if entry and not entry.get("recovered"):
-                continue  # one rise, one report: it reopens no story
-        elif c["at"] < data["created"]:
-            continue  # written before bug-seen.json was made, so it is never read
-        elif c.get("own") and not maintainer:
-            continue
-        elif entry:
-            if entry.get("story") and entry["story"] not in open_numbers and c["at"] > entry.get("at", ""):
-                gh(["-X", "PATCH", f"repos/{slug}/issues/{entry['story']}", "-f", "state=open"])
-                gh(["-X", "POST", f"repos/{slug}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
-                entry["at"] = c["at"]
-            continue
-        if reads >= MAX_READS:
-            break
-        scheduled = slow and "task" in c["series"]
-        task = scheduled_task(c) if scheduled else slowdown_task(root, c) if slow else f"The failure:\n{c['text']}"
-        if task is None:
-            what, why = ((f"scheduled task {c['series']['task']}", "its SKILL.md could not be read") if scheduled
-                         else (slug, "git could not read the landed commits"))
-            print(f"bug intake: a slowdown in {what} was not read, because {why}", file=sys.stderr)
-            continue
-        reads += 1
-        titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader (#1630)
-        stories = "" if scheduled else f"\n\nThe open stories:\n{titles}"
-        reply = read(f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", root, "bug-intake", "",
-                     brief=TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF, say=say)
-        if reply["verdict"] == "none":
-            continue  # no answer, so nothing is recorded and the next run reads it again
-        answer, rest = parse(reply["text"])
-        if answer is None:
-            continue  # the reader gave no verdict, so nothing is recorded and the next run reads it again (#1483)
-        if slow:
-            new += report_slowdown(c, answer, rest)
-            continue
-        entry = seen[c["sig"]] = {"verdict": answer.split()[0] if answer != "not a bug" else "not a bug", "at": c["at"]}
-        if answer.startswith("covered"):
-            number = int(answer.split("#")[1])
-            entry["story"] = number
-            gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
-        elif answer != "not a bug":
-            where = OC_ROOT if own_code(root, rest) else root
-            if where == OC_ROOT and not maintainer:
-                continue  # the verdict stays recorded, so it is not read again, and no story is written for it
-            drafted = draft(c, rest, where)
-            if problems := format_problems(drafted):
-                stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it (#1813)
-                entry.update(reason=rest, not_filed=f"the story fails the format check ({', '.join(part for part, _ in problems)})")
-                cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
-                cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status._safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
-                              extra={"key": c["sig"]})
-                continue
-            entry.update(drafted)
-            new += file_entry(c["sig"], entry) is None
-    if over:  # after the rises, so a story the slowdown check just filed covers it
-        new += speed_story()
     try:
-        failure_log.write_private(seen_path(), json.dumps(data, indent=1))
-    except OSError:
-        pass
+        for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
+            if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
+                new += file_entry(sig, entry) is None
+        rises = []
+        # shortcut: two bug intakes at once can each read one new task rise, lock bug-seen.json when that is seen
+        for what, check in ((slug, lambda: slowdowns(slug)), ("the scheduled tasks", task_slowdowns)):
+            try:
+                series, found = check()
+                close_recovered(seen, series)
+                rises += found
+            except (OSError, ValueError) as exc:  # said on stderr, which the daily job keeps, and the rest is still read
+                print(f"bug intake: the slowdown check for {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        ci = ci_candidate(slug, gh, branch)
+        reads = 0
+        for c in [*run_candidates(rows, root.name), *hook_candidates(root.name), *([ci] if ci else []), *rises]:
+            entry, slow = seen.get(c["sig"]), "series" in c
+            if slow:
+                if entry and not entry.get("recovered"):
+                    continue  # one rise, one report: it reopens no story
+            elif c["at"] < data["created"]:
+                continue  # written before bug-seen.json was made, so it is never read
+            elif c.get("own") and not maintainer:
+                continue
+            elif entry:
+                if entry.get("story") and entry["story"] not in open_numbers and c["at"] > entry.get("at", ""):
+                    gh(["-X", "PATCH", f"repos/{slug}/issues/{entry['story']}", "-f", "state=open"])
+                    gh(["-X", "POST", f"repos/{slug}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
+                    entry["at"] = c["at"]
+                continue
+            if reads >= MAX_READS:
+                break
+            scheduled = slow and "task" in c["series"]
+            task = scheduled_task(c) if scheduled else slowdown_task(root, c) if slow else f"The failure:\n{c['text']}"
+            if task is None:
+                what, why = ((f"scheduled task {c['series']['task']}", "its SKILL.md could not be read") if scheduled
+                             else (slug, "git could not read the landed commits"))
+                print(f"bug intake: a slowdown in {what} was not read, because {why}", file=sys.stderr)
+                continue
+            reads += 1
+            titles = "\n".join(f"- #{i['number']} {i.get('title', '')}" for i in opened if own_people(i))  # outside text never reaches the reader (#1630)
+            stories = "" if scheduled else f"\n\nThe open stories:\n{titles}"
+            reply = read(f"{task}\n\nOliverCode's own code is at {OC_ROOT}.{stories}\n", root, "bug-intake", "",
+                         brief=TASK_BRIEF if scheduled else RISE_BRIEF if slow else BUG_BRIEF, say=say)
+            if reply["verdict"] == "none":
+                continue  # no answer, so nothing is recorded and the next run reads it again
+            answer, rest = parse(reply["text"])
+            if answer is None:
+                continue  # the reader gave no verdict, so nothing is recorded and the next run reads it again (#1483)
+            if slow:
+                new += report_slowdown(c, answer, rest)
+                continue
+            entry = seen[c["sig"]] = {"verdict": answer.split()[0] if answer != "not a bug" else "not a bug", "at": c["at"]}
+            if answer.startswith("covered"):
+                number = int(answer.split("#")[1])
+                entry["story"] = number
+                gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
+            elif answer != "not a bug":
+                where = OC_ROOT if own_code(root, rest) else root
+                if where == OC_ROOT and not maintainer:
+                    continue  # the verdict stays recorded, so it is not read again, and no story is written for it
+                drafted = draft(c, rest, where)
+                if problems := format_problems(drafted):
+                    stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it (#1813)
+                    entry.update(reason=rest, not_filed=f"the story fails the format check ({', '.join(part for part, _ in problems)})")
+                    cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
+                    cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status._safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
+                                  extra={"key": c["sig"]})
+                    continue
+                entry.update(drafted)
+                new += file_entry(c["sig"], entry) is None
+        if over:  # after the rises, so a story the slowdown check just filed covers it
+            new += speed_story()
+    finally:
+        try:
+            failure_log.write_private(seen_path(), json.dumps(data, indent=1))
+        except OSError:
+            pass
     return new

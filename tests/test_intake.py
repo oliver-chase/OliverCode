@@ -451,7 +451,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(2, len(self.prompts))
 
     def test_a_red_ci_run_carries_the_end_of_the_failing_job_log(self):  # #1483
-        log = "\n".join(f"line {i}" for i in range(1, 101)) + "\n"
+        log = "\n".join([*(f"line {i}" for i in range(1, 100)), f"line 100 {Path.home()}/work/a.py mail builder@example.com"]) + "\n"
         replies = {"runs?": {"workflow_runs": [{"id": 9, "conclusion": "failure", "created_at": "2999-01-01T00:00:00Z", "html_url": "u"}]},
                    "jobs": {"jobs": [{"id": 4, "name": "test", "conclusion": "failure", "steps": [{"name": "Run tests", "conclusion": "failure"}]}]}}
 
@@ -465,6 +465,33 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn(f"line {100 - intake.LOG_LINES + 1}\n", cand["text"])
         self.assertNotIn("line 1\n", cand["text"])
         self.assertEqual("staging", cand["branch"])
+        self.assertNotIn(str(Path.home()), cand["text"])  # #1866: a home path and an address never reach the public story
+        self.assertNotIn("builder@example.com", cand["text"])
+        self.assertIn("~/work/a.py mail (email left out)", cand["text"])
+
+    def test_a_failed_run_keeps_the_stories_it_filed(self):  # #1866
+        def held(title):
+            return {"verdict": "bug", "at": "2999-01-01T00:00:00Z", "title": title, "body": f"{title}\n\nEpic: #0\n", "fields": {}}
+        sig = [intake.signature("drain", f"Close refused: {n}") for n in ("one", "two")]
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
+        posted = []
+
+        def gh(args):
+            if "POST" in args:
+                if posted:
+                    raise subprocess.TimeoutExpired(args, 60)  # the second filing times out
+                posted.append(args)
+                return mock.Mock(returncode=0, stdout=json.dumps({"number": 51}), stderr="")
+            return self.gh(args)
+        from lib import cmd_dispatch
+        with mock.patch.object(cmd_dispatch.batch_project, "with_queue"), mock.patch.object(intake.open_issues, "fetch", return_value=[]), \
+                mock.patch.object(intake, "backlog_config", return_value={"repoOwner": "o", "repoName": "r", "errorEpic": 5}), \
+                mock.patch.object(intake, "has_backlog_config", return_value=True), mock.patch.object(intake, "ci_candidate", return_value=None):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                intake.bugs(Path("."), gh=gh, read=lambda *a, **k: {"verdict": "none", "text": ""}, say=lambda *_: None)
+        saved = json.loads(intake.seen_path().read_text())["seen"]
+        self.assertEqual(51, saved[sig[0]]["story"])
+        self.assertNotIn("story", saved[sig[1]])
 
     def test_an_outside_issue_title_is_left_out_of_the_readers_question(self):  # #1630
         self.run_bugs("")
