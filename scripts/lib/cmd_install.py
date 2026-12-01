@@ -598,8 +598,9 @@ def _checkout_of(root: Path, name: str) -> Path | None:
 
 def _converge_local_config() -> list[str]:
     """Bring olivercode.local.json in line with this version (#1295). A key the version does not read is removed, a repoPaths
-    entry whose folder is gone points at the checkout of that repo under repoRoot or is removed, and a list names each repo once.
-    The file is copied to the backups folder before the first change. Returns one line per change, or none when nothing changed."""
+    entry whose folder is gone points at the checkout of that repo under repoRoot or is kept with a warning (#1873: an unmounted
+    drive must not drop a repo), and a list names each repo once.
+    The file is copied to the backups folder before the first change. Returns one line per change and warning, or none."""
     path = local_path()
     if str(path) == os.devnull or not path.is_file():
         return []
@@ -609,7 +610,7 @@ def _converge_local_config() -> list[str]:
         return [f"[FAIL] {path} is not a JSON object, so it was left as it is ({exc})"]
     if not isinstance(data, dict):
         return [f"[FAIL] {path} is not a JSON object, so it was left as it is"]
-    lines = []
+    lines, warnings = [], []
     for key in [k for k in data if k not in DEFAULTS]:
         del data[key]
         lines.append(f"[REMOVED] {key} in olivercode.local.json: this version reads no such key")
@@ -624,8 +625,7 @@ def _converge_local_config() -> list[str]:
                 paths[name] = str(moved)
                 lines.append(f"[MOVED] repoPaths.{name} now points at {moved}")
             else:
-                del paths[name]
-                lines.append(f"[REMOVED] repoPaths.{name}: no folder at {value} and no checkout of {name} under {root}")
+                warnings.append(f"[MISSING] repoPaths.{name}: no folder at {value} and no checkout of {name} under {root}, so it is kept")
     for key, value in list(data.items()):
         if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             continue
@@ -638,7 +638,7 @@ def _converge_local_config() -> list[str]:
             data[key] = kept
             lines.append(f"[DEDUPED] {key}: named more than once, now listed once each ({len(value) - len(kept)} repeat(s) dropped)")
     if not lines:
-        return []
+        return warnings
     backups = failure_log.home() / "backups"
     backups.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d%H%M%S")
@@ -647,7 +647,7 @@ def _converge_local_config() -> list[str]:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
-    return [*lines, f"previous olivercode.local.json kept at {backup}"]
+    return [*lines, *warnings, f"previous olivercode.local.json kept at {backup}"]
 
 
 def board_config(path: Path) -> dict | None:
