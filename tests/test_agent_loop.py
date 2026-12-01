@@ -1632,6 +1632,12 @@ class TestLoop(unittest.TestCase):
         (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
         self.assertEqual("haiku", agent_loop.restart_model("story-8", "haiku"))
+        rows = [{"story": "story-12", "round": r, "slug": "o/a"} for r in (1, 2, 3)]  # #1860
+        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.addCleanup(agent_loop.STORY_SLUG.pop, "story-12", None)
+        for slug, model in (("o/b", "haiku"), ("o/a", "sonnet")):
+            agent_loop.STORY_SLUG["story-12"] = slug
+            self.assertEqual(model, agent_loop.restart_model("story-12", "haiku"))
 
     def test_the_brief_names_the_builder_and_reader_the_runner_starts(self):
         from lib import cmd_dispatch
