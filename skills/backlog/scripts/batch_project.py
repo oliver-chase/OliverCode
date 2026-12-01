@@ -68,7 +68,12 @@ def with_queue(fn):
             try:
                 queue = json.load(fh) or []
             except ValueError:
+                fh.seek(0)
+                damaged = fh.read()
                 queue = []
+                if damaged.strip():  # an empty file is a new queue, not damage
+                    (home / "gh-project-queue.json.bad").write_text(damaged, encoding="utf-8")
+                    print("batch_project: the queue could not be parsed; a copy is kept as gh-project-queue.json.bad", file=sys.stderr)
             result, queue = fn(queue)
             fh.seek(0)
             fh.truncate()
@@ -175,7 +180,11 @@ def drain(cfg, issues, runner, sent, dropped):
 
 
 def run_gh(args):
-    return subprocess.run(["gh", *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        # A failed result keeps the work queued through the usual path in send().
+        return subprocess.CompletedProcess(args, 1, "", "gh timed out after 120 seconds")
 
 
 def merge_issues(issues):
