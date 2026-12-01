@@ -212,7 +212,9 @@ class TestRepoStandards(unittest.TestCase):
         git(self.repo, "push", "-q", "--no-verify", "origin", self.branch)
         self.root = root
         config = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
+        # These tests name file standards only. The board and delete-on-merge reads have their own tests (#1834), so GitHub is not read here.
         for patcher in (mock.patch.object(health_checks, "install_linked", return_value=True),
+                        mock.patch.object(health_checks, "_github_gaps", return_value=[]),
                         mock.patch.object(placement, "config", return_value=config)):
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -953,6 +953,49 @@ def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     return gaps
 
 
+def _read_github(stop: dict, requirement: str, read) -> Gap | None:
+    """What `read()` finds for one requirement, or a skipped Gap once GitHub is on hold or a read has failed (#1834). The first
+    failure sets stop["why"], so no later GitHub read is made in the run."""
+    if not stop["why"]:
+        try:
+            return read()
+        except (OSError, ValueError, KeyError, SystemExit, subprocess.SubprocessError) as exc:
+            stop["why"] = f"the GitHub read failed ({exc})"
+    return Gap(requirement, f"{stop['why']}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
+
+
+def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
+    """The board and delete-on-merge gaps of one repo, each read from GitHub now (#1834). It only reads: the owner changes a board
+    with `olivercode backlog-setup` and a setting with the command the gap names, and no repair story is filed for either."""
+    from lib import backlog_setup
+    from lib.local_config import backlog_config, has_backlog_config
+
+    def board() -> Gap | None:
+        config = backlog_config(repo)
+        kanban = backlog_setup.kanban
+        problems = kanban.check_baseline(kanban.read_fields_from_gh(config), kanban.load_baseline(), config)
+        if not problems:
+            return None
+        return Gap("board", "; ".join(problems), f"olivercode backlog-setup {shlex.quote(str(repo))} --apply", ())
+
+    def merge(owner: str, name: str) -> Gap | None:
+        done = subprocess.run(["gh", "api", f"repos/{owner}/{name}", "--jq", ".delete_branch_on_merge"],
+                              capture_output=True, text=True, timeout=30)
+        if done.returncode or done.stdout.strip() not in ("true", "false"):
+            raise ValueError(done.stderr.strip() or "gh api gave no setting")
+        if done.stdout.strip() == "true":
+            return None
+        return Gap("delete-on-merge", "GitHub keeps the branch of a merged pull request", f"gh repo edit {owner}/{name} --delete-branch-on-merge", ())
+
+    gaps = []
+    if has_backlog_config(repo):
+        gaps.append(_read_github(stop, "board", board))
+    origin = backlog_setup.origin_owner_name(repo)
+    if origin:
+        gaps.append(_read_github(stop, "delete-on-merge", lambda: merge(*origin)))
+    return [gap for gap in gaps if gap is not None]
+
+
 def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None = None) -> tuple[int, int, int]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
@@ -960,7 +1003,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
     information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
     as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
     """
-    from lib import cmd_fleet, cmd_repo, placement
+    from lib import cmd_fleet, cmd_repo, gh_budget, placement
     from lib.backlog_setup import origin_owner_name
 
     print("\nRepo standards (docs/CONTRACT.md):")
@@ -969,6 +1012,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
     skipped = int(not linked)
     if not linked:
         print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
+    github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
     templates = repo_gates.hook_templates(oc_root) if linked else None
     listed = {path.resolve() for path in private.values()}
     found = [(path.name, path) for path in cmd_fleet._repos_under_root(oc_root)
@@ -985,7 +1029,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
                 continue
             if repo_state.skipped(name, path):
                 continue
-        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root)]
+        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
             # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one.
             is_private = not engine and (path.resolve() in listed or bool(
