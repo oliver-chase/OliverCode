@@ -76,19 +76,32 @@ echo "[pre-push] Gate 2/5: Secret scan on every commit being pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue
-  # --cc shows the lines a merge commit itself adds, which plain -p leaves out.
+  # --cc shows the lines a merge commit itself adds, which plain -p leaves out. --no-color, --no-ext-diff and --text keep
+  # a color.ui, diff driver or -diff setting from changing the text the patterns read.
+  LOG=(git log -p --cc --no-color --no-ext-diff --text --format=)
   if [ "$remote_sha" != "$ZERO_SHA" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    PATCHES="$(git log -p --cc --format= "$remote_sha..$local_sha" -- 2>/dev/null || true)"
+    RANGE=("$remote_sha..$local_sha")
   else
     # A new ref, or a remote commit this clone lacks: scan every commit this remote's
     # tracking refs lack. A push to a bare URL matches none, so it scans the whole history.
-    PATCHES="$(git log -p --cc --format= "$local_sha" --not --remotes="$REMOTE" -- 2>/dev/null || true)"
+    RANGE=("$local_sha" --not --remotes="$REMOTE")
+  fi
+  if ! PATCHES="$("${LOG[@]}" "${RANGE[@]}" -- 2>/dev/null)"; then
+    echo "  BLOCKED: git log could not read the commits of $remote_ref (${RANGE[*]})."
+    VIOLATIONS=$((VIOLATIONS + 1))
+    continue
   fi
   [ -z "$PATCHES" ] && continue
   for pattern in "${SECRET_PATTERNS[@]}"; do
     HIT="$(printf '%s\n' "$PATCHES" | grep -nE -e "$pattern" | grep -E '^[0-9]+:\+' | secret_filter "$pattern" || true)"
     if [ -n "$HIT" ]; then
-      printf '%s\n' "$HIT" | sed -n '1,3p'
+      # Print each match's file and line number, never the line: it holds the secret.
+      printf '%s\n' "$PATCHES" | awk -v want="$(printf '%s\n' "$HIT" | cut -d: -f1 | sed -n '1,3p' | tr '\n' ' ')" '
+        BEGIN { n = split(want, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
+        /^diff / { head = 1; next }
+        head && /^\+\+\+ / { file = substr($0, 7); next }
+        /^@@/ { head = 0; match($0, / \+[0-9]+/); line = substr($0, RSTART + 2, RLENGTH - 2) + 0; width = substr($0, 1, 3) == "@@@" ? 2 : 1; next }
+        !head && !/^\\/ && substr($0, 1, width) !~ /-/ { if (NR in hit) print "  " file ":" line; line++ }'
       echo "  BLOCKED: $remote_ref push range matches secret pattern: $pattern"
       VIOLATIONS=$((VIOLATIONS + 1))
     fi

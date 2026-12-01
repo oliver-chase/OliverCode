@@ -72,5 +72,9 @@ class TestGate1Secrets(GateHarness):
         self.stage_all({**CLEAN, **SECRETS})
         out = self.assertBlocked("gate 1").stdout
         self.assertEachBlocked(out, SECRETS)
+        for path in SECRETS:
+            self.assertIn(f"  {path}:1\n", out)  # the location shows
+        for value in (KEY, *CREDENTIALS.values()):
+            self.assertNotIn(value, out)  # the value never does
         for path in CLEAN:
             self.assertNotIn(f"BLOCKED: {path}", out)

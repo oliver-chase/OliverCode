@@ -128,11 +128,25 @@ class PrePush(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_a_secret_on_a_new_branch_blocks(self):
-        self.git("checkout", "-q", "-b", "feat")
-        self.commit("s.txt", f"tok={TOKEN}\n")
-        result = self.push("feat")
-        self.assertNotEqual(result.returncode, 0, result.output)
-        self.assertIn("potential secret leak", result.output)
+        for name, setting in (("plain", None), ("color", ("config", "color.ui", "always")), ("-diff", ("attr", "*.txt -diff"))):
+            with self.subTest(name):
+                self.setUp()
+                if setting and setting[0] == "config":
+                    self.git(*setting)
+                elif setting:
+                    (self.work / ".gitattributes").write_text(setting[1] + "\n")
+                self.git("checkout", "-q", "-b", "feat")
+                self.commit("s.txt", f"x\ntok={TOKEN}\n")
+                result = self.push("feat")
+                self.assertNotEqual(result.returncode, 0, result.output)
+                self.assertIn("potential secret leak", result.output)
+                self.assertIn("s.txt:2", result.output)
+                self.assertNotIn(TOKEN, result.output)
+
+    def test_a_failed_log_read_blocks(self):
+        code, out = self.run_hook(f"refs/heads/main {ONES} refs/heads/main {Z}\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git log could not read", out)
 
     def test_a_secret_added_then_removed_inside_the_range_blocks(self):
         self.commit("s.txt", f"tok={TOKEN}\n")
