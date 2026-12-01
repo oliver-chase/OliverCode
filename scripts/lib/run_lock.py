@@ -117,19 +117,8 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
         _write(target, rec)
 
 
-def take_queue(slug: str, pid: int) -> list[int]:
-    """The stories other runs appended since the last call, which the holder works next. The queue empties."""
-    with _exclusive(slug) as target:
-        rec = _read(target)
-        if rec.get("pid") != pid or not rec.get("queue"):
-            return []
-        queued, rec["queue"] = list(rec["queue"]), []
-        _write(target, rec)
-        return queued
-
-
 def release(slug: str, pid: int) -> list[int]:
-    """Drop the lock when this process holds it. Returns the stories appended after the last `take_queue`, which the caller works before it leaves."""
+    """Drop the lock when this process holds it. Returns the stories other runs appended since the last call, which the caller works before it leaves; the lock stays until a call finds the queue empty."""
     with _exclusive(slug) as target:
         rec = _read(target)
         if rec.get("pid") != pid:
