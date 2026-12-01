@@ -247,7 +247,7 @@ class TestStoppedRun(Base):
         finally:
             os.close(main)  # every later write to the terminal fails
         drain.send_signal(signal.SIGHUP)
-        self.assertEqual(130, drain.wait(30))
+        self.assertEqual(130, drain.wait(120))  # a loaded full validation needs far more than the 0.4s it takes alone
         self.stopped()
 
     def test_a_runner_sent_sigterm_ends_the_run_on_its_way_out(self):
