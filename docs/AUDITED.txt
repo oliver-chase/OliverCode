@@ -24,7 +24,6 @@ dee7894eb4aad17b239b5a10a70b0be17fa7cc9f core/hooks/pre-push.sh
 10b9e3822246eb59d5d12e59030b01218841d3f6 core/hooks/secret-patterns.sh
 07704718ef6fb06943b49ac14e01e8334344d0fd core/templates/deploy/deploy.yml.tmpl
 56d3f3e6a66375747f5762b80e5fc83447173cce core/templates/project/.env.example
-c6d193f897c744ffe625927475984d360daacaa8 core/templates/project/.github/CODEOWNERS
 e7ae1dbacf0691dba9569f61b8aedb614018f87a core/templates/project/.gitignore
 3e6edacc57230ab2eeea40d33a38e1426a71e4d6 core/templates/project/.secrets/README.md
 d962590048ea1e47b0702cf17644ddf0b338bf1e core/templates/project/CLAUDE.md

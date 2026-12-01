@@ -215,8 +215,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     byte-identity with the template) unless hand_changes names them or they match no
     shipped version. `presence` files are only created when missing so
     repo-specific content is never clobbered, and scripts/validate.sh is not created
-    where an npm script already validates the repo. `offered` files (CODEOWNERS) are created
-    only in a repo that was never bootstrapped, so a repo that dropped them as unused is not told to add them back.
+    where an npm script already validates the repo.
     Nothing is written through a link that leaves the repo.
     """
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
@@ -246,12 +245,9 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print(f"  directories: {', '.join(made_dirs)}")
 
     # Placeholders the template ships, filled from the target's and this checkout's origin remotes.
-    fills = {}
     from lib.backlog_setup import origin_owner_name
     target_origin = origin_owner_name(target)
-    if target_origin:
-        fills["<your-github-owner>"] = target_origin[0]
-    fills["<Repo>"] = target.name
+    fills = {"<Repo>": target.name}
     visibility, why = repo_visibility(target_origin)
     if why: print(f"  pre-commit: public variant written, because {why}.")
 
@@ -273,7 +269,6 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     from lib import agent_loop
     command = agent_loop.validation_command(target) or []  # read before any write, since a new validate.sh would replace an npm command
     new = overwritten = kept = 0
-    first_run = not (target / "QUALITY_BASELINE.md").exists()
     missing_src = []
     for entry in manifest.get("templatedFiles", []):
         src, dst_rel, mode = oc_root / entry["source"], entry["target"], entry.get("mode", "presence")
@@ -300,9 +295,6 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
             print(f"  [KEPT] {left}")
             continue
         exists = dst.exists()
-        if mode == "offered" and (exists or not first_run):
-            kept += 1
-            continue
         if exists and mode == "presence":
             kept += 1
             continue
@@ -326,8 +318,6 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         print("\nRe-run without --dry-run to apply.")
     else:
         print("\nNext: run `olivercode sync-hooks`, which installs the hooks and sets core.hooksPath.")
-        if not target_origin:
-            print("The repo has no origin remote, so .github/CODEOWNERS still names <your-github-owner>.")
     _report_protections(target_origin, visibility, why)
     return 1 if missing_src else 0
 

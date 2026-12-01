@@ -5,11 +5,6 @@
   ],
   "templatedFiles": [
     {
-      "source": "core/templates/project/.github/CODEOWNERS",
-      "target": ".github/CODEOWNERS",
-      "mode": "offered"
-    },
-    {
       "source": "core/templates/project/QUALITY_BASELINE.md",
       "target": "QUALITY_BASELINE.md",
       "mode": "strict"

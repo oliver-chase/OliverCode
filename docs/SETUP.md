@@ -99,7 +99,7 @@ scripts/olivercode bootstrap <repo> --dry-run    # prints NEW/OVERWRITE per file
 scripts/olivercode bootstrap <repo>
 ```
 
-The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source unless they hold work made by hand (`docs/GATES.md`, "Kept hooks"), and `offered` files, such as `CODEOWNERS`, are written only when you ask. Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
+The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source unless they hold work made by hand (`docs/GATES.md`, "Kept hooks"). Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
 
 On a public repo, both runs end with its comment limit and privacy advice, and say when they could not check. Neither changes a GitHub setting. The `olivercode-adoption` skill offers a limit and sets one only after your yes (#1675).
 
