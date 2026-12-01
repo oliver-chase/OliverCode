@@ -209,6 +209,25 @@ class TestOwnerLines(Base):
         self.assertEqual(queued, self.lines())
         self.assertEqual(3, len(cmd_owner.items()))
 
+    def test_several_repos_failing_hooks_hold_one_question_that_names_the_rest_once_one_is_fixed(self):  # #1841
+        def health(lines):
+            def run():
+                print("\n".join(f"  [FAIL] {line}" for line in lines))
+                return 1
+            return run
+
+        docs = "mine: docs: stale. Fix: olivercode sync"
+        both = ["mine: hooks: core.hooksPath is unset. Fix: fix mine", "other: hooks: stale. Fix: fix other"]
+        with mock.patch("lib.cmd_health.command_health", health([*both, docs])):
+            self.daily(real=("health",))
+        self.assertCountEqual(["maintain health: 2 repo(s) fail the hooks requirement, each fixed with its command: mine (`fix mine`); other (`fix other`)",
+                               f"maintain health: {docs}"], self.lines())
+        with mock.patch("lib.cmd_health.command_health", health([both[1], docs])):
+            self.daily(real=("health",))
+        self.assertCountEqual(["maintain health: 1 repo(s) fail the hooks requirement, each fixed with its command: other (`fix other`)",
+                               f"maintain health: {docs}"], self.lines())
+        self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items() if i["status"] == "done"})
+
     def test_one_stale_worktree_holds_one_open_line(self):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
         gaps = [("o/r", "Rebase w onto origin/main to refresh its commit hooks", "Fix: x")]
