@@ -1,6 +1,6 @@
 ---
 name: olivercode-adoption
-description: "Use when adopting OliverCode into a machine the user forked or cloned. Triggers: 'set up OliverCode', 'onboard my repos', 'point my CLAUDE.md files at OliverCode'. Also use when a fresh OliverCode checkout needs to get running. Walks the whole install: discover what exists, classify it, install activation, list the repos, install enforcement, prove the gates block. Works for a clean machine or a messy existing setup. Optimizes and points. Never amputates."
+description: "Use when adopting OliverCode into a machine the user forked or cloned. Triggers: 'set up OliverCode', 'onboard my repos', 'point my CLAUDE.md files at OliverCode', 'fix my repo standards'. Also use when a fresh OliverCode checkout needs to get running. Walks the whole install: discover what exists, classify it, install activation, list the repos, install enforcement, prove the gates block. Works for a clean machine or a messy existing setup. Optimizes and points. Never amputates."
 ---
 
 # OliverCode adoption
@@ -64,6 +64,25 @@ Follow `docs/SETUP.md` Steps 0 to 8 in order, from the OliverCode checkout. It h
 - **Step 7, proof.** Quote the probe's actual output. A commit that succeeds means the hooks are not installed
 - **Step 8, reconcile.** Ask before deleting any backup
 - **Keep the machine awake.** Apply the sleep line `olivercode health` prints, because a Mac that sleeps stops every session while the owner is away. Name the System Settings path or the `caffeinate -dimsu` command it gives
+
+## Fix failing repo standards, one repo at a time
+
+Use when the user asks to fix their repo standards, or when `olivercode health` fails a repo standard. Walk each failing repo in turn. Change nothing in a repo until the user approves it.
+
+1. Run `olivercode health` and list each failure under "Repo standards" by repo, with its requirement, its reason and its fix line.
+2. For the repo, show its `git -C REPO status --short -- .githooks`, each hook that differs from its template, and what each fix would write or replace.
+3. Ask for one choice: apply, record an exception, or leave it. Wait for the answer. With no answer, or in an unattended run, change nothing in that repo and go to the next.
+
+On apply, change only that repo, in this order:
+
+a. Bootstrap, only when health names managed files: `olivercode bootstrap REPO`. It keeps the hooks the user changed by hand.
+b. Run `olivercode health` again, then run the ignore and validation fix lines it prints.
+c. Policy, when health names permission-policy: `olivercode policy init REPO`.
+d. Hooks: `olivercode sync-hooks REPO --commit --story STORY`, with the story reference the user gives. It commits that repo's hook files and no other repo.
+e. Commit the remaining files by explicit path with the story reference, through the repo's own gates. If a gate refuses, report the refusal, do not bypass the gate, and do not push.
+f. Run `olivercode health` again and report that repo's result.
+
+On an exception, only on the user's choice: add one line under "Contract exceptions" in that repo's `docs/repo-structure-contract.md`, in the form `- <id>: <reason>. Expires YYYY-MM-DD`, with the user's reason and expiry date. Commit it with the story reference. Health then prints it as an exception.
 
 ## Public repo protections
 

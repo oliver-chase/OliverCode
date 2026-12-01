@@ -323,7 +323,7 @@ def _left_alone(name: str, root: Path, listed: bool) -> str:
     return ""
 
 
-def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None) -> int:
+def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = None, repo: str | None = None) -> int:
     """Converge hooks + core.hooksPath in every private repo and every adopted one (OliverCode itself is not walked).
 
     A repo that holds scripts/smoke_runner.py gets OliverCode's current copy when its copy is an earlier shipped version, and a copy
@@ -338,6 +338,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
 
     With commit=True each repo's changed files are then committed by path under `story`
     (see _commit_synced). The default writes files and commits nothing.
+
+    With `repo` only that path is synced, and only it is committed. A path sync does not reach is named and nothing is written (#1784).
     """
     if commit and not story:
         print("sync-hooks --commit needs --story REF, the story from your backlog that the commit cites.")
@@ -352,6 +354,13 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
     listed_paths = {root.resolve() for root in private.values()}
     targets = [(name, root, True) for name, root in private.items()]
     targets += [(root.name, root, False) for root in _repos_under_root(oc_root) if root.resolve() not in listed_paths]
+    if repo is not None:
+        named = Path(repo).expanduser().resolve()
+        targets = [target for target in targets if target[1].resolve() == named]
+        if not targets:
+            print(f"  [SKIP] {repo}: sync-hooks reaches only privateRepos entries and checkouts under repoRoot, and this path is "
+                  "neither, so nothing was written")
+            return 1
     for name, root, listed in targets:
         why = _left_alone(name, root, listed)
         if not listed and (root / "QUALITY_BASELINE.md").is_file():
@@ -399,7 +408,8 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
         if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story, kept=(RUNNER,) if runner == "edited" else ()):
             current += matches
             updated += not matches
-    _name_unsynced(oc_root, adopted)
+    if repo is None:
+        _name_unsynced(oc_root, adopted)
 
     print(f"\n{updated} target(s) synced, {skipped} skipped" + (f", {current} already current" if current else "") + (f", {kept} kept" if kept else "")
           + (f", {unsynced} not synced" if unsynced else "") + (f", {len(failed_repos)} failed: {', '.join(failed_repos)}." if failed_repos else "."))

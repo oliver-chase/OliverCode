@@ -173,11 +173,14 @@ def main() -> int:
         if "--story" in rest:
             at = rest.index("--story")
             if at + 1 >= len(rest) or not commit:
-                print("Usage: olivercode sync-hooks [--commit [--story REF]]")
+                print("Usage: olivercode sync-hooks [REPO] [--commit [--story REF]]")
                 return 1
             story, rest = rest[at + 1], rest[:at] + rest[at + 2:]
+        repo = None
+        if rest and not rest[0].startswith("-"):
+            repo, rest = rest[0], rest[1:]
         _reject_extra(cmd, rest)
-        return command_sync_hooks(OC_ROOT, commit, story)
+        return command_sync_hooks(OC_ROOT, commit, story, repo)
     if cmd == "maintain":
         return command_maintain(argv)
     if cmd == "wip":
