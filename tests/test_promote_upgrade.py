@@ -35,7 +35,7 @@ class TestPromoteUpgrade(test_land.TestPromote):
         git(self.main, "fetch", "-q", "origin", "--tags")
         self.assertEqual(0, code, out)
         self.assertEqual([stg], self.rehearsed)
-        self.assertEqual([True, True, True], self.runs)
+        self.assertEqual([stg], self.runs)
         self.assertEqual(old, self.sha("refs/tags/archive/main-" + time.strftime("%Y-%m-%d")))
         self.assertEqual(stg, self.sha("origin/main"))
 
@@ -47,7 +47,7 @@ class TestPromoteUpgrade(test_land.TestPromote):
         self.assertEqual(1, code)
         self.assertIn("failed at: olivercode update", out)
         self.assertIn("'conform' is not a valid command", out)
-        self.assertEqual([True, True], self.runs)  # the full validation never ran
+        self.assertEqual([], self.runs)  # no validation ran
         self.assertEqual((main, []), (self.sha("origin/main"), self.labels))
         self.assertEqual("", git(self.main, "tag", "-l", "archive/main-*").stdout)
 

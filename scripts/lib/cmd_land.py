@@ -18,6 +18,7 @@ import builtins
 import contextlib
 import fcntl
 import json
+import math
 import os
 import re
 import subprocess
@@ -38,7 +39,6 @@ LOG_DIR: Path | None = None  # None means failure_log.home() / "land", which bel
 TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
-SLOWER = 1.25  # staging whose quick validation takes this many times main's promotes nothing (#1305)
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
 CUT_LOCK = "version-cut.lock"
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
@@ -1098,7 +1098,7 @@ def _ci_refusal(slug: str, sha: str) -> str:
 
 
 def promote(repo: Path, say=print) -> int:
-    """Fast-forward main to staging's head after CI and one validation, so every story keeps its own commit, and label each story it carries `on-main`.
+    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within intake.VALIDATION_BUDGET seconds (#1822), so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again (#1305). Everything that can refuse runs before the push, so a
     refusal leaves main, staging and every label as they were. A label write GitHub refuses after the push is queued for `gh-limit replay` (#1807)."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
@@ -1106,7 +1106,7 @@ def promote(repo: Path, say=print) -> int:
         say("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
         return 1
     if slug and run_lock.active(slug):
-        say("Refused: a drain is running in this repo, which would slow the timings. Stop it or wait until it ends.")
+        say("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
         return 1
     if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
         say("Refused: git fetch origin failed, so staging and main are unknown.")
@@ -1128,30 +1128,22 @@ def promote(repo: Path, say=print) -> int:
     with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
         wt = Path(tmp)
         try:
-            if gitfiles.run(repo, "worktree", "add", "-q", "--detach", str(wt), f"origin/{main}").returncode:
+            if gitfiles.run(repo, "worktree", "add", "-q", "--detach", str(wt), head).returncode:
                 say("Refused: a worktree for the promotion could not be made.")
                 return 1
             link_venv(repo, wt)
-            took = []
-            for ref, label in ((f"origin/{main}", main), (head, staging)):
-                gitfiles.run(wt, "checkout", "-q", "--detach", ref)
-                began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
-                passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
-                if not passed:
-                    say(f"Refused: {label} quick validation:\n{tail}")
-                    return 1
-                took.append(time.monotonic() - began[0])
-            main_s, stg_s = took
-            if stg_s >= main_s * SLOWER:
-                say(f"Staging is slower than main, so nothing was promoted: {staging} took {stg_s:.0f}s and {main} took {main_s:.0f}s (limit {SLOWER}x).")
-                return 1
             rehearsed, said = _rehearse_upgrade(repo, wt, head)
             if not rehearsed:
                 say(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
                 return 1
-            passed, tail = agent_loop.validate(wt)
+            began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
+            passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
             if not passed:
                 say(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
+                return 1
+            took, limit = time.monotonic() - began[0], intake.VALIDATION_BUDGET
+            if took > limit:
+                say(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
                 return 1
             env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
             old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()

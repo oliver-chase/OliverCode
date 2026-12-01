@@ -224,4 +224,4 @@ A maintainer releases with `olivercode promote`, which fast-forwards main to sta
 
 If a check in this list stops working or is missing, file a P0 story for it. That story holds the release until it lands.
 
-`olivercode promote` moves nothing unless all of these hold: no drain is running in the repo, CI has passed on staging's head, staging's quick validation takes less than 1.25 times as long as main's, the upgrade rehearsal passes, and the full validation passes on staging's head. A refusal leaves main, staging and every story label as they were.
+`olivercode promote` moves nothing unless all of these hold: no drain is running in the repo, CI has passed on staging's head, the upgrade rehearsal passes, and one validation of staging's head passes in 300 seconds or less, a wait for a turn not counted. A refusal leaves main, staging and every story label as they were.

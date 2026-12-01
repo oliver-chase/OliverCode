@@ -1818,12 +1818,12 @@ class TestPromote(Base):
             (self.main / f"s{n}.txt").write_text(n)
             git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", f"Story {n} (#{n})")
         git(self.main, "push", "-q", "origin", "stg:staging")
-        self.results, self.labels, self.runs, self.refused = [True, True, True], [], [], set()
+        self.results, self.labels, self.runs, self.refused = [True], [], [], set()
 
         def validate(wt, started=None):
             if started:
                 started()
-            self.runs.append(True)  # one entry per validation run
+            self.runs.append(git(wt, "rev-parse", "HEAD").stdout.strip())  # the commit each validation run checks
             return self.results.pop(0), "gate 'tests' failed"
 
         self.ci = [{"name": "ci", "status": "completed", "conclusion": "success"}]
@@ -1848,8 +1848,8 @@ class TestPromote(Base):
     def rehearsal(self, repo, wt, head):  # the rehearsal has its own tests (test_promote_upgrade.py), so a promote test passes it
         return True, ""
 
-    def promote(self, staging_seconds=10):
-        ticks = iter([0, 10, 10, 10 + staging_seconds])
+    def promote(self, seconds=10):
+        ticks = iter([0, seconds])
         with mock.patch.object(cmd_land.time, "monotonic", side_effect=lambda: next(ticks)):
             return quiet(cmd_land.promote, self.main)
 
@@ -1858,14 +1858,14 @@ class TestPromote(Base):
 
     def test_promote_fast_forwards_and_labels(self):
         stg = self.sha("origin/staging")
-        code, out = self.promote()
+        code, out = self.promote(seconds=300)  # the limit itself passes
         git(self.main, "fetch", "-q", "origin")
         self.assertEqual(0, code, out)
         self.assertEqual((stg, stg), (self.sha("origin/main"), self.sha("origin/staging")))
         self.assertEqual(1, len(git(self.main, "rev-list", "--parents", "-n1", "origin/main").stdout.split()) - 1)  # no merge commit
         self.assertEqual(["Story 5 (#5)", "Story 6 (#6)"], git(self.main, "log", "--reverse", "--format=%s", "-2", "origin/main").stdout.splitlines())
         self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
-        self.assertEqual([True, True, True], self.runs)
+        self.assertEqual([stg], self.runs)  # one validation, and none of main
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
         self.assertIn("2 stories carry on-main.", out)
         self.assertFalse(self.queue().exists())
@@ -1923,28 +1923,26 @@ class TestPromote(Base):
 
     def test_failed_validation_changes_nothing(self):
         main, staging = self.sha("origin/main"), self.sha("origin/staging")
-        self.results = [True, True, False]
+        self.results = [False]
         code, out = self.promote()
         git(self.main, "fetch", "-q", "origin")
         self.assertEqual(1, code)
         self.assertIn("gate 'tests' failed", out)
         self.assertEqual((main, staging, []), (self.sha("origin/main"), self.sha("origin/staging"), self.labels))
 
-    def test_slower_staging_promotes_nothing_and_prints_both_times(self):
-        main = self.sha("origin/main")
-        code, out = self.promote(staging_seconds=12.5)
+    def test_a_validation_over_the_limit_promotes_nothing_and_prints_the_time_and_limit(self):
+        main, stg = self.sha("origin/main"), self.sha("origin/staging")
+        code, out = self.promote(seconds=300.5)
         self.assertEqual(1, code)
-        self.assertIn("staging took 12s", out)
-        self.assertIn("main took 10s", out)
-        self.assertEqual(([True, True], main, []), (self.runs, self.sha("origin/main"), self.labels))
+        self.assertIn("took 301 seconds, over the 300-second limit", out)
+        self.assertEqual(([stg], main, []), (self.runs, self.sha("origin/main"), self.labels))
 
     def test_a_wait_for_a_turn_is_not_timed(self):
-        now, waits = [0], iter([0, 500, 0])
+        now = [0]
 
         def validate(wt, started=None):
-            now[0] += next(waits)
-            if started:
-                started()
+            now[0] += 500  # the wait for a turn
+            started()
             now[0] += 10
             return True, ""
 
