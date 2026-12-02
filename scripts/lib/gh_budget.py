@@ -60,7 +60,6 @@ CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
 # Stop before GitHub does: below this many GraphQL points every agent holds until the reset. 0 switches it off.
 POINTS_FLOOR = 500  # OLIVERCODE_GH_POINTS_FLOOR overrides it, read on each call so a test or session can change it
 POINTS_TTL = 60
-REUSE = 5
 LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection|graphql_rate_limit", re.IGNORECASE)
 
 
@@ -284,7 +283,10 @@ def _replay(run) -> str:
         argv = row.get("argv", [])
         cmd = " ".join(argv)[:80]
         if sends_a_write(argv):
-            record_write(row.get("lane", ""))  # before the send, so a record that fails sends nothing
+            why = reserve_write(lane=row.get("lane", ""))  # before the send, so a record that fails sends nothing
+            if why:
+                lines.append(f"held: {cmd} ({why} The next replay continues from here.)")
+                break
         try:
             done = run(argv, row.get("cwd", ""))
             failed, err = done.returncode != 0, (done.stderr or done.stdout or "").strip()
@@ -409,15 +411,15 @@ def reserve_call(now: float | None = None) -> str:
 def _fetch_points() -> dict:
     """GraphQL points left and their reset, plus the REST (core) requests left. Reading the rate limit costs nothing."""
     out = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                          "[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining]|@tsv"],
+                          "[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining,.resources.graphql.limit]|@tsv"],
                          capture_output=True, text=True, timeout=5, check=True).stdout.split()
-    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2])}
+    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2]), "limit": int(out[3])}
 
 
-def points_reading(fetch=None, now: float | None = None, fresh: bool = False, reuse: float = 0) -> dict:
+def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:
     """The GraphQL points and REST requests GitHub reports left, saved in ~/.olivercode/gh-points.json. A `fresh` reading asks
     `gh api rate_limit` (which costs no points) and saves the answer. Without `fresh` the saved reading is used while it is under
-    POINTS_TTL old. A `fresh` reading still reuses the saved one when it is under `reuse` seconds old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
+    POINTS_TTL old. A failed read falls back to the saved reading under that age, and with none it returns {}, so the caller
     allows the call. OLIVERCODE_GH_PROBE=0 makes no rate-limit call at all, so a test or offline run uses only the saved reading.
     Fails open."""
     now = now or time.time()
@@ -429,7 +431,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False, re
     recent = now - saved.get("at", 0) <= POINTS_TTL
     if os.environ.get("OLIVERCODE_GH_PROBE", "1") == "0":
         return saved if recent else {}
-    if recent and (not fresh or now - saved.get("at", 0) < reuse):
+    if recent and not fresh:
         return saved
     try:
         data = {"at": now, **(fetch or _fetch_points)()}
@@ -479,23 +481,31 @@ def _read_rows(now: float, window: int) -> list[dict]:
     return rows
 
 
+def _row_age(line: str, now: float) -> float:
+    try:
+        return now - json.loads(line).get("t", now)
+    except ValueError:
+        return 0
+
+
 def note_before(key: str, fetch=None, now: float | None = None) -> None:
-    """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call. The reading is a fresh
-    one unless the refusal check took it under REUSE seconds ago, so the drop measured in note_after is real. Fails open."""
+    """Remember the GraphQL points, REST requests and reset time left before a gh call, keyed by the tool call. The reading is the one the refusal
+    check just saved while it is under POINTS_TTL old, so up to that many seconds of other agents' spending can be charged to this
+    call. Fails open."""
     try:
         now = now or time.time()
         path = home() / "gh-pending.json"
-        try:
-            pending = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pending = {}
-        pending = {k: v for k, v in pending.items() if now - v["t"] < 600}
-        left = points_reading(fetch, now, fresh=True, reuse=REUSE)
+        left = points_reading(fetch, now)
         if "remaining" not in left:  # the read failed, so there is nothing to measure this call against
             return
-        pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest"), "reset": left.get("reset")}
-        home().mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(pending), encoding="utf-8")
+        with failure_log.locked(path):
+            try:
+                pending = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pending = {}
+            pending = {k: v for k, v in pending.items() if now - v["t"] < 600}
+            pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest"), "reset": left.get("reset")}
+            failure_log.write_private(path, json.dumps(pending))
     except Exception:  # noqa: BLE001 -- fail open
         pass
 
@@ -517,9 +527,10 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
     try:
         now = now or time.time()
         path = home() / "gh-pending.json"
-        pending = json.loads(path.read_text(encoding="utf-8"))
-        before = pending.pop(key)
-        path.write_text(json.dumps(pending), encoding="utf-8")
+        with failure_log.locked(path):
+            pending = json.loads(path.read_text(encoding="utf-8"))
+            before = pending.pop(key)
+            failure_log.write_private(path, json.dumps(pending))
         left = points_reading(fetch, now, fresh=True)
         if "remaining" not in left:
             return
@@ -529,15 +540,16 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
         rest = max(0, before["rest"] - left["rest"]) if same and before.get("rest") is not None and left.get("rest") is not None else 0
         row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
         log = home() / COST_LOG
-        kept = _read_rows(now, COST_KEEP)
-        try:
-            total = len(log.read_text(encoding="utf-8").splitlines())
-        except OSError:
-            total = 0
-        if total != len(kept):  # a line is older than 24 hours, so rewrite the file without it
-            log.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
-        with log.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
+        with failure_log.locked(log):
+            try:
+                lines = log.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            if lines and _row_age(lines[0], now) > COST_KEEP + 3600:  # the oldest line is over 25 hours old, so rewrite without old ones
+                lines = [json.dumps(r) for r in _read_rows(now, COST_KEEP)]
+                failure_log.write_private(log, "".join(l + "\n" for l in lines))
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row) + "\n")
     except Exception:  # noqa: BLE001 -- fail open
         pass
 
@@ -549,13 +561,14 @@ def share_refusal(session: str, now: float | None = None, fetch=None) -> str:
     if not session or floor <= 0:
         return ""
     now = now or time.time()
-    reset = points_reading(fetch, now).get("reset", 0)
+    saved = points_reading(fetch, now)
+    reset = saved.get("reset", 0)
     since = (reset if reset <= now else reset - 3600) if reset else 0
     rows = [r for r in _read_rows(now, 3600) if r["t"] >= since]
     sessions = {r["session"] for r in rows} | {session}
     if len(sessions) < 2:
         return ""
-    share = (GRAPHQL_HOURLY - floor) // len(sessions)
+    share = (saved.get("limit", GRAPHQL_HOURLY) - floor) // len(sessions)
     mine = sum(r["points"] for r in rows if r["session"] == session)
     if mine <= share:
         return ""
@@ -570,7 +583,7 @@ def report(now: float | None = None, fetch=None) -> str:
     left = points_reading(fetch, now, fresh=True)
     if "remaining" in left:
         when = time.strftime("%H:%M", time.localtime(left["reset"])) if left.get("reset") else "an unknown time"
-        head = f"GitHub has {left['remaining']:,} of its {GRAPHQL_HOURLY:,} GraphQL points left, and the hour resets at about {when}."
+        head = f"GitHub has {left['remaining']:,} of its {left.get('limit', GRAPHQL_HOURLY):,} GraphQL points left, and the hour resets at about {when}."
     else:
         head = "GitHub's GraphQL points could not be read just now."
     rows = _read_rows(now, 3600)
@@ -581,7 +594,7 @@ def report(now: float | None = None, fetch=None) -> str:
     out = [head,
            "Estimates below cover only the gh calls this machine's hooks saw, not drains, builders or other agents' calls.",
            f"{len(rows)} gh calls were costed in the last hour.",
-           f"GraphQL: {graphql} of the {GRAPHQL_HOURLY:,} hourly points, shared by gh project, gh issue and gh api graphql",
+           f"GraphQL: {graphql} of the {left.get('limit', GRAPHQL_HOURLY):,} hourly points, shared by gh project, gh issue and gh api graphql",
            f"REST: {rest} of the {REST_HOURLY:,} hourly requests, used by gh api repos/..."]
     for title, key in (("By session", "session"), ("By command", "cmd")):
         totals: dict[str, list[int]] = {}

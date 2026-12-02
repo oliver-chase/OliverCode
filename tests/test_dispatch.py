@@ -353,7 +353,7 @@ class TestOneStoryPerBuilder(DispatchCase):
         code, _, io = self.run_dispatch(story={**STORY, "body": "Do the lead.\nPriority: P1. Size: XS. Work type: Story.\nFiles area: scripts/lib/x.py"},
                                         others=(small(78),))
         self.assertEqual(code, 0)
-        self.assertNotIn("mates", io.issue)
+        self.assertEqual(["claim", "build", "land", "close", "release"], io.steps)
 
 class TestDispatchRun(DispatchCase):
     def test_a_builder_that_never_finishes_comments_the_blocker_returns_the_story_to_ready_and_releases(self):
