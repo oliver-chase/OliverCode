@@ -61,6 +61,12 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertEqual("", guard.reason({"tool_input": {"command": f"echo 'Always X >> {MEM}' | cat"}}))
         self.assertEqual("", guard.reason({"tool_input": {"command": f"echo 'Always X' # > {MEM}"}}))
 
+    def test_a_deletion_is_exempt_and_a_write_after_cd_is_resolved(self):
+        for cmd in (f"rm {AUTO}", f"sed -i '/never/d' {MEM}", f"rm {MEM}"):
+            self.assertEqual("", guard.reason({"tool_input": {"command": cmd}}), cmd)
+        self.assertNotEqual("", guard.reason({"tool_input": {"command": "cd .claude-optimization/memory && echo 'never x' >> MEMORY.md"}}))
+        self.assertNotEqual("", guard.reason({"tool_input": {"command": f"sed -i 's/a/never/' {MEM}"}}))
+
     def test_it_refuses_through_the_one_hook(self):
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(write(MEM, "Always X")))), contextlib.redirect_stdout(out):

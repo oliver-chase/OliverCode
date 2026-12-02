@@ -118,6 +118,16 @@ def age_note(path: Path, now: float | None = None) -> str:
     return f"This digest is {old} old. Run `olivercode status` for the current figures.\n"
 
 
+def digest_is_current(data: dict) -> bool:
+    """Whether the digest exists, is fresh and names the Board of the repo the session runs in, so a block never answers from another repo's digest or none."""
+    path = cmd_status.digest_path()
+    try:
+        board = re.search(r"^Board: [\w.-]+/([\w.-]+):", path.read_text(encoding="utf-8"), re.MULTILINE)
+    except OSError:
+        return False
+    return bool(board) and not age_note(path) and board[1] == repo_name(str(data.get("cwd") or ""))
+
+
 def context(prompt: str, path: Path | None = None) -> str:
     """The digest's board and open lines for a status question, or '' for any other prompt."""
     if not is_status_question(prompt):
@@ -400,7 +410,7 @@ def main() -> int:
     prompt = str(data.get("prompt") or "")
     # A status-only prompt over a stale digest goes through to the session instead of being answered from old figures (#1329).
     # So does one with a handed-back story to name, since a block adds no line to the chat (#1532).
-    status_only = is_status_only(prompt) and not age_note(cmd_status.digest_path())
+    status_only = is_status_only(prompt) and digest_is_current(data)
     length = long_thread(data)  # read before the block, which adds no line to the chat, so a prompt due one goes through (#1682)
     spend = spend_line(data)
     if status_only and not (length or spend) and not handed_back(data):

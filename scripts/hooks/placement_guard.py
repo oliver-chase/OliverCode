@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a clone or worktree created outside its home.
+"""Claude Code PreToolUse hook (Bash): refuses a clone, worktree or `gh repo create` made outside its home.
 
 Repos live under repoRoot and worktrees under repoRoot/_worktrees (scripts/lib/placement.py).
 The hook reads every simple command in the line and refuses `git clone` and `git worktree add`
@@ -25,7 +25,9 @@ def reason(command: str, cwd: Path) -> str:
         return ""
     try:
         for words in policy.lex(command):
-            why = (placement.violation(words, cwd) if clone else "") or (placement.repo_create_violation(words, cwd) if create else "")
+            words = policy.unwrap(words)[1]  # the command a wrapper runs, so `echo git clone x` names no clone
+            why = (placement.violation(words, cwd) if clone and words[:1] == ["git"] else "") or (
+                placement.repo_create_violation(words, cwd) if create and words[:1] == ["gh"] else "")
             if why:
                 return why
     except ValueError:

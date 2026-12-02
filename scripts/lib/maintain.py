@@ -633,6 +633,7 @@ UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-du
                 "manager-edits.jsonl", "manager.json*", "migrations.json", "owner-decisions.jsonl*", "owner-morning.md", "owner-prompts.json", "owner-report.md", "pending-starts*",
                 "retired-sessions.json", "retro.json", "structure-lessons.jsonl", "trace-checks.json", "trace.jsonl", "usage-profile.json",
                 "hook-fires", "long-thread-*", "owner-shown-*", "validate-runs.jsonl", "validate-timings.json")  # names no code reads or writes (#1429, #1726)
+MARK_DAYS = 30
 PREFIX = "com.olivercode."
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 
@@ -705,6 +706,13 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
                 shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
         found.append(Problem(STATE_STEP, f"{len(unread)} file(s) no code reads: {', '.join(p.name for p in unread)}", fixable=True,
                              fixed=fix and not any(p.exists() for p in unread), removed=_gone(unread, "file(s) no code reads")))
+    old = [p for p in (home / "marks").glob("*") if time.time() - p.stat().st_mtime > MARK_DAYS * 86400]  # status_hint's markers, one per chat and handed-back item
+    if old:
+        if fix:
+            for path in old:
+                path.unlink(missing_ok=True)
+        found.append(Problem(STATE_STEP, f"{len(old)} marker(s) in marks older than {MARK_DAYS} days", fixable=True,
+                             fixed=fix and not any(p.exists() for p in old), removed=_gone(old, "old marker(s)")))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
     quiet = [p for p in logs if time.time() - p.stat().st_mtime >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
     big = [p for p in quiet if cap and p.stat().st_size > cap and p not in dead]

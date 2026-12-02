@@ -370,6 +370,10 @@ class TestGuardScript(unittest.TestCase):
     def test_an_unrelated_command_prints_nothing(self):
         self.assertEqual((0, ""), self.run_guard("ls -la", "/tmp"))
 
+    def test_a_command_that_only_names_git_clone_is_not_a_clone(self):
+        for command in ("echo git clone https://github.com/o/r", "grep -n git clone README.md"):
+            self.assertEqual((0, ""), self.run_guard(command, "/tmp"), command)
+
 
 class TestOtherDevice(unittest.TestCase):
     """A repo that belongs to another device stays out of every fleet walk and is refused here (#637)."""
