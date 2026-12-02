@@ -943,8 +943,13 @@ class TestResourceHold(Isolated):
         self.assertIn("wrote: gh issue close 783", report)
         self.assertIn("wrote", (self.home / "gh-queue-report.txt").read_text())
         self.assertEqual("", gh_budget.replay(run=lambda a, c: done))
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
         from lib import cmd_ghreplay
         self.assertEqual("", cmd_ghreplay.run(), "an idle job run prints nothing")
+        with mock.patch.object(cmd_ghreplay.batch_project, "replay", side_effect=OSError("gh not found")), \
+                mock.patch.object(cmd_ghreplay.gh_budget, "replay", return_value="wrote: gh issue close 9"):
+            self.assertEqual("wrote: gh issue close 9\nboard queue not replayed: gh not found", cmd_ghreplay.run(),
+                             "a board queue that cannot run is named after the gh part")
 
     def test_a_failed_replay_stays_queued(self):
         gh_budget.enqueue(["gh", "issue", "close", "5"], cwd=str(self.home))
