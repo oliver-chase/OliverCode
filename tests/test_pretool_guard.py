@@ -81,6 +81,12 @@ class TestDispatch(unittest.TestCase):
             run_main(BASH)
         refusal.assert_not_called()
 
+    def test_the_archived_lookup_is_skipped_when_a_guard_already_refused(self):
+        with quiet_guards(commit_guard__reason="Commit without --no-verify."), \
+                mock.patch.object(pretool.archived_guard, "reason") as lookup, mock.patch.object(pretool.policy, "log_block"):
+            run_main(BASH)
+        lookup.assert_not_called()
+
     def test_an_edit_skips_the_command_guards_and_still_reaches_the_policy(self):
         deny = policy.Decision("deny", "paths", "That path is denied.")
         payload = {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x.txt"}, "cwd": "/tmp"}
