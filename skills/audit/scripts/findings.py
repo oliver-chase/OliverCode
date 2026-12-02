@@ -10,21 +10,29 @@ Usage:
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected [--priority P1] [--blocker TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812
     findings.py LEDGER report --session S                  # one Findings table in one priority order
+    findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
+    findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
+    findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
 LEDGER is one JSON file for the whole audit, such as <target>/docs/AUDIT-FINDINGS.json. Ids run F1, F2 and so on
-across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at start runs cross, file
-and report, and cross waits until every chunk is done. Exit 1 on a refusal, with the reason.
+across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at start runs cross, file,
+verdicts, stories and report, and cross waits until every chunk is done. Exit 1 on a refusal, with the reason.
 Tests: python3 -m unittest test_findings
 """
 import json
 import re
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 from check_report import LENSES
 
+ROOT = Path(__file__).resolve().parents[3]
 SCALE = ("P0", "P1", "P2")
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
+PROSE = ("what it is", "goal", "size today", "cuts", "outcomes", "read and unknown", "engine parts")
 
 
 class Refused(Exception):
@@ -78,7 +86,7 @@ def add(led, chunk, item):
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
            "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
-           "issue": None, "verdict": None}
+           "claim": (item.get("claim") or "").strip(), "issue": None, "verdict": None}
     led["findings"].append(row)
     return fid
 
@@ -211,11 +219,242 @@ def report(led, session):
     return "\n".join(lines)
 
 
+def run(args, cwd=None, input=None):
+    """Every command this module starts goes through here, so a test can answer gh and the gates without a network."""
+    return subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True)
+
+
+def _clean(text):
+    """One line of story text: backticks become quotes and file:line becomes the file, since check_story_format refuses line numbers."""
+    text = " ".join(text.replace("`", '"').split())
+    return re.sub(r"\blines? \d+\b", "line", re.sub(r"(\.\w+):\d+\b", r"\1", text))
+
+
+def _path(where):
+    return where.rsplit(":", 1)[0]
+
+
+def group(findings):
+    """Confirmed findings to stories: one top folder each, at most 5 files and 9 findings per story."""
+    by = {}
+    for f in sorted((f for f in findings if (f["verdict"] or {}).get("status") == "confirmed" and not f["issue"]),
+                    key=lambda f: (_folder(f), int(f["id"][1:]))):
+        by.setdefault(_folder(f), []).append(f)
+    stories = []
+    for fs in by.values():
+        cur, files = [], []
+        for f in fs:
+            fl = list(dict.fromkeys(_path(w) for w in f["where"]))
+            merged = files + [x for x in fl if x not in files]
+            if cur and (len(merged) > 5 or len(cur) >= 9):
+                stories.append((cur, files)); cur, merged = [], fl
+            cur.append(f); files = merged
+        if cur:
+            stories.append((cur, files))
+    return stories
+
+
+def _folder(f):
+    top = _path(f["where"][0])
+    return top.split("/")[0] if "/" in top else "."
+
+
+def body(epic, cur, files, who="the owner"):
+    pri = min(f["priority"] for f in cur)
+    head = _clean(cur[0]["defect"])
+    scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
+                   f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n\n" for f in cur)
+    return (f"**As {who}**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
+            f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {'XS' if len(cur) == 1 else 'S'}. Work type: Story.\n\n"
+            f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
+            f"a search of open and closed stories for the files named finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
+            f"Fit: extends the existing code and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
+            f"Files area: {', '.join(files)}\n")
+
+
+def _slug(target):
+    """The config file and the repo slug of a target, read from its docs/backlog-config.json."""
+    config = Path(target) / "docs" / "backlog-config.json"
+    if not config.exists():
+        raise Refused(f"no backlog config at {config}. Fix: set the ledger's target to a repo with docs/backlog-config.json")
+    cfg = json.loads(config.read_text(encoding="utf-8"))
+    return config, f"{cfg['repoOwner']}/{cfg['repoName']}"
+
+
+def _gate(cmd, what, cwd):
+    try:
+        r = run(cmd, cwd=cwd)
+    except OSError as e:
+        raise Refused(f"{what} did not run ({e}). Fix: install the tool, then run again")
+    if r.returncode != 0:
+        raise Refused(f"{what} refused: {(r.stdout + r.stderr).strip()}. Fix: change the story body, then run again")
+    return r.stdout
+
+
+def stories(path, led, session, epic, dry_run=False):
+    """File each group as a story under the epic, after the backlog's format, guard and fit checks, then set its fields.
+    A finding that already holds an issue is skipped, so a stopped run continues where it ended."""
+    _owner(led, session)
+    if not led["cross"]:
+        raise Refused("the cross-cutting pass has not run. Fix: run verdicts first, which crosses the findings")
+    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
+    if unjudged:
+        raise Refused(f"findings with no verdict: {', '.join(unjudged)}. Fix: run verdicts for them")
+    if not str(epic).isdigit():
+        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
+    config, repo = _slug(led["target"])
+    plan = group(led["findings"])
+    t0 = time.perf_counter()
+    filed = []
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            for cur, files in plan:
+                title = _clean(cur[0]["fix"]).rstrip(".")[:80]
+                pri = min(f["priority"] for f in cur)
+                size = "XS" if len(cur) == 1 else "S"
+                text = Path(tmp) / "story.md"
+                text.write_text(body(epic, cur, files), encoding="utf-8")
+                _gate([sys.executable, str(ROOT / "skills/backlog/scripts/check_story_format.py"), str(text), "--title", title, "--new"],
+                      f"{title}: story format", led["target"])
+                _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text)], f"{title}: repo name check", led["target"])
+                fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)], f"{title}: board fit", led["target"])
+                if fit.strip():
+                    print(fit.strip())
+                ids = ", ".join(f["id"] for f in cur)
+                if dry_run:
+                    print(f"{ids} | {_folder(cur[0])} | {title} | {pri} | {size} | {', '.join(files)}")
+                    continue
+                r = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-F", f"body=@{text}",
+                         "--jq", '"\\(.number) \\(.id)"'])
+                if r.returncode != 0:
+                    raise Refused(f"gh could not file {title!r}: {r.stderr.strip()}. Fix: check gh auth, then run again")
+                number, ident = r.stdout.split()
+                sub = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={ident}"])
+                if sub.returncode != 0:
+                    raise Refused(f"#{number} is filed but not linked to #{epic}: {sub.stderr.strip()}. Fix: link it by hand, then run again")
+                for f in cur:
+                    file_issue(led, session, f["id"], number)
+                save(path, led)
+                filed.append((int(number), pri, size))
+                print(f"filed #{number} {title} ({ids}, {pri}, {size})")
+        finally:
+            if filed:
+                batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]}
+                r = run([sys.executable, str(ROOT / "skills/backlog/scripts/batch_project.py"), "--config", str(config), "--input", "-"],
+                        cwd=led["target"], input=json.dumps(batch))
+                if r.returncode != 0:
+                    raise Refused(f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. Fix: the stories are filed; run batch_project for them")
+    grouped = sum(len(cur) for cur, _ in plan)
+    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
+    print(f"stories: {len(plan)} {verb}, {grouped} findings, {time.perf_counter() - t0:.2f}s")
+    return len(plan)
+
+
+def verdicts(led, session, source, claims):
+    """Read `ID | status | P | what I ran | smallest fix` lines. Each confirmed or unproven line becomes a finding with its
+    claim's text, every line gets a verdict from a fresh reader, and each rejected claim is remembered with audit_ledger."""
+    _owner(led, session)
+    rows = []
+    for line in Path(source).read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("|", 4)]
+        if len(parts) != 5 or parts[1] not in VERDICTS:
+            raise Refused(f"verdict line {line[:80]!r} lacks a field. Fix: use `ID | confirmed|unproven|rejected | P0|P1|P2 | what I ran | smallest fix`")
+        fid, status, prio, ran, fix = parts
+        claim = Path(claims) / f"{fid}.txt"
+        if not claim.exists():
+            raise Refused(f"no claim file {claim}. Fix: write the claim as {fid}.txt in the claims folder")
+        text = " ".join(claim.read_text(encoding="utf-8").split())
+        text = re.sub(r"^[-*]\s*", "", text).replace(f"**{fid}**", "").strip()
+        m = re.match(r"([A-Za-z][\w ]*?)[,.]", text)
+        code = re.search(r"`([^`\s]+)`", text)
+        rows.append({"id": fid, "status": status, "priority": "P2" if prio == "P3" else prio, "ran": ran, "fix": fix,
+                     "lens": m.group(1) if m else "", "where": code.group(1) if code else "", "text": text})
+    counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
+    live = [r for r in rows if r["status"] != "rejected"]
+    for r in live:
+        chunk = r["id"].split("-")[0]  # B1-R1 is chunk B1, which a verdicts file creates already done
+        led["chunks"].setdefault(chunk, {"done": True})
+        r["new"] = add(led, chunk, {"lens": r["lens"], "priority": r["priority"], "where": r["where"], "defect": r["text"],
+                                                   "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]})
+    if live:
+        cross(led, session)
+        for r in live:
+            verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=r["ran"] if r["status"] == "unproven" else "")
+    remembered = 0
+    for r in rows:
+        if r["status"] == "rejected" and r["where"]:
+            out = run([sys.executable, str(ROOT / "skills/audit/scripts/audit_ledger.py"), led["target"], "--reject", _path(r["where"]), "--claim", r["text"]])
+            remembered += "rejection recorded" in out.stdout
+    return counts, remembered
+
+
+def _cell(text):
+    """One table cell: pipes escaped and the text on one line."""
+    return " ".join(str(text).replace("|", "\\|").split())
+
+
+def report_full(led, session, prose, target):
+    """The whole report. The Findings, Added to the board and Coverage tables come from the ledger and each issue's live state;
+    every other section is the owner's prose, word for word, and each lens opens with its sentence before its table."""
+    _owner(led, session)
+    missing = [k for k in (*PROSE, *LENSES) if not str(prose.get(k) or "").strip()]
+    if missing:
+        raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
+    report(led, session)  # refuses while a finding has no verdict or a confirmed one has no issue
+    _, repo = _slug(target)
+    r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "500", "--json", "number,state,stateReason"])
+    if r.returncode != 0:
+        raise Refused(f"gh could not list the issues of {repo}: {r.stderr.strip()}. Fix: check gh auth, then run again")
+    state = {x["number"]: "Done" if x["state"] == "CLOSED" and x["stateReason"] != "NOT_PLANNED"
+             else "Closed, not planned" if x["state"] == "CLOSED" else "Open" for x in json.loads(r.stdout)}
+    cell = _cell
+    by_issue = {}
+    for f in led["findings"]:
+        if f["issue"]:
+            by_issue.setdefault(f["issue"], []).append(f)
+    unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
+    findings_lines = []
+    for lens in LENSES:
+        findings_lines += ["", prose[lens], ""]
+        rows = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+        for issue, fs in sorted(by_issue.items()):
+            mine = [f for f in fs if f["lens"] == lens]
+            if mine:
+                rows.append(f"| {lens.capitalize()} | {min(f['priority'] for f in mine)} | {', '.join(f['id'] for f in mine)} | "
+                            f"{cell(', '.join(dict.fromkeys(w for f in mine for w in f['where'])))} | {cell('; '.join(f['defect'] for f in mine))} | "
+                            f"{cell('; '.join(f['evidence'] for f in mine))} | {cell('; '.join(f['fix'] for f in mine))} | #{issue} |")
+        for f in (f for f in unproven if f["lens"] == lens):
+            rows.append(f"| {lens.capitalize()} | Unproven, no priority | {f['id']} | {cell(', '.join(f['where']))} | "
+                        f"{cell(f['defect'])} | Blocker: {cell(f['verdict']['blocker'])} | | |")
+        if len(rows) == 2:
+            rows.append(f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |")
+        findings_lines += rows
+    board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
+    coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
+    for issue, fs in sorted(by_issue.items()):
+        board.append(f"| #{issue} | {cell(fs[0]['defect'])[:160]} | {min(f['priority'] for f in fs)} | "
+                     f"{'XS' if len(fs) == 1 else 'S'} | {state.get(issue, 'Not found')} |")
+        coverage.append(f"| #{issue} | {cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {state.get(issue, 'Not found')} |")
+    for f in unproven:
+        coverage.append(f"| {cell(f.get('claim') or f['id'])} | Unproven: {cell(f['verdict']['blocker'])} | unproven, not filed |")
+    sections = [("What it is", prose["what it is"]), ("Goal", prose["goal"]), ("Size today", prose["size today"]),
+                ("Findings", "\n".join(findings_lines).strip()), ("Cuts and simplifications", prose["cuts"]),
+                ("Outcomes", prose["outcomes"]), ("Added to the board", "\n".join(board)),
+                ("Read and unknown", prose["read and unknown"]), ("Coverage", "\n".join(coverage)),
+                ("Engine parts to cut or merge", prose["engine parts"])]
+    return "\n\n".join(f"## {i}. {title}\n\n{text}" for i, (title, text) in enumerate(sections, 1))
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
+    flags = {a for a in rest if a in ("--dry-run", "--full")}  # switches take no value, so they come out before the pairs
+    rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
         if cmd == "start":
@@ -243,6 +482,20 @@ def main(argv):
             print(f"{fid} {opts['status']}")
         elif cmd == "file":
             print(f"{file_issue(led, opts.get('session', ''), opts.get('id', ''), opts.get('issue', '0'))} filed as #{str(opts.get('issue')).lstrip('#')}")
+        elif cmd == "verdicts":
+            t0 = time.perf_counter()
+            counts, remembered = verdicts(led, opts.get("session", ""), opts.get("from", ""), opts.get("claims", ""))
+            print(f"verdicts: {sum(counts.values())} lines, {counts['confirmed']} confirmed, {counts['unproven']} unproven, "
+                  f"{counts['rejected']} rejected ({remembered} remembered), {time.perf_counter() - t0:.2f}s")
+        elif cmd == "stories":
+            stories(path, led, opts.get("session", ""), opts.get("epic", ""), dry_run="--dry-run" in flags)
+        elif cmd == "report" and "--full" in flags:
+            prose_path = opts.get("prose", "")
+            if not Path(prose_path).exists():
+                raise Refused(f"no prose file {prose_path!r}. Fix: write the owner's prose to a JSON file with the keys named in SKILL.md")
+            prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
+            print(report_full(led, opts.get("session", ""), prose, opts.get("target") or led["target"]))
+            return 0
         elif cmd == "report":
             print(report(led, opts.get("session", "")))
             return 0

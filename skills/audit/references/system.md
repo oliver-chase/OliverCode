@@ -39,3 +39,11 @@ Give each reader this brief, one reader per batch from `audit_ledger.py --batche
 ## Filing
 
 Build a ledger first: one row per finding and per "Simplify" item, each with its issue number, before the report goes out. The epic states `Size goal: at most N lines` and the order of the stories. One epic named for the result, such as "Every job has one home". One story per boundary that can land on its own: a security fix, a set of deletions, one merge of skills, the docs, the voice, the tests. Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go.
+
+## Chunked commands
+
+A chunked audit runs its ledger through three commands, none with a model call. Each prints its counts and seconds.
+
+- `python3 scripts/findings.py LEDGER verdicts --from FILE --claims DIR --session S`: reads `ID | status | P | what I ran | smallest fix` lines, with each claim in `DIR/ID.txt`, and records each verdict from a fresh reader
+- `python3 scripts/findings.py LEDGER stories --epic N --session S [--dry-run]`: files each group of confirmed findings as a story under the epic and sets its fields
+- `python3 scripts/findings.py LEDGER report --full --session S --prose PROSE.json --target TARGET`: prints the ten-section report

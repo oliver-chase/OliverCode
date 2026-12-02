@@ -1,12 +1,27 @@
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import check_report
 import findings
+
+
+def fake_run(calls, issues=()):
+    """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n."""
+    def run(args, cwd=None, input=None):
+        calls.append(args)
+        out = ""
+        if args[:2] == ["gh", "issue"]:
+            out = json.dumps(list(issues))
+        elif args[0] == "gh" and "POST" in args and not any("sub_issues" in a for a in args):
+            out = f"{100 + len(calls)} {1000 + len(calls)}\n"
+        return subprocess.CompletedProcess(args, 0, out, "")
+    return run
 
 
 def item(**kw):
@@ -198,6 +213,102 @@ class Verdicts(Base):
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
             with self.assertRaises(findings.Refused):
                 findings.verdict(self.led, "lead", "F1", "reader", status, prio)
+
+
+def fnd(fid, where, prio="P1"):
+    return {"id": fid, "where": [where], "priority": prio, "lens": "accuracy", "defect": "defect " + fid,
+            "evidence": "ran " + fid, "fix": "fix " + fid, "verdict": {"status": "confirmed"}, "issue": None}
+
+
+class Pipeline(Base):
+    def setUp(self):
+        super().setUp()
+        self.target = Path(self.tmp.name) / "repo"
+        (self.target / "docs").mkdir(parents=True)
+        (self.target / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "acme", "repoName": "widgets"}))
+        self.led["target"] = str(self.target)
+        findings.save(self.path, self.led)
+
+    def judged(self, *wheres):
+        """Findings added, crossed and confirmed, so the story and report steps have their input."""
+        for w in wheres:
+            findings.add(self.led, "skills", item(where=w, defect="defect " + w))
+        for c in self.led["chunks"]:
+            findings.done(self.led, c)
+        findings.cross(self.led, "lead")
+        for f in self.led["findings"]:
+            confirm(self.led, f["id"])
+        findings.save(self.path, self.led)
+
+    def test_verdicts_load_confirmed_lines_and_remember_the_rejected_claim(self):
+        for c in self.led["chunks"]:
+            findings.done(self.led, c)
+        findings.save(self.path, self.led)
+        src = Path(self.tmp.name) / "verdicts.txt"
+        src.write_text("B1-R1 | confirmed | P1 | ran the count | fix the count\nB1-R2 | rejected | P2 | ran it | leave it\n")
+        claims = Path(self.tmp.name) / "claims"
+        claims.mkdir()
+        (claims / "B1-R1.txt").write_text("- **B1-R1** Accuracy, suspected. `a.py:1` counts wrong.\n")
+        (claims / "B1-R2.txt").write_text("- **B1-R2** Accuracy, suspected. `b.py:2` is fine.\n")
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls)):
+            code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
+        led = findings.load(self.path)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]], [("P1", "confirmed", "B1-R1")])
+        rejects = [c for c in calls if "--reject" in c]
+        self.assertEqual(len(rejects), 1)
+        self.assertIn("b.py", rejects[0])
+
+    def test_group_is_one_story_per_folder_and_at_most_five_files(self):
+        two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
+        self.assertEqual(len(two_folders), 2)
+        six = findings.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
+        self.assertEqual([len(files) for _, files in six], [5, 1])
+
+    def test_stories_dry_run_files_nothing_and_a_real_run_files_only_what_has_no_issue(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls)):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("stories: 2 planned", out)
+        self.assertFalse([c for c in calls if "POST" in c])
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls)):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len([c for c in calls if c[0] == "gh" and c[4:5] == ["repos/acme/widgets/issues"]]), 2)
+        self.assertTrue(any("batch_project.py" in " ".join(c) for c in calls))
+        led = findings.load(self.path)
+        self.assertTrue(all(f["issue"] for f in led["findings"]))
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls)):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertFalse([c for c in calls if "POST" in c])
+
+    def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        for n, f in zip((900, 901), self.led["findings"]):
+            findings.file_issue(self.led, "lead", f["id"], n)
+        findings.save(self.path, self.led)
+        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
+        prose["read and unknown"] = "Unknown: nothing; every file was read."
+        partial = dict(prose)
+        del partial["goal"], partial["accuracy"]
+        prose_file = Path(self.tmp.name) / "prose.json"
+        prose_file.write_text(json.dumps(partial))
+        code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+        self.assertEqual(code, 1)
+        self.assertIn("goal", out)
+        self.assertIn("accuracy", out)
+        prose_file.write_text(json.dumps(prose))
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None}, {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
+        with mock.patch.object(findings, "run", fake_run([], issues)):
+            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(check_report.check(out), [])
 
 
 if __name__ == "__main__":
