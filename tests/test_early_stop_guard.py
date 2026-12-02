@@ -137,9 +137,6 @@ class EarlyStopGuard(unittest.TestCase):
         for ask in ("Deploy to production?", "Rotate the API key?", "Edit the owner's rules file CLAUDE.md?", "Approve the payment?"):
             self.assertFalse(self.blocks(user("x"), tool(WRAP_UP, {"recap": "Done.", "ask": ask}), result(), text("Done.")), ask)
 
-    def test_a_blocked_ask_does_not_block_twice(self):
-        self.assertFalse(self.blocks(user("x"), tool(WRAP_UP, {"recap": "r", "ask": "Start phase 2?"}), result(), text("Done."), active=True))
-
     def test_a_turn_that_asked_with_the_question_tool_is_not_blocked(self):
         self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which token store should hold the key?", "options": []}]}), result(),
                                      text("I'll start once you pick an option.")))

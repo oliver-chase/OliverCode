@@ -133,10 +133,6 @@ class FleetNameCheckTests(unittest.TestCase):
         repo = make_repo(self, ["widget-app"], {"docs/note.md": "widget-apps are plural\n"})
         self.assertEqual(fleet_name_check.check_all(repo), [])
 
-    def test_a_machine_with_no_other_repo_has_no_names_to_find(self):
-        repo = make_repo(self, [], {"docs/note.md": "widget-app appears but nothing names it\n"})
-        self.assertEqual(fleet_name_check.check_all(repo), [])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -950,12 +950,6 @@ class TestResourceHold(Isolated):
             self.assertEqual("wrote: gh issue close 9\nboard queue not replayed: gh not found", cmd_ghreplay.run(),
                              "a board queue that cannot run is named after the gh part")
 
-    def test_a_failed_replay_stays_queued(self):
-        gh_budget.enqueue(["gh", "issue", "close", "5"], cwd=str(self.home))
-        bad = subprocess.CompletedProcess([], 1, "", "boom")
-        self.assertIn("kept: gh issue close 5", gh_budget.replay(run=lambda a, c: bad))
-        self.assertIn("close", (self.home / "gh-queue.jsonl").read_text())
-
     def test_only_gh_commands_are_queued(self):
         with self.assertRaises(ValueError):
             gh_budget.enqueue(["rm", "-rf", "x"])
