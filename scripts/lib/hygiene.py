@@ -12,6 +12,7 @@ Three checks, all pure Python so they run the same on any machine:
 
 from __future__ import annotations
 
+import filecmp
 import os
 import re
 import shutil
@@ -83,7 +84,7 @@ def stray_copies(repo: Path, fetch=None) -> list[Copy]:
     for path, source in pairs:
         if evicted(path) or evicted(source):
             verdict = "newer"  # unreadable without a download, so it stays for the owner
-        elif path.read_bytes() == source.read_bytes():
+        elif filecmp.cmp(path, source, shallow=False):  # compares in chunks, so a large pair is not loaded whole (#1886)
             verdict = "identical"
         else:
             verdict = "older" if path.stat().st_mtime <= source.stat().st_mtime else "newer"

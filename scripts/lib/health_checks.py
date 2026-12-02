@@ -85,6 +85,9 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
         elif state == "broken":
             print(f"  [FAIL] {name}: symlink is broken (points at {link.readlink()})")
             failed += 1
+        elif state == "real":
+            print(f"  [FAIL] {name}: {link} is a folder, not a link")
+            failed += 1
         elif state == "elsewhere":
             print(f"  [FAIL] {name}: linked to {link.resolve()}; expected {skill_dir}")
             failed += 1
@@ -192,7 +195,10 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, int, int]:
         installed = [n for n, st in states.items() if st == "ok"]
         missing = [n for n, st in states.items() if st in ("absent", "real")]
         wrong_target = [n for n, st in states.items() if st == "elsewhere"]
-        if oc_skill_names and not installed:
+        if not oc_skill_names:
+            print(f"  [WARN] {skills_dir} holds no skill, so none is checked against ~/.claude/skills/")
+            skipped += 1
+        elif not installed:
             # Zero symlinks resolve into THIS checkout: it isn't the machine's installed
             # OliverCode (fresh clone, fork, or scratch copy). That's a valid state, not
             # drift, because a stranger's fresh clone must report HEALTHY.
@@ -346,12 +352,14 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _chat_calls(projects: Path, since: float):
+def _chat_calls(projects: Path, since: float, cap: int | None = None):
     """(path, cwd, kind, size, trigger) for each counted line of each local chat written after `since`. kind is "call" for an assistant reply,
     with its input and cache tokens as size, or "summary" for a compaction marker, with the tokens it summarized and its trigger. Reads
-    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts."""
+    compaction markers and context sizes only. A subagent's transcript sits deeper and a headless run is no chat, so neither counts.
+    `cap` stops each chat's read after that many calls (#1886)."""
     seen: set[str] = set()  # a resumed chat copies earlier lines into its own file, and one reply spans several lines: each id counts once
     for path in sorted(projects.glob("*/*.jsonl")):
+        calls = 0
         try:
             if path.stat().st_mtime < since:
                 continue
@@ -380,6 +388,10 @@ def _chat_calls(projects: Path, since: float):
                                 continue
                             seen.add(key)
                         yield path, row.get("cwd"), kind, size, trigger
+                        if kind == "call":
+                            calls += 1
+                            if cap and calls >= cap:
+                                break
                     except (ValueError, KeyError, TypeError, AttributeError):
                         continue
         except OSError:
@@ -388,13 +400,16 @@ def _chat_calls(projects: Path, since: float):
 
 def _chat_summaries(projects: Path, since: float) -> tuple[int, int]:
     """(chats summarized automatically, chats that passed LARGE_CONTEXT unsummarized) in lines written after `since`."""
-    early, over = set(), set()  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
+    early, over, summarized = set(), set(), set()  # shortcut: every transcript written since is read on each run, seconds per week of heavy use; save counts when health feels slow
     for path, _, kind, size, trigger in _chat_calls(projects, since):
-        if size > LARGE_CONTEXT:
+        if kind == "call" and size > LARGE_CONTEXT:
             over.add(path)
+        if kind == "summary":
+            summarized.add(path)
         # a summary the user asked for proves nothing about the window
         if kind == "summary" and trigger == "auto" and size <= LARGE_CONTEXT:
             early.add(path)
+    over -= summarized  # a chat that was summarized has no missing summary (#1886)
     return len(early), len(over)
 
 
@@ -403,7 +418,7 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
     first: dict[Path, tuple[int, str | None]] = {}
     calls: dict[Path, int] = {}
     early = set()
-    for path, cwd, kind, size, trigger in _chat_calls(projects, since):
+    for path, cwd, kind, size, trigger in _chat_calls(projects, since, EARLY_CALLS + 1):  # a later call or summary changes nothing here (#1886)
         if kind == "call":
             calls[path] = calls.get(path, 0) + 1
             first.setdefault(path, (size, cwd))
@@ -567,15 +582,15 @@ def stale_hook(path: Path, base: str = "origin/main") -> str:
     return f"{changed.stdout.split()[0]} changed on {base} after this worktree branched"
 
 
-def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
-    """(path, why) for each worktree whose commit hooks predate origin/main (#902)."""
-    return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
+def stale_worktree_hooks(worktrees, base: str = "origin/main") -> list[tuple[str, str]]:
+    """(path, why) for each worktree whose commit hooks predate `base` (#902)."""
+    return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path, base))]
 
 
-def stale_hook_text(path, why: str) -> str:
+def stale_hook_text(path, why: str, base: str = "origin/main") -> str:
     """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
-    return (f"{path} runs commit hooks older than origin/main ({why}). Rebase it with "
-            f"`git -C \"{path}\" rebase origin/main`, then run `olivercode worktree fix \"{path}\"`. "
+    return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
+            f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
             "Once it is merged, `olivercode clean --apply` removes it")
 
 
@@ -586,6 +601,10 @@ def _check_worktree_hooks() -> tuple[int, int, int]:
     stale = stale_worktree_hooks(placement.worktrees())
     print("\nWorktree hooks:")
     if not stale:
+        if subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "--verify", "-q", "origin/main"], capture_output=True).returncode:
+            # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
+            print("  [WARN] origin/main is not in this checkout, so commit hooks were not compared with it")
+            return 0, 0, 1
         print("  [OK] every worktree's commit hooks are current with origin/main")
         return 1, 0, 0
     for path, why in stale:
@@ -702,7 +721,7 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
     path = record or suite_record_path()
     if not path.is_file():
         print("  [INFO] no clean-clone run recorded yet; the daily job runs it")
-        return 0, 0, 1
+        return 0, 0, 0
     try:
         data = json.loads(path.read_text())
         if not isinstance(data, dict):
@@ -801,16 +820,25 @@ COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
 
 def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
     """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
-    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show."""
+    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
+    A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
+    def git_code(*args: str) -> int:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode
+
     found = []
     for name in COMMIT_HOOKS:
-        if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:.githooks/{name}"], capture_output=True).returncode:
+        if git_code("cat-file", "-e", f"{ref}:.githooks/{name}"):
             continue  # ref holds no such hook, so there is nothing to compare
+        paths = [f".githooks/{name}", f"core/templates/project/{name}"]
         if not os.path.lexists(repo / ".githooks" / name):
             found.append(f"no {name} in {repo / '.githooks'}, which {ref} holds. Restore it with `git -C \"{repo}\" checkout {ref} -- .githooks/{name}`")
-        elif subprocess.run(["git", "-C", str(repo), "diff", "--quiet", ref, "--", f".githooks/{name}", f"core/templates/project/{name}"],
-                            capture_output=True).returncode == 1:
-            found.append(f"{name} differs from {ref}, by an uncommitted edit or a checkout behind {ref}. Commit or discard the edit, then `git -C \"{repo}\" pull --ff-only`")
+        elif git_code("diff", "--quiet", "--", *paths) == 1:
+            found.append(f"{name} differs from {ref} by an uncommitted edit. Commit or discard the edit")
+        elif git_code("diff", "--quiet", ref, "HEAD", "--", *paths) == 1:
+            if git_code("merge-base", "--is-ancestor", "HEAD", ref) == 0:
+                found.append(f"{name} differs from {ref}, and this checkout is behind it. Run `git -C \"{repo}\" pull --ff-only`")
+            else:
+                found.append(f"{name} is committed, not on {ref}. Land the commit that holds it")
     return found
 
 
@@ -962,6 +990,9 @@ def _read_github(stop: dict, requirement: str, read) -> Gap | None:
         try:
             return read()
         except (OSError, ValueError, KeyError, SystemExit, subprocess.SubprocessError) as exc:
+            from lib import gh_budget
+            if gh_budget.is_limit(str(exc)):  # a rate limit holds later calls too, so the hold is recorded (#1886)
+                gh_budget.note_limit(who="health", resources=gh_budget.limit_resources("gh", str(exc)))
             stop["why"] = f"the GitHub read failed ({exc})"
     return Gap(requirement, f"{stop['why']}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
 
@@ -1472,11 +1503,11 @@ def _check_path_checkout(claude_md: Path | None = None) -> tuple[int, int, int]:
     first = shutil.which("olivercode")
     if not claude_md.is_symlink() or not claude_md.exists() or not first:
         print("  [INFO] no CLAUDE.md link or no olivercode on PATH — not checked")
-        return 0, 0, 1
+        return 0, 0, 0
     real = Path(first).resolve()
     if real.name != "olivercode" or real.parent.name != "scripts":
         print(f"  [INFO] `olivercode` on PATH is {first}, which is not a checkout launcher — not checked")
-        return 0, 0, 1
+        return 0, 0, 0
     linked = claude_md.resolve().parent
     runs = real.parent.parent
     if linked == runs:

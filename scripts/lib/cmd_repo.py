@@ -364,9 +364,9 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
     from lib import agent_loop, cmd_land, health_checks, placement
     lines = []
     for wt in placement.worktrees():
-        if wt.dirty or wt.merged or not health_checks.stale_hook(wt.path):
-            continue
         base = f"origin/{agent_loop.default_branch(wt.path)}"
+        if wt.dirty or wt.merged or not health_checks.stale_hook(wt.path, base):
+            continue
         if not apply:
             lines.append(f"REBUILD {wt.path} (its hooks predate origin/main; run with --apply to rebase it onto {base} and rebuild them)")
             continue
