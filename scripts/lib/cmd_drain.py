@@ -901,7 +901,7 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
     if not closed:
         io.comment(n, f"Close refused by complete_story.py: {reason}")
         io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix (#1291, #1371)
-        notify(f"#{n} needs you. The story says what to do." if stage == "met" else f"#{n} landed but didn't close. Nothing needed from you.")  # the gate's message stays in the comment and the stopped row
+        # no notification: the gate's message stays in the comment and the stopped row (#1950)
         raise CloseRefused(reason)
 
 
@@ -938,10 +938,6 @@ def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, i
         handed = closed is None
         if closed is False:
             io.keep_open(n)  # a story that did not land stays open with its card in Ready (#877)
-            if n in getattr(io, "saved", ()):  # it waits in Backlog, so no retry is promised (#1531, #1539)
-                notify(f"#{n} needs you. The story says what to do.")
-            elif n not in state.get("limited", []):  # the usage limit already sent its own notification
-                notify(f"#{n} didn't land yet. It'll try again on its own.")  # the reason stays in the story comment and the run log (#1325, #1374)
         return closed, used
     except NotTheStorys as exc:
         put_back(io, state, n, exc)
@@ -956,8 +952,6 @@ def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, i
 def put_back(io, state: dict, n: int, exc: NotTheStorys) -> None:
     """Record a story whose failed validation it did not cause, comment the reason and the line and put the story back on Ready. No builder restarts for it, and this run does not take it again (#1480, #1481)."""
     state.setdefault(exc.key, {})[n] = str(exc)
-    if isinstance(exc, BaseFails):  # for a gone command the drain sends the one notification (#1480)
-        notify(f"#{n} didn't land yet. It'll try again on its own.")
     io.comment(n, f"Drain stopped: {exc.cause}, so this story counts no failure. Line: {exc}")
     io.keep_open(n)
 
@@ -1234,8 +1228,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 state["blocked"].append(n)
             if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason (#1515)
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
-                if status == "failed":
-                    notify(f"#{n} needs you. The story says what to do." if n in io.saved else f"#{n} didn't land yet. It'll try again on its own.")
                 for effect in (lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n)):
                     try:
                         effect()
@@ -1332,8 +1324,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     return 1
                 say("Drain stopped: the open stories were not read.")
                 return 1
+            titles = {i["number"]: i["title"] for i in issues}
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too (#1496)
-                notify(f"#{n} needs you. The story says what to do.")
+                notify(titles[n])  # the title is the thing to do (#1950)
             for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again (#1783)
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
                     del state["carried"][n]
