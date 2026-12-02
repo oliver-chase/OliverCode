@@ -23,7 +23,7 @@ Read `SKILL.md`, each reference, each script and each config in the folder again
 
 - Rule 3: a value asked for twice in one chat, or context that must last between sessions and has no named home, or a home that setup does not create or a run does not read first
 - Rule 12: any skill with a config file, a dependency, a connector, a schedule or a first-run choice needs a setup mode that does each of those and is safe to run twice
-- Rules 4, 7, 9, 10, 11, 13, 14, 19 and 20
+- Rules 4, 7, 9, 10, 11, 13, 14, 18, 19 and 20
 - Rule 15, the parts the checker does not run, which the rule in `SKILL.md` lists
 - What the scan cannot judge: names, account IDs, personal folders, fixed times, job labels, required variables, a config file with no example, connectors and first-run choices
 
