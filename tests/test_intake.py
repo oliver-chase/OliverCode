@@ -413,7 +413,10 @@ class TestBugIntake(unittest.TestCase):
         self.calls.clear()
         self.run_bugs("COVERED #13\nStory 13 is closed.", opened=[{"number": 12, "title": "t"}])
         self.assertNotIn("repos/o/r/issues/13/comments", [c[2] for c in self.calls if "POST" in c])  # a closed story is neither commented on nor recorded
-        self.assertNotIn("story", json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: other")])
+        self.assertNotIn(intake.signature("drain", "Close refused: other"), json.loads((self.home / "bug-seen.json").read_text())["seen"])  # #1888
+        prompts = len(self.prompts)
+        self.run_bugs("COVERED #13\nStory 13 is closed.", opened=[{"number": 12, "title": "t"}])  # the second run reads it again
+        self.assertEqual(prompts + 1, len(self.prompts))
 
     def test_rows_older_than_bug_seen_json_are_never_read_and_a_run_reads_three(self):
         self.stop("Close refused: old", at="2000-01-01T00:00:00Z")
@@ -521,11 +524,20 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual([], self.calls)
         reopened = {"verdict": "bug", "story": 31, "repo": str(intake.OC_ROOT), "at": "2998-01-01T00:00:00Z"}
         intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
-        closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed"}), stderr="")
+        closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
         with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):  # a story filed in OliverCode's origin reopens there (#1867)
             self.run_bugs("", gh=lambda args: closed if args == ["repos/me/oc/issues/31"] else self.gh(args))
         self.assertEqual([["-X", "PATCH", "repos/me/oc/issues/31", "-f", "state=open"]], [c for c in self.calls if "PATCH" in c])
         self.assertIn("repos/me/oc/issues/31/comments", [c[2] for c in self.calls if "POST" in c])
+        # a closed story reopens only for a failure after its closed_at; the one from before the fix stays closed (#1888)
+        later = "Close refused: later"
+        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
+        self.stop(later)  # at 2999-01-01
+        for closed_stamp, reopens in (("2999-06-01T00:00:00Z", False), ("2998-06-01T00:00:00Z", True)):
+            self.calls.clear()
+            stamped = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": closed_stamp}), stderr="")
+            self.run_bugs("", gh=lambda args, s=stamped: s if args == ["repos/o/r/issues/32"] else self.gh(args))
+            self.assertEqual(reopens, any("PATCH" in c for c in self.calls), closed_stamp)
 
     def test_a_pull_request_run_is_skipped_and_the_older_runs_are_judged(self):  # #1630
         def failed(rows, runs):

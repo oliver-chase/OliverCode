@@ -167,8 +167,7 @@ def plan(issues: list[dict], today: datetime.date | None = None) -> dict:
     waits = {}
     for i in todo:
         if when := long_wait(i.get("body") or "", today):
-            waits[i["number"]] = (f"waits on {when}: rewrite it to " + ("do it now" if rank[i["number"]][0] in ("P0", "P1") else "close it")
-                                  + " (do it now or close it)")
+            waits[i["number"]] = f"waits on {when}: rewrite it to {'do it now' if rank[i['number']][0] in ('P0', 'P1') else 'close it'}"
     return {"groups": sorted(groups, key=lambda g: rank[g[0]]), "rewrite": sorted(n for n in areas if not areas[n]), "waits": waits,
             "models": {i["number"]: models(i, f"story-{i['number']}") for i in todo if areas[i["number"]]}}
 
@@ -195,7 +194,6 @@ def landing(root):
     """(branch, ref, note): the branch stories land on (default_branch, #1293), the ref the Files area check reads for it and a note when
     that copy may be old. One fetch of the branch runs first, so a file origin gained since the last fetch is seen. The ref is origin's copy,
     else the local branch of that name, else None. The fetch never prompts, since a prompt would hang a filing."""
-    from lib import maintain  # maintain imports intake
     branch = agent_loop.default_branch(root)
     fetched = gitfiles.run(root, "fetch", "--quiet", "origin", branch, timeout=60,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0
@@ -444,6 +442,15 @@ def epic_state(slug: str, epic: int, gh=gh_api) -> str:
     except (ValueError, AttributeError):
         return "unreadable"
     return state if state in ("open", "closed") else "unreadable"
+
+
+def closed_at(slug: str, number: int, gh=gh_api) -> str:
+    """When GitHub closed the issue, or '' when it is open or cannot be read (#1888)."""
+    done = gh([f"repos/{slug}/issues/{number}"])
+    try:
+        return (json.loads(done.stdout).get("closed_at") or "") if done.returncode == 0 else ""
+    except (ValueError, AttributeError):
+        return ""
 
 
 def refused(slug: str, where: Path, gh, asked: dict) -> bool:
@@ -985,8 +992,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             elif entry:
                 if entry.get("story") and c["at"] > entry.get("at", ""):
                     mine = agent_loop.origin_of(Path(entry["repo"])) if "repo" in entry else slug  # a story filed in another origin reopens there (#1867)
-                    closed = entry["story"] not in open_numbers if "repo" not in entry else epic_state(mine, entry["story"], gh) == "closed"
-                    if closed:
+                    stamp = closed_at(mine, entry["story"], gh) if "repo" in entry or entry["story"] not in open_numbers else ""
+                    if stamp and c["at"] > stamp:  # a failure from before the story closed is the one it fixed, so it stays closed (#1888)
                         gh(["-X", "PATCH", f"repos/{mine}/issues/{entry['story']}", "-f", "state=open"])
                         gh(["-X", "POST", f"repos/{mine}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
                         entry["at"] = c["at"]
@@ -1019,6 +1026,8 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 if number in open_numbers:  # a closed story gets no comment and is not recorded (#1867)
                     entry["story"] = number
                     gh(["-X", "POST", f"repos/{slug}/issues/{number}/comments", "-f", f"body=Another occurrence of a failure this story covers ({c['sig']}):\n{c['text']}"])
+                else:
+                    del seen[c["sig"]]  # the next run reads it again, and a recurrence reopens the closed story or files a new one (#1888)
             elif answer != "not a bug":
                 where = OC_ROOT if own_code(root, rest) else root
                 if where == OC_ROOT and not maintainer:
