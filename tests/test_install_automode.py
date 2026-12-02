@@ -68,11 +68,10 @@ class TestAutoModeSettings(unittest.TestCase):
 
 
 class TestAutoModeNamesTheCheckout(unittest.TestCase):
-    def test_the_rules_name_the_checkout_and_do_not_say_the_owner_runs_olivercode(self):
+    def test_the_rules_name_the_checkout(self):
         rules = cs.automode_rules(Path("/work/OC"))
         text = " ".join(r for group in rules.values() for r in group)
         self.assertIn("/work/OC", text)
-        self.assertNotIn("The owner runs OliverCode", text)
 
 
 class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):

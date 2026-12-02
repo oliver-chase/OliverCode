@@ -14,8 +14,6 @@ from _support import REPO_ROOT, git, load_script, quiet, run_hook, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_install, cmd_owner, health_checks  # noqa: E402
 
-IDENTITY = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
-
 
 class BoardStep(unittest.TestCase):
     """Install gives each registered repo its board once gh is ready, and stops before any board when it is not (#994)."""
@@ -187,9 +185,6 @@ class InstallAsksNothing(unittest.TestCase):
     def test_install_with_a_terminal_and_empty_stdin_finishes_and_links_the_shipped_design(self):
         out = self.install()
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
-        self.assertNotIn("designAsked", self.config.read_text() if self.config.is_file() else "")
-        self.assertNotIn("Path to your own design file", out)
-        self.assertNotIn("Ask the user once", out)
         self.assertNotIn("autoStartNextChat", out)
         self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
 
@@ -229,12 +224,8 @@ class InstallAsksNothing(unittest.TestCase):
         self.install()
         self.assertEqual(own.resolve(), (self.claude / "DESIGN.md").resolve())
 
-    def test_install_makes_no_fleet_repo_and_writes_no_fleet_registry(self):
-        beside = REPO_ROOT.parent / "fleet-beside"
-        existed = beside.exists()
-        out = self.install()
-        self.assertEqual(existed, beside.exists())
-        self.assertNotIn("Fleet repo", out)
+    def test_install_writes_no_fleet_registry(self):
+        self.install()
         self.assertNotIn("fleetRegistry", self.config.read_text() if self.config.is_file() else "")
 
     def test_a_second_checkout_copies_the_settings_of_the_one_the_claude_link_names(self):

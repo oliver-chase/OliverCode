@@ -1,4 +1,4 @@
-"""The gate-block report, memory and version health, and the voice override."""
+"""The failure log's trim, memory and commits-behind health, and the voice override."""
 
 import os
 import subprocess
