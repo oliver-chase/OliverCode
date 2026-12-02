@@ -157,8 +157,8 @@ class TestNotices(LockCase):
     def test_status_names_the_run(self):
         run_lock.acquire("o/r", "drain r", 0.0, pid=os.getpid())
         lines = []
-        with mock.patch.object(run_lock, "dead_reason", return_value=""):
-            cmd_status.run("o/r", count=lambda s, st: 1, fetch=lambda s, since: [], out=lines.append, live=lambda *a: [])
+        with mock.patch.object(run_lock, "dead_reason", return_value=""), mock.patch.object(cmd_status, "live_lines", return_value=[]):
+            cmd_status.run("o/r", count=lambda s, st: 1, fetch=lambda s, since: [], out=lines.append)
         self.assertTrue(any(l.startswith("Run: drain r") for l in lines))
 
 

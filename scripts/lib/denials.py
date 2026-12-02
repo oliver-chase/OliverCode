@@ -3,7 +3,7 @@
 `version-cut` and `maintain` pass a denied command and its output to `record`. A denial of a persistent job
 (a launchd load, `olivercode maintain --schedule`) queues one line with the job label and the command to paste. `resolved`
 is the check that closes a line once the owner ran the command, and `story_closed` closes a question once its story closed (#1797).
-Standard library only.
+It uses the standard library and two lib modules, cmd_owner and intake, for the owner queue and the story check.
 """
 
 from __future__ import annotations

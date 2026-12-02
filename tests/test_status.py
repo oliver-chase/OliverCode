@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,14 +47,14 @@ class TestStatus(unittest.TestCase):
     def status(self, open_now, rows, slug="o/r"):
         out = io.StringIO()
         code = cmd_status.run(slug, count=lambda s, state: open_now, fetch=lambda s, since: rows, now=NOW, out=lambda t: out.write(t + "\n"),
-                              live=lambda now, count, rows: [], waiting=lambda: [])
+                              waiting=lambda: [])
         return code, out.getvalue()
 
     def test_status_names_a_story_a_policy_stop_left_waiting_on_the_owner(self):
         step = "Story #1012 waits on you: triggers.deleteFiles stopped its builder at the Owner identifiers gate, so drain did not restart it."
         out = io.StringIO()
         cmd_status.run("o/r", count=lambda s, state: 0, fetch=lambda s, since: [], now=NOW, out=lambda t: out.write(t + "\n"),
-                       live=lambda now, count, rows: [], waiting=lambda: [f"- #7 {step}"])
+                       waiting=lambda: [f"- #7 {step}"])
         self.assertIn("Needs you:\n- #7 " + step, out.getvalue())
 
     def test_the_owner_section_opens_the_page_and_says_nothing_when_no_item_waits(self):
@@ -74,7 +75,7 @@ class TestStatus(unittest.TestCase):
 
     def test_pace_prints_no_gate_savings_line(self):
         with mock.patch.object(cmd_status, "run_log", return_value=[]):
-            lines = cmd_status.pace_lines(NOW, 0, [], "o/r")
+            lines = cmd_status.pace_lines(NOW, 0, [], "o/r", [], "")
         self.assertEqual("Pace:", lines[0])
         self.assertFalse(any("runs skipped" in line for line in lines), lines)
 
@@ -313,7 +314,7 @@ class TestDigest(unittest.TestCase):
         log = [stage("story-3", "claimed", "08:00"), stage("story-3", "landed", "08:20", 1200), stage("story-9", "claimed", "09:00"), stage("story-9", "stopped", "09:10", 600)]
         with mock.patch.object(cmd_status, "runner_alive", return_value=False), mock.patch.object(cmd_status, "run_log", return_value=log), \
                 mock.patch.object(cmd_status, "digest_path", return_value=Path(self.tmp.name) / "none.md"), mock.patch.object(cmd_status, "live_claims", return_value={}):
-            lines = cmd_status.live_lines(NOW, 1)
+            lines = cmd_status.live_lines(NOW, 1, "", log, "")
         landed = [l for l in lines if l.startswith("Landed: ")]
         self.assertEqual(1, len(landed))
         self.assertIn("#3 in r at 2026-11-22 03:20 EST", landed[0])
@@ -466,7 +467,7 @@ class TestFinishedStoriesRaiseNoStallWarning(unittest.TestCase):  # #1664
             with mock.patch.object(cmd_status, "run_log", return_value=[]), mock.patch.object(cmd_status, "live_claims", return_value={"o/other#7": self.CLAIM}), \
                     mock.patch.object(cmd_status, "runner_alive", return_value=True), mock.patch.object(cmd_status, "running_slugs", return_value=[]), \
                     mock.patch.object(cmd_status.run_lock, "active", side_effect=lambda slug, now, other=other: {"o/r": runs["o/r"], "o/other": other}[slug]):
-                warnings = [line for line in cmd_status.live_lines(NOW, 1, "o/r") if line.startswith("Warning")]
+                warnings = [line for line in cmd_status.live_lines(NOW, 1, "o/r", [], "") if line.startswith("Warning")]
             self.assertEqual(1, len(warnings), warnings)
             self.assertIn(want, warnings[0])
             self.assertNotIn("4242", warnings[0])
@@ -490,7 +491,11 @@ class TestRunnerAlive(unittest.TestCase):
     def test_the_process_table_is_read_with_pgrep_full_command_so_the_caller_can_see_itself(self):
         with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(cmd_status.runner_alive())
-        self.assertEqual(["pgrep", "-fa", "olivercode (drain|dispatch)"], run.call_args.args[0])
+        pattern = "(^|/)olivercode (drain|dispatch)( |$)"
+        self.assertEqual(["pgrep", "-fa", pattern], run.call_args.args[0])
+        for line, drain in (("python3 -u /x/scripts/olivercode drain r --foreground", True), ("python3 -c sleep olivercode drain", False)):  # #1907
+            with self.subTest(line=line):
+                self.assertEqual(drain, bool(re.search(pattern, line)))
 
     def test_no_drain_or_dispatch_process_reads_as_not_alive(self):
         with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=1)):
@@ -522,7 +527,7 @@ class TestOwnerZone(unittest.TestCase):
     def test_landed_today_is_the_owners_local_date(self):
         log = [stage("story-1", "claimed", "02:00"), stage("story-1", "landed", "03:00", 60),
                stage("story-2", "claimed", "09:00"), stage("story-2", "landed", "10:00", 60)]
-        self.assertEqual(["story-2"], [f["story"] for f in cmd_status.landed_today(log, NOW.timestamp())])
+        self.assertEqual(["story-2"], [f["story"] for f in cmd_status.landed_today(cmd_status.landings(log), NOW.timestamp())])
 
     def test_next_ready_names_the_first_story_the_drain_can_start_with_no_live_claim(self):
         log = [queue([[1479, "P0 #1479 Staging CI passes again"], [1289, "P1 #1289 Next story"]])]
@@ -573,7 +578,7 @@ class TestRunCount(unittest.TestCase):
                 mock.patch.object(cmd_status, "runner_alive", return_value=False), mock.patch.object(cmd_status.run_lock, "active", return_value={}), \
                 mock.patch("lib.cmd_drain.resolve_repo", return_value=Path("/x/r")), mock.patch("lib.cmd_drain.slug_of", return_value="o/r"):
             cmd_status.command_watch(["r"], sleep=lambda s: log.extend(after) if len(log) == len(before) else None, out=streamed.append, alive=lambda: True)
-            status = cmd_status.live_lines(NOW, 1, "o/r")
+            status = cmd_status.live_lines(NOW, 1, "o/r", cmd_status.run_log(), "")
             cmd_status.command_watch(["r", "--until-exit"], out=exited.append, sleep=lambda s: None, alive=lambda: False)
         want = "Last run of o/r ended 2026-11-22 04:30 EST: 4 stories landed, 0 stopped."
         self.assertIn(want, status)
@@ -1219,6 +1224,7 @@ class TestTaskRises(unittest.TestCase):  # #1696
         scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
         self.assertEqual(f"  {self.LINE}", self.report())
         self.assertIn(f"## Confirmed rises\n- {self.LINE}\n", digest_text(self.home))
+        self.assertIn(f"## Confirmed rises\n- {self.LINE}\n", digest_text(self.home))  # no new run since the last write: the line is reused (#1907)
 
     def test_a_task_rise_shares_the_digests_three_lines_with_the_run_rises(self):
         scheduled_runs(self.home, "nightly", [1000] * 30 + [2000] * 10)
