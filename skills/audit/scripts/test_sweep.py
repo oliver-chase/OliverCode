@@ -1,4 +1,7 @@
 import atexit
+import contextlib
+import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -6,6 +9,10 @@ import unittest
 from pathlib import Path
 
 import sweep
+
+
+def commit(root):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "t"], check=True)
 
 
 def git_repo(files):
@@ -92,3 +99,49 @@ class SweepTest(unittest.TestCase):
         rows = sweep.sweep(root)
         self.assertEqual([("debt", "scripts/lib/a.py:1", "500 rows, move to sqlite")], [r for r in rows if r[0] == "debt"])
         self.assertEqual([], [r for r in rows if r[0] != "debt" and r[1] == "scripts/lib/a.py:1"])
+
+
+class GateTest(unittest.TestCase):
+    def test_a_commit_added_unused_def_is_refused_until_it_is_committed(self):
+        root = git_repo({"scripts/lib/x.py": "def dead():\n    pass\n"})
+        self.assertIn(("unused-def", "scripts/lib/x.py:1", "dead"), sweep.gate_rows(root, ["scripts/lib/x.py"]))
+        commit(root)
+        self.assertEqual([], sweep.gate_rows(root, ["scripts/lib/x.py"]))
+
+    def test_a_test_that_cannot_fail_is_refused_and_a_test_that_can_is_not(self):
+        root = git_repo({"tests/test_c.py": "import unittest\n\nclass C(unittest.TestCase):\n"
+                         "    def test_x(self):\n        run()\n        try:\n            go()\n        except ValueError:\n            self.assertEqual(1, 2)\n\n"
+                         "    def test_y(self):\n        self.assertRaises(ValueError, go)\n\n"
+                         "    def test_z(self):\n        assert run()\n"})
+        self.assertEqual([("no-assert", "tests/test_c.py:4", "test_x")], sweep.gate_rows(root, ["tests/test_c.py"]))
+
+    def test_a_test_repeating_another_is_refused_only_in_the_later_file(self):
+        body = "        first = make()\n        second = first.run()\n        self.assertEqual(second, 3)\n"
+        root = git_repo({"tests/test_a.py": "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n" + body,
+                         "tests/test_b.py": "import unittest\n\nclass T(unittest.TestCase):\n    def test_repeat(self):\n" + body})
+        self.assertEqual([("duplicate-test", "tests/test_b.py:4", "test_repeat repeats tests/test_a.py:4")], sweep.gate_rows(root, ["tests/test_b.py"]))
+        self.assertEqual([], sweep.gate_rows(root, ["tests/test_a.py"]))
+
+    def test_an_accepted_row_drops_its_finding(self):
+        root = git_repo({"a.py": "def dead():\n    pass\n", "docs/AUDIT-ACCEPTED.md": "Accepted: unused-def a.py:1 - hook entry point named in settings.json\n"})
+        self.assertEqual([], sweep.gate_rows(root, ["a.py"]))
+
+    def test_the_gate_exits_1_with_a_fix_and_seconds_when_it_refuses_and_0_silently_when_clean(self):
+        cwd = os.getcwd()
+        results = []
+        for files in ({"a.py": "def dead():\n    pass\n"}, {"a.py": "x = 1\n"}):
+            root = git_repo(files)
+            out = io.StringIO()
+            os.chdir(root)
+            try:
+                with contextlib.redirect_stdout(out):
+                    code = sweep.main(["sweep.py", "--gate", "a.py"])
+            finally:
+                os.chdir(cwd)
+            results.append((code, out.getvalue()))
+        (refused, text), (clean, quiet) = results
+        self.assertEqual(1, refused)
+        self.assertIn("unused-def  a.py:1  dead", text)
+        self.assertIn("Fix: ", text)
+        self.assertRegex(text.splitlines()[-1], r"^audit sweep: 1 rows in \d+\.\ds$")
+        self.assertEqual((0, ""), (clean, quiet))
