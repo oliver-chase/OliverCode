@@ -80,12 +80,11 @@ class TestRemovedShim(SandboxHome):
         path.write_text(f'#!/bin/sh\nexec python3 {script} "$@"\n')
         return path
 
-    def test_the_leftover_shim_goes_and_each_removed_command_is_named_once_with_its_replacement(self):
+    def test_the_leftover_shim_goes_and_no_removed_command_is_named(self):
         shim = self.shim(self.home / "gone" / "validate_queue.py")
         out = quiet(cmd_install._remove_old_shim)[1]
         self.assertFalse(shim.exists())
-        for name in ("conform", "fleet-sync", "gated", "init-fleet", "queue", "run"):
-            self.assertEqual(1, out.count(f"olivercode {name}: {cmd_install.REMOVED_COMMANDS[name]}"), out)
+        self.assertNotIn("olivercode", out)
         self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
 
     def test_the_file_the_shim_replaced_comes_back(self):
@@ -101,7 +100,7 @@ class TestRemovedShim(SandboxHome):
         out = quiet(cmd_install._remove_old_shim)[1]
         self.assertEqual([], list(shim.parent.iterdir()))
         self.assertNotIn("is back", out)
-        self.assertEqual(1, out.count("olivercode queue: "), out)
+        self.assertNotIn("olivercode", out)
         self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
 
     def test_the_users_file_comes_back_from_behind_a_newer_dead_shim(self):

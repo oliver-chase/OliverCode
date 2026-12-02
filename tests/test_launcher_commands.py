@@ -543,13 +543,12 @@ class TestUnknownArgsRejected(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("is not a valid command", result.stdout + result.stderr)
-        # Commands removed from the launcher (#1767) fail at once, and each names its replacement (#1835).
-        for name, replacement in cmd_install.REMOVED_COMMANDS.items():
+        # A command removed from the launcher (#1767) is unknown like any other, with no replacement named (#1945).
+        for name in ("fleet-sync", "queue", "rule", "run", "gated", "decisions"):
             with self.subTest(name):
-                gone = self._run(*name.split(), "x")
+                gone = self._run(name, "x")
                 self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
-                self.assertIn(f"'{name}' is not a valid command", gone.stdout + gone.stderr)
-                self.assertIn(replacement, gone.stdout + gone.stderr)
+                self.assertIn(f"'{name}' is not a valid command. Guide: olivercode guide", gone.stdout + gone.stderr)
 
     def test_help_aliases_all_exit_zero(self):
         for args in ([], ["--help"], ["-h"], ["help"]):

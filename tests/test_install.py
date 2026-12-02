@@ -411,6 +411,13 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertIn("[HELD] autoMemoryEnabled not set in ~/.claude/settings.json: 2 folder(s) under ~/.claude/projects", out)
         self.assertFalse(cmd_install._auto_memory_added())
 
+    def test_an_old_record_without_allow_reads_as_no_rules(self):
+        self.install(keeps=True)
+        record = cmd_install._install_record()
+        record.pop("allow", None)
+        with mock.patch.object(cmd_install, "_install_record", return_value=record):
+            self.assertEqual([], cmd_install._allow_added())
+
     def test_uninstall_takes_out_only_the_setting_install_added(self):
         kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
         self.settings.write_text(json.dumps(kept))
@@ -627,24 +634,7 @@ class UninstallLeavesNothing(unittest.TestCase):
 
 
 class UpdateExplainsItself(unittest.TestCase):
-    """Install says what the daily job changes and names each task or agent that calls a removed command, and reads both without changing them (#1728)."""
-
-    def setUp(self):
-        root = temp_dir(self)
-        self.tasks = root / "scheduled-tasks"
-        self.agents = root / "LaunchAgents"
-        self.tasks.mkdir()
-        self.agents.mkdir()
-
-    def task(self, name: str, text: str) -> Path:
-        folder = self.tasks / name
-        folder.mkdir(exist_ok=True)
-        (folder / "SKILL.md").write_text(text, encoding="utf-8")
-        return folder / "SKILL.md"
-
-    def scan(self) -> str:
-        _, out = quiet(cmd_install._removed_callers, self.tasks, self.agents)
-        return out
+    """Install says what the daily job changes (#1728)."""
 
     def test_the_daily_job_names_its_first_change_and_the_full_list_and_off_switch_and_no_handed_off_chat(self):
         daily = next(job for job in cmd_install.install_jobs() if job.name == "daily maintenance job")
@@ -652,27 +642,6 @@ class UpdateExplainsItself(unittest.TestCase):
         self.assertIn("docs/REFERENCE.md", daily.changes)
         self.assertIn("`olivercode maintain --unschedule`", daily.changes)
         self.assertNotIn("handed-off", daily.changes)
-
-    def test_a_word_that_only_looks_like_a_removed_command_is_not_named(self):
-        self.task("digest", "olivercode runs nightly and prints the digest.\n")
-        self.assertEqual(self.scan(), "")
-
-    def test_a_file_that_cannot_be_read_gets_one_not_checked_line_and_the_rest_are_still_checked(self):
-        (self.tasks / "broken").mkdir()
-        (self.tasks / "broken" / "SKILL.md").mkdir()  # a folder where the file belongs cannot be read as text
-        (self.agents / "com.example.garbled.plist").write_bytes(b"not a plist")
-        self.task("nightly", "olivercode init-fleet\n")
-        out = self.scan()
-        self.assertEqual(out.count("[NOT CHECKED]"), 2)
-        self.assertIn("broken", out)
-        self.assertIn("nightly runs `olivercode init-fleet`", out)
-
-    def test_install_scans_the_user_tasks_and_agents_after_it_lists_the_jobs(self):
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=False), \
-                mock.patch.object(cmd_install, "_removed_callers") as scan:
-            quiet(cmd_install._schedule_jobs)
-        home = Path.home()
-        scan.assert_called_once_with(home / ".claude" / "scheduled-tasks", cmd_install.launchd.agents_dir(home))
 
 
 class InstallLeavesARow(unittest.TestCase):

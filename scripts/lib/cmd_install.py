@@ -6,9 +6,7 @@ import ast
 import hashlib
 import json
 import os
-import plistlib
 import pwd
-import re
 import shlex
 import shutil
 import subprocess
@@ -296,51 +294,9 @@ def _schedule_jobs() -> None:
                      else f"failed; run `olivercode {job.command} --schedule`")
             print(f"  [JOB] {job.name} {state}")
             print(f"        Runs {job.when}. {job.changes}")
-    _removed_callers(Path.home() / ".claude" / "scheduled-tasks", launchd.agents_dir(Path.home()))
 
 
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep"))
-
-
-# Each launcher command an older release had, with what replaces it.
-REMOVED_COMMANDS = {
-    "board groom": "a heads down run grooms the board before its first drain, and a board sweep through the backlog skill reports the rest",
-    "board sync":"closing a story with the backlog skill sets its card, and a board sweep reports the rest",
-    "conform": "`olivercode health` checks this machine and the hooks of your private repos",
-    "decisions": "`olivercode owner done ID --answer` records an answer to a queued question, and the saved records stay",
-    "fleet-sync": "nothing pulls or pushes your repos for you, so run git pull and git push in each",
-    "gated": "put the check in front of the command in your own job, as `CHECK && COMMAND`",
-    "init-fleet": "name your private repos under privateRepos in olivercode.local.json",
-    "queue": "validation runs directly and maxBuilders in olivercode.local.json limits the load. "
-             "A validate.sh that still looks for validate-queue says so and runs without it",
-    "rule": "put the check in the repo's own validation script and remove the line that runs rule check. owner-rules.json is no longer read",
-    "run": "`olivercode dispatch N` or `olivercode drain REPO` builds a story",
-}
-
-
-REMOVED_CALL = re.compile(r"\bolivercode\s+(" + "|".join(re.escape(name) for name in REMOVED_COMMANDS) + r")\b")
-
-
-def _removed_callers(tasks_dir: Path, agents_dir: Path) -> None:
-    """Name each scheduled task and launch agent of the user that calls a removed command through olivercode, with its replacement (#1728).
-    Read only: a file that cannot be read is named as not checked, and install goes on."""
-    texts = []  # (name, text) for each task and agent that could be read
-    for skill in sorted(tasks_dir.glob("*/SKILL.md")) if tasks_dir.is_dir() else []:
-        try:
-            texts.append((skill.parent.name, skill.read_text(encoding="utf-8", errors="replace")))
-        except OSError as error:
-            print(f"  [NOT CHECKED] {skill} could not be read ({error.strerror or error}), so install did not check it for removed commands")
-    for plist in sorted(agents_dir.glob("*.plist")) if agents_dir.is_dir() else []:
-        try:
-            data = plistlib.loads(plist.read_bytes())
-        except (OSError, ValueError):
-            print(f"  [NOT CHECKED] {plist} could not be read, so install did not check it for removed commands")
-            continue
-        job = data if isinstance(data, dict) else {}
-        texts.append((str(job.get("Label", plist.stem)), " ".join(str(a) for a in job.get("ProgramArguments", []))))
-    for name, text in texts:
-        for command in dict.fromkeys(REMOVED_CALL.findall(text)):
-            print(f"  [REMOVED CALL] {name} runs `olivercode {command}`, which this release removed. {REMOVED_COMMANDS[command]}")
 
 
 def _dead_shim(path: Path) -> bool:
@@ -354,7 +310,7 @@ def _dead_shim(path: Path) -> bool:
 
 def _remove_old_shim() -> None:
     """Remove an older release's dead validate-queue file and each dead one it had set aside, put back the newest file set aside
-    that is not one, and name each removed command with its replacement. No dead file is left, so a later install is silent (#1595)."""
+    that is not one. No dead file is left, so a later install is silent (#1595)."""
     shim = Path.home() / ".local" / "bin" / "validate-queue"
     if not _dead_shim(shim):
         return
@@ -368,9 +324,6 @@ def _remove_old_shim() -> None:
     if kept:
         kept[-1].rename(shim)
     print("  [REMOVED] ~/.local/bin/validate-queue" + (", and the file it had replaced is back" if kept else ""))
-    print("  Commands this release removed, and what replaces each:")
-    for name, replacement in REMOVED_COMMANDS.items():
-        print(f"    olivercode {name}: {replacement}")
 
 
 def close_fleet_sync_items() -> list[int]:
@@ -482,8 +435,7 @@ def _auto_memory_added() -> bool:
 
 def _allow_added() -> list[str]:
     """The ALLOW rules install added, so uninstall leaves the ones the owner had before (#1859)."""
-    record = _install_record()
-    return list(record["allow"] or []) if "allow" in record else list(_claude_settings.ALLOW)  # an old record has no key, and install added them all
+    return list(_install_record().get("allow") or [])
 
 
 def _record_install(memory: bool, allow: list[str]) -> None:

@@ -420,14 +420,14 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(merged["permissions"]["allow"], ["Bash(ls)", LEGACY, *claude_settings.ALLOW])
         self.assertEqual(merged["model"], "opus")
 
-    def test_uninstall_removes_the_archive_rule_and_keeps_the_owners_rules(self):
-        """#1703: uninstall still takes the archive rule out of settings that hold it, as it did before."""
+    def test_uninstall_keeps_the_archive_rule_an_earlier_install_wrote(self):
+        """#1703, #1945: uninstall takes out only the rules install added, so the archive rule an earlier install wrote stays."""
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
         path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)", LEGACY]}}))
         claude_settings.install(path, Path("/oc/scripts/hooks"))
         self.assertEqual(claude_settings.remove(path, allow=claude_settings.ALLOW), "removed")
-        self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Bash(ls)"]}})
+        self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Bash(ls)", LEGACY]}})
 
     def test_show_allow_names_each_rule_with_what_it_permits(self):
         path = temp_dir(self, "olivercode-settings-") / "settings.json"
