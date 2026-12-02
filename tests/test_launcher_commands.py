@@ -182,9 +182,6 @@ class TestInstall(HomeCase):
     def _install(self, root=None):
         return quiet(cmd_install.command_install, root or self.root)
 
-    def _checkout(self):
-        return self.root
-
     def test_a_first_install_ends_with_the_introduction_and_four_first_steps(self):
         rc, out = self._install()
         self.assertEqual(rc, 0)
@@ -211,14 +208,14 @@ class TestInstall(HomeCase):
         self.assertEqual(len(guide_lines), 1)
 
     def test_unset_hooks_path_is_set_to_githooks(self):
-        root = self._checkout()
+        root = self.root
         rc, out = self._install(root)
         self.assertEqual(rc, 0)
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
         self.assertIn("core.hooksPath", out)
 
     def test_hooks_path_elsewhere_is_left_alone_with_a_warning(self):
-        root = self._checkout()
+        root = self.root
         git(root, "config", "core.hooksPath", ".git/hooks")
         rc, out = self._install(root)
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".git/hooks")
@@ -238,14 +235,14 @@ class TestInstall(HomeCase):
         self.assertEqual(git(parent, "config", "--get", "core.hooksPath", check=False).stdout.strip(), "")
 
     def test_a_non_executable_pre_commit_names_chmod(self):
-        root = self._checkout()
+        root = self.root
         git(root, "config", "core.hooksPath", ".githooks")
         (root / ".githooks" / "pre-commit").chmod(0o644)
         rc, out = self._install(root)
         self.assertIn("chmod +x", out)
 
     def test_hooks_path_already_githooks_changes_nothing(self):
-        root = self._checkout()
+        root = self.root
         git(root, "config", "core.hooksPath", ".githooks")
         rc, out = self._install(root)
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")

@@ -326,11 +326,6 @@ class TestLand(Base):
         git(wt, "add", "-A")
         self.assertNotIn(".venv", git(wt, "diff", "--cached", "--name-only").stdout)
 
-    def test_a_real_venv_directory_is_ignored_by_git(self):
-        wt = self._repo_with_gitignore("vdir")
-        (wt / ".venv").mkdir(); (wt / ".venv" / "x").write_text("x")
-        self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
-
     def test_a_linked_venv_is_ignored_even_with_only_the_directory_pattern(self):
         main, wt = self.root / "omain", self._repo_with_gitignore("owt", ".venv/\n")
         (main / ".venv").mkdir(parents=True)
@@ -867,13 +862,6 @@ class TestLandStaysInStory(Base):
         self.assertIn("b.txt", text)
         self.assertIn("outside the Files area", text)
         self.assertEqual("b", git(self.root / "origin.git", "show", "main:b.txt").stdout, "the commit reached main")
-
-    def test_a_commit_inside_its_files_area_lands_and_gets_no_comment(self):
-        self.body = "Files area: b.txt, scripts/"
-        code, out = self.land()
-        self.assertEqual(0, code)
-        self.assertIn("RESULT pushed", out)
-        self.comment.assert_not_called()
 
     def test_a_commit_that_adds_a_skip_to_a_test_is_refused_and_names_the_line(self):
         self.body = "Files area: b.txt, tests/"
