@@ -133,10 +133,8 @@ class TestMemory(Base):
             self.assertEqual([], maintain.check_memory((before, "", 0), []))
 
     def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
-        steps = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout", "check_outsiders",
-                 "check_queues", "check_suite", "check_failure_gaps", "check_state", "check_run_folders", "check_hooks_path", "check_retired_jobs",
-                 "check_job_python", "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_epics", "check_pull_requests")
-        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in steps}), mock.patch.object(maintain.placement, "config"):
+        others = [n for n in dir(maintain) if n.startswith("check_") and n != "check_memory"]  # check_memory reads the pressure the steps left
+        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}), mock.patch.object(maintain.placement, "config"):
             self.levels = [2, 1, 1]
             texts = [p.text for p in maintain.run(True, health=False)]
             self.assertEqual(1, len(texts))
@@ -488,9 +486,7 @@ class TestDailyRow(unittest.TestCase):
         self.home = temp_dir(self)
         settings = self.home / "local.json"
         settings.write_text('{"engineBranch": "staging"}')
-        others = ("check_links", "check_worktrees", "check_branches", "check_icloud", "check_copies", "check_git_sync", "check_main_checkout",
-                  "check_outsiders", "check_queues", "check_failure_gaps", "check_state", "check_hooks_path", "check_retired_jobs", "check_job_python",
-                  "check_tidy", "check_synced", "check_placement", "check_docs", "check_worktree_hooks", "check_memory", "check_epics", "check_pull_requests")
+        others = [n for n in dir(maintain) if n.startswith("check_") and n not in ("check_health", "check_suite")]  # these two run for real: the row holds their results
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
@@ -1419,10 +1415,6 @@ class TestStateFolder(Base):
         self.assertTrue(all(isinstance(v, int) for v in limits.values()))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestRunFolders(Base):
     """A run folder whose runner is gone is removed and counted, a live runner's folder stays, and the temp folder's other files are never removed (#1617)."""
 
@@ -1468,35 +1460,6 @@ class TestRunFolders(Base):
         self.assertEqual([], maintain.check_run_folders(True, str(self.tmp)))
         self.assertTrue(all(p.exists() for p in kept))
 
-    def test_a_run_keeps_claude_codes_temp_files_in_its_folder_and_removes_them_with_it(self):
-        write = ("import os, pathlib; folder = pathlib.Path(os.environ['CLAUDE_CODE_TMPDIR']); (folder / 'claude-1' / 'scratchpad').mkdir(parents=True); "
-                 "(folder / 'claude-1' / 'scratchpad' / 'note').write_text('x'); print(folder, os.environ['TMPDIR'])")
-        with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.dict(os.environ, {"CLAUDE_CODE_TMPDIR": "/elsewhere"}):
-            done = run_scope.run([sys.executable, "-c", write], stdout=subprocess.PIPE, text=True)
-        folder, tmpdir = done.stdout.split()
-        self.assertEqual((0, tmpdir, str(self.tmp)), (done.returncode, folder, os.path.dirname(folder)))
-        self.assertEqual([], list(self.tmp.iterdir()))
-
-    def test_the_user_temp_folder_is_the_systems_and_never_a_runs_own(self):
-        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "darwin"):
-            with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "/var/folders/x/T/\n", "")) as asked:
-                self.assertEqual("/var/folders/x/T", run_scope.user_temp())
-            self.assertEqual(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], asked.call_args.args[0])
-        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "linux"):
-            self.assertEqual(run_scope.BASE, run_scope.user_temp())
-
-    def test_health_reads_both_folders_and_gives_each_its_own_line(self):
-        user = temp_dir(self)
-        for n in range(3):
-            (user / f"shop-{n}").write_text("x")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2), mock.patch.object(run_scope, "BASE", str(self.tmp)), \
-                mock.patch.object(run_scope, "user_temp", return_value=str(user)):
-            self.assertEqual((1, 0, 1), health_checks._check_temp_folder())
-        [ok, warned] = [l for l in out.getvalue().splitlines() if " entries " in l]
-        self.assertIn(f"[OK] temp folder {self.tmp} holds 0 entries", ok)
-        self.assertIn(f"[WARN] temp folder {user} holds 3 entries and 0.0 GB; most common prefixes: shop (3)", warned)
-
     def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
         (self.tmp / "one").write_text("x")
 
@@ -1511,36 +1474,6 @@ class TestRunFolders(Base):
         self.assertEqual((["temp"], 0, ""), ([p.step for p in problems], code, out))
         self.assertIn(f"[REPORTED] temp: temp folder {self.tmp} holds 1 entries", (self.home / "maintenance.log").read_text())
         self.assertEqual(([], []), (cmd_owner.open_items(), failure_log.entries()))
-
-    def test_a_run_folder_is_named_for_its_runner_and_a_run_removes_its_own(self):
-        with mock.patch.object(run_scope, "BASE", str(self.tmp)):
-            run = run_scope._Run()
-            self.assertTrue(os.path.basename(run.folder).startswith(f"oc-run-{os.getpid()}-"))
-            run.close()
-        self.assertFalse(os.path.exists(run.folder))
-
-    def test_health_warns_over_the_entry_limit_in_one_line_and_passes_under_it(self):
-        for n in range(3):
-            (self.tmp / f"oc-run-{n}-x").write_text("x")
-        (self.tmp / "com.apple.thing").write_text("x")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
-            over = health_checks._check_temp_folder(str(self.tmp))
-        with contextlib.redirect_stdout(out):
-            under = health_checks._check_temp_folder(str(self.tmp))
-        self.assertEqual((0, 0, 1), over)
-        self.assertEqual((1, 0, 0), under)
-        lines = [l for l in out.getvalue().splitlines() if " entries " in l]
-        self.assertEqual(2, len(lines))
-        self.assertIn("[WARN]", lines[0])
-        self.assertIn("4 entries", lines[0])
-        self.assertIn("oc (3), com (1)", lines[0])
-        self.assertIn("[OK]", lines[1])
-
-    def test_health_warns_over_the_byte_limit(self):
-        (self.tmp / "big").write_bytes(b"x" * 10)
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
-            self.assertEqual((0, 0, 1), health_checks._check_temp_folder(str(self.tmp)))
 
 
 class TestTempSweep(Base):
@@ -1702,28 +1635,6 @@ class TestTempSweep(Base):
         self.assertEqual(["oc-run-useruser"], self.names(user))
 
 
-class TestHolders(unittest.TestCase):
-    """The holder check names an entry a process holds open or works in, with links resolved, and raises when it cannot list processes (#1638)."""
-
-    def test_an_open_file_and_a_working_folder_are_held_through_a_link_and_a_free_entry_is_not(self):
-        tmp = temp_dir(self, resolve=True)
-        for name in ("opened", "working", "free"):
-            (tmp / name).mkdir()
-        (tmp / "way").symlink_to(tmp)
-        # as `lsof -Fn` prints them: a process line, then each descriptor with its name. One name goes through the link, one only shares a prefix
-        listing = f"p7\nfcwd\nn{tmp}/way/working\nf3\nn{tmp}/opened/file\nf4\nn{tmp}/free-too\n"
-        asked = [tmp / "way" / "opened", tmp / "working", tmp / "way" / "free"]
-        with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing, "")):
-            self.assertEqual(set(asked[:2]), run_scope.held(asked))
-
-    def test_a_listing_that_fails_is_empty_or_runs_too_long_raises(self):
-        for outcome in (subprocess.CompletedProcess([], 1, "n/tmp/x\n", "denied"), subprocess.CompletedProcess([], 0, "", ""),
-                        subprocess.TimeoutExpired("lsof", 60), FileNotFoundError("lsof")):
-            with self.subTest(outcome=outcome), mock.patch.object(run_scope.subprocess, "run", side_effect=[outcome]):
-                with self.assertRaises(OSError):
-                    run_scope.held([Path("/tmp/x")])
-
-
 class TestHealthStep(Base):
     """maintain runs `olivercode health` without a TypeError and names each stale worktree once (#1499)."""
 
@@ -1751,3 +1662,7 @@ class TestHealthStep(Base):
             problems = maintain.check_worktree_hooks(self.cfg)
         self.assertEqual(1, len(problems))
         self.assertTrue(problems[0].text.startswith(str(repo)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,6 +4,8 @@ Every check returns (passed, failed, skipped). A check that reads outside this r
 degrade to a skip when that context is missing, and must fail only on a real problem.
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -16,7 +18,7 @@ from unittest import mock
 from _support import git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, gh_budget, health_topology  # noqa: E402
+from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -933,6 +935,45 @@ class TestGhVersion(unittest.TestCase):
         from lib import cli
         self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.60.0 (x)"))))
         self.assertIsNone(cli.gh_problem(mock.Mock(side_effect=FileNotFoundError)))
+
+
+class TempFolder(HealthBase):
+    """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""
+
+    def test_health_reads_both_folders_and_gives_each_its_own_line(self):
+        user = temp_dir(self)
+        for n in range(3):
+            (user / f"shop-{n}").write_text("x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2), mock.patch.object(run_scope, "BASE", str(self.root)), \
+                mock.patch.object(run_scope, "user_temp", return_value=str(user)):
+            self.assertEqual((1, 0, 1), health._check_temp_folder())
+        [ok, warned] = [l for l in out.getvalue().splitlines() if " entries " in l]
+        self.assertIn(f"[OK] temp folder {self.root} holds 0 entries", ok)
+        self.assertIn(f"[WARN] temp folder {user} holds 3 entries and 0.0 GB; most common prefixes: shop (3)", warned)
+
+    def test_health_warns_over_the_entry_limit_in_one_line_and_passes_under_it(self):
+        for n in range(3):
+            (self.root / f"oc-run-{n}-x").write_text("x")
+        (self.root / "com.apple.thing").write_text("x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
+            over = health._check_temp_folder(str(self.root))
+        with contextlib.redirect_stdout(out):
+            under = health._check_temp_folder(str(self.root))
+        self.assertEqual((0, 0, 1), over)
+        self.assertEqual((1, 0, 0), under)
+        lines = [l for l in out.getvalue().splitlines() if " entries " in l]
+        self.assertEqual(2, len(lines))
+        self.assertIn("[WARN]", lines[0])
+        self.assertIn("4 entries", lines[0])
+        self.assertIn("oc (3), com (1)", lines[0])
+        self.assertIn("[OK]", lines[1])
+
+    def test_health_warns_over_the_byte_limit(self):
+        (self.root / "big").write_bytes(b"x" * 10)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
+            self.assertEqual((0, 0, 1), health._check_temp_folder(str(self.root)))
 
 
 class SpentWorktrees(unittest.TestCase):

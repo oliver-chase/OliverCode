@@ -318,5 +318,58 @@ class TestLongPaths(Base):
             self.assertLess(int(done.stdout), 104)  # macOS's sun_path, the shorter of the two systems
 
 
+class TestTempFolder(unittest.TestCase):
+    """A run keeps its temp files in its own folder, named for its runner, and never takes the user temp folder for its own (#1617)."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self)
+
+    def test_a_run_keeps_claude_codes_temp_files_in_its_folder_and_removes_them_with_it(self):
+        write = ("import os, pathlib; folder = pathlib.Path(os.environ['CLAUDE_CODE_TMPDIR']); (folder / 'claude-1' / 'scratchpad').mkdir(parents=True); "
+                 "(folder / 'claude-1' / 'scratchpad' / 'note').write_text('x'); print(folder, os.environ['TMPDIR'])")
+        with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.dict(os.environ, {"CLAUDE_CODE_TMPDIR": "/elsewhere"}):
+            done = run_scope.run([sys.executable, "-c", write], stdout=subprocess.PIPE, text=True)
+        folder, tmpdir = done.stdout.split()
+        self.assertEqual((0, tmpdir, str(self.tmp)), (done.returncode, folder, os.path.dirname(folder)))
+        self.assertEqual([], list(self.tmp.iterdir()))
+
+    def test_the_user_temp_folder_is_the_systems_and_never_a_runs_own(self):
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "darwin"):
+            with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "/var/folders/x/T/\n", "")) as asked:
+                self.assertEqual("/var/folders/x/T", run_scope.user_temp())
+            self.assertEqual(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], asked.call_args.args[0])
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)}), mock.patch.object(run_scope.sys, "platform", "linux"):
+            self.assertEqual(run_scope.BASE, run_scope.user_temp())
+
+    def test_a_run_folder_is_named_for_its_runner_and_a_run_removes_its_own(self):
+        with mock.patch.object(run_scope, "BASE", str(self.tmp)):
+            run = run_scope._Run()
+            self.assertTrue(os.path.basename(run.folder).startswith(f"oc-run-{os.getpid()}-"))
+            run.close()
+        self.assertFalse(os.path.exists(run.folder))
+
+
+class TestHolders(unittest.TestCase):
+    """The holder check names an entry a process holds open or works in, with links resolved, and raises when it cannot list processes (#1638)."""
+
+    def test_an_open_file_and_a_working_folder_are_held_through_a_link_and_a_free_entry_is_not(self):
+        tmp = temp_dir(self, resolve=True)
+        for name in ("opened", "working", "free"):
+            (tmp / name).mkdir()
+        (tmp / "way").symlink_to(tmp)
+        # as `lsof -Fn` prints them: a process line, then each descriptor with its name. One name goes through the link, one only shares a prefix
+        listing = f"p7\nfcwd\nn{tmp}/way/working\nf3\nn{tmp}/opened/file\nf4\nn{tmp}/free-too\n"
+        asked = [tmp / "way" / "opened", tmp / "working", tmp / "way" / "free"]
+        with mock.patch.object(run_scope.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing, "")):
+            self.assertEqual(set(asked[:2]), run_scope.held(asked))
+
+    def test_a_listing_that_fails_is_empty_or_runs_too_long_raises(self):
+        for outcome in (subprocess.CompletedProcess([], 1, "n/tmp/x\n", "denied"), subprocess.CompletedProcess([], 0, "", ""),
+                        subprocess.TimeoutExpired("lsof", 60), FileNotFoundError("lsof")):
+            with self.subTest(outcome=outcome), mock.patch.object(run_scope.subprocess, "run", side_effect=[outcome]):
+                with self.assertRaises(OSError):
+                    run_scope.held([Path("/tmp/x")])
+
+
 if __name__ == "__main__":
     unittest.main()
