@@ -1,6 +1,6 @@
 # OliverCode
 
-OliverCode is a harness for Claude Code. An agent is the model plus its harness. OliverCode drives Claude Code headless, through the owner's signed-in subscription, with no API key and no per-token billing, and wraps each run in rounds that run the repo's own validation and feed failures back. It adds the shared instructions, skills, commit gates, checks across your repos, and checks that direct and check every session.
+OliverCode is a harness for Claude Code. An agent is the model plus its harness. OliverCode drives Claude Code headless, through the owner's signed-in subscription, with no API key and no per-token billing, and wraps each run in rounds that run the repo's own validation and feed failures back. It adds the shared instructions, skills, commit gates and checks for your repos and every session.
 
 Every project gets the same rules, skills, templates and repository checks, and keeps its own code and local configuration.
 
