@@ -28,9 +28,9 @@ class TestSizeAndPriority(unittest.TestCase):
         self.assertEqual("P0", intake.priority_of({"title": "A leaked secret", "body": ""}))
         self.assertEqual("P1", intake.priority_of({"title": "The run is broken", "body": ""}))
         self.assertEqual("P2", intake.priority_of({"title": "Add a flag", "body": ""}))
-        self.assertEqual("P2", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}))  # #1867
-        self.assertEqual("P1", intake.priority_of({"title": "x", "body": "**Priority:** P1. Size: S."}))
-        self.assertEqual("P3", intake.priority_of({"title": "A leaked secret", "body": "Priority: P3. Size: S."}))
+        self.assertEqual("P2", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P2. Size: S."}))  # #1867: the line wins over the word
+        self.assertEqual("P3", intake.priority_of({"title": "security", "body": "Given a security leak\n\nPriority: P3. Size: S."}))  # #1867: the lowest line, with the word
+        self.assertEqual("P1", intake.priority_of({"title": "x", "body": "**Priority:** P1. Size: S."}))  # #1867: bold-marked line
 
 
 def _own_origin(case):
