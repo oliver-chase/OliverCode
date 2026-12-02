@@ -49,16 +49,21 @@ def fleet_names(root: Path = OC_ROOT) -> list[str]:
     return sorted(names - OWN_NAMES, key=lambda n: (-len(n), n))
 
 
+def name_pattern(names: list[str]) -> re.Pattern:
+    """Matches a fleet name only in owner/name form (a bare word is ordinary text), as the fleet-name gates count it (#1864)."""
+    alternatives = "|".join(re.escape(n) for n in names)
+    # owner/name standing alone, or after a host (github.com/owner/name/issues/3), where a deeper path still names the repo.
+    # A bare path such as docs/site/index.md or lib/site.py has no host, so it never matches; only a .git suffix may follow the name.
+    return re.compile(r"(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?:\.git(?![A-Za-z0-9]))?(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
+                      r"|[A-Za-z0-9-]\.[A-Za-z]{2,}[/:][A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?![A-Za-z0-9_-])",
+                      re.IGNORECASE)
+
+
 def check_all(repo_root: Path) -> list[str]:
     names = fleet_names()
     if not names:
         return []
-    alternatives = "|".join(re.escape(n) for n in names)
-    # owner/name standing alone, or after a host (github.com/owner/name/issues/3), where a deeper path still names the repo.
-    # A bare path such as docs/site/index.md or lib/site.py has no host, so it never matches; only a .git suffix may follow the name.
-    pattern = re.compile(r"(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?:\.git(?![A-Za-z0-9]))?(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
-                         r"|[A-Za-z0-9-]\.[A-Za-z]{2,}[/:][A-Za-z0-9][A-Za-z0-9._-]*/(?:" + alternatives + r")(?![A-Za-z0-9_-])",
-                         re.IGNORECASE)
+    pattern = name_pattern(names)
     failures = []
     for rel in tracked_files(repo_root):
         if str(rel) in SYNCED_GATES:
