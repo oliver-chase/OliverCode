@@ -44,8 +44,8 @@ class StagedGate(unittest.TestCase):
         done = gate(repo, self.config)
         self.assertEqual(done.returncode, 1)
         self.assertIn("docs/stories/one.md", done.stdout)
-        self.assertIn("docs/note.md is names a fleet repo", done.stdout)
-        self.assertIn("docs/ledger.md is names a fleet repo", done.stdout)
+        self.assertIn("docs/note.md names a fleet repo", done.stdout)
+        self.assertIn("docs/ledger.md names a fleet repo", done.stdout)
         self.assertIn("private fleet repo", done.stdout)
 
     def test_a_staged_config_is_refused(self):
