@@ -24,25 +24,26 @@ if [[ -f scripts/docs_check.py ]]; then
   python3 scripts/docs_check.py || echo "docs check: fix the lines above"
 fi
 
-# The repo's own tests. This mirrors the detector in OliverCode's scripts/lib/repo_profiles.py (validation_commands): the first npm script named validate, check or test,
-# else pytest, go test, cargo test or make test, whichever the repo has.
+# The repo's own tests: the first npm script named validate, check or test, else pytest, go test, cargo test or make test, whichever the repo has.
+# A repo whose test runner is missing fails here instead of passing with no test run (shortcut: detection by stack file, not by lockfile).
 run_check() { echo "=== validate: $* ==="; "$@"; }
+need() { command -v "$1" >/dev/null 2>&1 || { echo "=== validate: $1 is not installed, so this repo's tests cannot run ==="; exit 1; }; }
 # The npm init placeholder test script ("no test specified") is not a test, so it never counts.
 npm_script() { python3 -c "import json,sys; s=json.load(open('package.json')).get('scripts',{}); sys.exit(0 if '$1' in s and not ('$1' == 'test' and 'no test specified' in str(s['$1'])) else 1)" 2>/dev/null; }
-if [[ -f package.json ]] && command -v npm >/dev/null 2>&1 && npm_script validate; then
-  run_check npm run -s validate
-elif [[ -f package.json ]] && command -v npm >/dev/null 2>&1 && npm_script check; then
-  run_check npm run -s check
-elif [[ -f package.json ]] && command -v npm >/dev/null 2>&1 && npm_script test; then
-  run_check npm test --silent
-elif command -v pytest >/dev/null 2>&1 && { [[ -f pytest.ini || -f conftest.py || -f tox.ini ]] || grep -qs pytest pyproject.toml setup.cfg requirements.txt requirements-dev.txt; }; then
-  run_check pytest -q
-elif [[ -f go.mod ]] && command -v go >/dev/null 2>&1; then
-  run_check go test ./...
-elif [[ -f Cargo.toml ]] && command -v cargo >/dev/null 2>&1; then
-  run_check cargo test
-elif grep -qs '^test:' Makefile && command -v make >/dev/null 2>&1; then
-  run_check make test
+if [[ -f package.json ]] && npm_script validate; then
+  need npm; run_check npm run -s validate
+elif [[ -f package.json ]] && npm_script check; then
+  need npm; run_check npm run -s check
+elif [[ -f package.json ]] && npm_script test; then
+  need npm; run_check npm test --silent
+elif [[ -f pytest.ini || -f conftest.py || -f tox.ini ]] || grep -qs pytest pyproject.toml setup.cfg requirements.txt requirements-dev.txt; then
+  need pytest; run_check pytest -q
+elif [[ -f go.mod ]]; then
+  need go; run_check go test ./...
+elif [[ -f Cargo.toml ]]; then
+  need cargo; run_check cargo test
+elif grep -qs '^test:' Makefile; then
+  need make; run_check make test
 fi
 
 # Add this repo's own extra checks here, for example: ruff, tsc.

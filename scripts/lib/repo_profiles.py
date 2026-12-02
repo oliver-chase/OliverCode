@@ -1,6 +1,6 @@
 """Whether a repo runs its own git hooks, and the hook names git runs on a commit or a push.
 
-The stopped-hook check in health uses own_hooks_path. Validation and the default branch are read by agent_loop.
+The stopped-hook check in health and the fleet sync use own_hooks_path.
 """
 
 from __future__ import annotations
