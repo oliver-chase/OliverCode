@@ -94,4 +94,6 @@ class DocsRatio(ScratchCheck):
     def test_a_ratio_just_over_the_threshold_warns_before_rounding(self):
         self.add("README.md", "x\n" * 604)
         self.add("scripts/lib/big.py", "x = 1\n" * 396)
+        (self.repo / "logo.png").write_bytes(b"\n" * 2000)  # a binary's newline bytes are not lines of the repo (#1885)
+        git(self.repo, "add", "logo.png")
         self.assertIn("[WARN] docs are 0.60", self.run_check().stdout)

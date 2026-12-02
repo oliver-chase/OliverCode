@@ -24,15 +24,21 @@ def out(repo: Path, *args: str, timeout: float | None = None, env: dict | None =
 
 
 def tracked_files(repo_root: Path, *args: str) -> list[str]:
-    """The paths `git ls-files ARGS` prints for the repo, or an empty list when git fails."""
-    out = subprocess.run(["git", "-C", str(repo_root), "ls-files", *args], capture_output=True, text=True, check=False)
-    return [line for line in out.stdout.splitlines() if line.strip()] if out.returncode == 0 else []
+    """The paths `git ls-files ARGS` prints for the repo, or an empty list when git fails. -z keeps each name unquoted (#1885)."""
+    return [f for f in out(repo_root, "-c", "core.quotepath=false", "ls-files", "-z", *args).split("\0") if f]
 
 
 def changed_paths(repo: Path, *paths: str) -> list[str]:
-    """Every path git status shows as modified, staged, deleted or untracked, limited to PATHS when given."""
-    lines = run(repo, "status", "--porcelain", "--untracked-files=all", *(["--", *paths] if paths else [])).stdout.splitlines()
-    return [line[3:].split(" -> ")[-1].strip('"') for line in lines]
+    """Every path git status shows as modified, staged, deleted or untracked, limited to PATHS when given.
+
+    With -z a rename or copy entry is followed by its old name as a field of its own, which is skipped (#1885)."""
+    fields = out(repo, "status", "--porcelain", "-z", "--untracked-files=all", *(["--", *paths] if paths else [])).split("\0")
+    names, old_name = [], False
+    for field in fields:
+        if not old_name and len(field) > 3:
+            names.append(field[3:])
+        old_name = not old_name and ("R" in field[:2] or "C" in field[:2])
+    return names
 
 
 def shipped(oc_root: Path, source: str, copy: Path) -> bool:

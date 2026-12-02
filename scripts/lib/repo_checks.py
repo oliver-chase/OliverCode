@@ -16,19 +16,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a script, scripts/lib is on the path, not scripts/
+from lib import gitfiles  # noqa: E402
+
 RATIO_MAX = 0.60
 TS_LINE_LIMIT = 400
 ARCHIVE = re.compile(r"(^|/)(archive|archived|old|legacy)/", re.I)
 HISTORICAL = re.compile(r"^\**\s*(status:\s*)?(HISTORICAL|DEPRECATED|SUPERSEDED|ARCHIVED)\b", re.I)
+TEXT_SUFFIXES = frozenset({".md", ".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".json", ".yml", ".yaml", ".txt", ".plist"})
 
 
 def tracked(dir_: str, *patterns: str) -> list[str] | None:
     """The tracked files (optionally matching pathspecs), or None when dir_ is not a git repository."""
     if subprocess.run(["git", "-C", dir_, "rev-parse", "--show-toplevel"], capture_output=True).returncode != 0:
         return None
-    done = subprocess.run(["git", "-C", dir_, "-c", "core.quotepath=false", "ls-files", "-z", *(["--", *patterns] if patterns else [])],
-                          capture_output=True)
-    return [f for f in done.stdout.decode("utf-8", "surrogateescape").split("\0") if f]
+    return gitfiles.tracked_files(Path(dir_), *(["--", *patterns] if patterns else []))
 
 
 def _lines(path: Path) -> int:
@@ -48,13 +50,12 @@ def bloat(dir_: str) -> int:
     archive, marked, doc_loc, total_loc = [], [], 0, 0
     for f in files:
         path = Path(dir_) / f
-        n = _lines(path) if path.is_file() else 0
+        n = _lines(path) if Path(f).suffix in TEXT_SUFFIXES and path.is_file() else 0  # a binary's 0x0a bytes are not lines
         total_loc += n
-        if f.endswith(".md"):
-            doc_loc += n
         if ARCHIVE.search(f):
             archive.append(f)
         if f.endswith(".md"):
+            doc_loc += n
             try:
                 with open(path, encoding="utf-8", errors="replace") as fh:
                     head = [next(fh, "") for _ in range(5)]
