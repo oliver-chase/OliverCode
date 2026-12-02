@@ -84,6 +84,10 @@ class TestWarning(Repo):
         self.assertNotIn("warning", out)
         self.assertIs(limits.TEST_FILE, cmd_land.TEST_FILE)
 
+
+class TestNoRepo(unittest.TestCase):
+    """Tests that need no scratch repo, so they skip the per-test copy in Repo.setUp."""
+
     def test_the_file_holds_the_ceilings_and_no_raise_history(self):
         data = json.loads((REPO_ROOT / limits.LIMITS_FILE).read_text(encoding="utf-8"))
         self.assertEqual({"_comment", "limit", "stateEntries", "stateBytes", "stateLogBytes"}, set(data))
