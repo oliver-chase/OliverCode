@@ -57,15 +57,12 @@ class AuditModeTest(unittest.TestCase):
         self.file.write_text(json.dumps({"auditMode": "maybe"}))
         self.assertIsNone(audit_mode.get_mode())
 
-    def test_the_command_line_prints_the_action(self):
+    def test_the_command_line_returns_the_exit_codes(self):
         self.assertEqual(0, audit_mode.main(["set", "full"]))
         self.assertEqual(0, audit_mode.main(["next"]))
         self.assertEqual(0, audit_mode.main(["next", "--fix"]))
         self.assertEqual(1, audit_mode.main(["set", "bogus"]))
-
-    def test_the_skill_text_no_longer_promises_the_fix_loop(self):
-        skill = (Path(__file__).parent.parent / "SKILL.md").read_text()
-        self.assertNotIn("fix them in order, audit again", skill)
+        self.assertNotIn("fix them in order, audit again", (Path(__file__).parent.parent / "SKILL.md").read_text())
 
 
 if __name__ == "__main__":

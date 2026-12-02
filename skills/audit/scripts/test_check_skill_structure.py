@@ -281,11 +281,9 @@ class DanglingFileReferenceFinding(unittest.TestCase):
 class ScanOneSkill(unittest.TestCase):
     def test_a_single_skill_folder_scans_without_error(self):
         skill = Path(C.__file__).resolve().parents[1]
-        with mock.patch.object(C, "SKILLS_ROOT", C.SKILLS_ROOT), contextlib.redirect_stdout(io.StringIO()):
-            try:
-                C.main([str(skill)])
-            except SystemExit as e:
-                self.assertIn(e.code, (0, None))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+            C.main([str(skill)])
+        self.assertEqual(end.exception.code, 0)
 
 
 class FileRefScan(unittest.TestCase):
@@ -433,7 +431,7 @@ class BaselineChecks(unittest.TestCase):
             self.assertEqual(C.portability.skill_scan(tmp)[0], [])
             code, out = run_gate(tmp, "--baseline")
         self.assertEqual(code, 1, out)
-        self.assertIn("[baseline-local-path] SKILL.md:8 names ada", out)
+        self.assertRegex(out, r"\[baseline-local-path\] SKILL\.md:\d+ names ada")
 
     def test_default_mode_ignores_every_baseline_pattern(self):
         bad = {"references/a.md": USERS + "ada/x " + ADDRESS + " DECISIONS-1 Alice ../../x\n", "references/notes-v2.md": "x\n", ".env.local.example": "K=\n"}

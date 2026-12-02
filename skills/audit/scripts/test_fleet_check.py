@@ -79,6 +79,24 @@ class AloneBoard(unittest.TestCase):
             self.assertIn("board: not checked", out)
             self.assertIn("voice:", out)
 
+    def test_a_repo_without_a_backlog_config_skips_the_board(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp, {"README.md": "ok\n"})
+            _, out = run(str(repo))
+            self.assertIn("board: no backlog config, not checked", out)
+            # A failed board read is reported and the other measures still print.
+            (repo / "docs").mkdir()
+            (repo / "docs" / "backlog-config.json").write_text(json.dumps(
+                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}), encoding="utf-8")
+            gh_dir = Path(tmp) / "bin"
+            gh_dir.mkdir()
+            (gh_dir / "gh").write_text("#!/bin/sh\necho 'rate limit' >&2\nexit 1\n")
+            (gh_dir / "gh").chmod(0o755)
+            with mock.patch.dict("os.environ", {"PATH": f"{gh_dir}:/usr/bin:/bin"}):
+                _, out = run(str(repo))
+            self.assertIn("board: not checked", out)
+            self.assertIn("voice:", out)
+
 
 class Voice(unittest.TestCase):
     def setUp(self):
@@ -166,27 +184,6 @@ class Board(unittest.TestCase):
         code, out = self.drift(BASELINE["lanes"])
         self.assertEqual(code, 0)
         self.assertIn("board: matches the baseline", out)
-
-    def test_a_repo_without_a_backlog_config_skips_the_board(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"README.md": "ok\n"})
-            _, out = run(str(repo))
-            self.assertIn("board: no backlog config, not checked", out)
-            # A failed board read is reported and the other measures still print.
-            (repo / "docs").mkdir()
-            (repo / "docs" / "backlog-config.json").write_text(json.dumps(
-                {"repoOwner": "o", "repoName": "r", "projectNumber": 1, "projectOwner": "o"}), encoding="utf-8")
-            gh_dir = Path(tmp) / "bin"
-            gh_dir.mkdir()
-            (gh_dir / "gh").write_text("#!/bin/sh\necho 'rate limit' >&2\nexit 1\n")
-            (gh_dir / "gh").chmod(0o755)
-            with mock.patch.dict("os.environ", {"PATH": f"{gh_dir}:/usr/bin:/bin"}):
-                _, out = run(str(repo))
-            self.assertIn("board: not checked", out)
-            self.assertIn("voice:", out)
-
-
-
 
 class BoardDriftEdges(unittest.TestCase):
     def test_a_config_missing_its_owner_reports_instead_of_crashing(self):
