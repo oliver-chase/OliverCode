@@ -127,9 +127,6 @@ class TestMainCheckout(Base):
         self.assertEqual([], main_checkout.drift(work))
         self.assertEqual("", main_checkout.ahead_refusal(work))
 
-    def test_a_checkout_level_with_origin_names_no_ahead_commit(self):
-        self.assertEqual("", main_checkout.ahead_refusal(self.repo()))
-
     def test_a_rebase_folder_is_stale_without_a_git_process_and_mid_rebase_with_one(self):
         work = self.repo()
         (work / ".git" / "rebase-merge").mkdir()

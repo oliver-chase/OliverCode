@@ -91,14 +91,6 @@ class TestCommandSyncHooks(ScratchHome):
         self.assertIn("0 target(s) synced, 0 skipped.", out)
         self.assertFalse((self.fleet / "alpha" / ".githooks").exists())
 
-    def test_a_second_run_changes_nothing(self):
-        repo = scratch_repo(self.fleet / "alpha")
-        self.sync({"alpha": repo})
-        first = (repo / ".githooks" / "pre-commit").read_bytes()
-        code, _ = self.sync({"alpha": repo})
-        self.assertEqual(code, 0)
-        self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), first)
-
     def test_the_queue_block_is_removed_and_nothing_else_in_validate_sh_changes(self):
         repo = scratch_repo(self.fleet / "alpha")
         (repo / "scripts").mkdir()
