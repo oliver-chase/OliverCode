@@ -144,9 +144,14 @@ def gh(args: list[str]):
     return subprocess.run(["gh", *args], capture_output=True, text=True)
 
 
-def _toplevel() -> Path:
+def _toplevel() -> Path | None:
+    """The git repo the command runs in, or None outside one."""
     done = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else OC_ROOT
+    return Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+
+
+def _no_repo() -> int:
+    return _refuse(f"{Path.cwd()} is not inside a git repo, so there is no repo to dispatch for.")
 
 
 def origin_slug(repo, slug: str) -> str:
@@ -162,7 +167,7 @@ def _parse(argv: list[str]):
     parsed = flags(argv, {"--from"}, {"--dry-run"})
     if not parsed:
         return None
-    vals, _, pos, seen = parsed
+    vals, pos, seen = parsed
     return (int(pos[0]), vals.get("--from", ""), "--dry-run" in seen) if len(pos) == 1 and pos[0].isdigit() and int(pos[0]) > 0 else None
 
 
@@ -191,13 +196,10 @@ def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = F
     """A claim kept in ~/.olivercode while GitHub holds the comment back: 'held by NAME' for one under CLAIM_HOURS old, else ''.
     `write` records a claim for that agent and `clear` drops it. `owed` with `write` keeps the claim's agent and time and marks that its
     release comment is still to be posted (#1603)."""
-    path = gh_budget.home() / "dispatch-claims.json"
+    path = gh_budget.home() / "dispatch-claims.json"  # the file read_claims reads
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
     with failure_log.locked(path):  # read, change and write are one step, so two claimers never overwrite each other
-        try:
-            claims = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            claims = {}
+        claims = gh_budget.read_claims()
         if clear:
             claims.pop(key, None)
             failure_log.write_private(path, json.dumps(claims))
@@ -214,7 +216,7 @@ def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = F
     return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
 
 
-def live_claim(runner, slug: str, n: int, story: dict, now: float) -> str:
+def live_claim(slug: str, n: int, story: dict, now: float) -> str:
     """'claimed by NAME ...' for a claim another session holds, else ''. A claim expires after CLAIM_HOURS."""
     return _claimant(story, now) or _local_claim(slug, n, now)
 
@@ -261,7 +263,8 @@ def _plan(repo) -> int:
 
 def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=None, io=None) -> int:
     if argv == ["--plan"]:
-        repo = repo or _toplevel()
+        if not (repo := repo or _toplevel()):
+            return _no_repo()
         return _refuse(ENGINE_REFUSAL) if is_engine(repo) else _plan(repo)
     parsed = _parse(argv)
     if not parsed:
@@ -269,7 +272,8 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
         return 1
     n, sid, dry = parsed
     clock = clock or time.time
-    repo = repo or _toplevel()
+    if not (repo := repo or _toplevel()):
+        return _no_repo()
     if is_engine(repo):
         return _refuse(ENGINE_REFUSAL)
     try:
@@ -324,11 +328,14 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
                     elif st.get("state", "").upper() == "OPEN" and not _too_large(st):
                         stories.append(st)
                 for nxt in sorted(stories, key=open_issues.rank):
-                    if not live_claim(runner, slug, nxt["number"], nxt, clock()):
+                    if not live_claim(slug, nxt["number"], nxt, clock()):
                         _build(io, cmd_drain, nxt, nxt["number"], placement_config().worktrees / f"{repo.name}-{nxt['number']}")
             return code
     finally:
-        run_lock.release(slug, pid)
+        if left := run_lock.release(slug, pid):  # stories queued after the last release were never run
+            error = sys.exc_info()[1]
+            cause = f"the run was cut short by {type(error).__name__}" if error else "the start was refused before the queue was worked"
+            print(f"Queued stories not run: {', '.join(f'#{q}' for q in left)}. They were skipped because {cause}, so queue them again.")
 
 
 def _too_large(story: dict) -> str:
@@ -339,7 +346,7 @@ def _too_large(story: dict) -> str:
 
 def _start_checks(runner, slug: str, n: int, story: dict, clock, busy=None) -> int:
     """The refusals before a builder starts: a live claim, or a machine already at its builder limit (#1055). 0 when none applies."""
-    claim = live_claim(runner, slug, n, story, clock())
+    claim = live_claim(slug, n, story, clock())
     if claim:
         return _refuse(f"story #{n} is {claim}. Take the next open story.")
     held, limit = (busy or run_lock.building_elsewhere)(slug), local_config.max_builders()

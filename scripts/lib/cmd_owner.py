@@ -201,10 +201,10 @@ def command_owner(argv: list[str]) -> int:
     sub, rest = (argv[0], argv[1:]) if argv else ("", [])
     if sub == "add":
         parsed = _flags(rest, {"--session", "--step", "--command", "--error", "--tab", "--after", "--check"}, {"--decision"})
-        if parsed is None or parsed[2]:
+        if parsed is None or parsed[1]:
             print(USAGE)
             return 1
-        vals, _, _, flags = parsed
+        vals, _, flags = parsed
         decision = "--decision" in flags
         prepared = bool(vals.get("--tab") or vals.get("--after"))
         if prepared and decision or (not prepared and decision == bool(vals.get("--command") or vals.get("--error"))):
@@ -222,8 +222,8 @@ def command_owner(argv: list[str]) -> int:
         open_items = [i for i in items() if i["status"] == "open"]
         print("\n".join(_show(i) for i in open_items) if open_items else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[2]) == 1 and parsed[2][0].isdigit():
-        number, answer = parsed[2][0], " ".join(parsed[0].get("--answer", "").split())
+    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
+        number, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
         if "--answer" in parsed[0] and (not answer or _SECRET.search(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1

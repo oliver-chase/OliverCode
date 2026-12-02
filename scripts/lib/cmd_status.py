@@ -113,16 +113,9 @@ def summary(open_now: int, rows: list[dict], now: datetime, days: int = DAYS) ->
     return head + f" The count falls {net:.1f} per day, so it reaches zero on {zero:%Y-%m-%d}."
 
 
-def claims_path() -> Path:
-    return gh_budget.home() / "dispatch-claims.json"
-
-
 def live_claims(now: float) -> dict:
     """The dispatch claims younger than the claim window, by story key 'owner/repo#N', each with its agent and its time."""
-    try:
-        held = json.loads(claims_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    held = gh_budget.read_claims()
     limit = log_action.CLAIM_HOURS * 3600
     return {key: mine for key, mine in held.items() if isinstance(mine, dict) and now - float(mine.get("at", 0)) < limit}
 
@@ -682,16 +675,7 @@ def run_log() -> list[dict]:
 
 
 def _objects(lines: list[str]) -> list[dict]:
-    """The JSON objects among the run-log LINES, in order. A line that is not one is skipped."""
-    found = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            found.append(row)
-    return found
+    return list(agent_loop.json_objects(lines))
 
 
 def _rows(lines: list[str]) -> list[dict]:

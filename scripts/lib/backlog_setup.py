@@ -351,10 +351,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         changes.append(f"write {rel_cfg} with the new Project's field and option IDs")
 
     # 3b. Labels
-    try:
-        absent = board_api.missing_labels(api, f"{owner}/{repo}")
-    except SetupError:
-        absent = []
+    absent = board_api.missing_labels(api, f"{owner}/{repo}")
     if absent:
         changes.append("create the label" + ("s " if len(absent) > 1 else " ") + ", ".join(n for n, _, _ in absent))
         if apply:

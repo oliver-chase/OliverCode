@@ -134,6 +134,19 @@ class TestDispatch(DispatchCase):
         self.assertEqual((0, [77, 78]), (code, [c.args[1]["number"] for c in w.call_args_list]))
         self.assertEqual({}, run_lock.active("o/r"))
 
+    def test_a_dispatch_cut_short_prints_the_queued_stories_it_never_ran_and_why(self):
+        """#1881"""
+        def queues_then_stops(io, story, state):
+            queues_78(io, story, state)
+            raise KeyboardInterrupt
+        def run():
+            with self.assertRaises(KeyboardInterrupt):
+                cmd_dispatch.command_dispatch(["77"], runner=runner_for(STORY, [], ()), busy=FREE, clock=lambda: NOW, repo=self.repo, io=RunIo())
+        with mock.patch.object(cmd_drain, "work_story", side_effect=queues_then_stops):
+            _, out = quiet(run)
+        self.assertIn("#78", out)
+        self.assertIn("cut short by KeyboardInterrupt", out)
+
     def test_a_dispatch_against_the_engine_repository_refuses_with_one_line(self):
         """#1278"""
         io = RunIo()
@@ -144,6 +157,10 @@ class TestDispatch(DispatchCase):
             code, out = quiet(cmd_dispatch.command_dispatch, ["--plan"], repo=Path("/nowhere"))
         self.assertEqual(1, code)
         self.assertIn("held", out)
+        with mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):  # outside a git repo (#1881)
+            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, [], ()), busy=FREE, clock=lambda: NOW, io=io)
+        self.assertEqual(1, code)
+        self.assertIn("not inside a git repo", out)
 
     def test_dry_run_claims_and_builds_nothing(self):
         code, out, io = self.run_dispatch(argv=("77", "--dry-run"))

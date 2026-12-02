@@ -34,7 +34,7 @@ def schedule(on: bool, story: str = "") -> int:
 
 def command_version_cut(argv: list[str]) -> int:
     parsed = flags(argv, {"--day", "--story"}, {"--commit", "--schedule", "--unschedule"})
-    if parsed is None or parsed[2]:
+    if parsed is None or parsed[1]:
         return print(USAGE) or 1
     opts = {"--day": date.today().isoformat(), "--story": "", **parsed[0]}
     scheduling = [a for a in argv if a in ("--schedule", "--unschedule")]
