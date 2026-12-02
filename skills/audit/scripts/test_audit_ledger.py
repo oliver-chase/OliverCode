@@ -107,6 +107,23 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(found, [(["a/2.py", "b/3.py"], 4), (["c/big.py"], 9)])
         self.assertEqual(sorted(p for b, _ in found for p in b), audit_ledger.pending(root))
 
+    def test_a_run_from_a_linked_worktree_writes_the_ledger_there_and_leaves_the_target_clean(self):
+        import os
+        root = repo({"a.py": "x = 1\n"})
+        wt = root.parent / f"{root.name}-story"
+        atexit.register(shutil.rmtree, wt, True)
+        subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "story", str(wt)], check=True, capture_output=True, env=ENV)
+        before = os.getcwd()
+        os.chdir(wt)
+        try:
+            audit_ledger.mark(root, ["a.py"], findings=0, today="2026-12-01")
+        finally:
+            os.chdir(before)
+        self.assertTrue((wt / audit_ledger.LEDGER).is_file())
+        self.assertFalse((root / audit_ledger.LEDGER).exists())
+        status = subprocess.run(["git", "-C", str(root), "status", "--porcelain"], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
+
     def test_a_rejected_claim_is_reported_until_the_file_changes_and_survives_marks(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         self.assertTrue(audit_ledger.reject(root, "a.py", "Wrong count!"))
