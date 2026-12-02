@@ -30,14 +30,13 @@ from lib.board_api import (  # noqa: E402
     update_field)
 
 WORKFLOWS = (("Item closed", "set Status to Complete"), ("Auto-add to project", "set the filter to is:issue is:open"))
-WORKFLOW_URL = "https://github.com/users/{owner}/projects/{number}/workflows"
 
 
-def workflow_steps(owner: str, number: int) -> list[str]:
+def workflow_steps(project_url: str) -> list[str]:
     """The two built-in board workflows, which are optional and cover issues opened or closed elsewhere."""
     return [f"Filing a story adds its card, and closing it sets Status to Complete. Two built-in board workflows are optional: "
             f"they cover issues opened or closed elsewhere, as does a board sweep once you approve its fixes. "
-            f"To turn them on, open {WORKFLOW_URL.format(owner=owner, number=number)}, pick each workflow in the left list, set the value and save:",
+            f"To turn them on, open {project_url}/workflows, pick each workflow in the left list, set the value and save:",
             "  - Item closed: " + WORKFLOWS[0][1],
             "  - Auto-add to project: choose this repo and " + WORKFLOWS[1][1]]
 
@@ -357,7 +356,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     except SetupError:
         absent = []
     if absent:
-        changes.append("create the label" + ("s " if len(absent) > 1 else " ") + " and ".join(n for n, _, _ in absent))
+        changes.append("create the label" + ("s " if len(absent) > 1 else " ") + ", ".join(n for n, _, _ in absent))
         if apply:
             board_api.create_labels(api, f"{owner}/{repo}", absent)
 
@@ -404,7 +403,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         line = unsized_line(board)
         if line:
             out(line)
-        for line in workflow_steps(owner, board["number"]):
+        for line in workflow_steps(board_api.project_url(board["ownerType"], board["owner"] or owner, board["number"])):
             out(line)
     if not apply and changes:
         out(f"Next: run `olivercode backlog-setup {target} --apply` to make these changes.")

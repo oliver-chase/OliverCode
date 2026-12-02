@@ -37,8 +37,16 @@ def field_key(name: str) -> str:
 
 
 def default_runner(args, stdin=None):
-    p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
+    try:
+        p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
+    except OSError:
+        return 127, "", "gh is not installed. Install it from https://cli.github.com"
     return p.returncode, p.stdout, p.stderr
+
+
+def project_url(owner_type: str, owner: str, number) -> str:
+    """A Project's web address: an Organization's Projects sit under orgs/, a person's under users/ (#1884)."""
+    return f"https://github.com/{'orgs' if owner_type == 'Organization' else 'users'}/{owner}/projects/{number}"
 
 
 class Api:
@@ -91,7 +99,7 @@ def create_labels(api: Api, slug: str, labels) -> None:
 
 
 FIELDS_QUERY = """query($p:ID!){node(id:$p){... on ProjectV2{id title number
- owner{... on User{login} ... on Organization{login}}
+ owner{__typename ... on User{login} ... on Organization{login}}
  fields(first:100){nodes{__typename ... on ProjectV2FieldCommon{id name}
  ... on ProjectV2SingleSelectField{options{id name color description}}}}}}}"""
 
@@ -112,7 +120,8 @@ def read_fields(api: Api, project_id: str) -> dict:
             continue
         fields.append({"id": f["id"], "name": f["name"], "type": f["__typename"], "options": f.get("options") or []})
     return {"id": node["id"], "title": node["title"], "number": node["number"],
-            "owner": (node.get("owner") or {}).get("login", ""), "fields": fields}
+            "owner": (node.get("owner") or {}).get("login", ""), "ownerType": (node.get("owner") or {}).get("__typename", ""),
+            "fields": fields}
 
 
 def read_items(api: Api, project_id: str) -> list[dict]:

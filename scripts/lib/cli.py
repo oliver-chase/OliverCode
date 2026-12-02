@@ -17,7 +17,7 @@ MIN_PYTHON_TEXT = ".".join(map(str, MIN_PYTHON))
 MIN_GH = (2, 48)
 MIN_GH_TEXT = ".".join(map(str, MIN_GH))
 if sys.platform == "darwin":
-    PYTHON_FIX = f"brew install python@{MIN_PYTHON_TEXT}, then put its bin folder first on PATH (brew --prefix python@{MIN_PYTHON_TEXT})/libexec/bin"
+    PYTHON_FIX = f"brew install python@{MIN_PYTHON_TEXT}, then put its bin folder first on PATH $(brew --prefix python@{MIN_PYTHON_TEXT})/libexec/bin"
     GH_FIX = "brew upgrade gh"
 else:
     PYTHON_FIX = (f"sudo apt install python{MIN_PYTHON_TEXT} (Debian or Ubuntu) or sudo dnf install python{MIN_PYTHON_TEXT} (Fedora), "
@@ -43,7 +43,7 @@ def gh_problem(run=subprocess.run) -> str | None:
     return f"gh is {found[0]}.{found[1]} and OliverCode needs {MIN_GH_TEXT} or newer for `--paginate --slurp`: {GH_FIX}"
 
 
-_SEARCH_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/opt/python@3.12/libexec/bin", "/usr/local/bin")
+_SEARCH_DIRS = ("/opt/homebrew/bin", f"/opt/homebrew/opt/python@{MIN_PYTHON_TEXT}/libexec/bin", "/usr/local/bin")
 
 
 def python_version(exe: str) -> tuple[int, int] | None:
@@ -70,13 +70,13 @@ def newer_python() -> str | None:
 
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
-    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action and program labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
+    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program and security labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
     ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
     ("olivercode install [--show-allow]", "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to settings.json (backs up anything it replaces). --show-allow prints the permission rules it adds and changes nothing"),
     ("olivercode uninstall", "Remove the links and settings.json hooks install wrote, restoring what it backed up"),
     ("olivercode place", "Check that every repo, worktree and backup on this machine lives under repoRoot (olivercode.local.json). Exits non-zero on any stray and names the fix"),
     ("olivercode commit-check FILE_OR_TEXT", "Run the commit-msg gate on a draft message in this repo and print every finding at once: each blocking one and each voice warning. It exits non-zero on a blocking finding, commits nothing, queues no card and logs no refusal. Run it before git commit"),
-    ("olivercode worktree add N | fix [PATH]", "add creates story N's worktree from origin/main under _worktrees, sets core.hooksPath for that worktree, builds the hooks and links the virtualenv, so its first commit passes. fix does the same for a worktree made with git worktree add. A builder subagent needs no config step"),
+    ("olivercode worktree add N | fix [PATH]", "add creates story N's worktree from the default branch under _worktrees, sets core.hooksPath for that worktree, builds the hooks and links the virtualenv, so its first commit passes. fix does the same for a worktree made with git worktree add. A builder subagent needs no config step"),
     ("olivercode clean [--apply]", "List the worktrees that are merged and clean and so reclaimable, and the ones kept with the reason. --apply removes the reclaimable ones with git worktree remove"),
     ("olivercode policy init [DIR]", "Write the default permission policy (.olivercode/policy.json) into a repo. The policy_guard hook then denies commands and paths outside it and asks first at a push or a mass delete, which the runner leaves for the owner"),
     ("olivercode validated record|check SHA", "Record a passing full validation of the working tree in ~/.olivercode/validated.jsonl, or check that a commit's tree has one under 7 days old. The pre-push hook refuses a push to main without it; OLIVERCODE_ALLOW_UNVALIDATED_PUSH=1 overrides"),
@@ -96,7 +96,7 @@ COMMANDS = [
     ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over and exits 0 always"),
     ("olivercode handoff write PROJECT FILE | read PROJECT | check","Keep one handoff per project in the current folder. write checks each `olivercode drain` and `dispatch` line in FILE parses without running it, files FILE as PROJECT-handoff-DATE.md and deletes the project's other handoffs, then prints the desktop-app calls that start the next thread, name it PROJECT 1 to 10 and move the pin to it. read prints the handoff and deletes it, with no archive copy, and gives the reading thread the same title and pin calls, which the thread write started makes only when its title or pin is missing. Other projects' files and folders are untouched. check reads the app's record of the reading thread and prints only the detach, title and pin calls whose result it lacks, each once"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
-    ("olivercode land WORKTREE STORY [--session SESSION_ID]", "Land a story's worktree on main: rebase on origin/main, validate (twice at most), push HEAD:main (4 tries), then fast-forward a clean main checkout and delete the story's worktree, local branch and remote branch. Work that does not land stays in its worktree with no pushed branch. The log is ~/.olivercode/land/landN.log and ends RESULT pushed SHA"),
+    ("olivercode land WORKTREE STORY [--session SESSION_ID]", "Land a story's worktree on main: rebase on the default branch, validate (twice at most), push HEAD to the default branch (4 tries), then fast-forward a clean main checkout and delete the story's worktree, local branch and remote branch. Work that does not land stays in its worktree with no pushed branch. The log is ~/.olivercode/land/landN.log and ends RESULT pushed SHA"),
     ("olivercode promote", "Move the owner's staging branch to main: with no drain running, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, and fast-forward main to it so every story keeps its commit, then label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were"),
     ("olivercode guide [NAME | tour | skills | design]", "Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives. tour lists every feature and setting, skills the phrases that load each skill and design how to link your design file"),
 ]
