@@ -2,7 +2,8 @@
 
 `start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file (#1650), in the order
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo whose drain made neither is done.
+landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing (#1952); the first of them puts the stories
+it judged to be left stopped back on Ready, once each.
 A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
 at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
@@ -37,6 +38,7 @@ CAP = 100.0  # US dollars at API prices, unless the start names another figure
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
 MOST_TRIES = 6  # such tries before the run gives the limit up
+EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
 ALL_DONE = "Every repo is done."
@@ -44,7 +46,7 @@ TIME_REACHED = "The time was reached."
 CAP_REACHED = "The spending cap was reached."
 STOPPED = "The run was told to stop."
 HELD = "another run holds it"
-NO_PROGRESS = "its drain landed nothing and nothing was returned to Ready"
+NO_PROGRESS = "its last two drains in a row landed nothing"
 ENDING = "the run is ending, so no drain starts"
 LIMIT_SPENT = f"The usage limit was still on after {MOST_TRIES} tries."
 LIMIT_LATE = "The usage limit resets after the run's end."
@@ -117,6 +119,14 @@ class Io:
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
             return False
+
+    def relaunch(self, repo: dict, numbers: list[int]) -> None:
+        """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board (#1952)."""
+        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        for n in numbers:
+            board.set_card(n, {"status": "Ready"})
+            print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
+        board.send_cards()
 
     def goal(self, record: dict) -> dict:
         """Judge the run's stated goal as it ends (#1658). A fault in the check never fails the run, and the report says the goal is unknown."""
@@ -357,6 +367,13 @@ def github_reset(io) -> float:
     return max(gh_budget.blocked_until(), read["reset"] if low else 0)
 
 
+def left_stopped(repo: dict, drain: dict) -> list[int]:
+    """The stories this drain stopped that the run judged to be left, and has not yet put back on Ready once (#1952)."""
+    judged = repo.get("judgements", {})
+    return [n for n in settle_stopped.stopped_stories(repo, drain["started"])
+            if judged.get(str(n), {}).get("outcome") == "leave" and n not in repo.get("relaunched", [])]
+
+
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:
     """Take in how the repo's drain ended: count its stories, judge the stopped ones, and leave the repo done, waiting for GitHub or ready for a start."""
     ends = [row for row in end_rows(repo) if row not in drain["before"]]
@@ -369,8 +386,10 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     if reset := github_reset(io):
         note_wait(io, record, repo, HOLD, reset)
     pause = bool(limited or reset or record["limit"])
-    returned = io.settle(record, repo, partial(may_review, io, record, counted, pause))
+    io.settle(record, repo, partial(may_review, io, record, counted, pause))
     io.groom(record, repo, partial(may_review, io, record, counted, pause))  # the backlog is groomed again once it has grown by a quarter (#1667)
+    if landed:
+        repo["empty"] = 0  # a landing starts the count of empty drains again
     repo["state"], repo["why"] = "waiting", ""
     if reset and drain["after_hold"] and not landed and not drain["lost"]:
         done(repo, STILL_HELD)
@@ -379,8 +398,13 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif reset:
         repo["resume"] = reset
         wait(repo, "paused", f"GitHub is held until {when(reset)}")
-    elif not limited and not landed and not returned and not run_lock.active(repo["slug"], io.now()):
-        done(repo, NO_PROGRESS)
+    elif not limited and not landed and not run_lock.active(repo["slug"], io.now()):  # an empty drain (#1952)
+        repo["empty"] = repo.get("empty", 0) + 1
+        if repo["empty"] >= EMPTY_PASSES:
+            done(repo, NO_PROGRESS)
+        elif again := left_stopped(repo, drain):
+            io.relaunch(repo, again)
+            repo.setdefault("relaunched", []).extend(again)
 
 
 def run(io=None) -> int:

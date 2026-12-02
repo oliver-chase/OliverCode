@@ -180,12 +180,13 @@ class FakeDrains(cmd_headsdown.Io):
     """Fake drains and a fake clock. A started drain ends at the next sleep with its repo's next (landed, stopped[, carried]) in `plan`, or (0, 0) when none is left.
     `ticks` are run one per sleep before that, and a drain a tick returns True for stays running."""
 
-    def __init__(self, plan=None, ticks=()):
+    def __init__(self, plan=None, ticks=(), stops=None):
         self.clock, self.plan, self.ticks = time.time(), plan or {}, list(ticks)
         self.drains, self.runs, self.live, self.back, self.successor, self.slept = [], [], {}, {}, False, 0
         self.holds, self.awake = [], True
         self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
+        self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
 
     def now(self):
         return self.clock
@@ -208,6 +209,11 @@ class FakeDrains(cmd_headsdown.Io):
             self.drains.append((name, kwargs))
             self.flags.append(argv[argv.index("drain") + 2:])
             self.live[name] = process
+            numbers = self.stops.get(name, []).pop(0) if self.stops.get(name) else []
+            stamp = datetime.fromtimestamp(self.clock, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for n in numbers:
+                agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "at": stamp})
+            self.judging[name] = numbers
         else:
             self.runs.append((argv, kwargs))
         return process
@@ -216,7 +222,12 @@ class FakeDrains(cmd_headsdown.Io):
         return self.successor
 
     def settle(self, record, repo, may_review):
+        for n in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped to be left
+            repo.setdefault("judgements", {})[str(n)] = {"outcome": "leave", "posted": True}
         return self.back.pop(repo["name"], [])
+
+    def relaunch(self, repo, numbers):
+        self.relaunched.append((repo["name"], list(numbers)))
 
     def open_stories(self, repo):
         return [], ""
@@ -269,7 +280,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
         quiet(cmd_headsdown.run, io)
-        self.assertEqual(["b", "a"], io.started())
+        self.assertEqual(["b", "a", "b", "a"], io.started())
         for _, kwargs in io.drains:
             self.assertTrue(kwargs["start_new_session"])
             self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])
@@ -281,19 +292,22 @@ class TestHeadsDown(HeadsDownCase):
         state = {"end_file": str(cmd_headsdown.end_path())}
         self.assertFalse(cmd_drain.past_end(io, state, say=self.fail))
 
-    def test_a_drain_starts_again_after_a_landing_until_one_makes_no_progress(self):
-        io = FakeDrains({"a": [(1, 1), (2, 0), (0, 3, 1)]})  # one of the last three was carried over a restart (#1783)
+    def test_a_drain_starts_again_after_a_landing_until_two_drains_in_a_row_land_nothing(self):  # #1952
+        # the empty drain after the first landing is not the end: its stopped stories go back to Ready once, and the landing before it restarts the count (#1783, #1952)
+        io = FakeDrains({"a": [(0, 0), (1, 1), (0, 3, 1), (0, 0)]}, stops={"a": [[], [], [9, 8], [7]]})
         record = self.run_it(io)
-        self.assertEqual(["a", "b", "a", "a"], io.started())
+        self.assertEqual(["a", "b", "a", "b", "a", "a"], io.started())
         a, b = record["repos"]
-        self.assertEqual((3, 3, 3, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
-        self.assertEqual((1, cmd_headsdown.NO_PROGRESS), (b["starts"], b["why"]))
+        self.assertEqual((1, 3, 4, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
+        self.assertEqual((2, cmd_headsdown.NO_PROGRESS), (b["starts"], b["why"]))
+        self.assertEqual([("a", [9, 8])], io.relaunched)  # the second empty drain ends the repo without returning its stopped story
+        self.assertEqual([9, 8], a["relaunched"])
 
     def test_a_drain_starts_again_after_the_run_returned_a_story_to_ready(self):
         io = FakeDrains()
         io.back = {"a": [7]}
         self.run_it(io)
-        self.assertEqual(["a", "b", "a"], io.started())
+        self.assertEqual(["a", "b", "a", "b"], io.started())
 
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
@@ -316,7 +330,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual([("a", False)], asked)
         del asked[:]
         self.run_it(Judging({"a": [(0, 1)]}), repos=self.repos[:1])
-        self.assertEqual([("a", True)], asked)
+        self.assertEqual([("a", True), ("a", True)], asked)  # its second, empty drain is judged too
         del asked[:]
         self.run_it(Judging({"a": [(0, 1)]}, ticks=[spend]), repos=self.repos[:1], cap=1.0)
         self.assertEqual([("a", False)], asked)
@@ -343,7 +357,7 @@ class TestHeadsDown(HeadsDownCase):
 
         io = FakeDrains(ticks=[restart, still_building, ends])
         record = self.run_it(io, repos=self.repos[:1])
-        self.assertEqual(["a", "a"], io.started())  # once more after the chain, since it landed
+        self.assertEqual(["a", "a", "a"], io.started())  # once more after the chain, since it landed, and once more when that drain lands nothing
         self.assertEqual(3, record["repos"][0]["landed"])
 
     def test_the_run_ends_when_every_repo_is_done_and_the_record_says_so(self):
@@ -386,7 +400,7 @@ class TestHeadsDown(HeadsDownCase):
         record = self.run_it(io, release="a patch release is allowed")
         self.assertEqual("a patch release is allowed", record["release"])
         self.assertEqual(1, len(io.runs))  # beside the run itself, every process it started was a drain
-        self.assertEqual(["a", "b", "a"], io.started())
+        self.assertEqual(["a", "b", "a", "b", "a"], io.started())
 
     def test_a_second_start_is_refused_and_names_the_running_one(self):
         io = FakeDrains()
@@ -606,8 +620,8 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
 
         io = FakeDrains(ticks=[ending(a={**LIMITED, "reset": 600}, b={**LIMITED, "reset": 7200}), waiting, passes(3600), sees(self, "a", "b"), passes(3600)])
         record = self.run_it(io, hours=5)
-        self.assertEqual(["a", "b", "a", "b"], io.started())
-        self.assertEqual([[]] * 4, [flags[:-1] for flags in io.flags])  # only --foreground
+        self.assertEqual(["a", "b", "a", "b", "a", "b"], io.started())
+        self.assertEqual([[]] * 6, [flags[:-1] for flags in io.flags])  # only --foreground
         self.assertEqual([("o/a", cmd_headsdown.LIMIT), ("o/b", cmd_headsdown.LIMIT)], [(w["slug"], w["cause"]) for w in record["waits"]])
         self.assertEqual((None, cmd_headsdown.ALL_DONE), (record["limit"], record["why"]))
         self.assertIn("the usage limit resets", record["repos"][0]["waited"][0])
@@ -615,7 +629,7 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
     def test_a_repo_that_landed_beside_a_later_repos_limit_waits_for_the_reset_too(self):
         io = FakeDrains(ticks=[ending(a={"landed": 1}, b={**LIMITED, "reset": 3600}), sees(self, "a", "b"), passes(3600)])
         self.run_it(io)
-        self.assertEqual(["a", "b", "a", "b"], io.started())
+        self.assertEqual(["a", "b", "a", "b", "a", "b"], io.started())
 
     def test_with_no_usable_reset_one_builder_tries_each_hour_until_a_try_lands(self):
         def tries(io):
@@ -627,14 +641,14 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
                                ending(a=LIMITED), passes(HOUR - 60), sees(self, "a", "b", "a"), passes(60), sees(self, "a", "b", "a", "a"),
                                ending(a={**LIMITED, "landed": 1})])
         record = self.run_it(io)
-        self.assertEqual(["a", "b", "a", "a", "a", "b"], io.started())
+        self.assertEqual(["a", "b", "a", "a", "a", "b", "a", "b"], io.started())
         self.assertEqual([["--foreground"]] * 2, io.flags[-2:])
         self.assertEqual([None] * 4, [w["reset"] for w in record["waits"][:4]])
 
     def test_a_try_that_ends_for_another_reason_starts_the_other_repos(self):
         io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), passes(HOUR), sees(self, "a", "b", "a"), ending(a={})])
         record = self.run_it(io)
-        self.assertEqual(["a", "b", "a", "b"], io.started())
+        self.assertEqual(["a", "b", "a", "a", "b", "b"], io.started())
         self.assertEqual(cmd_headsdown.NO_PROGRESS, record["repos"][0]["why"])
 
     def test_the_other_repos_start_as_soon_as_a_try_lands_a_story(self):
@@ -663,12 +677,12 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
 
         io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), held, release])
         self.run_it(io)
-        self.assertEqual(["a", "b", "b", "a"], io.started())
+        self.assertEqual(["a", "b", "b", "a", "b", "a"], io.started())
 
     def test_a_try_that_names_a_reset_is_waited_for_until_it(self):
         io = FakeDrains(ticks=[ending(a=LIMITED), passes(HOUR), ending(a={**LIMITED, "reset": 7200}), passes(7100), sees(self, "a", "a"), passes(100)])
         self.run_it(io, repos=self.repos[:1])
-        self.assertEqual(["a", "a", "a"], io.started())
+        self.assertEqual(["a", "a", "a", "a"], io.started())
         self.assertEqual(["--foreground"], io.flags[-1])
 
     def test_the_sixth_try_at_the_limit_ends_the_run_with_the_limit_in_its_record(self):
@@ -712,7 +726,7 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
     def test_points_under_the_reserve_start_the_drain_again_once_at_the_reset(self):
         io = FakeDrains(ticks=[both(low(1800), ending(a={})), passes(1700), sees(self, "a"), both(recovered, passes(100)), sees(self, "a", "a")])
         record = self.one(io, hours=2)
-        self.assertEqual((["a", "a"], cmd_headsdown.NO_PROGRESS), (io.started(), record["repos"][0]["why"]))
+        self.assertEqual((["a", "a", "a"], cmd_headsdown.NO_PROGRESS), (io.started(), record["repos"][0]["why"]))
         self.assertEqual([cmd_headsdown.HOLD], [w["cause"] for w in record["waits"]])
         self.assertIn("GitHub is held until", record["repos"][0]["waited"][0])
 
@@ -733,11 +747,11 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         io = FakeDrains(ticks=[hold, lifted])
         record = self.run_it(io)
         self.assertEqual(["a", "b"], sorted(io.started()[:2]))
-        self.assertEqual((2, 2), tuple(r["starts"] for r in record["repos"]))
+        self.assertEqual((3, 3), tuple(r["starts"] for r in record["repos"]))
 
     def test_a_reason_that_names_a_hold_starts_no_wait_when_gh_budget_reports_none(self):
         record = self.one(FakeDrains(ticks=[ending(a={"reason": HOLD_END})]))
-        self.assertEqual((1, [], cmd_headsdown.NO_PROGRESS), (record["repos"][0]["starts"], record["waits"], record["repos"][0]["why"]))
+        self.assertEqual((2, [], cmd_headsdown.NO_PROGRESS), (record["repos"][0]["starts"], record["waits"], record["repos"][0]["why"]))
 
     def test_a_drain_that_lands_nothing_while_github_is_still_held_gets_no_further_drain(self):
         io = FakeDrains(ticks=[both(low(600), ending(a={})), passes(600), both(low(600), ending(a={}))])
@@ -748,7 +762,7 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         io = FakeDrains(ticks=[both(low(600), ending(a={})), passes(600), both(low(600), ending(a={"landed": 1})), passes(500), sees(self, "a", "a"),
                                both(recovered, passes(100))])
         self.one(io)
-        self.assertEqual(["a", "a", "a"], io.started())
+        self.assertEqual(["a", "a", "a", "a"], io.started())
 
     def test_a_reset_after_the_runs_end_is_recorded_and_not_waited_for(self):
         io = FakeDrains(ticks=[both(low(7200), ending(a={"landed": 1}))])
@@ -781,8 +795,8 @@ class TestHeadsDownHeld(HeadsDownCase):
         io = FakeDrains(ticks=[held, held, release])
         run_lock.acquire("o/a", "drain a", io.clock, pid=os.getpid())
         repo = self.run_it(io, hours=1)["repos"][0]
-        self.assertEqual(["b", "a"], io.started())
-        self.assertEqual((1, cmd_headsdown.NO_PROGRESS, [cmd_headsdown.HELD]), (repo["starts"], repo["why"], repo["waited"]))
+        self.assertEqual(["b", "a", "a", "b"], io.started())
+        self.assertEqual((2, cmd_headsdown.NO_PROGRESS, [cmd_headsdown.HELD]), (repo["starts"], repo["why"], repo["waited"]))
 
     def test_a_repo_still_held_at_the_runs_time_gets_no_drain(self):
         io = FakeDrains(ticks=[passes(3600)])
@@ -803,7 +817,7 @@ class TestHeadsDownHeld(HeadsDownCase):
             return True
 
         repo = self.one(FakeDrains(ticks=[lose, release]))
-        self.assertEqual((2, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
+        self.assertEqual((3, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
 
 
 class TestHeadsDownCap(HeadsDownCase):
