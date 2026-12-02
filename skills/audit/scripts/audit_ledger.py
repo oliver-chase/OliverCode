@@ -10,7 +10,7 @@ Usage:
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
     audit_ledger.py [repo] --check-claim FILE --claim TEXT   # exit 1 and name the earlier rejection when FILE is unchanged since
 The ledger is docs/AUDITED.txt: `# run DATE findings N files M` lines, oldest first, then one `blob-hash path`
-line per file read, sorted. A file counts as read
+line per file read, sorted. It is written in the audit's own worktree when the audit runs in a linked worktree of the target's repo. A file counts as read
 while its blob hash is unchanged, so an edit, a rename or a new file is pending and nothing else is.
 Tests: python3 -m unittest test_audit_ledger
 """
@@ -47,15 +47,28 @@ def _unquote(path):
     return path
 
 
+def _common_dir(path):
+    return git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+
+
+def ledger_file(repo):
+    """The ledger's file. An audit run in a linked worktree of the target's repo, such as its story worktree, writes the
+    ledger there, so the record lands with the story and never dirties the installed checkout. Else it is the target's own."""
+    here = git(".", "rev-parse", "--show-toplevel").strip()
+    if here and Path(here).resolve() != Path(repo).resolve() and _common_dir(here) == _common_dir(repo):
+        return Path(here) / LEDGER
+    return Path(repo) / LEDGER
+
+
 def read_ledger(repo):
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     pairs = [l.split(" ", 1) for l in f.read_text(encoding="utf-8").splitlines() if " " in l and not l.startswith("#")] if f.exists() else []
     return {_unquote(path): h for h, path in pairs}
 
 
 def run_lines(repo):
     """The ledger's `# run` lines, oldest first. They record each audit's date and finding count."""
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     return [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("# run ")] if f.exists() else []
 
 
@@ -65,7 +78,7 @@ def _claim(text):
 
 def rejections(repo):
     """[(blob, path, claim)] from the ledger's `# rejected BLOB PATH :: CLAIM` lines."""
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     out = []
     for l in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
         if l.startswith("# rejected ") and " :: " in l:
@@ -93,7 +106,7 @@ def reject(repo, path, claim):
 
 def write_ledger(repo, entries, run=None, extra=()):
     """Write the entries, keeping every earlier run line and every rejection whose file is unchanged, and appending `run` when given."""
-    f = Path(repo) / LEDGER
+    f = ledger_file(repo)
     runs = run_lines(repo) + ([run] if run else [])
     live = blobs(repo)
     kept = [r for r in rejections(repo) + list(extra) if live.get(r[1]) == r[0]]
