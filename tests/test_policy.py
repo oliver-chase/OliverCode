@@ -1,5 +1,6 @@
 """Tests for the permission policy, its hook and the context budget."""
 
+import datetime
 import json
 import os
 import subprocess
@@ -269,7 +270,7 @@ class TestEvaluate(unittest.TestCase):
     def test_three_gate_failures_do_not_stop_a_commit(self):
         """#1275: a repeated gate failure is reported by the gate and never makes the policy ask."""
         log = temp_dir(self) / "failures.log"
-        stamp = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         log.write_text("".join(f"{stamp}\tapp\tsecrets\tBLOCKED\n" for _ in range(3)))
         with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git commit -m x", "app"))

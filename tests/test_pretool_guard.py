@@ -76,7 +76,7 @@ class TestDispatch(unittest.TestCase):
             self.assertIsNone(run_main(BASH))
 
     def test_a_github_write_is_not_counted_when_another_guard_already_refused(self):
-        with quiet_guards(placement_guard__reason="Repos live under /x.") as _, \
+        with quiet_guards(placement_guard__reason="Repos live under /x."), \
                 mock.patch.object(pretool.gh_guard, "refusal") as refusal:
             run_main(BASH)
         refusal.assert_not_called()
