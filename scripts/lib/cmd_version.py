@@ -16,7 +16,7 @@ from lib.local_config import OC_ROOT
 from lib.placement import config as placement_config
 
 LABEL = "com.olivercode.version-cut"
-USAGE = "Usage: olivercode version cut | version-cut --story REF [--day YYYY-MM-DD] [--commit] | version-cut --schedule --story REF | version-cut --unschedule"
+USAGE = "Usage: olivercode version cut | version-cut --story REF [--day YYYY-MM-DD] [--commit, accepted and ignored] | version-cut --schedule --story REF | version-cut --unschedule"
 TEMPLATE_SCRIPTS = OC_ROOT / "core" / "templates" / "project" / "scripts"
 
 

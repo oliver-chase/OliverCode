@@ -120,6 +120,11 @@ class TestCut(CutCase):
         self.cut("2026-11-02")
         self.assertEqual("empty", self.cut("2026-11-03")[0])
 
+    def test_with_no_cut_yet_only_the_commits_after_the_version_file_are_listed(self):
+        commit(self.repo, "2026-11-02", "Set the version (#4)", {"VERSION": "0.1.0\n"})
+        commit(self.repo, "2026-11-02", "Add a thing (#5)", {"g.txt": "g"})
+        self.assertEqual(["Add a thing (#5)"], [c["subject"] for c in version_cut.commits_since_cut(self.repo, "main")])
+
     def test_later_days_pick_patch_minor_and_major(self):
         commit(self.repo, "2026-11-02", "Add a thing (#5)")
         self.cut("2026-11-02")
@@ -137,13 +142,13 @@ class TestCut(CutCase):
         self.assertLess(log.index("## 2.0.0"), log.index("## 1.1.0"))
 
     def test_a_minor_never_rolls_into_the_next_major(self):
-        (self.repo / "VERSION").write_text("1.9.0\n")
+        commit(self.repo, "2026-11-05", "Set the version (#9)", {"VERSION": "1.9.0\n"})
         (self.repo / "CHANGELOG.md").write_text("# Changelog\n\n## 1.9.0 - 2026-10-01\n\n### #1\n- x\n")
         commit(self.repo, "2026-11-06", "Add a command (#10)", {"e.txt": "e"})
         self.assertEqual((1, 10, 0), self.cut("2026-11-06")[1])
 
     def test_a_malformed_version_file_fails_instead_of_being_overwritten(self):
-        (self.repo / "VERSION").write_text("one point oh\n")
+        commit(self.repo, "2026-11-05", "Set the version (#9)", {"VERSION": "one point oh\n"})
         commit(self.repo, "2026-11-06", "Add a command (#10)", {"e.txt": "e"})
         with self.assertRaises(ValueError):
             self.cut("2026-11-06")
@@ -340,10 +345,11 @@ class CutAndLand(unittest.TestCase):
         self.assertEqual([True], seen)
         self.assertEqual("", (logs / "version-cut.lock").read_text())
 
-    def test_version_cut_is_the_same_command_as_version_cut_commit(self):
+    def test_the_commit_flag_is_accepted_and_changes_nothing(self):
         with mock.patch.object(cmd_version, "cut_and_land", return_value=0) as cut, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, cmd_version.command_version_cut(["--commit", "--day", "2026-11-01", "--story", "638"]))
-        self.assertEqual("2026-11-01", cut.call_args.args[1])
+            self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-01", "--story", "638"]))
+        self.assertEqual([("2026-11-01", "638")] * 2, [c.args[1:] for c in cut.call_args_list])
 
     def test_a_second_cut_while_one_runs_refuses(self):
         logs = self.oc.parent / "logs"
