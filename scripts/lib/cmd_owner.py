@@ -100,7 +100,7 @@ def holds_secret(text: str) -> bool:
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
-        extra: dict | None = None) -> dict:
+        extra: dict | None = None, key: str = "") -> dict | None:
     """Queue one step. Refused unless it carries the command tried and its error, is a decision, or is prepared to its final screen
     (a tab, and what happens after submit)."""
     if not session.strip() or not step.strip():
@@ -114,6 +114,8 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
     if not tab.strip() and bool(command.strip()) != bool(error.strip()):
         raise ValueError("a step carries the command tried and its error together")
     with failure_log.locked(path()):  # the next id and the append are one step, so two writers never share an id
+        if key and any(i["status"] == "open" and i.get("key") == key for i in items()):
+            return None  # one open line per key, tested under the lock so two callers never both queue it (#1901)
         nxt = max((i["id"] for i in _lines()), default=0) + 1
         if tab.strip():
             item = {"id": nxt, "created": _now().isoformat(timespec="seconds"), "session": session, "step": step,
@@ -168,9 +170,7 @@ def retire_removed() -> int:
 def queue_denied(session: str, key: str, step: str, command: str, error: str, resolve: dict) -> dict | None:
     """The one writer for a step the permission classifier denied (#781, #787): one open line per key, carrying the exact
     command and the `resolve` check that closes it. Returns None when the key already has an open line."""
-    if any(i["status"] == "open" and i.get("key") == key for i in items()):
-        return None
-    return add(session, step, command, error, extra={"key": key, "resolve": resolve})
+    return add(session, step, command, error, extra={"key": key, "resolve": resolve}, key=key)
 
 
 def _show(item: dict) -> str:
@@ -191,7 +191,7 @@ def summary() -> str:
     every = items()
     open_items = [i for i in every if i["status"] == "open"]
     cutoff = _now() - WEEK
-    added = [i for i in every if datetime.fromisoformat(i["created"]) >= cutoff]
+    added = [i for i in every if i.get("created") and datetime.fromisoformat(i["created"]) >= cutoff]
     done = [i for i in every if i["status"] == "done" and i.get("closed", "") >= cutoff.isoformat(timespec="seconds")]
     head = f"Owner queue: {len(open_items)} open, {len(added)} added and {len(done)} done in the last seven days."
     return "\n".join([head, *(_show(i) for i in open_items)]) if open_items else head + " Nothing waits on you."
