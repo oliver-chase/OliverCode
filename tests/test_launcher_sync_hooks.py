@@ -1,4 +1,4 @@
-"""Direct tests for the launcher commands that had none: sync-hooks and its commit step.
+"""Direct tests for the launcher commands that had none: sync-hooks, bootstrap, and sync-hooks' commit step.
 
 Every test runs against a scratch checkout and a scratch HOME. Nothing reaches the network, and
 git reads no machine config (tests/_support.py).
@@ -355,13 +355,13 @@ class TestSyncHooksKeepsChecks(CommitCase):
     def test_a_private_repos_personal_data_check_is_named_like_any_other(self):
         repo = self.repo()
         path = self.hook(repo, template="pre-commit")
-        out = self.assert_kept(repo, f'the check "PII" would go', f"delete {path}")
+        out = self.assert_kept(repo, 'the check "PII" would go', f"delete {path}")
         self.assertEqual(1, out.count("would go"), out)
 
     def test_a_size_baseline_cap_under_a_shared_check_name_is_named(self):
         repo = self.repo()
         path = self.hook(repo, "commit-msg", extra="# SIZE-RAISE-1. A raise over the cap blocks.\n")
-        self.assert_kept(repo, f'the check "Size baseline cap" would go', f"delete {path}")
+        self.assert_kept(repo, 'the check "Size baseline cap" would go', f"delete {path}")
 
     def test_a_hook_git_runs_from_another_folder_counts_as_a_check_that_would_go(self):
         repo = self.repo()

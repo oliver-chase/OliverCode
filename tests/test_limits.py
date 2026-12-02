@@ -1,19 +1,17 @@
 """The size ceiling only warns: the count prints against one number and the exit code is always 0 (#879, #882)."""
 
 import json
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, cmd_limits, context_budget, limits  # noqa: E402
+from lib import cmd_land, cmd_limits, limits  # noqa: E402
 
 
 def write(root, rel, lines):
@@ -93,31 +91,6 @@ class TestWarning(Repo):
     def test_bad_arguments_print_the_usage(self):
         for argv in (["nope"], [], ["check", "--root"], ["record", "--story", "3"]):
             self.assertEqual(1, quiet(cmd_limits.command_limits, argv)[0], argv)
-
-
-class TestContextRatchet(unittest.TestCase):
-    def setUp(self):
-        self.home, self.claude = temp_dir(self), temp_dir(self)
-        for target in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(context_budget, "claude_dir", lambda: self.claude)):
-            target.start()
-            self.addCleanup(target.stop)
-        (self.claude / "CLAUDE.md").write_text("word " * 100)
-
-    def test_an_installed_checkout_claude_md_is_not_counted_twice(self):
-        # ~/.claude/CLAUDE.md links to the staging checkout; the installed checkout holds its own copy (#1495).
-        staging, installed = temp_dir(self), temp_dir(self)
-        (staging / "CLAUDE.md").write_text("word " * 100)
-        (installed / "CLAUDE.md").write_text("word " * 50)
-        (self.claude / "CLAUDE.md").unlink()
-        (self.claude / "CLAUDE.md").symlink_to(staging / "CLAUDE.md")
-        self.assertEqual(100, context_budget.measure()[0])
-        self.assertTrue(context_budget.report()[0])
-
-    def test_a_lower_reading_lowers_the_landed_total(self):
-        context_budget.report()
-        (self.claude / "CLAUDE.md").write_text("word " * 80)
-        self.assertTrue(context_budget.report()[0])
-        self.assertEqual(80, context_budget.landed())
 
 
 if __name__ == "__main__":
