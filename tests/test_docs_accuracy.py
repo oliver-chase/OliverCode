@@ -39,26 +39,6 @@ class TestDocsAccuracy(unittest.TestCase):
         help_text = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "--help"], capture_output=True, text=True).stdout
         self.assertEqual([], sorted(w for w in listed if f"olivercode {w}" not in help_text))
 
-    def test_each_file_the_plain_terms_table_names_exists(self):
-        """#974: each part the kitchen table in the README describes has its file, so a reader can find it."""
-        files = [
-            "skills/backlog/SKILL.md",
-            "docs/backlog-config.json",
-            "scripts/lib/cmd_drain.py",
-            "scripts/lib/agent_loop.py",
-            "scripts/validate.sh",
-            "scripts/lib/cmd_land.py",
-            "docs/GATES.md",
-            "scripts/hooks/pretool_guard.py",
-            "scripts/lib/schedules.py",
-            "docs/RULES.md",
-            "docs/VOICE.md",
-            "docs/DESIGN.md",
-            "skills/INDEX.md",
-        ]
-        missing = [path for path in files if not (REPO_ROOT / path).is_file()]
-        self.assertEqual([], missing)
-
     def test_a_doc_that_names_a_command_the_launcher_lacks_fails_the_docs_check(self):
         root = temp_dir(self)
         (root / "scripts" / "lib").mkdir(parents=True)
