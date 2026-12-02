@@ -9,8 +9,6 @@ source does not exist in the repo is skipped, so one file serves OliverCode and 
 - named commands: every `olivercode NAME` in README.md, docs/SETUP.md and CLAUDE.md is in the launcher's table
 - usage: every command in the launcher's COMMANDS table (scripts/lib/cli.py) is named in README.md or docs/SETUP.md
 - gates: the "Commit gates" table in docs/GATES.md lists exactly the gates in core/hooks/gates/
-- gate runners: each script docs/GATES.md names as a gate, written "gate (`path`)", exists and a shell script under scripts/
-  or a hook in .githooks/ or core/hooks/ runs it, so a gate dropped from validation fails here
 - skills: the table in skills/INDEX.md lists exactly the skills in skills/
 - readme: every document in docs/ is linked from README.md, and every docs/ link in README.md exists
 
