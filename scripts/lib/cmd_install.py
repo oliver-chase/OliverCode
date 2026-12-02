@@ -270,16 +270,8 @@ def install_jobs() -> tuple[Job, ...]:
             "GitHub writes queued during a rate limit are never sent"),
         Job("daily maintenance job", maintain, "maintain", "maintain --fix", "daily at 06:30",
             "Deletes merged local branches, merged and clean worktrees, records of worktrees whose folder is gone, identical numbered sync "
-            "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. Deletes "
-            "clean base worktrees a drain left, once unchanged for 3 days. Runs the cache cleanup of each tool named in clearToolCaches. "
-            "Deletes merged story branches on origin only when deleteMergedRemoteBranches is true. Fast-forwards a clean OliverCode checkout, "
-            "reruns install when a link in ~/.claude is broken, archives older sync copies, moves .git out of synced folders, downloads git files iCloud evicted, "
-            "resets an absolute core.hooksPath and updates your owner queue. A maintainer's install also runs OliverCode's tests. "
-            "Only when dailyRepoChanges is true, which is off by default: fast-forwards each clean adopted repo, commits setup and hook repairs "
-            "in each adopted repo without pushing them and files their repair story, and a fresh Claude session reads new failures and confirmed "
-            "slowdowns. The job then files or reopens bug stories on GitHub, files a story for a regression or comments on the open story that "
-            "covers it, puts a line about that slowdown in your owner queue and closes each epic whose sub-issues are all closed. "
-            "Turn the job off with `olivercode maintain --unschedule`",
+            "copies, the jobs of removed commands, and stale locks, unread files, old log lines and 14 day old land logs in ~/.olivercode. "
+            "The full list is in docs/REFERENCE.md. Turn the job off with `olivercode maintain --unschedule`",
             "branches, worktrees and logs pile up, a clean OliverCode checkout stops updating itself and, with dailyRepoChanges on, new "
             "failures are not filed as bugs and slowdowns are not reported"),
     )

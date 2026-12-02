@@ -668,10 +668,11 @@ class UpdateExplainsItself(unittest.TestCase):
         _, out = quiet(cmd_install._removed_callers, self.tasks, self.agents)
         return out
 
-    def test_the_daily_job_names_each_change_it_makes_and_no_handed_off_chat(self):
+    def test_the_daily_job_names_its_first_change_and_the_full_list_and_off_switch_and_no_handed_off_chat(self):
         daily = next(job for job in cmd_install.install_jobs() if job.name == "daily maintenance job")
-        for words in ("adopted repo", "setup and hook repairs", "without pushing them", "`olivercode maintain --unschedule`"):
-            self.assertIn(words, daily.changes)
+        self.assertIn("land logs in ~/.olivercode.", daily.changes)
+        self.assertIn("docs/REFERENCE.md", daily.changes)
+        self.assertIn("`olivercode maintain --unschedule`", daily.changes)
         self.assertNotIn("handed-off", daily.changes)
 
     def test_a_task_that_calls_a_removed_command_is_named_with_its_replacement_and_left_unchanged(self):

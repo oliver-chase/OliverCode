@@ -14,10 +14,13 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `skillsRoot`: the folder for personal skills, which the skill checks read
 - `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees` and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
-- `timeZone`: the zone times print in. Unless it names a zone, such as `Europe/London`, or `local` for this computer's zone, times show New York time
+- `schedules.labelPrefixes`: the launchd label prefixes that `olivercode health` treats as yours
+- `timeZone`: the zone times print in, such as `Europe/London`. Unset, or `local`, times show this computer's zone
+- `allowedAuthors`: GitHub logins whose issues and pull requests are kept on your owner list. An issue or pull request by any other author is put on it
+- `engineBranch`: the branch of OliverCode a maintainer's stories start from and land on. Unset, the install is a user's install
 - `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo from a folder that has no origin: it reports the folder to the owner, and [Step 4](SETUP.md#step-4-set-up-each-repo) creates one by name only after their yes
 - `watchRoots` and `allowOutside`: the folders `olivercode place` scans for strays, and checkouts allowed to stay elsewhere
-- `liveCopies`: each path a running bot reads, mapped to its agent copy. `install` fails when OliverCode runs from a live path and name the agent copy to use
+- `liveCopies`: each path a running bot reads, mapped to its agent copy. `install` fails when OliverCode runs from a live path and names the agent copy to use
 - `maxBuilders`: how many builder sessions drain and dispatch run at once across every repo on this machine. Unset, it is half the cores or the memory in GB less 4, whichever is smaller, never below 1 or above 4, which is 4 on an 8-core 8 GB Mac. A drain that holds no builder starts one within the limit, however busy the computer is. It adds one more only when 2 minutes have passed since its last start, the 1-minute load is at most the core count and macOS memory pressure reads below warning. Pressure that cannot be read counts as normal. A drain stops no running builder for load or memory, and `dispatch` reads neither
 - `dailyCapDollars`: once a day, a prompt in a chat gets one warning line when the sessions on this computer, chats, helpers and builds, have recorded more than this many US dollars at API prices since local midnight, which is not a bill and stops nothing. Unset, it is 100
 - `maxHelpers`: how many helpers one chat runs at once. Unset, it is 1. See `docs/GATES.md`, Helper limit

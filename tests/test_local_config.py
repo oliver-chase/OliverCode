@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,13 +103,15 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.write({"timeZone": "America/Los_Angeles"})
         self.assertEqual("05:00 PDT", local_config.local_time(datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)))
 
-    def test_no_time_zone_set_shows_new_york_in_winter(self):
-        self.write({})
-        self.assertEqual("07:00 EST", local_config.local_time(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)))
-
-    def test_a_zone_the_database_does_not_hold_falls_back_to_new_york(self):
-        self.write({"timeZone": "Mars/Olympus"})
-        self.assertEqual("07:00 EST", local_config.local_time(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)))
+    def test_no_time_zone_set_or_an_unknown_zone_shows_this_computers_zone(self):
+        """No timeZone, and a zone the database does not hold, both fall back to this computer's zone (#1386, #1904)."""
+        for saved in ({}, {"timeZone": "Mars/Olympus"}):
+            self.write(saved)
+            with mock.patch.dict(os.environ, {"TZ": "Asia/Tokyo"}):
+                time.tzset()
+                shown = local_config.local_time(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc))
+            time.tzset()
+            self.assertEqual("21:00 JST", shown)
 
     def test_a_key_the_version_no_longer_reads_is_removed_once_backed_up_and_named(self):
         self.write({"pushRepos": ["old"], "maxBuilders": 3, "repoRoot": str(self.fleet)})

@@ -29,13 +29,3 @@ what moves through it.
 ## Enforcement
 
 1. `bash scripts/validate.sh`, which also runs `npm run validate` when the repo has one
-
-## Learning loop
-
-Name the file or script behind each step, as `docs/CONTRACT.md` ("Learning loop") defines them.
-
-- Record: <where each action is logged with its date, reason and metric>
-- Read: <how the result is read after the review window>
-- Compare: <the market or peer signal the result is checked against>
-- Decide: <how a change is kept or reverted, and where the reason is logged>
-- Thin data: <what the repo reports when there are too few readings>

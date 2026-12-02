@@ -1,7 +1,7 @@
 """A rename story names its old name on a `Renames: OLD -> NEW` line, and closes only when OLD is gone (#838).
 
 `refusal(body, root)` is what complete_story.py calls: it lists each tracked line of scripts, docs, tests, launchd
-plists and the feature register that still holds OLD, except an alias line or a history file.
+plists that still holds OLD, except an alias line or a history file.
 """
 from __future__ import annotations
 

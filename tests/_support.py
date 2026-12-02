@@ -1,7 +1,7 @@
 """Helpers the tests share: loading a script as a module and building scratch git repos.
 
-Importing this module sets GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1, a temporary HOME and an empty
-repo root for the whole test process (its local config names that root, so no test walks real folders). A machine's global git config (a signing key, a commit template, a `core.hooksPath`,
+Importing this module sets GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1, a temporary HOME, an empty
+repo root and the New York zone for the whole test process (its local config names that root, so no test walks real folders). A machine's global git config (a signing key, a commit template, a `core.hooksPath`,
 a different default branch) would otherwise change what a scratch repo does, and a test could pass
 or fail because of the machine and not the code.
 """
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -28,6 +29,9 @@ atexit.register(shutil.rmtree, TEST_HOME, ignore_errors=True)
 os.environ["HOME"] = TEST_HOME
 # uninstall moves the OliverCode home to the Trash, so no test may reach the owner's real one.
 os.environ["OLIVERCODE_HOME"] = os.path.join(TEST_HOME, ".olivercode")
+# The default timeZone is this computer's zone, so the suite pins New York, as its expected times assume (#1904).
+os.environ["TZ"] = "America/New_York"
+time.tzset()
 
 # olivercode.local.json lists this machine's real repos, and a command that reaches them
 # (sync-hooks, health) would write there. The config names an empty repo root instead, so placement.config()
