@@ -25,6 +25,14 @@ class TestStructureContract(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_a_package_script_that_git_does_not_track_fails(self):
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "x.sh").write_text("echo x\n")
+        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/x.sh"}}')
+        result = self.run_checker()
+        self.assertEqual(1, result.returncode)
+        self.assertIn("not git-tracked", result.stderr)
+
     def test_a_legacy_backlog_file_or_a_missing_package_script_fails(self):
         (self.repo / ".github" / "backlog.md").write_text("# old\n")
         (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/missing.sh", "b": "python3 scripts/gone.py"}}')

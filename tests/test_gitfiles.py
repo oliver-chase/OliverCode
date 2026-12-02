@@ -1,8 +1,5 @@
 """Tests for scripts/lib/gitfiles.py: one reader of `git ls-files` for the checks that list a repo's files."""
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 from _support import git, load_script, scratch_repo, temp_dir
 
@@ -26,6 +23,5 @@ class TestTrackedFiles(unittest.TestCase):
         self.assertEqual(sorted(gitfiles.changed_paths(self.repo)), ["café.md", "naïve.txt", "renamed.md", "run.sh"])  # no old name a.md
 
     def test_a_folder_that_is_not_a_repo_lists_nothing(self):
-        plain = Path(tempfile.mkdtemp(prefix="gitfiles-plain-"))
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        plain = temp_dir(self, "gitfiles-plain-")
         self.assertEqual(gitfiles.tracked_files(plain), [])

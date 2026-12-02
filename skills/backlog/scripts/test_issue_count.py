@@ -1,6 +1,7 @@
 import json
 import subprocess
 import unittest
+from unittest import mock
 
 import issue_count as ic
 
@@ -26,6 +27,8 @@ class IssueCount(unittest.TestCase):
         self.assertEqual(2, ic.count_issues("o/r", "closed", runner))
         self.assertIsNone(ic.count_issues("o/r", "open", fake([], code=1)[0]))
         self.assertEqual(2, ic.main([]))
+        with mock.patch.object(ic, "count_issues", return_value=None):
+            self.assertEqual(1, ic.main(["o/r"]))
 
 
 if __name__ == "__main__":
