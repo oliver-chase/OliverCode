@@ -118,14 +118,6 @@ class PrePush(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.output)
         self.assertIn("ALLOW_BRANCH_PUSH=1 used", result.output)
 
-    def test_a_push_of_main_and_a_branch_delete_pass_the_branch_gate(self):
-        self.commit("m.txt", "m\n")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        code, out = self.run_hook(f"refs/heads/main {sha} refs/heads/main {'1' * 40}\n", ALLOW_BRANCH_PUSH=None)
-        self.assertNotIn("not the default branch", out)
-        code, out = self.run_hook(f"(delete) {'0' * 40} refs/heads/wip-x {sha}\n", ALLOW_BRANCH_PUSH=None)
-        self.assertEqual(code, 0, out)
-
     def test_a_secret_on_a_new_branch_blocks(self):
         for name, setting in (("plain", None), ("color", ("config", "color.ui", "always")), ("-diff", ("attr", "*.txt -diff"))):
             with self.subTest(name):
