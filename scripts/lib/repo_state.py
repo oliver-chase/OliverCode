@@ -29,11 +29,11 @@ _said: set[str] = set()
 
 
 def _gh(args: list[str]) -> tuple[int, str, str]:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=20)
+    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=3)
     return done.returncode, done.stdout, done.stderr
 
 
-def origin(repo_path: Path | str, *, timeout: float = 10) -> str | None:
+def origin(repo_path: Path | str, *, timeout: float = 1.5) -> str | None:
     """`owner/name` of the checkout's GitHub origin, or None when it has no GitHub origin."""
     try:
         done = subprocess.run(["git", "-C", str(repo_path), "remote", "get-url", "origin"],

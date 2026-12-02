@@ -128,7 +128,7 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
             why = _safely(commit_guard.reason, command, cwd)
             if why:
                 _found(found, "commit_guard", "deny", why, cwd)
-        if "git" in command:
+        if "git" in command and not any(k == "deny" for k, _ in found):
             why = _safely(archived_guard.reason, command, cwd)
             if why:
                 _found(found, "archived_guard", "deny", why, cwd)
