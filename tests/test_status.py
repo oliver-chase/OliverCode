@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status` finds _support
-from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, load_script, reply, scheduled_runs, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_owner, cmd_status, intake, local_config  # noqa: E402
@@ -1174,28 +1174,6 @@ class TestRises(unittest.TestCase):  # #1691
         (self.home / "run-log.jsonl.1").mkdir()
         self.assertNotIn("rise", digest_text(self.home).lower())
         self.assertIn("from all kept rows:\n  unknown, because the run log could not be read (", self.report())
-
-
-def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: str = "claude-sonnet-5-5"):
-    """The desktop app's session files (under HOME/sessions) and the transcripts (under HOME/.claude/projects) of runs of scheduled task TASK. Run N, from FIRST,
-    starts N hours after 2026-11-20 00:00 UTC. TOKENS gives each run's tokens, None for a run with no transcript."""
-    app, projects = home / "sessions" / "a" / "b", home / ".claude" / "projects" / "p"
-    app.mkdir(parents=True, exist_ok=True)
-    projects.mkdir(parents=True, exist_ok=True)
-    for n, used in enumerate(tokens, first):
-        at, session = datetime(2026, 11, 20, tzinfo=timezone.utc) + timedelta(hours=n), f"{task}-{n}"
-        (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
-                                                              "completedTurns": 1}))
-        if used is not None:
-            reply(projects / f"{session}.jsonl", f"m-{session}", used, model)
-
-
-def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5"):
-    """Add one assistant reply of TOKENS input tokens to the transcript at PATH."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
-                             "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
 
 
 class TestTaskRises(unittest.TestCase):  # #1696
