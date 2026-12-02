@@ -385,9 +385,9 @@ class TestOtherDevice(unittest.TestCase):
         self.cfg = make_config(self.root, [])
         local = base / "local.json"
         local.write_text(json.dumps({"otherDeviceRepos": ["Work-Assets"], "otherDeviceOwners": ["Work-Org"]}))
-        old = os.environ.get("OLIVERCODE_LOCAL_CONFIG")
-        os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(local)
-        self.addCleanup(lambda: os.environ.__setitem__("OLIVERCODE_LOCAL_CONFIG", old) if old is not None else os.environ.pop("OLIVERCODE_LOCAL_CONFIG"))
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_a_clone_by_name_or_owner_is_found_by_health_with_its_fix(self):
         by_name = scratch_repo(self.root / "work-assets")

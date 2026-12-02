@@ -1,15 +1,14 @@
 """The owner queue refuses a step with no attempt behind it and summarizes the open steps (#629). A chat starts a heads down run, is asked its questions and
 records the answers (#1659)."""
 
+import contextlib
 import functools
+import io
 import os
 import sys
 import time
 import unittest
 from unittest import mock
-
-import contextlib
-import io
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
 from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
