@@ -46,7 +46,7 @@ FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
 FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
 NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
-KEPT_LINES = ("Epic", "Blocked by", "Removes tests", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
+KEPT_LINES = ("Epic", "Blocked by", "Removes tests", "Removes assertions", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
 FIELD_VALUE = re.compile(r"\b(Priority|Size|Work type):[ \t*]*(\w+)", re.I)
 SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.*?)\s*$", re.M)
 OWNER_CATEGORIES = "release, permission, spending, deleting, public change, account change or outside write"
@@ -55,7 +55,7 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "is `retry` only when something changed since the stop that lets a new build pass, and you name that change. It is `owner` when the next step needs a "
                "release, a permission, spending, deleting, a public change, an account change or a write outside the repos in scope. It is `rewrite` when a fault in "
                "the story itself stops a build and a new body fixes it while asking no less. A new body keeps the Epic, Blocked by, Priority, Size, Work type, "
-               "Removes tests, Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path, names five code files "
+               "Removes tests, Removes assertions, Renames and Creates lines and the Check before landing section as they are, every scenario name and Files area path, names five code files "
                "at most and keeps the story's format. It is `leave` in every other case. Reply with these lines, each on one line:\n"
                "VERDICT: retry, rewrite, owner or leave\n"
                "RECOMMENDED: the one option you recommend\n"
@@ -86,7 +86,7 @@ GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read onc
                "MOVE: #N to P1 or P2 | a move between P1 and P2 so the run builds in a sound order\n"
                "BLOCK: #N by #M | N must wait for M, which is open and in this repo\n"
                "UNBLOCK: #N from #M | M is closed as completed and N still names it\n"
-               "DUPLICATE: #N of #M | every scenario, Files area path and Removes tests, Creates and Renames line of N already stands word for word in M\n"
+               "DUPLICATE: #N of #M | every scenario, Files area path and Removes tests, Removes assertions, Creates and Renames line of N already stands word for word in M\n"
                "ASK: #N | the question only the owner can answer | the option you recommend, for any other merge or cut, a change to or from P0, or the "
                "removal of an open blocker\n"
                "Reply with `VERDICT: groom` on the first line when you propose any operation, or `VERDICT: nothing` when none is needed, then the lines. "
@@ -547,7 +547,7 @@ def same_work(dup: str, kept: str) -> bool:
     if set(intake.files_area(dup)) - set(intake.files_area(kept)):
         return False
     dup_parts, kept_parts = frozen(dup), frozen(kept)
-    return all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Removes tests", "Renames", "Creates"))
+    return all(set(dup_parts[name]) <= set(kept_parts[name]) for name in ("Removes tests", "Removes assertions", "Renames", "Creates"))
 
 
 def groomable(io, issue: dict, snapshot: str | None) -> str:
