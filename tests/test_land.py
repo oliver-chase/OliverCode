@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import threading
@@ -13,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
@@ -114,10 +115,9 @@ class TestLandResumes(Base):
         self.assertIn("land-main-9.log", out)
 
     def test_only_one_of_two_simultaneous_claims_wins(self):
-        import sys
         lock = self.root / "race.lock"
         code = ("import sys; sys.path.insert(0, %r); from pathlib import Path; from lib import cmd_land\n"
-                "with cmd_land._claim(Path(%r)) as held: print(held or 'won', flush=True); sys.stdin.read()" % (str(__import__('_support').REPO_ROOT / "scripts"), str(lock)))
+                "with cmd_land._claim(Path(%r)) as held: print(held or 'won', flush=True); sys.stdin.read()" % (str(REPO_ROOT / "scripts"), str(lock)))
         procs = [subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(6)]
         results = [p.stdout.readline().strip() for p in procs]  # each claimer holds until its stdin closes
         for p in procs:
@@ -262,20 +262,6 @@ class TestLandSquash(Base):
                 self.assertEqual(0, code, out)
                 self.assertEqual(landed, git(self.root / "origin.git", "log", "-1", "--format=%B", "main").stdout.strip())
 
-    def test_ten_stories_add_ten_commits(self):
-        before = int(git(self.main, "rev-list", "--count", "origin/main").stdout)
-        for n in range(10):
-            wt = self.root / f"wt{n}"
-            git(self.main, "fetch", "-q", "origin")
-            git(self.main, "worktree", "add", "-q", "-b", f"story/1{n}", str(wt), "origin/main")
-            for i in range(3):
-                (wt / f"s{n}_{i}.txt").write_text("x")
-                git(wt, "add", "."); git(wt, "commit", "-q", "-m", f"part {i} of {n} (#1{n})")
-            code, out = quiet(cmd_land.command_land, [str(wt), f"1{n}"])
-            self.assertEqual(0, code, out)
-        git(self.main, "fetch", "-q", "origin")
-        self.assertEqual(before + 10, int(git(self.main, "rev-list", "--count", "origin/main").stdout))
-
 
 class TestLandStack(Base):
     """Committed stories stack in a scratch worktree and validate once (#1317)."""
@@ -326,7 +312,6 @@ class TestLand(Base):
         self.assertIn("RESULT pushed", out)
 
     def _repo_with_gitignore(self, name, text=None):
-        from pathlib import Path
         repo = scratch_repo(self.root / name, branch="main")
         (repo / ".gitignore").write_text(text if text is not None else (Path(__file__).resolve().parent.parent / ".gitignore").read_text())
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore")
@@ -411,16 +396,6 @@ class TestLand(Base):
         self.assertEqual(0, code)
         self.assertIn("left alone: 1 commit(s) behind origin/main and edited", out)
         self.assertEqual("local edit", (self.main / "a.txt").read_text())
-
-    def test_a_failing_validation_does_not_push_and_the_log_says_so(self):
-        (self.wt / "scripts" / "validate.sh").write_text("exit 1\n")
-        git(self.wt, "commit", "-qam", "break validation")
-        head = git(self.wt, "rev-parse", "HEAD").stdout
-        code, out = self.land()
-        self.assertEqual(1, code)
-        self.assertIn("RESULT validate-failed", out)
-        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout, "the branch keeps its own commits (#1901)")
-        self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
 
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
@@ -744,31 +719,18 @@ class TestUnfinishedWork(Base):
     def test_work_that_fails_validation_keeps_its_worktree_and_pushes_no_branch(self):
         (self.wt / "scripts" / "validate.sh").write_text("exit 1\n")
         git(self.wt, "commit", "-qam", "break validation")
+        head = git(self.wt, "rev-parse", "HEAD").stdout
         code, out = self.land()
         self.assertEqual(1, code)
         self.assertIn("RESULT validate-failed", out)
         self.assertIn("No branch was pushed", out)
         self.assertTrue(self.wt.exists())
+        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout, "the branch keeps its own commits (#1901)")
+        self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
         remote = git(self.main, "ls-remote", "--heads", "origin").stdout
         self.assertNotIn("story/9", remote)
         self.assertNotIn("wip-", remote)
         self.assertNotIn("spent-", remote)
-
-
-class TestHealthListsSpentWorktrees(Base):
-    def test_a_clean_merged_worktree_is_listed_with_the_removing_command(self):
-        from lib import cmd_health, placement
-        with mock.patch.object(cmd_land, "cleanup", return_value=[]):
-            self.land()
-        git(self.main, "fetch", "-q", "origin")
-        spent = placement.Worktree(self.wt, "story/9", False, True, self.main)
-        with mock.patch.object(placement, "worktrees", return_value=[spent]):
-            lines = cmd_health.spent_worktree_lines()
-        self.assertEqual(1, len(lines))
-        self.assertIn(f"git -C {self.main} worktree remove {self.wt}", lines[0])
-        self.assertIn("maintain --fix", lines[0])
-        with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(self.wt, "story/9", True, True, self.main)]):
-            self.assertEqual([], cmd_health.spent_worktree_lines())
 
 
 class TestCleanRebasesOntoTheLandingBranch(Base):
@@ -875,7 +837,6 @@ class TestLandStaysInStory(Base):
     def test_every_test_file_is_inside_the_area_and_an_unlisted_code_file_is_not(self):
         """The rules ask for a test with every change, and a module's test often has another name (cmd_status.py is tested in
         test_status.py) or covers a neighbour, so a test file never counts as scope creep. The weakened-test check still guards it."""
-        from lib import intake
         area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
         for path in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
                      "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py"):

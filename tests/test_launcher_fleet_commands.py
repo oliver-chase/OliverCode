@@ -1,4 +1,4 @@
-"""Direct tests for the launcher commands that had none: discover and placement drift.
+"""Direct tests for the launcher's discover and placement drift commands.
 
 Every test runs against a scratch checkout and a scratch HOME. Nothing reaches the network, and
 git reads no machine config (tests/_support.py).
