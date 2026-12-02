@@ -1,4 +1,5 @@
-"""olivercode maintain queues an issue or pull request by an author outside the allowed list, once (#826), and warns of outside activity (#1634)."""
+"""olivercode maintain queues an issue or pull request by an author outside the allowed list, once (#826), and warns of outside activity (#1634).
+The daily checks it covers are `check_outsiders` and `check_queues`, which closes resolved denials."""
 
 import json
 import unittest
@@ -87,10 +88,12 @@ class TestOutsideWarnings(Base):
         super().setUp()
         self.issues, self.comments, self.visibility, self.limit = [], [], "public", {}
         self.failing, self.calls = (), []
-        for p in (mock.patch.object(outsiders.subprocess, "run", side_effect=self.gh),
-                  mock.patch.object(outsiders, "allowed", return_value=set())):
-            self.allowed = p.start()
-            self.addCleanup(p.stop)
+        gh = mock.patch.object(outsiders.subprocess, "run", side_effect=self.gh)
+        allowed = mock.patch.object(outsiders, "allowed", return_value=set())
+        self.allowed = allowed.start()
+        self.addCleanup(allowed.stop)
+        gh.start()
+        self.addCleanup(gh.stop)
 
     def gh(self, args, **_):
         self.calls.append(args)
@@ -139,6 +142,12 @@ class TestOutsideWarnings(Base):
         self.assertIn("[NOT FIXED] outsiders: outside comment on o/r#7 by stranger", out)
         self.assertEqual([], cmd_owner.items())
 
+    def test_the_outsider_check_names_a_failure_and_does_not_raise(self):
+        with mock.patch("lib.cmd_sweep.boards", side_effect=OSError("no boards")):
+            found = maintain.check_outsiders(True)
+        self.assertEqual(["outsiders"], [p.step for p in found])
+        self.assertIn("no boards", found[0].text)
+
     def test_a_failed_read_says_the_check_did_not_run(self):
         for path in ("/issues", "/issues/comments"):
             self.failing = (path,)
@@ -178,6 +187,22 @@ class TestOutsideWarnings(Base):
         for args in self.calls:
             self.assertEqual(["gh", "api"], args[:2])
             self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args))
+
+
+class TestQueues(Base):
+    def test_the_queue_check_closes_resolved_denials_on_fix_and_files_nothing(self):
+        with mock.patch("lib.denials.close_resolved") as close, mock.patch("subprocess.run") as gh:
+            self.assertEqual([], maintain.check_queues(False))
+            close.assert_not_called()
+            self.assertEqual([], maintain.check_queues(True))
+        close.assert_called_once_with()
+        gh.assert_not_called()
+
+    def test_the_queue_check_names_a_failure_and_does_not_raise(self):
+        with mock.patch("lib.denials.close_resolved", side_effect=OSError("disk full")):
+            found = maintain.check_queues(True)
+        self.assertEqual(["queues"], [p.step for p in found])
+        self.assertIn("disk full", found[0].text)
 
 
 if __name__ == "__main__":

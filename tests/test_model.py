@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -94,7 +95,6 @@ class TestRunCli(unittest.TestCase):
         self.assertEqual((model.STDERR_TAIL, True), (len(out["stderr"]), out["stderr"].endswith("warn")))
 
     def test_a_timeout_names_the_session_it_stopped(self):
-        import subprocess
         with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run", side_effect=subprocess.TimeoutExpired("claude", 1)):
             with self.assertRaises(model.ModelTimeout) as caught:
                 model.run_cli("task", str(self.home), resume="abc")
