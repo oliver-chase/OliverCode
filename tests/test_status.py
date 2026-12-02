@@ -515,7 +515,7 @@ class TestOwnerZone(unittest.TestCase):
             try:
                 line = cmd_status.watch_line(row, [])
             finally:
-                os.environ.pop("TZ", None)
+                os.environ["TZ"] = "America/New_York"  # the suite's pinned zone (tests/_support.py), so later tests keep Eastern times
                 time.tzset()
         self.assertEqual("04:40 JST #1395 in oc-staging: validating", line)
 
