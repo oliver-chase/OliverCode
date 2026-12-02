@@ -44,6 +44,7 @@ class BoardStep(unittest.TestCase):
         applied = []
         loaded = lambda path: valid if "gadget" in str(path) or applied else None  # noqa: E731
         with self.gh(0), mock.patch("lib.backlog_setup.load_config", side_effect=loaded), \
+                mock.patch("lib.board_api.read_fields", return_value={"ownerType": "User"}), \
                 mock.patch("lib.cmd_fleet.command_backlog_setup", side_effect=lambda argv: applied.append(argv) or 0) as setup:
             problem, out = quiet(cmd_install.board_step, [("widget", widget), ("gadget", gadget)])
         self.assertEqual("", problem)

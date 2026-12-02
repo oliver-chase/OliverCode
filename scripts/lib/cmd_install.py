@@ -682,7 +682,7 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
     """Install's board step (#994). With gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose
     backlog config is absent, still the example's or another owner's (#1013), names that config in the repo's CLAUDE.md and prints the board
     URL. A repo with its own valid config is left alone. Returns the line that stopped the step before any board, or "" when it ran."""
-    from lib import backlog_setup
+    from lib import backlog_setup, board_api
     from lib.cmd_fleet import command_backlog_setup
     from lib.health_checks import gh_ready
     problem = gh_ready()
@@ -697,6 +697,8 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
                 print(f"{name}: backlog-setup did not finish. Fix the cause, then run `olivercode backlog-setup {path} --apply`")
                 continue
             config = board_config(path)
+            url = board_api.project_url(board_api.read_fields(board_api.Api(), config["projectId"])["ownerType"], config["projectOwner"],
+                                        config.get("projectNumber", 0)) if config else ""
         except backlog_setup.SetupError as error:
             print(f"{name}: {error}")
             continue
@@ -710,7 +712,7 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
         if config is None:
             print(f"{name}: the board was not confirmed. Run `olivercode backlog-setup {path}` to see why")
         else:
-            print(f"{name}: board https://github.com/users/{config['projectOwner']}/projects/{config.get('projectNumber', 0)}, config {rel}")
+            print(f"{name}: board {url}, config {rel}")
     return ""
 
 

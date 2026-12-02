@@ -423,7 +423,7 @@ class TestExistingBoard(SetupCase):
     def test_apply_creates_the_owner_action_program_and_security_labels_once(self):
         self.write_inherited_config()
         self.run_setup(apply=False)
-        self.assertIn("create the labels owner-action and program and security", self.text)
+        self.assertIn("create the labels owner-action, program, security", self.text)
         self.assertEqual({}, self.fake.labels)
         self.run_setup(apply=True)
         self.assertEqual({"owner-action", "program", "security"}, set(self.fake.labels))
@@ -502,6 +502,13 @@ class TestWorkflows(SetupCase):
         self.assertIn("/projects/1/workflows", self.text)
         self.assertIn("Item closed", self.text)
         self.assertIn("is:issue is:open", self.text)
+        self.assertEqual("https://github.com/orgs/acme/projects/3", board_api.project_url("Organization", "acme", 3))
+
+
+class TestDefaultRunner(unittest.TestCase):
+    def test_a_missing_gh_returns_one_line_not_a_traceback(self):  # #1884
+        with mock.patch.object(board_api.subprocess, "run", side_effect=FileNotFoundError(2, "No such file or directory", "gh")):
+            self.assertEqual((127, "", "gh is not installed. Install it from https://cli.github.com"), board_api.default_runner(["api"]))
 
 
 class TestNextSteps(SetupCase):
