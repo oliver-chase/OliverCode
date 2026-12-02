@@ -43,7 +43,7 @@ def config(root):
     return placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
 
 
-class CleanRemoteBranches(unittest.TestCase):
+class RemoteCase(unittest.TestCase):
     def setUp(self):
         self.root, self.work, self.origin = make_pair(self)
         self.cfg = config(self.root)
@@ -51,6 +51,8 @@ class CleanRemoteBranches(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+
+class CleanRemoteBranches(RemoteCase):
     def test_without_apply_a_merged_branch_is_listed_and_kept(self):
         push_branch(self.work, "story/done", merged=True)
         lines = placement.remote_branches(self.cfg, apply=False)
@@ -73,15 +75,8 @@ class CleanRemoteBranches(unittest.TestCase):
         self.assertIn("story/live", origin_branches(self.origin))
 
 
-class CleanRemoteBranchesQAFixes(unittest.TestCase):
+class CleanRemoteBranchesQAFixes(RemoteCase):
     """Cold-QA fixes: a default branch named other than main, a branch that moves on origin mid-run, and a branch already gone."""
-
-    def setUp(self):
-        self.root, self.work, self.origin = make_pair(self)
-        self.cfg = config(self.root)
-        patch = mock.patch.object(placement, "_open_pr", return_value=False)  # no open pull request, so a merged story/* branch may go (#1045)
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def make_trunk_default(self):
         git(self.work, "push", "-q", "origin", "main:refs/heads/trunk")
