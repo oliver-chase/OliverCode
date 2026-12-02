@@ -4,11 +4,12 @@
 Rules belong in a skill, a check or a story. Memory holds the owner's preferences and session state, so an entry written
 into .claude-optimization/memory that states a rule is refused, whatever story number or path it cites. Auto-memory under
 ~/.claude/projects is never written. A MEMORY.md line that only adds a pointer link is exempt. A shell write is read from the
-parsed command words, so a quoted path or a comment names no target. Fails open with one stderr line on any error.
+parsed command words, so a quoted path or a comment names no target, and a deletion (`rm`, `sed -i` with only `d` commands) is exempt. Fails open on any error.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ MEMORY_PATH = re.compile(r"(?:\.claude-optimization/memory/|\.claude/projects/[^
 AUTO_MEMORY = re.compile(r"\.claude/projects/[^/\s'\"]+/memory/")
 RULE = re.compile(r"\b(?:always|never|must|should|shall|rule|whenever|do not|don'?t|before (?:you|each|every|any)|from now on)\b", re.IGNORECASE)
 POINTER_LINE = re.compile(r"^\s*(?:[-*]\s*)?\[[^\]]+\]\([^)]+\)(?:\s*[-:—].*)?$")
+DELETE_ONLY = re.compile(r"(?:\s*(?:\d+|\$|/[^/]*/)?(?:,(?:\d+|\$|/[^/]*/))?\s*d\s*;?)+")  # a sed script of only `d` commands
 
 REFUSAL = ("Refused: this write puts a rule into memory, and auto-memory under ~/.claude/projects is never written. Rules belong "
            "in the skill, check or story. See docs/RULES.md, Documents.")
@@ -37,10 +39,16 @@ def _shell_targets(command: str) -> list[str]:
     """The memory paths a parsed shell command writes: redirect, tee, cp, mv and `sed -i` targets."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lib import policy
-    found = []
+    found, here = [], ""
     for words in policy.lex_uncommented(command):
         name, rest = policy._head(words)
-        found += [t for t in policy._write_targets(name, rest) if MEMORY_PATH.search(t.replace("\\", "/"))]
+        if name == "cd" and rest:
+            here = rest[-1]
+            continue
+        if name == "rm" or (name == "sed" and DELETE_ONLY.fullmatch(next((w for w in rest if not w.startswith("-")), ""))):
+            continue  # a deletion writes no rule
+        targets = [os.path.join(here, t) if here and not os.path.isabs(t) else t for t in policy._write_targets(name, rest)]
+        found += [t for t in targets if MEMORY_PATH.search(t.replace("\\", "/"))]
     return found
 
 

@@ -20,7 +20,7 @@ from lib import cmd_handoff, cmd_owner, health_checks, usage_sessions  # noqa: E
 
 DIGEST = """# Status digest
 Written 2026-11-23 13:00 UTC.
-Board: owner/repo: 3 open stories.
+Board: owner/OliverCode: 3 open stories.
 
 ## Open, 2 in priority order
 - #991 P1 The guide teaches efficient use
@@ -63,9 +63,9 @@ class StatusOnly(unittest.TestCase):
         self.digest = self.tmp / "status-digest.md"
         self.digest.write_text(DIGEST, encoding="utf-8")
 
-    def run_hook(self, prompt, process=False):
+    def run_hook(self, prompt, process=False, cwd=""):
         run = run_as_process if process else run_in_process
-        return run(self, {"prompt": prompt}, OLIVERCODE_HOME=str(self.tmp))
+        return run(self, {"prompt": prompt, "cwd": cwd or str(REPO_ROOT)}, OLIVERCODE_HOME=str(self.tmp))
 
     def test_a_status_only_message_is_status_only(self):
         for prompt in ("what's building right now?", "when will it finish?", "what's the status?", "status?"):
@@ -76,7 +76,7 @@ class StatusOnly(unittest.TestCase):
         prompt = "what's building right now? and fix the parser bug in cmd_land"
         self.assertFalse(hint.is_status_only(prompt))
         text = hint.context(prompt, self.digest)
-        self.assertIn("Board: owner/repo: 3 open stories.", text)
+        self.assertIn("Board: owner/OliverCode: 3 open stories.", text)
         self.assertTrue(text.endswith(f"End your answer with these two lines:\n{FOLLOW}"), text)
 
     def test_a_digest_older_than_an_hour_says_how_old_it_is_and_points_to_olivercode_status(self):
@@ -92,7 +92,7 @@ class StatusOnly(unittest.TestCase):
 
     def test_a_fresh_digest_is_added_with_its_time_and_never_says_to_skip_a_check(self):
         text = hint.context("what is building?", self.digest)
-        self.assertIn("Board: owner/repo: 3 open stories.", text)
+        self.assertIn("Board: owner/OliverCode: 3 open stories.", text)
         self.assertRegex(text, r"written \d{4}-\d\d-\d\d \d\d:\d\d UTC")
         self.assertIn("Confirm any figure", text)
         self.assertNotIn("no tool call", text)
@@ -113,11 +113,14 @@ class StatusOnly(unittest.TestCase):
     def test_the_hook_blocks_a_status_only_message_and_adds_context_for_a_mixed_one(self):
         blocked = json.loads(self.run_hook("what is building?", process=True))
         self.assertEqual("block", blocked["decision"])
-        self.assertIn("Board: owner/repo: 3 open stories.", blocked["reason"])
+        self.assertIn("Board: owner/OliverCode: 3 open stories.", blocked["reason"])
         self.assertTrue(blocked["reason"].endswith(f"#979 P1 Stories build one at a time\n{FOLLOW}\nStart your message with `ask:` to send it to the model."), blocked["reason"])
         self.assertIn("additionalContext", self.run_hook("what is building? and fix the parser", process=True))
         self.assertEqual("", self.run_hook("ask: what is building?", process=True))
         self.assertEqual("", self.run_hook("fix the parser bug", process=True))
+        self.assertNotIn("decision", json.loads(self.run_hook("what is building?", cwd=str(self.tmp))))  # outside the digest's repo, it goes to the model
+        self.digest.unlink()
+        self.assertNotIn("decision", json.loads(self.run_hook("what is building?")))  # no digest written
 
 
 class NewThread(unittest.TestCase):
@@ -290,7 +293,7 @@ class LongThread(unittest.TestCase):
     def run_hook(self, prompt="fix the parser", session="s1", headless=False):
         script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
         env = dict(os.environ, OLIVERCODE_HEADLESS="1") if headless else None
-        data = {"prompt": prompt, "session_id": session, "cwd": str(self.tmp), "transcript_path": str(self.transcript)}
+        data = {"prompt": prompt, "session_id": session, "cwd": str(REPO_ROOT), "transcript_path": str(self.transcript)}
         done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env)
         self.assertEqual((0, ""), (done.returncode, done.stderr))
         return done.stdout

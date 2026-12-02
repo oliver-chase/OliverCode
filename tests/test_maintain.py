@@ -1321,6 +1321,12 @@ class TestStateFolder(Base):
         self.assertTrue(found[0].removed.startswith("5 file(s) no code reads: "), found[0].removed)
         self.assertFalse(any(p.exists() for p in old))
         self.assertTrue(all(p.exists() for p in kept))
+        aged = self.home / "marks" / "spend-shown-2020-01-01"
+        aged.write_text("x")
+        os.utime(aged, (1, 1))
+        maintain.check_state(True, self.home, self.LIMITS)  # a marker past MARK_DAYS goes and a fresh one stays
+        self.assertFalse(aged.exists())
+        self.assertTrue(all(p.exists() for p in kept))
 
     def test_a_log_over_its_limit_is_cut_to_its_newest_whole_lines(self):
         log = self.home / "maintenance.log"
