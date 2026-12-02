@@ -38,7 +38,7 @@ class TestLeakScan(unittest.TestCase):
         git(self.repo, "remote", "set-url", "origin", "/srv/Folders/Thing")
         self.assertNotIn("folders", leak_scan.identifiers(self.repo))
 
-    def test_a_clean_repo_exits_zero(self):
+    def test_a_scrubbed_repo_names_no_file(self):
         (self.repo / "notes.md").write_text("nothing")
         commit_as(self.repo, "Zebulon Quartz", "zebulon" + chr(64) + "quartzmail.test", "Scrub")
         self.assertEqual(leak_scan.scan(self.repo)["files"], [])
