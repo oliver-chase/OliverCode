@@ -321,12 +321,12 @@ class TestOwnerAnswer(test_run_lock.HeadsDownCase):
             def settle(self, record, repo, may_review):
                 return self.back.pop(repo["name"], []) if settle_stopped.answers(repo, record["start"]) else []
 
-        io_ = Judging(ticks=[lambda io_: False, answered])  # `a` is done by the time the answer comes, during `b`'s second drain
+        io_ = Judging(ticks=[lambda io_: False, lambda io_: False, answered])  # `a` is done by the time the answer comes, during `b`'s third drain
         io_.plan = {"b": [(1, 0), (0, 0)]}
         out = []
         with mock.patch.object(settle_stopped, "judge_answer", functools.partial(settle_stopped.judge_answer, say=out.append)):
             self.run_it(io_)
-        self.assertEqual(["a", "b", "b", "a"], io_.started())
+        self.assertEqual(["a", "b", "a", "b", "b", "a"], io_.started())
         self.assertEqual(["The heads down run judges #7 once more between its drains."], out)
 
     def test_an_answer_given_during_the_runs_last_pass_is_judged_before_it_ends(self):  # #1659
