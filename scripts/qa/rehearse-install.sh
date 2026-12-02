@@ -5,10 +5,10 @@
 # `uninstall` there. It never touches the real ~/.claude: every command runs with HOME set to
 # a folder under the sandbox, and the script stops if that folder is anywhere else.
 #
-# Cases: a fresh clone's commands, the adoption skill, a virgin machine, an existing
-# ~/.claude, discover, bootstrap, the full
-# backout, idempotency, update, the no-commit probe, zero-config basics and a fork's first commit. Every claim is a
-# sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
+# Cases: S1 a brand-new machine, S2 an existing ~/.claude, S5 discover, S6 bootstrap, S8 the full backout, S8b backout after
+# the checkout moved, S9 idempotency, S10 update, S11 the probe in a no-commit repo, S12 zero-config basics, S13 a fork's first commit.
+# The unset clears every variable that points the code at a home or config, so this machine's settings never reach a case.
+# Every claim is a sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
 #
 # Usage:
 #   bash scripts/qa/rehearse-install.sh            # copy the working tree's tracked files
@@ -20,7 +20,7 @@
 set -u
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE OLIVERCODE_HOME OLIVERCODE_LOCAL_CONFIG OLIVERCODE_FLEET_REGISTRY
 
 MODE="worktree"
 while [ $# -gt 0 ]; do
@@ -274,8 +274,10 @@ for cmd in "--help" "health" "place"; do
   oc_in "$WS/OliverCode" $cmd >/dev/null 2>&1 \
     && ok "olivercode $cmd" s12 || bad "olivercode $cmd" s12
 done
-(cd "$WS/OliverCode" && HOME="$H" bash scripts/validate.sh) >/dev/null 2>&1 \
-  && ok "validate.sh on a clean copy" s12 || bad "validate.sh on a clean copy" s12
+for gate in docs refs; do  # CI runs validate.sh --tree (every gate and the smoke tests) before this script, so only the docs and references gates run here
+  (cd "$WS/OliverCode" && HOME="$H" bash scripts/validate.sh --gate "$gate") >/dev/null 2>&1 \
+    && ok "validate.sh --gate $gate on a clean copy" s12 || bad "validate.sh --gate $gate on a clean copy" s12
+done
 
 # ----------------------------------------------------------- S13 a fork's first commit
 say "--- S13: a fork carrying the owner's backlog config makes its first commit ---"

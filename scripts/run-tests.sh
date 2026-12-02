@@ -23,7 +23,8 @@ git clone -q --no-hardlinks --no-local "$repo" "$work/clone" || { echo "run-test
 git -C "$work/clone" checkout -q --detach "$sha" || { echo "run-tests: could not check out $sha" >&2; exit 2; }
 mkdir "$work/home" "$work/tmp"
 
-smoke_runner="$(cd "$(dirname "$0")" && pwd)/lib/smoke_runner.py"
+smoke_runner="$work/clone/scripts/lib/smoke_runner.py"
+[ -f "$smoke_runner" ] || smoke_runner="$(cd "$(dirname "$0")" && pwd)/lib/smoke_runner.py"  # a commit that predates the runner
 env -u OLIVERCODE_HOME HOME="$work/home" TMPDIR="$work/tmp" python3 "$smoke_runner" "$work/clone"
 status=$?
 
