@@ -125,29 +125,20 @@ class StorySize(unittest.TestCase):
             self.assertEqual([], given(allowed))
 
     def test_an_m_story_that_shrinks_or_removes_code_is_refused(self):
-        good = body("story-good.body")
-        for title in ("Remove the dead helpers", "Cut the unused commands", "The scripts shrink", "Merge two modules", "Consolidate duplicate code"):
+        good, refused = body("story-good.body"), ["Size M for a story that shrinks or removes code"]
+        for title in ("Remove the dead helpers", "Cut the unused commands", "The scripts shrink", "Merge two modules", "Consolidate duplicate code",
+                      "Removing the dead helpers", "Cutting the unused commands", "Shrinking the drain module", "Merging the duplicate helpers",
+                      "Consolidating the test helpers", "Removal of dead code", "Drain: removing the unused functions"):
             [(_, fix)] = sf.check_body(sized("M"), title=title)
             self.assertEqual("file one S story per module", fix)
             self.assertEqual([], sf.check_body(good, title=title))
-        asked = sized("M").replace("a failed nightly backup to message me the same day", "the backup scripts consolidated")
-        self.assertEqual(["Size M for a story that shrinks or removes code"], parts_of(asked))
         for title in ("Unused and disabled features are removed", "Tests: wording-only tests are cut to their protection"):
-            self.assertEqual(["Size M for a story that shrinks or removes code"], parts_of(sized("M"), title=title))
-        merging = asked.replace("the backup scripts consolidated", "the backup job to merge its duplicate helpers")
-        self.assertEqual(["Size M for a story that shrinks or removes code"], parts_of(merging))
-
-    def test_every_form_of_a_shrink_is_refused(self):
-        refused = ["Size M for a story that shrinks or removes code"]
-        for ask in ("the dead code to be removed", "the drain module to shrink", "OliverCode to remove the unused commands",
-                    "the runner to consolidate the duplicate helpers into one", "the unused scripts to be fully removed from the repo",
-                    "the drain module should shrink"):
+            self.assertEqual(refused, parts_of(sized("M"), title=title))
+        for ask in ("the backup scripts consolidated", "the backup job to merge its duplicate helpers", "the dead code to be removed",
+                    "the drain module to shrink", "OliverCode to remove the unused commands", "the runner to consolidate the duplicate helpers into one",
+                    "the unused scripts to be fully removed from the repo", "the drain module should shrink"):
             asked = sized("M").replace("a failed nightly backup to message me the same day", ask)
             self.assertEqual(refused, parts_of(asked), ask)
-        for title in ("Removing the dead helpers", "Cutting the unused commands", "Shrinking the drain module",
-                      "Merging the duplicate helpers", "Consolidating the test helpers", "Removal of dead code",
-                      "Drain: removing the unused functions"):
-            self.assertEqual(refused, parts_of(sized("M"), title=title), title)
 
     def test_an_m_story_that_only_mentions_a_removal_passes(self):
         for title in ("The drain removes a worktree before its hooks run", "A merged story is closed the same day",
@@ -203,10 +194,6 @@ class StorySize(unittest.TestCase):
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
         self.assertEqual(["bare_name"], [p.split('"')[1] for p, _ in sf.check_body(alone) if p.startswith("Removes tests entry")])
 
-    def test_the_template_story_passes_every_check_the_command_runs(self):
-        example = re.findall(r"````markdown\n(.*?)````", TEMPLATE.read_text(encoding="utf-8"), re.S)[0]
-        self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True))
-
 
 class RepeatableLine(unittest.TestCase):
     """#1676: a new story says whether its fix applies again."""
@@ -248,8 +235,6 @@ class RepeatableLine(unittest.TestCase):
             self.assertIn("`Repeatable:` line", text)
             self.assertIn('--title "TITLE" --new', text)
         self.assertIn("`check_story_format.py` without `--new`", skill)
-        example = re.findall(r"````markdown\n(.*?)````", template, re.S)[0]
-        self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
 
 
 class LeftOutLine(unittest.TestCase):
@@ -264,16 +249,12 @@ class LeftOutLine(unittest.TestCase):
         self.assertIn("what a larger version would add", fix)
         self.assertIn("why it is left out", fix)
 
-    def test_a_line_with_an_answer_passes(self):
-        self.assertEqual([], [p for p, _ in sf.check_body(body("story-good.body"), new=True) if p == "Left out line"])
-
     def test_a_bare_or_empty_answer_is_refused(self):
         for line in ("Left out: none.", "Left out: nothing", "Left out:", "Left out: x"):
             self.assertIn("Left out line", parts_of(self.unanswered() + f"\n{line}\n", new=True), line)
 
     def test_without_new_a_story_with_no_line_is_not_reported(self):
         self.assertNotIn("Left out line", parts_of(self.unanswered()))
-        self.assertNotIn("Left out line", parts_of(self.unanswered(), new=False))
 
     def test_an_epic_needs_no_line(self):
         self.assertNotIn("Left out line", parts_of(body("epic-good.body"), new=True))
@@ -323,7 +304,7 @@ class StoryFormat(unittest.TestCase):
         examples = re.findall(r"````markdown\n(.*?)````", TEMPLATE.read_text(encoding="utf-8"), re.S)
         self.assertTrue(examples)
         for example in examples:
-            self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True))
+            self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotRegex(skill, r"(?i)pull request|\bweekly\b|ask where a config|Which dimension should I check")
         for text in (TEMPLATE.read_text(encoding="utf-8"), skill):  # the file limit guidance matches (#1828)
@@ -462,8 +443,6 @@ class StoryFormat(unittest.TestCase):
                 sf.open_stories(".")
 
     def test_an_unreadable_issue_list_is_a_problem_and_the_offline_flag_skips_it(self):
-        import contextlib
-        import io
         from unittest import mock
         path = str(HERE / "fixtures" / "story-good.body")
         with mock.patch.object(sf, "open_stories", side_effect=RuntimeError("no network")) as read:

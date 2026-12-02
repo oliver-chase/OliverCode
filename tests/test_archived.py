@@ -26,7 +26,6 @@ sys.path.insert(0, AUDIT)
 import fleet_check  # noqa: E402
 
 FAKE_GH = """#!/bin/sh
-echo "$3" >> "$FAKE_GH_LOG"
 case "$FAKE_GH_MODE" in
   offline) echo "error connecting to api.github.com" >&2; exit 1;;
   gone) echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1;;
@@ -45,12 +44,11 @@ class FakeGh(unittest.TestCase):
         gh = bin_dir / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
-        self.log = self.tmp / "gh.log"
         self.fleet = self.tmp / "fleet"
         self.fleet.mkdir()
         env = mock.patch.dict(os.environ, {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_ARCHIVED": "on",
-            "OLIVERCODE_HOME": str(self.tmp / "home"), "FAKE_GH_LOG": str(self.log),
+            "OLIVERCODE_HOME": str(self.tmp / "home"),
             "FAKE_GH_ARCHIVED": "acme/old-app", "FAKE_GH_MODE": ""})
         env.start()
         self.addCleanup(env.stop)
@@ -62,9 +60,6 @@ class FakeGh(unittest.TestCase):
         repo = scratch_repo(self.fleet / name)
         git(repo, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
         return repo
-
-    def calls(self):
-        return self.log.read_text().split() if self.log.exists() else []
 
 
 class TestRepoState(unittest.TestCase):

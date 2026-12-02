@@ -5,7 +5,6 @@ can behave like the real API (an option sent with its id keeps its item values) 
 (an update clears every value), which is how the snapshot and restore path gets tested.
 """
 
-import contextlib
 import io
 import itertools
 import json
@@ -15,7 +14,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
 
 backlog_setup = load_script("scripts/lib/backlog_setup.py")
 launcher = load_script("scripts/olivercode", "olivercode_launcher_setup")
@@ -472,10 +471,7 @@ class TestConfigPath(SetupCase):
 
 class TestLauncher(SetupCase):
     def call(self, *argv):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = launcher.command_backlog_setup(list(argv))
-        return code, buf.getvalue()
+        return quiet(launcher.command_backlog_setup, list(argv))
 
     def test_unknown_directory_and_flags_are_rejected(self):
         self.assertEqual(1, self.call(str(self.tmp / "nope"))[0])

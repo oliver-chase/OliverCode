@@ -157,7 +157,6 @@ def load_script(relative, name=None):
 
 def run_hook(script, payload, env=None, raw=False):
     """Run a hook script with `payload` (a dict, or text when raw) on stdin and return the CompletedProcess."""
-    import json
     return subprocess.run([sys.executable, str(script)], input=payload if raw else json.dumps(payload),
                           capture_output=True, text=True, env=env if env is not None else os.environ.copy())
 

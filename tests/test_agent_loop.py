@@ -673,6 +673,7 @@ class TestExitOne(unittest.TestCase):
         run = Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"})
         out = self.loop(run)
         self.assertEqual(1, len(run.prompts))
+        self.assertEqual((False, 1), (out["done"], out["rounds"]))
         self.assertEqual("claude exited 1 in round 1, stop reason error_during_execution. stderr: auth expired", out["reason"])
         self.assertEqual(("error_during_execution", "auth expired"), (self.rows()[0]["stop"], self.rows()[0]["stderr_tail"]))
 
@@ -1338,11 +1339,6 @@ class TestLoop(unittest.TestCase):
         self.assertEqual((True, 5), (out["done"], len(run.prompts)))
         self.assertIn("scripts/a.py: no test", run.prompts[3])
 
-    def test_an_xs_story_on_any_path_gets_a_fresh_reader_before_it_lands(self):
-        run = Scripted(reply("built"), reply("PASS"))
-        out = self.loop(run, [(True, "")])
-        self.assertEqual((True, 2), (out["done"], len(run.prompts)))
-
     def test_only_a_pass_verdict_passes(self):
         for text, verdict in (("PASS", "pass"), ("PASS, the diff does what the story says.", "pass"), ("PASSING concerns", "findings"),
                               ("PASS—the diff does what the story says.", "pass"), ("**PASS**—notes", "pass"),
@@ -1362,7 +1358,6 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual(verdict, out["verdict"])
 
     def test_the_reader_briefs_ask_for_the_verdict_before_any_progress_note(self):  # #1477
-        from lib import intake
         for text in (agent_loop.REVIEW_BRIEF, intake.BUG_BRIEF, agent_loop.READER_SYSTEM):
             self.assertIn("first line of your reply, with no progress note before it", text)
 
@@ -1700,11 +1695,6 @@ class TestLoop(unittest.TestCase):
         for part in ("do it", "THE DIFF", "line 99", "line 40"):
             self.assertIn(part, run.prompts[1])
         self.assertNotIn("line 39\n", run.prompts[1])
-
-    def test_a_claude_error_exit_stops_the_loop(self):
-        out = self.loop(Scripted(reply(code=1)), [])
-        self.assertEqual((False, 1), (out["done"], out["rounds"]))
-        self.assertIn("exited 1", out["reason"])
 
     def test_a_refused_call_stops_the_loop_with_its_reason(self):
         out = self.loop(Scripted(model.ModelError("The call was refused. Over its budget.")), [])
