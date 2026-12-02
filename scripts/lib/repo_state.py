@@ -98,7 +98,7 @@ def skip_line(name: str, state: str) -> str:
 
 
 def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
-    """True when the repo is archived or deleted; says so once per repo per process, on `out`."""
+    """True when the repo is archived; says so once per repo per process, on `out`."""
     state = archived(repo_path, runner=runner)
     if not state:
         return False

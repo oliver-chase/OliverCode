@@ -86,11 +86,12 @@ def warn(boards: list[tuple[str, str]]) -> list[str]:
 
 def check(boards: list[tuple[str, str]]) -> None:
     """Queue each outsider item of each (name, owner/repo) board that the queue does not already hold."""
+    from log_action import own_people  # noqa: PLC0415
     ok = allowed()
     for slug in ([s for _, s in boards] if ok else []):
         for it in recent(slug):
             who, ref = (it.get("user") or {}).get("login") or "unknown", f"{slug}#{it['number']}"
-            if who.lower() in ok or any(f"outsider {ref} " in i["step"] for i in cmd_owner.items()):
+            if who.lower() in ok or own_people(it) or any(f"outsider {ref} " in i["step"] for i in cmd_owner.items()):
                 continue
             # An outsider writes the title, so the queue, which sessions read, holds only the reference, the author and the link.
             cmd_owner.add("maintain", f"outsider {ref} ({'pull request' if 'pull_request' in it else 'issue'}, {it.get('state')}) by {who}: {it.get('html_url')}")

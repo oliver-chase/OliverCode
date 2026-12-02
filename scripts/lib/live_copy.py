@@ -2,7 +2,7 @@
 
 `liveCopies` in `olivercode.local.json` maps each path a running bot reads to the agent copy of
 that repo. An install or update run from the live path writes into the bot, so
-`install` refuses it and name the agent copy to use instead.
+`install` refuses it and names the agent copy to use instead.
 """
 
 from __future__ import annotations
