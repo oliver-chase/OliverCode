@@ -53,6 +53,8 @@ def commits_since_cut(root: Path, ref: str = "main") -> list[dict]:
     """Each non-merge commit on ref since the previous cut commit (all of them before the first cut), oldest first, with its changed files."""
     sep, end = "\x1f", "\x1e"
     last = git(root, "log", ref, "-1", "--format=%H", f"--grep=^{CUT_SUBJECT}").strip()
+    if not last:  # no cut yet: anchor on the commit that last set VERSION, so the first cut lists only what came after (#1892)
+        last = git(root, "log", ref, "-1", "--format=%H", "--", "VERSION").strip()
     out = git(root, "log", f"{last}..{ref}" if last else ref, "--no-merges", "--reverse", "--name-status", "-M",
               f"--format={end}%H{sep}%cI{sep}%s{sep}%b{sep}")
     commits = []
