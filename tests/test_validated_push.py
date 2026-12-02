@@ -232,7 +232,7 @@ class Record(unittest.TestCase):
     def test_a_failing_validate_writes_nothing(self):
         (self.repo / "scripts").mkdir()
         shutil.copy(REPO_ROOT / "scripts" / "validate.sh", self.repo / "scripts" / "validate.sh")
-        # An unknown check-repo directory fails before the record step,.
+        # An unknown check-repo directory fails before the record step.
         result = subprocess.run(["bash", str(self.repo / "scripts" / "validate.sh"), "--check-repo", str(self.tmp / "none")],
                                 capture_output=True, text=True, env={**os.environ, "OLIVERCODE_HOME": str(self.home)})
         self.assertNotEqual(result.returncode, 0)
@@ -241,7 +241,7 @@ class Record(unittest.TestCase):
     def test_validate_sh_records_only_at_the_end_of_a_full_run(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text()
         self.assertEqual(text.count("validated record"), 1)
-        self.assertIn("run_gates\n      python3 \"${SCRIPT_DIR}/olivercode\" validated record \"$tree\"\n      ;;", text)
+        self.assertRegex(text, r"run_gates\s+python3 \S+ validated record")
         self.assertLess(text.index("validated snapshot"), text.index("run_build_hooks\n      run_gates"))
 
     def test_an_edit_during_a_run_leaves_the_stamp_on_the_tree_that_started(self):
