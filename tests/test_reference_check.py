@@ -119,9 +119,11 @@ class TestMarkdownLinks(RepoCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("docs/GONE.md", failures[0])  # an anchored link is checked by its file part
 
-    def test_archived_docs_are_skipped(self):
+    def test_archived_and_gitignored_docs_are_skipped(self):
         (self.repo / "docs" / "archive").mkdir()
         (self.repo / "docs" / "archive" / "OLD.md").write_text("[dead](NOPE.md)\n")
+        (self.repo / ".gitignore").write_text("docs/local.md\n")
+        (self.repo / "docs" / "local.md").write_text("[dead](NOPE.md)\n")  # an ignored file is never tracked, so never read
         self.assertEqual(self.links("[ok](docs/REAL.md)\n"), (1, []))
 
     def test_report_exits_zero_when_clean_and_one_when_a_link_is_broken(self):

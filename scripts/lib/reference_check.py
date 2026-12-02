@@ -30,7 +30,6 @@ TRACKED_ROOTS = (
     ".githooks/",
     ".github/",
     ".claude-optimization/",
-    "runtime/",
 )
 
 # `$OC/...` is how CLAUDE.md names a path inside this repo from any working directory, so it
@@ -140,25 +139,27 @@ def check_references(repo_root: Path) -> tuple[int, list[str]]:
 
 # The file part of a markdown link, with any #anchor after it, so x.md#part is checked as x.md.
 MD_LINK = re.compile(r"\]\(([^)#\s]*\.md)(?:#[^)]*)?\)")
-LINK_ROOTS = ("docs", "core", "shared", "skills", "README.md", "CLAUDE.md")  # every tracked home of plain [text](path.md) links
+LINK_ROOTS = ("docs/", "core/", "shared/", "skills/", "README.md", "CLAUDE.md")  # every tracked home of plain [text](path.md) links
 
 
 def check_markdown_links(repo_root: Path) -> tuple[int, list[str]]:
     """(links checked, [failure lines]) for inline markdown links ending in .md, resolved relative to the file that holds them. External and
-    anchor-only links pass, docs/archive is skipped."""
+    anchor-only links pass, docs/archive is skipped. Files come from _tracked_files, so an ignored .md is not read (#1885)."""
     root, checked, failures = Path(repo_root), 0, []
-    for name in LINK_ROOTS:
-        path = root / name
-        for file in [path] if path.is_file() else sorted(path.rglob("*.md")) if path.is_dir() else []:
-            if "archive" in file.relative_to(root).parts:
+    for rel in _tracked_files(root):
+        if not rel.endswith(".md") or not rel.startswith(LINK_ROOTS) or "archive" in Path(rel).parts:
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="ignore")
+        except OSError:  # a tracked file deleted from the worktree
+            continue
+        for link in MD_LINK.findall(text):
+            if link.startswith(("http://", "https://", "#")):
                 continue
-            for link in MD_LINK.findall(file.read_text(encoding="utf-8", errors="ignore")):
-                if link.startswith(("http://", "https://", "#")):
-                    continue
-                target = os.path.normpath(file.parent / link)  # normpath works when an intermediate folder is missing
-                checked += 1
-                if not os.path.isfile(target):
-                    failures.append(f"  [BROKEN] {file.relative_to(root)} → {link} (resolved to {target}, not found)")
+            target = os.path.normpath((root / rel).parent / link)  # normpath works when an intermediate folder is missing
+            checked += 1
+            if not os.path.isfile(target):
+                failures.append(f"  [BROKEN] {rel} → {link} (resolved to {target}, not found)")
     return checked, failures
 
 
