@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit, Agent, Task, Monitor): the commit, archived, memory, placement, policy and GitHub guards in one process.
+"""Claude Code PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit, Agent, Task, Monitor): the PreToolUse guards in one process.
 
 One hook parses the input once per tool call and asks each guard in turn: commit_guard (a commit that would skip the repo's gates),
 archived_guard (a commit or push in a repo GitHub archived or deleted), memory_guard (a memory write that states a rule), placement_guard (a clone or worktree outside its home), main_checkout (an edit or commit in a fleet repo's main checkout), policy_guard (the repo's policy.json) and gh_guard

@@ -1,15 +1,15 @@
 """Install links olivercode onto the PATH and writes no validate-queue file (#1315). Every test runs in a temp HOME."""
 
 import os
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, quiet, temp_dir
+from _support import REPO_ROOT, quiet, temp_dir
 
-launcher = load_script("scripts/olivercode", "olivercode_launcher_shim")
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_install, cmd_health, queue_shim  # noqa: E402
-
 
 
 class HomeCase(unittest.TestCase):

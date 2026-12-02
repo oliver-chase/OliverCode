@@ -1,4 +1,4 @@
-"""The one PreToolUse hook that runs the commit, placement, policy and GitHub guards in a single process."""
+"""The one PreToolUse hook that runs the PreToolUse guards in a single process."""
 
 import contextlib
 import io
