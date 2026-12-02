@@ -1,6 +1,6 @@
 # OliverCode
 
-OliverCode is a harness for Claude Code. An agent is the model plus its harness. OliverCode drives Claude Code headless, through the owner's signed-in subscription, with no API key and no per-token billing, and wraps each run in rounds that run the repo's own validation and feed failures back. It adds the shared instructions, skills, commit gates, fleet checks and checks that direct and check every session.
+OliverCode is a harness for Claude Code. An agent is the model plus its harness. OliverCode drives Claude Code headless, through the owner's signed-in subscription, with no API key and no per-token billing, and wraps each run in rounds that run the repo's own validation and feed failures back. It adds the shared instructions, skills, commit gates, checks across your repos, and checks that direct and check every session.
 
 Every project gets the same rules, skills, templates and repository checks, and keeps its own code and local configuration.
 
@@ -14,7 +14,7 @@ What the harness covers today:
 - Machine health and placement checks, plus scheduled jobs that report on boards with no model call
 - A GitHub budget that every session shares
 
-Also in place: a check that policy cannot turn off silently. Failures are reported, and none becomes a story, a gate or an issue edit by itself. Fresh-clone portability, second-device sync and honest token counts are tracked on the backlog.
+Also in place: a check that policy cannot turn off silently. Failures are reported. Bug intake and a drain's failing base file a story; no failure becomes a gate or an issue edit by itself. Fresh-clone portability, second-device sync and honest token counts are tracked on the backlog.
 
 ## Install
 
@@ -66,7 +66,7 @@ Each ticket gets a cook who starts fresh and leaves when the plate goes out, whi
 ## Using it well
 
 - Work in one thread per topic, and start a fresh one when it grows long
-- Never ask a thread for status or run `olivercode status`
+- Never ask a thread for status. Run `olivercode status`
 - Say what you want once and let the runner build it
 - Keep a story small and name its files
 - Never start a builder in a chat: `olivercode dispatch N` builds a board story without one
@@ -169,7 +169,7 @@ Four things differ in a fork. This repository is public. Get the code by cloning
 
 ## Status
 
-`VERSION` holds the current version, MAJOR.MINOR.PATCH, cut once per day of activity as [`docs/VERSIONING.md`](docs/VERSIONING.md) describes, and `CHANGELOG.md` lists what each version changed. `olivercode health` still prints how many commits a checkout is behind upstream and what they are, and the `stable` tag marks the last commit the owner confirmed. It runs on macOS and Linux with `git`, `bash`, `python3` and `perl`, and `gh` with `jq` for the backlog scripts. `bash scripts/validate.sh` proves the gates, docs, references and tests in one run.
+`VERSION` holds the current version, MAJOR.MINOR.PATCH, cut once per day of activity as [`docs/VERSIONING.md`](docs/VERSIONING.md) describes, and `CHANGELOG.md` lists what each version changed. `olivercode health` still prints how many commits a checkout is behind upstream and what they are, and the `stable` tag marks the last commit the owner confirmed. It runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, and `gh`. `bash scripts/validate.sh` proves the gates, docs, references and tests in one run.
 
 ## License
 

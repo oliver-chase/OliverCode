@@ -1,4 +1,5 @@
 # OliverCode agent rules
+Backlog config: docs/backlog-config.json
 Resolve `$OC`, the OliverCode repo, once, and read bare paths such as `scripts/validate.sh` as this repo. Never hardcode machine paths.
 ```bash
 OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"; [ -f "$OC/docs/RULES.md" ] || echo "OliverCode not installed. See its docs/SETUP.md"
