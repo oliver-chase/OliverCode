@@ -40,7 +40,7 @@ class TestSplit(unittest.TestCase):
 
     def test_a_wait_past_14_days_is_flagged_and_a_short_one_is_not(self):
         far = intake.plan([story(6, "a.py", extra="Wait until 2027-02-01 for the data window.")], TODAY)["waits"]
-        self.assertIn("do it now or close it", far[6])
+        self.assertIn("rewrite it to", far[6])
         self.assertEqual(intake.plan([story(7, "a.py", extra="Wait until 2026-11-30 for data.")], TODAY)["waits"], {})
         self.assertEqual("30 days", intake.long_wait("after 30 days of data"))
 
