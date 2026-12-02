@@ -3,7 +3,7 @@
 It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), adds that number to a lone commit that names no story (#1819), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819) and an assertion moved into an existing test file the commit edits (#1951); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484).
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566), unless the section starts with `Nothing` (#1796).
 
@@ -727,7 +727,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     `excused` holds the assertion lines of the declared tests the commit deletes whole. Only those the diff removes are left out of the count, and an
     added assertion with the text of one is that line moved, so it makes up for no other removal (#1484).
     `before` and `after` hold the sources of the Python test files the commit deletes or edits, as they were and as the edited ones are now, and
-    `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one has moved: each new statement
+    `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one, or added to an edited one, has moved: each new statement
     covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
     still matches when only such a base name became such a new one (#1584). `followed` holds the (file, line) of each added skip that
     only follows a removed re-export (#1625), names repeated skips once or moved with its file (#1819), and `guarded` that of each line whose every `|| true` ends a guard in a
@@ -743,6 +743,9 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
             counted.add(("+", path, line))
     new = [(path, key, numbers) for path, key, numbers in _asserting(added or {})
            if not any(("+", path, n) in counted for n in numbers)]  # the copy of a declared removal covers nothing else
+    put = {(path, line) for path, line, sign, _, _ in rows if sign == "+"}  # a statement of an edited test file whose assertion lines the diff adds is a copy too (#1951)
+    new += [(path, key, numbers) for path, key, numbers in _asserting(after or {})
+            if all((path, n) in put and ("+", path, n) not in counted for n in numbers)]
     held = _asserting(before or {})
     # a statement has left its file when the file holds it fewer times than before and the diff removes its assertion lines
     spare = Counter((path, key) for path, key, _ in held) - Counter((path, key) for path, key, _ in _asserting(after or {}))
@@ -801,7 +804,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]
     changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
     added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)}
-    left = [(s, p) for s, p in changed if added and s != "A" and p.endswith(".py") and TEST_FILE.search(p)]  # a test can move only into a new file
+    left = [(s, p) for s, p in changed if s != "A" and p.endswith(".py") and TEST_FILE.search(p)]
     before = {p: gitfiles.run(wt, "show", f"{since}:{p}").stdout for _, p in left}
     after = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in left if s != "D"}
     # shortcut: a module goes by its file's name, so a new package's folder name is none; upgrade when a move into a package is refused
