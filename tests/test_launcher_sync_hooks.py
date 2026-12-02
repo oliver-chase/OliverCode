@@ -514,7 +514,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
                 runs = [lambda: quiet(launcher.command_bootstrap, REPO_ROOT, repo, False)]
                 if synced:
                     runs.insert(0, lambda: self.sync(commit=False))
-                    self.assertFalse(cmd_fleet.hook_plan(self.oc, repo, True).hooks)  # the daily repair
+                    self.assertFalse(cmd_fleet.hook_plan(self.oc, repo, True, cmd_fleet.repo_gates.hook_templates(self.oc)).hooks)  # the daily repair
                 for run in runs:
                     code, out = run()
                     self.assertEqual(0, code, out)

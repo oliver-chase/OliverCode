@@ -275,7 +275,7 @@ def _repair(path: Path, gaps: list, story: int | None, fix: bool, problems: list
         problems.append(_problem(text, fixable=True, fixed=done))
 
 
-def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list) -> None:
+def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list, templates: Path) -> None:
     """Update the hook files and test runner copy the plan names, citing the repair story, or report why they are left (#1645)."""
     from lib import cmd_fleet
     problems.extend(_problem(note) for note in plan.notes)
@@ -287,7 +287,7 @@ def _hooks(path: Path, plan, story: int | None, fix: bool, problems: list) -> No
     elif not story:
         problems.append(_problem(f"{path.name}: {what} not updated, because there is no repair story to cite"))
     else:
-        problems.extend(_problem(text, fixable=True, fixed=done) for text, done in cmd_fleet.repair_hooks(local_config.OC_ROOT, path, plan, story))
+        problems.extend(_problem(text, fixable=True, fixed=done) for text, done in cmd_fleet.repair_hooks(local_config.OC_ROOT, path, plan, story, templates))
 
 
 def _problem(text: str, fixable: bool = False, fixed: bool = False):
@@ -302,14 +302,15 @@ def check(cfg, fix: bool) -> list:
     from lib.health_checks import Gap
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
+    templates = cmd_fleet.repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
     for path in adopted(cfg):
         held = _fast_forward(path, fix, problems)
         gaps = _gaps(path)
-        plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed)
+        plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
         if plan.due:
             gaps.append(Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)
         if not held:  # a commit would stop the accepting pull from fast-forwarding
             _repair(path, gaps, story, fix, problems)
-            _hooks(path, plan, story, fix, problems)
+            _hooks(path, plan, story, fix, problems, templates)
     return problems

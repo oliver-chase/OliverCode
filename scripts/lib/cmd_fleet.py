@@ -233,10 +233,7 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
     if not changed:
         return say("nothing to commit")
     kind = " and ".join((["hook files"] if changed != [RUNNER] else []) + (["test runner"] if RUNNER in changed else []))
-    message = (f"Sync the managed {kind} from OliverCode ({story})\n\n"
-               f"This repo now matches OliverCode's current copy of its {kind}.\n\n"
-               f"No test: managed {kind} copied from OliverCode\nSize: XS\n")
-    say(commit_changes(repo_path, changed, message))
+    say(commit_changes(repo_path, changed, _message(kind, story, f"This repo now matches OliverCode's current copy of its {kind}.")))
 
 
 def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: str, commit: bool, story: str | None,
@@ -437,7 +434,7 @@ class HookPlan(NamedTuple):
         return self.hooks or self.runner
 
 
-def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
+def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookPlan:
     """Read only: what the daily repair would update in one adopted repo. Nothing is updated where a check would go (docs/GATES.md,
     "Kept hooks"), where a hook file or the runner copy holds uncommitted work, where a path leads outside the repo, where the visibility
     cannot be read, or where the repo runs its own hooks folder. The notes name each of those that applies."""
@@ -447,8 +444,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
     if unread:
         return HookPlan(False, False, False, [f"{root.name}: its visibility cannot be read ({unread}), so its hooks and test runner are not updated"])
     private = visibility != "public"
-    templates = repo_gates.hook_templates(oc_root)
-    hooks = (bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
+    hooks =(bool(repo_gates.hook_problems(root, templates, private, committed=False)) or (root / ".githooks" / "pre-commit-private").exists()
              or _has_queue_block(root))
     runner = _runner_state(oc_root, root)
     notes = [f"{root.name}: {RUNNER} matches no shipped copy, so it is left unchanged"] if runner == "edited" else []
@@ -468,12 +464,17 @@ def hook_plan(oc_root: Path, root: Path, listed: bool) -> HookPlan:
     return HookPlan(hooks, runner == "older", private, notes)
 
 
-def _message(kind: str, story: int, name: str) -> str:
-    return (f"Sync the managed {kind} from OliverCode (#{story})\n\nDaily maintenance copies OliverCode's current {kind} into {name}.\n\n"
+def _message(kind: str, ref: str, body: str) -> str:
+    """The one commit message a sync or a repair writes for a managed copy: its subject cites REF, and BODY says why (#1897)."""
+    return (f"Sync the managed {kind} from OliverCode ({ref})\n\n{body}\n\n"
             f"No test: managed {kind} copied from OliverCode\nSize: XS\n")
 
 
-def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int) -> list[tuple[str, bool]]:
+def _daily(kind: str, root: Path) -> str:
+    return f"Daily maintenance copies OliverCode's current {kind} into {root.name}."
+
+
+def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, templates: Path) -> list[tuple[str, bool]]:
     """Write the hook files and the runner copy PLAN names, and commit each set alone, citing STORY. Nothing is pushed. A refused commit puts
     back every file it held and the repo's core.hooksPath, and the file's folder if the repair made it. Returns one (report line, committed)
     pair for each set (#1645)."""
@@ -485,11 +486,11 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int) -> list[
         rels = [rel for rel in before if rel != RUNNER]
         changed, said = [], "nothing to commit"
         try:
-            _install_hook_pair(root, repo_gates.hook_templates(oc_root), private_repo=plan.private)
+            _install_hook_pair(root, templates, private_repo=plan.private)
             _remove_queue_block(root)
             changed = [rel for rel in rels if _differs(root, rel, before[rel])]
             if changed:
-                said = gitfiles.commit_changes(root, changed, _message("hook files", story, root.name))
+                said = gitfiles.commit_changes(root, changed, _message("hook files", f"#{story}", _daily("hook files", root)))
         except (OSError, subprocess.CalledProcessError) as exc:
             changed, said = rels, f"not committed, a file could not be written ({exc})"
         if said.startswith("committed "):
@@ -509,7 +510,7 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int) -> list[
     if plan.runner:
         try:
             (root / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
-            said = gitfiles.commit_changes(root, [RUNNER], _message("test runner", story, root.name))
+            said = gitfiles.commit_changes(root, [RUNNER], _message("test runner", f"#{story}", _daily("test runner", root)))
         except OSError as exc:
             said = f"not committed, the file could not be written ({exc})"
         if said.startswith("committed "):

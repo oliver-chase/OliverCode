@@ -246,7 +246,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     if made_dirs:
         print(f"  directories: {', '.join(made_dirs)}")
 
-    # Placeholders the template ships, filled from the target's and this checkout's origin remotes.
+    # Placeholder the template ships, filled from the folder name.
     from lib.backlog_setup import origin_owner_name
     target_origin = origin_owner_name(target)
     fills = {"<Repo>": target.name}
