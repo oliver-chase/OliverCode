@@ -380,6 +380,12 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
         lines = before.split("\n")
         gone.append(entry)
         excused.setdefault(path, set()).update(n for n in range(first, last + 1) if ASSERT.search(lines[n - 1]))
+    for path in excused:  # a file deleted whole with every test named takes its helpers' assertions too (#1956)
+        old = _test_functions(gitfiles.run(wt, "show", f"{since}:{path}").stdout)
+        named = {e.partition("::")[2] for e in gone if e.startswith(f"{path}::")}
+        if not gitfiles.run(wt, "show", f"HEAD:{path}").stdout and all(any(q == n or q.endswith(f"::{n}") for n in named) for q in old or () if q.split("::")[-1].startswith("test")):
+            lines = gitfiles.run(wt, "show", f"{since}:{path}").stdout.split("\n")
+            excused[path] = {n for n, text in enumerate(lines, 1) if ASSERT.search(text)}
     return gone, excused
 
 
