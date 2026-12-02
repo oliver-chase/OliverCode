@@ -23,6 +23,7 @@ from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
 
+from lib import run_lock
 from lib.cli import MIN_PYTHON, python_version
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
@@ -115,23 +116,13 @@ def _remove(folder: str) -> None:
         agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:  # a process another user runs is alive
-        return True
-    return True
-
-
 def leftovers(base: str | None = None) -> list[Path]:
     """The run folders in the temp folder whose runner is gone, so a crash left them and no process holds them (#1617). A folder whose
     runner is alive, or whose name carries no pid, is never listed."""
     found = []
     for path in Path(base or BASE).glob(f"{RUN_PREFIX}*"):
         owner = re.fullmatch(rf"{RUN_PREFIX}(\d+)-.*", path.name)
-        if owner and path.is_dir() and not path.is_symlink() and not _alive(int(owner.group(1))):
+        if owner and path.is_dir() and not path.is_symlink() and not run_lock.pid_alive(int(owner.group(1))):
             found.append(path)
     return sorted(found)
 

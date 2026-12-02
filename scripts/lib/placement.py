@@ -340,8 +340,8 @@ PROTECTED_REMOTE_BRANCHES = {"main", "master", "develop"}
 
 def _default_ref(repo: Path) -> str:
     """The default branch as a remote-tracking ref: origin's HEAD when it names one, else origin/main."""
-    head = gitfiles.run(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", timeout=30)
-    return head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else "origin/main"
+    from lib import agent_loop  # local import: agent_loop imports modules that import this one
+    return f"origin/{agent_loop.default_branch(repo)}"
 
 
 def _open_pr(repo: Path, name: str) -> bool:

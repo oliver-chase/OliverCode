@@ -372,7 +372,10 @@ def _current_branch(repo: str, rest: list[str]) -> str:
     before = rest[:rest.index("push")] if "push" in rest else []
     if "-C" in before and before.index("-C") + 1 < len(before):
         where = os.path.join(where, before[before.index("-C") + 1])
-    done = subprocess.run(["git", "-C", where, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True)
+    try:
+        done = subprocess.run(["git", "-C", where, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
     return done.stdout.strip()
 
 
@@ -390,11 +393,16 @@ def _deleted_branches(rest: list[str]) -> list[str]:
     return [w[1:].removeprefix("refs/heads/") for w in positional if w.startswith(":")]
 
 
+def _without_push_options(rest: list[str]) -> list[str]:
+    """The push words with each `-o VALUE` and `--push-option VALUE` pair removed, so a value is never read as a remote or branch."""
+    return [w for i, w in enumerate(rest) if w not in ("-o", "--push-option") and not (i and rest[i - 1] in ("-o", "--push-option"))]
+
+
 def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
     """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so
     `local:refs/heads/x` names x. A push with no refspec, such as a bare `git push`, updates the checked-out branch.
     A delete (`--delete`, `-d` or `:x`) and a tag push name none."""
-    whole, rest = rest, rest[rest.index("push") + 1:] if "push" in rest else rest
+    whole, rest = rest, _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
     if any(w in ("--delete", "-d", "--tags") for w in rest):
         return []
     positional = [w for w in rest if not w.startswith("-")]
@@ -415,7 +423,7 @@ def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
 
 def _other_remote(rest: list[str]) -> bool:
     """True when a `git push` names a remote besides origin or rewrites history with a lease. A bare push and a push to origin go to the repo's own remote."""
-    rest = rest[rest.index("push") + 1:] if "push" in rest else rest
+    rest = _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
     if any(w.startswith("--force-with-lease") for w in rest):
         return True
     words = [w for w in rest if not w.startswith("-")]
@@ -425,7 +433,7 @@ def _other_remote(rest: list[str]) -> bool:
 def _default_branch(repo: str) -> str:
     try:
         done = subprocess.run(["git", "-C", repo or ".", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=5)
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.SubprocessError):
         return "main"
     return done.stdout.strip().removeprefix("origin/") or "main"
 
@@ -480,7 +488,7 @@ def _forbidden_install(policy: dict, name: str, rest: list[str]) -> Decision | N
 
 ALLOWED_HOSTS = "api.github.com and the loopback addresses (localhost, 127.0.0.0/8 and ::1)"
 # The options of curl 8.7 and GNU wget that take a value, so a value is never read as an address.
-VALUE_SHORT = {"curl": set("AbcCdDeEFHKmoPQrtTuUwxXyYz"), "wget": set("aABDeiIloOPQtTUwX")}
+VALUE_SHORT = {"curl": set("AbcCdDeEFHKmoPQrtTuUwxXyYz"), "wget": set("aABDeiIloOPQRtTUwX")}
 VALUE_LONG = {
     "curl": set("""abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to
         continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary data-raw data-urlencode
