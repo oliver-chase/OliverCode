@@ -112,12 +112,15 @@ def default_branch(cwd: str | Path) -> str:
     main, master and develop that origin holds, else main."""
     if (engine := setting("engineBranch")) and is_engine_repo(cwd):
         return engine
-    ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True)
-    if ran.returncode == 0 and ran.stdout.strip():
-        return ran.stdout.strip().removeprefix("origin/")
-    for name in ("main", "master", "develop"):
-        if subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}"], capture_output=True).returncode == 0:
-            return name
+    try:
+        ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=30)
+        if ran.returncode == 0 and ran.stdout.strip():
+            return ran.stdout.strip().removeprefix("origin/")
+        for name in ("main", "master", "develop"):
+            if subprocess.run(["git", "-C", str(cwd), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{name}"], capture_output=True, timeout=30).returncode == 0:
+                return name
+    except (OSError, subprocess.SubprocessError):
+        pass
     return "main"
 
 

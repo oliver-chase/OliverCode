@@ -171,6 +171,7 @@ class TestEvaluate(unittest.TestCase):
             ("git push origin :feat", "main", None),
             ("git push origin refs/tags/v1", "main", None),
             ("ALLOW_BRANCH_PUSH=1 git push origin feat", "main", None),
+            ("git push -o ci.skip origin main", "main", None),
             ("git push upstream main", None, ("ask", "triggers.push")),
             ("git -C /tmp/x push fork main", None, ("ask", "triggers.push")),
         ]
@@ -369,7 +370,7 @@ class TestHeadlessDownload(unittest.TestCase):
         for command in ("gh api repos/o/r/issues/1", "curl -s https://api.github.com/repos/$OWNER/r", "curl localhost:8000/health",
                         "curl -fsS http://127.0.0.1:8000/ -o out.json", "curl http://127.9.9.9/", "curl -g 'http://[::1]:80/'",
                         'curl -H "Authorization: Bearer $TOKEN" -d "$BODY" https://api.github.com/x', "wget -qO- http://localhost",
-                        "wget -nv -x http://localhost/f", "curl --version", "curl --help all", "curl http://localhost 2>/dev/null | head",
+                        "wget -nv -x http://localhost/f", "wget -R html http://localhost/x", "curl --version", "curl --help all", "curl http://localhost 2>/dev/null | head",
                         "curl http://localhost > out.txt # then check x.example",
                         "curl http://localhost -d '<a/>'", 'curl http://localhost -d "a \\\n # b"', "curl http://localhost/{a,b}", "pip install requests", "npm install left-pad",
                         "brew install curl", "git commit -m 'curl x.example'", "cat <<EOF\ncurl x.example\nEOF",
