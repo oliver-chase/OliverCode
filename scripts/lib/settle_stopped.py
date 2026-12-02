@@ -35,7 +35,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, gitfiles, intake, local_config, repo_name_guard, usage_sessions
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, gitfiles, intake, local_config, repo_name_guard
 from lib.fleet_name_check import fleet_names
 from lib.open_issues import owner_gated, priority
 
@@ -106,7 +106,7 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {}
     for row in intake.run_rows():
         story = re.fullmatch(r"story-(\d+)", str(row.get("story")))
-        if (story and row.get("stage") == "stopped" and usage_sessions.runner(row) == "drain" and cmd_status._epoch(row.get("at")) >= int(since)
+        if (story and row.get("stage") == "stopped" and intake.runner(row) == "drain" and cmd_status._epoch(row.get("at")) >= int(since)
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):
             found.setdefault(int(story[1]), []).append(row)
     return found
@@ -382,7 +382,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         tail = "\n".join(said)
         # shortcut: review() logs the reply as the story's own review row, so a failed one drops the model step-up its last build earned; give it a row of its own once one is missed
 
-        def ask(brief: str, said: str) -> dict:
+        def review_with(brief: str, said: str) -> dict:
             nonlocal limited
             reply = review(task, io.repo, session, said, say=lambda *_: None, brief=brief, attempts=1)  # nothing it says is printed before it is checked
             limited = bool(reply.get("usage_limit"))
@@ -391,9 +391,9 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         def second(proposal: str) -> dict | None:
             if spent_out() or not allowed():
                 return None
-            return ask(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
+            return review_with(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
 
-        reply = ask(JUDGE_BRIEF, tail)
+        reply = review_with(JUDGE_BRIEF, tail)
         if question and reply["verdict"] != "none" and parse(reply["text"]):  # a verdict spends the answer; a review that gives none keeps it for the next run (#1869)
             judged = True
             repo.setdefault("answers", []).append(question["id"])
@@ -597,7 +597,7 @@ def groom_move(io, repo: dict, fresh: dict, snapshot: dict, n: int, target: str,
     return f"Moved #{n} from {current} to {target}."
 
 
-def groom_block(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, reason: str) -> str:
+def groom_block(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int) -> str:
     issue = fresh.get(n)
     if issue is None or m not in fresh or n == m:
         return f"Not blocked: #{n} and #{m} must both be open."
@@ -723,7 +723,7 @@ def groom(record: dict, repo: dict, io, may_review, review=agent_loop.review, sw
         elif op["op"] == "MOVE":
             say(groom_move(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
         elif op["op"] == "BLOCK":
-            say(groom_block(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
+            say(groom_block(io, repo, fresh, snapshot, n, op["args"][1]))
         elif op["op"] == "UNBLOCK":
             say(groom_unblock(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
         else:

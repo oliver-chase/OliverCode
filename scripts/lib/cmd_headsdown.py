@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped, usage_sessions
+from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
@@ -291,7 +291,7 @@ def wait(repo: dict, state: str, why: str) -> None:
 
 
 def landed_rows(repo: dict) -> list[dict]:
-    return [row for row in intake.run_rows() if row.get("stage") == "landed" and usage_sessions.runner(row) == "drain" and row.get("repo") == repo["name"]
+    return [row for row in intake.run_rows() if row.get("stage") == "landed" and intake.runner(row) == "drain" and row.get("repo") == repo["name"]
             and row.get("slug", repo["slug"]) == repo["slug"]]
 
 

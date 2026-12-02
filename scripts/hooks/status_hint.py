@@ -378,7 +378,7 @@ def spend_line(data: dict) -> str:
         builds = set((marks / "build-sessions").read_text(encoding="utf-8").split())
     except OSError:
         builds = set()
-    builds |= {row.get("session") for row in intake.run_rows() if usage_sessions.runner(row) == "drain"}
+    builds |= {row.get("session") for row in intake.run_rows() if intake.runner(row) == "drain"}
     built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
     try:
         mark_path(shown).touch(exist_ok=False)

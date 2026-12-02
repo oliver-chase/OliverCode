@@ -486,7 +486,7 @@ class TestLandChatTelemetry(Base):
         self.assertEqual(0, code)
         rows = self.rows()
         self.assertEqual(["claimed", None, None, "landed"], [r.get("stage") for r in rows])
-        self.assertEqual(["thread", "thread", "subagent", "thread"], [usage_sessions.runner(r) for r in rows])
+        self.assertEqual(["thread", "thread", "subagent", "thread"], [intake.runner(r) for r in rows])
         self.assertEqual("S", rows[0]["size"])
         self.assertEqual(began, rows[0]["at"])
         self.assertLess(rows[0]["at"], rows[-1]["at"])

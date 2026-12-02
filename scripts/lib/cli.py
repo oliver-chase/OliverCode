@@ -136,6 +136,16 @@ def take_flag(argv: list[str], flag: str) -> tuple[bool, list[str]]:
     return flag in argv, [a for a in argv if a != flag]
 
 
+def take_value(argv: list[str], flag: str) -> tuple[str | None, list[str]]:
+    """Pull `flag VALUE` out of argv. Returns (the value, or None when there is none, the remaining args); a caller tells a missing value from an absent flag by whether the flag is in argv."""
+    if flag not in argv:
+        return None, argv
+    at = argv.index(flag)
+    if at + 1 >= len(argv):
+        return None, argv[:at]
+    return argv[at + 1], argv[:at] + argv[at + 2:]
+
+
 def require_dir(path: Path) -> bool:
     """True when `path` is a directory; otherwise prints the launcher's one error line and returns False."""
     if path.is_dir():

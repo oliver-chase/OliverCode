@@ -204,13 +204,17 @@ class Sizes(Case):
     def test_each_folder_that_exists_is_reported_with_its_size_and_none_is_removed_counted_or_queued(self):
         support = self.user / "Library" / "Application Support" / "Claude"
         folders = [self.user / ".npm", storage.tool_cache("pip"), storage.tool_cache("brew"), self.user / ".cache",
-                   self.base / f"claude-{os.getuid()}", self.user / ".claude" / "projects", support / "side-session-notes", self.home / "backups"]
+                   self.base / f"claude-{os.getuid()}", self.user / ".claude" / "projects", support / "side-session-notes", self.home / "backups",
+                   self.user / "Library" / "Caches"]
         files = [self.file(folder / "kept", "x" * 2048) for folder in folders]
         files += [self.file(self.repos / name / "__pycache__" / "a.pyc", "x" * 1024) for name in ("shop", "site")]
         found = storage.sizes(self.repos)
         texts = "\n".join(p.text for p in found)
         for folder in folders:
-            self.assertRegex(texts, rf"(?m): {folder} holds [\d.]+ KB$")
+            if any(folder != other and folder.is_relative_to(other) for other in folders):  # a folder inside a listed one has no line of its own (#1906)
+                self.assertNotIn(f": {folder} holds", texts)
+            else:
+                self.assertRegex(texts, rf"(?m): {folder} holds [\d.]+ KB$")
         self.assertIn(f"Python cache folders: 2 under {self.repos} hold 2.0 KB", texts)
         self.assertNotIn(".cargo", texts)  # a folder that does not exist has no line
         code, out = quiet(maintain.report, found, True)
