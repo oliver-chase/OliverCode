@@ -54,6 +54,17 @@ This query reads the item ID for one known issue and costs one GraphQL call. Pic
 gh api graphql -f query="{ repository(owner: \"$(jq -r '.repoOwner' "$CONFIG")\", name: \"$(jq -r '.repoName' "$CONFIG")\") { issue(number: <n>) { projectItems(first: 5) { nodes { id project { number } } } } } }"
 ```
 
+## Complete a story
+
+`complete_story.py` refuses a close that fails any check the skill lists, and a refused check changes nothing. A failed write names what landed.
+
+- **OliverCode repo:** a story in the OliverCode repo closes only when the installed checkout at `$OC` holds its commits. A checkout that is behind is updated once with `olivercode update` and checked again. A story that changes a hook needs that hook entry in `~/.claude/settings.json`.
+- **Launchd job:** a story whose files define or schedule a launchd job (a `launchd.job` or `launchd.schedule` call, or a plist `Label`) needs that job loaded. A label listed only as data, such as in the feature register, is not demanded. Proving a story with a scheduled job needs macOS.
+- **Live line:** the closing comment ends with a `Live:` line naming the installed commit and each hook entry or job label that proves the fix is active. A story at or above `closeGateFromIssue` ends its comment with `Closed by complete_story.py.` instead, which the sweep's `close-gate` dimension reads.
+- **Push and epic evidence:** `log_action.py --role builder` refuses an unpushed commit too, and an epic's `--evidence` holds `Run output:` as a story's does.
+- **Report close:** the drain adds `--report` for a story whose work was already met, once a fresh reader passed its report. No builder entry or commit is needed, `Run output:` is, and a branch `story/N` with a commit the default branch lacks refuses it.
+- **Unlogged build:** a story another session built but never logged needs its builder logged first with `log_action.py --role builder --agent-from-commit --commit HASH`.
+
 ## Baseline check
 
 `python3 scripts/check_board_hygiene.py --config CONFIG --verify-baseline` reads the Project's field list from `gh`. `--fields-file FILE` compares a saved `gh project field-list --format json` output with no network call. A config with no option ID for a baseline lane such as QA stays valid: add the lane to the Project, then copy its option ID from the field list into the config. `olivercode backlog-setup DIR --apply` makes the changes the check asks for and keeps every item's field values. Built-in workflows do not appear in the field list, so a pull-request workflow on the Project is turned off by hand.

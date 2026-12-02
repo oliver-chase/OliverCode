@@ -386,6 +386,7 @@ class ForkGuard(unittest.TestCase):
 
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
+        self.assertIn("closeGateFromIssue", json.loads(example.read_text(encoding="utf-8")))  # a key the close gate reads
         with self.assertRaises(SystemExit) as raised:
             bh.load_config(example)
         self.assertIn("placeholder", str(raised.exception))
