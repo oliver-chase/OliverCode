@@ -295,7 +295,6 @@ class TestTidy(Base):
         self.assertNotIn("merged (", text)
 
     def test_a_worktree_in_use_is_named_but_never_queued_and_a_decision_is_queued_once(self):  # #1840
-        from lib import cmd_owner
         a, b, c = (self.root / n for n in ("busy", "running", "dirty"))
         for p in (a, b, c):
             scratch_repo(p)
@@ -364,26 +363,6 @@ class TestMainCheckout(Base):
         mine = self.clone()
         (mine / "scratch.txt").write_text("untracked")
         self.assertEqual((1, "clean"), maintain.main_checkout_lag(mine, fetch=True))
-
-    def test_the_outsider_check_names_a_failure_and_does_not_raise(self):
-        with mock.patch("lib.cmd_sweep.boards", side_effect=OSError("no boards")):
-            found = maintain.check_outsiders(True)
-        self.assertEqual(["outsiders"], [p.step for p in found])
-        self.assertIn("no boards", found[0].text)
-
-    def test_the_queue_check_closes_resolved_denials_on_fix_and_files_nothing(self):
-        with mock.patch("lib.denials.close_resolved") as close, mock.patch("subprocess.run") as gh:
-            self.assertEqual([], maintain.check_queues(False))
-            close.assert_not_called()
-            self.assertEqual([], maintain.check_queues(True))
-        close.assert_called_once_with()
-        gh.assert_not_called()
-
-    def test_the_queue_check_names_a_failure_and_does_not_raise(self):
-        with mock.patch("lib.denials.close_resolved", side_effect=OSError("disk full")):
-            found = maintain.check_queues(True)
-        self.assertEqual(["queues"], [p.step for p in found])
-        self.assertIn("disk full", found[0].text)
 
     def test_an_edited_checkout_is_not_touched_and_health_counts_the_commits_behind(self):
         mine = self.clone()

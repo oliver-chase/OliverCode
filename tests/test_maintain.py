@@ -74,7 +74,6 @@ class TestMemory(Base):
             self.addCleanup(patch.stop)
 
     def test_low_memory_is_reported_with_the_largest_processes_and_queues_nothing(self):
-        from lib import cmd_owner
         self.levels = [2]
         problems = maintain.check_memory()
         _, out = quiet(maintain.report, problems, False)
@@ -83,7 +82,6 @@ class TestMemory(Base):
         self.assertEqual([], cmd_owner.open_items())
 
     def test_fixes_under_pressure_report_what_they_removed_and_the_figures_before_and_after(self):
-        from lib import cmd_owner
         steps = [maintain.Problem("run folders", "1 run folder(s) could not be removed", fixable=True, removed="1 run folder(s)"),
                  maintain.Problem("links", "links repaired", fixable=True, fixed=True), maintain.Problem("tidy", "2 worktree(s) stay")]
         self.levels = [1, 1]
@@ -270,7 +268,6 @@ class TestWorktrees(Base):
         git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
         wt = temp_dir(self) / "wt"
         git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
-        import shutil
         shutil.rmtree(wt)
         return repo
 
@@ -311,7 +308,6 @@ class TestBranches(Base):
     def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
-        import time
         found = maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)
         self.assertEqual(1, len(found))
         self.assertIn("old", found[0].text)
@@ -321,7 +317,6 @@ class TestBranches(Base):
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()
         git(repo, "worktree", "add", "-q", str(temp_dir(self) / "wt"), "done")
-        import time
         self.assertEqual([p for p in maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600) if "done" in p.text], [])
         self.assertIn("done", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
@@ -714,7 +709,6 @@ class TestRepoRepair(RepoRepairCase):
         self.assertNotIn("errorEpic", problems[0].text)
 
     def test_a_repo_left_unrepaired_is_tried_again_on_the_next_run_and_queues_no_owner_line(self):
-        from lib import cmd_owner
         self.gaps.return_value = self.GAP
         self.epic.return_value = ("owner/mine", 900, "gone")
         self.push_one_more()
@@ -856,7 +850,6 @@ class TestSetupRepair(RepoRepairCase):
         self.assertTrue((self.mine / ".olivercode" / "policy.json").is_file())
 
     def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
-        from lib import cmd_owner
         lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
 
         def health():
@@ -1228,7 +1221,6 @@ class TestFailureGaps(unittest.TestCase):
 
     def test_the_same_gate_failure_three_times_is_reported_and_no_candidate_is_written(self):
         """#1275: three identical failures, then the nightly run: the repeat is reported and nothing is filed or listed."""
-        from lib import failure_log
         for _ in range(3):
             failure_log.record("gate 4", "land interrupted", "r")
         with mock.patch("subprocess.run") as gh, mock.patch.object(maintain, "failure_gaps", return_value=[]):
@@ -1241,7 +1233,6 @@ class TestFailureGaps(unittest.TestCase):
 
     def test_a_repeat_gate_block_is_reported_with_its_count_and_time_and_queues_no_owner_step(self):
         """#1569: a gate blocked 3 or more times stays in the maintenance report, and the owner queue holds only owner steps."""
-        from lib import cmd_owner
         problem = maintain.Problem("blocker", "gate 4: land interrupted blocked 3 times, latest 2026-11-28T06:00:00Z", fixable=False)
         for _ in range(2):
             code, _ = quiet(maintain.report, [problem], True)
@@ -1252,7 +1243,6 @@ class TestFailureGaps(unittest.TestCase):
         self.assertNotIn("NEEDS A DECISION", log)
 
     def test_a_maintain_problem_that_needs_a_decision_still_queues_an_owner_step(self):
-        from lib import cmd_owner
         quiet(maintain.report, [maintain.Problem("placement", "repo out of place: /x. move it", fixable=False)], True)
         self.assertEqual(["maintain placement: repo out of place: /x. move it"],
                          [i["step"] for i in cmd_owner.open_items()])
@@ -1508,7 +1498,6 @@ class TestRunFolders(Base):
         self.assertIn(f"[WARN] temp folder {user} holds 3 entries and 0.0 GB; most common prefixes: shop (3)", warned)
 
     def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
-        from lib import cmd_owner
         (self.tmp / "one").write_text("x")
 
         def health():
