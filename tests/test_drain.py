@@ -162,7 +162,7 @@ class FakeIo:
     def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))
     def save_work(self, wt, n): return self.saves.get(n, [])
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
-    def landed(self, wt, n): return self.already or (n in self.on_main)
+    def landed(self, n): return self.already or (n in self.on_main)
     def policy_stop(self, n, wt): return self.stops.get(n)
     def read_report(self, i, wt, report): return self.verdict
     def queue_owner(self, n, stop): self.owner.append((n, stop))
@@ -684,7 +684,7 @@ class DrainCase(unittest.TestCase):
     def test_an_l_or_xl_story_is_skipped_for_splitting_and_the_rest_run(self):
         """#1307: a large story is split into S and M stories before it costs anything."""
         for size in ("L", "XL"):
-            self.assertIn("needs splitting into S and M stories", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size)))
+            self.assertIn("drain skips it until its Size is XS, S or M", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size)))
         for size in ("XS", "S", "M"):
             self.assertEqual("", cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
         io = FakeIo([issue(1, "Size: XL", size="XL"), issue(2)], cap=4)
@@ -698,7 +698,7 @@ class DrainCase(unittest.TestCase):
         _, out, _ = self.run_drain(io)
         self.assertEqual([1], io.started)
         self.assertEqual(1, out.count("its card says Size XL but its text says M"))
-        self.assertIn("needs splitting", cmd_drain.skip_reason(issue(2, "Size: L", size="S")))
+        self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S")))
         self.assertEqual("", cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
 
     def test_a_mismatched_card_is_set_from_the_text_and_a_parked_story_returns_when_its_cause_is_gone(self):
@@ -1066,6 +1066,10 @@ class DrainCase(unittest.TestCase):
                 mock.patch.object(check_board_hygiene, "load_items", side_effect=SystemExit("the board could not be read over REST")):
             self.assertIsNone(io.board_cards())
         self.assertEqual("the board could not be read over REST", io.unread)
+        io.slug = "o/r"
+        with mock.patch.object(cmd_drain, "fetch_open", return_value=None):  # a later REST failure leaves no earlier reason
+            self.assertIsNone(io.list_open())
+        self.assertEqual("", io.unread)
 
     def test_command_refuses_bad_arguments(self):
         self.assertEqual(quiet(cmd_drain.command_drain, [])[0], 2)
@@ -1488,7 +1492,7 @@ class TestRealIo(unittest.TestCase):
         (wt / "new.txt").write_text("new\n")
         git(wt, "add", "new.txt")
         git(wt, "commit", "-qm", "More work (#7)")
-        self.assertTrue(self.io.landed(wt, 7))
+        self.assertTrue(self.io.landed(7))
         self.assertEqual(1, self.io.commits(wt))
         pushed = []
         def land(worktree, n):
@@ -1507,7 +1511,7 @@ class TestRealIo(unittest.TestCase):
         closes = []
         self.io.close_by_script = lambda wt, n, why, stage="landed": closes.append(wt) or (True, "")
         self.io.landed_lead = lambda issue: None
-        self.io.landed = lambda wt, n: True
+        self.io.landed = lambda n: True
         self.assertFalse(self.io.pending(7))
         self.assertEqual((True, 0), cmd_drain._work_story(self.io, issue(7), state()))
         self.assertEqual([self.repo], closes)
@@ -1550,7 +1554,7 @@ class TestRealIo(unittest.TestCase):
             self.io.runner = lambda args: subprocess.CompletedProcess(args, code, text, "HTTP 502" if code else "")
             comments = []
             self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
-            self.io.pending, self.io.landed = lambda n: False, lambda wt, n: False
+            self.io.pending, self.io.landed = lambda n: False, lambda n: False
             self.io.comment = lambda n, body: comments.append(body)
             self.io.policy_stop = lambda n, wt: self.fail("a story with no builder was read for a policy stop")
             with mock.patch.object(cmd_drain.agent_loop, "run_loop") as run_loop:
@@ -1616,7 +1620,7 @@ class TestRealIo(unittest.TestCase):
                     if on_origin:
                         git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
                 io = cmd_drain.Io(repo, "o/r")
-                self.assertEqual(landed, io.landed(Path(wt or repo), n))
+                self.assertEqual(landed, io.landed(n))
                 if count is not None:
                     self.assertEqual(count, io.commits(repo))
 
@@ -1626,13 +1630,13 @@ class TestRealIo(unittest.TestCase):
                        env=git_env(GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"), check=True, capture_output=True)
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.io.claim_start[7] = time.time()
-        self.assertFalse(self.io.landed(self.repo, 7))
+        self.assertFalse(self.io.landed(7))
         for n in (7, 8):  # #1451: a close is refused for a commit older than the claim and for no commit at all
             self.assertEqual((False, f"no commit for (#{n}) is on origin/main"), self.io.close_by_script(self.repo, n, "pushed"))
         self.io.claim_start[7] = time.time() - 3600
         git(self.repo, "commit", "--allow-empty", "-qm", "Rest of the thing (#7)")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.assertTrue(self.io.landed(self.repo, 7))
+        self.assertTrue(self.io.landed(7))
 
     def test_close_by_script_logs_the_commit_and_gives_the_gate_a_run_output_line(self):
         git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
@@ -1859,7 +1863,7 @@ class TestRealIo(unittest.TestCase):
 
         self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
         self.io.build = lambda *a: {"done": True, "tokens": 1}
-        self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda wt, n: False
+        self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda n: False
         self.io.land = lambda wt, n: (False, "RESULT validate-failed")
         with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(cmd_drain, "notify"), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
                 mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):

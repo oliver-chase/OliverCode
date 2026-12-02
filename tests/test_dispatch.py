@@ -61,7 +61,7 @@ class RunIo:
         self.steps.append("build")
         self.issue = issue
         return self.builds.pop(0) if self.builds else {"done": True, "reason": "ok", "rounds": 1, "tokens": 5, "summary": ""}
-    def landed(self, wt, n): return n in self.on_main
+    def landed(self, n): return n in self.on_main
     def pending(self, n): return False
     def commits(self, wt): return 1
     def land(self, wt, n):

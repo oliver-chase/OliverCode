@@ -39,8 +39,8 @@ HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a s
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (
     "Use interactive Claude Code for thinking and collaboration; delegate explicitly when you want OliverCode to take responsibility for execution.",
-    "Describe the outcome, constraints and what done looks like; OliverCode should handle the planning and task mechanics.",
-    "Let OliverCode determine scope, split work and identify dependencies when doing so improves the result.",
+    "Describe the outcome, constraints and what done looks like; OliverCode builds from that without needing the steps.",
+    "Say what the story depends on; OliverCode builds only the stories on its board that are Ready.",
     "Use `olivercode status` to see progress, blockers, completed work and decisions that need you.",
     "Keep owner decisions for genuine trade-offs, permissions, production actions and ambiguous requirements.",
     "Use `olivercode dispatch N` and `olivercode drain REPO` to run queued stories.",
@@ -59,7 +59,7 @@ EXAMPLE = (
 # The commands by what the owner wants to do. Every command the launcher lists appears once.
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
-    ("Check and maintain your setup", "health · maintain · limits · place · clean"),
+    ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "status · status digest · owner · handoff"),

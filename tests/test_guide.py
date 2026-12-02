@@ -16,8 +16,6 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir
 launcher = load_script("scripts/olivercode", "olivercode_launcher_guide")
 from lib import cli, cmd_guide, cmd_health, cmd_install, cmd_owner, local_config  # noqa: E402
 
-# The fleet commands #1286 removes. The guide names none of them.
-FLEET = ("discover", "policy")
 # The headings the approved copy prints, in order.
 HEADINGS = ("How work runs", "How the work is split", "Getting started", "How it works", "An example", "Using it well",
             "What to use when", "Commands", "Your projects, your rules")
@@ -487,7 +485,7 @@ class TestGuide(LocalFile):
     def test_prints_every_command_and_every_skill_with_its_phrases(self):
         code, text = self._guide()
         self.assertEqual(code, 0)
-        for name in set(_names()) - set(FLEET):
+        for name in set(_names()):
             self.assertIn(name, text)
         _, skills = quiet(cmd_guide.command_guide, REPO_ROOT, "skills")
         rows = cmd_guide.skill_triggers(REPO_ROOT)
@@ -533,10 +531,8 @@ class TestApprovedCopy(unittest.TestCase):
         self.assertTrue(named)
         self.assertEqual(set(), named - set(_names()))
 
-    def test_the_guide_names_no_fleet_command(self):
+    def test_the_guide_names_no_retired_command(self):
         _, text = quiet(cmd_guide.command_guide, REPO_ROOT)
-        for name in FLEET:
-            self.assertNotRegex(text, rf"\b{name}\b", name)
         for gone in ("status publish", "candidates", "olivercode story", "status page", "guide city"):  # retired commands and topics the guide must not name
             self.assertNotIn(gone, text)
 
@@ -546,7 +542,7 @@ class TestCommandsByJob(unittest.TestCase):
         # A subcommand line such as `board groom` is listed under its launcher name, `board`.
         listed = [c for _, cmds in cmd_guide.COMMAND_SETS for c in cmds.split(" · ")]
         self.assertEqual(len(listed), len(set(listed)), "a command line appears twice")
-        self.assertEqual({c.split()[0] for c in listed}, set(_names()) - set(FLEET))
+        self.assertEqual({c.split()[0] for c in listed}, set(_names()))
 
     def test_the_commands_print_under_their_job_titles(self):
         _, text = quiet(cmd_guide.command_guide, REPO_ROOT)

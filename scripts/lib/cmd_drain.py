@@ -1,15 +1,4 @@
-"""Launcher command `drain`: `olivercode drain REPO` works a repo's open stories until none remain (#707).
-
-It lists open stories through REST (epics, claimed and owner-gated stories are skipped), orders them P0 first, starts headless builders one at a time while the computer has room, up to the builder cap,
-and never two whose stories name the same files, then drives each one run -> validate -> `olivercode land` -> comment and close on REST. A builder that crashes
-or times out restarts once on the same worktree. Every other stop is commented on the story and drain moves on. `olivercode dispatch N`
-builds one story through the same `work_story`. A drain whose own code moved under it starts itself again, and one whose validation calls a command
-that is gone starts no new story (#1480). The restarted drain leaves each story already stopped unless its text changed (#1783). A story whose validation fails the way the base branch's does is held with no restart (#1481). A base found failing
-files the P0 story that fixes it, unless an open story carries the failing line (#1787). A drain given
-an end time starts no new story or restart once it has passed (#1650), and neither does one whose recorded spend reached its cap (#1844). With `--hours` it hands the repos to a heads down run, which `--stop` stops, and
-while a run names a repo only that run starts its drains (#1652). It starts no builder while the disk is nearly full, and a run that ends on its own
-clears what runs leave (#1712). A builder that made no commit and changed no file closes its story only when a fresh reader passes its report as run output for
-every scenario, and otherwise the story waits in Backlog (#1793). Every outside effect goes through the `Io` object, so tests inject fakes and never touch the machine or GitHub.
+"""Launcher command `drain`: `olivercode drain REPO` works a repo's open stories until none remain.
 """
 
 from __future__ import annotations
@@ -167,7 +156,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> str:
     if needs:  # every missing card field in one line, so one round of edits is enough (#1511)
         return f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
     if (size := intake.size_of(issue)) in ("L", "XL"):  # the text's Size routes the builder, so it also decides the refusal (#1342)
-        return f"its Size is {size}, so it needs splitting into S and M stories"
+        return f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:
         return NO_AREA
@@ -255,6 +244,7 @@ def skipped_summary(skipped: dict, repo: str) -> str:
 class Io:
     """Every outside effect of a drain. Tests replace the methods; the defaults use REST, git, the headless loop and `olivercode land`."""
 
+    unread = ""  # why the last board read failed, empty when it did not
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
     last_start = float("-inf")  # the monotonic clock at this run's last builder start (#1672)
     base_output = ""  # the whole output of the latest failed base check (#1787)
@@ -364,6 +354,7 @@ class Io:
 
     def list_open(self) -> list[dict] | None:
         """The open stories, each with its board Status and Size attached, or None when either read fails (#1014)."""
+        self.unread = ""
         issues = fetch_open(self.slug)
         if issues is None:
             return None
@@ -634,7 +625,7 @@ class Io:
         ran = subprocess.run(["git", "-C", str(self.repo), "log", f"origin/{self.branch()}", "-n", "400", *self.since_claim(n), "--format=%H%x09%s"], capture_output=True, text=True)
         return next((line.split("\t")[0] for line in ran.stdout.splitlines() if f"(#{n})" in line), "")
 
-    def landed(self, worktree: Path, n: int) -> bool:
+    def landed(self, n: int) -> bool:
         """True when a commit made after this claim that names the story is on origin's default branch (#877, #1306). It reads the main checkout, so a builder that landed and
         removed its worktree still counts. It shares the story's one fetch, since a land's push moves origin's ref in this repo."""
         self.fetch(n)
@@ -893,9 +884,9 @@ def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
         ok, why = io.land(worktree, n)
         if not ok:
             return False, f"Landing failed: {why}"
-        if not io.landed(worktree, n):  # the story closes only on a commit that origin's default branch holds (#877)
+        if not io.landed(n):  # the story closes only on a commit that origin's default branch holds (#877)
             return False, f"Landing reported success but no commit for (#{n}) is on the default branch: {why}"
-    elif io.landed(worktree, n):
+    elif io.landed(n):
         why = "already on the default branch"
     else:
         return False, "The builder finished with no commit on the branch."
@@ -928,7 +919,7 @@ def close_waiting_in_qa(io, say=print) -> bool:
         n = issue["number"]
         if issue.get("status") != "QA":
             continue
-        if not io.landed(io.repo, n):
+        if not io.landed(n):
             say(f"Left open #{n}: its card is in QA and no commit for it is on the engine branch.")
             continue
         try:
@@ -1027,7 +1018,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
     if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides (#988)
         io.comment(n, f"Not built: commit {lead[0][:12]} ({lead[1]}) on the default branch changed this story's files, so its work most likely landed under that story. The owner decides whether this story closes.")
         return False, 0
-    if not io.pending(n) and io.landed(io.repo, n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts (#1011)
+    if not io.pending(n) and io.landed(n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts (#1011)
         finish(io, io.repo, n, "already on the default branch")
         return True, 0
     if io.validation() is None:  # no builder starts in a repo that nothing can validate (#1012)
@@ -1365,7 +1356,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     else:
                         why += " and none could be found"
                 if why:  # each skipped story is named once per drain, with the reason (#1014)
-                    skipped[issue["number"]] = "owner" if owner_gated(issue) else "size" if "needs splitting" in why else "other"
+                    skipped[issue["number"]] = "owner" if owner_gated(issue) else "size" if "drain skips it until its Size" in why else "other"
                     reasons[issue["number"]] = why
                     if issue["number"] not in reported:
                         reported.add(issue["number"])
@@ -1586,19 +1577,7 @@ def parse_args(argv: list[str]) -> dict | None:
 
 
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
-    """`drain REPO` holds up to the machine-wide builder limit, or up to N with `--parallel N` (#1055), adding one at a time while the computer has room (#1672), detached unless `--foreground` is given (#1276).
-    It starts no new story or restart once the spend recorded since it started reaches the heads down figure, or `--cap`. SPEND_ENV carries that start
-    and spend to a restart, and a drain at its cap does not restart. A heads down run's own drains have only the run's cap (#1844).
-    One run holds a repo at a time (#992). When the run ends it logs one run-end row with the stories it landed and stopped. A run that ended because
-    OliverCode's checkout moved logs a restarting row and starts itself again, detached, with the same repo and flags (#1480). A file named by END_ENV
-    holds the run's end time: no builder or validation gets that variable, the restart does, and a run past its end time does not restart (#1650).
-    STOPPED_ENV goes to the restart the same way. Its run-end row counts the stories it names as stopped, and `carried` says how many of them
-    its count holds, so a total over both runs counts none twice (#1783).
-    The run-end row of a run that met a usage limit holds `usage_limit`, and `reset` in epoch seconds when one was read (#1677).
-    A run that ends without restarting reads bug intake, and one that also was not stopped and did not crash then clears what runs leave (#1712).
-    A config that still holds the example's placeholders is refused with the setup command, except in a heads down run's own drains (#1802).
-    `--hours` starts a heads down run over the repos and `--stop` stops it. A drain of a repo the run in progress names starts only when END_ENV names
-    the run's own end-time file, which its drains and their restarts carry (#1652)."""
+    """`drain REPO` works the repo's open stories with headless builders, or hands several repos to a heads down run with `--hours`."""
     if (options := parse_args(argv)) is None:
         print(USAGE)
         return 2
