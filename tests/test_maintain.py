@@ -633,6 +633,7 @@ class TestRepoRepair(RepoRepairCase):
                     report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
                     self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
                     self.assertEqual((on, on, on), (self.head(self.mine) != before, self.file.called, bugs.called))
+                    self.assertEqual(2 if on else 0, bugs.call_count)  # a fix run reads each of two repos once: OliverCode and the one repo here
                     self.assertEqual(not on, "set dailyRepoChanges" in report)
                     if not on:
                         self.assertEqual(0, code)
