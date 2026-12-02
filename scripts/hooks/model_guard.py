@@ -39,7 +39,7 @@ def _owner_text(transcript: str) -> str:
                 continue
             message = entry.get("message") if isinstance(entry, dict) else None
             if not isinstance(message, dict) or message.get("role") != "user" or entry.get("isMeta"):
-                continue  # isMeta entries are loaded skills and injected text, not the owner
+                continue  # isMeta entries are loaded skills and injected text
             content = message.get("content")
             if isinstance(content, str):
                 lines.append(content)

@@ -428,6 +428,13 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added(), allow=cmd_install._allow_added()))
         self.assertEqual(kept, self.settings_now())
 
+    def test_an_old_record_without_allow_removes_every_rule(self):
+        self.install(keeps=True)
+        record = cmd_install._install_record()
+        record.pop("allow", None)
+        with mock.patch.object(cmd_install, "_install_record", return_value=record):
+            self.assertEqual(list(claude_settings.ALLOW), cmd_install._allow_added())
+
 
 class AutoCompactWindow(unittest.TestCase):
     """Install sets Claude Code's autoCompactWindow where nothing sets one or turns auto-compaction off, records it, and uninstall
