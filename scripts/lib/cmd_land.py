@@ -4,7 +4,7 @@ It squashes a branch of several commits into one whose message is the first comm
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819) and an assertion moved into an existing test file the commit edits (#1951); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
-A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484).
+A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484). A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses (#1955).
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566), unless the section starts with `Nothing` (#1796).
 
 A landed story is cleaned up here (#712): the worktree, the local branch and the remote branch are deleted, so no session needs a removal permission. Work that did not land
@@ -65,7 +65,7 @@ STEP_HEAD = r"(?:After landing|Machine step)\b"
 AFTER_LANDING = re.compile(
     rf"^[ \t]*(?:#{{1,6}}[ \t]*\**{STEP_HEAD}[^\n]*|\*\*{STEP_HEAD}[^\n]*?(?:\*\*|$))(.*?)"
     rf"(?=^[ \t]*(?:#{{1,6}}[ \t]|\*\*{STEP_HEAD}|\*\*[^*\n]+\*\*[ \t:\r]*$)"
-    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Renames|Creates|Related):"
+    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Related):"
     r"|\Z)", re.I | re.M | re.S)
 
 
@@ -381,6 +381,30 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
         gone.append(entry)
         excused.setdefault(path, set()).update(n for n in range(first, last + 1) if ASSERT.search(lines[n - 1]))
     return gone, excused
+
+
+CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
+
+
+def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[str, int, str, str, int]]) -> dict[str, set[int]]:
+    """{file: the base line of the assertion each `Removes assertions: file::test` entry lets go} (#1955). An entry excuses the first assertion
+    the diff removes from that test, only when one function answers to its name on the base and still does at HEAD; a second removal is refused.
+    shortcut: Python files only, one assertion per entry; upgrade when a story must cut several from one test, by naming the entry twice."""
+    excused = {}
+    for entry in declared:
+        path, _, name = entry.partition("::")
+        old, new = (_test_functions(gitfiles.run(wt, "show", f"{rev}:{path}").stdout) for rev in (since, "HEAD"))
+        if old is None or new is None:
+            continue
+        was, left = ([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
+        if len(was) != 1 or len(left) != 1:
+            continue
+        first, last = old[was[0]]
+        taken = excused.setdefault(path, set())
+        cut = next((n for p, _, sign, text, n in rows if p == path and sign == "-" and first <= n <= last and ASSERT.search(text) and n not in taken), None)
+        if cut:
+            taken.add(cut)
+    return excused
 
 
 def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list[int]]]:
@@ -799,9 +823,12 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     of the merge base before the reader (#1551), and land asks it of the base it rebased on."""
     area, declared = intake.files_area(body), intake.removed_tests(body)
     # a Removes tests entry excuses a test only in a file the Files area lists by name, and a test file listed nowhere there refuses the commit (#1484)
+    cuts = [t for line in CUTS.findall(body or "") for t in intake._tokens(line) if "::" in t]
     unlisted = [p for p in dict.fromkeys(entry.partition("::")[0] for entry in declared) if p not in area]
     gone, excused = _removed_whole(wt, since, declared)
     found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]
+    found += [f"{p} is on the Removes assertions line and the Files area does not list it"
+              for p in dict.fromkeys(entry.partition("::")[0] for entry in cuts) if p not in area]
     changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
     added = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in changed if s == "A" and COLLECTED.search(p)}
     left = [(s, p) for s, p in changed if s != "A" and p.endswith(".py") and TEST_FILE.search(p)]
@@ -811,6 +838,8 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     modules = tuple({Path(p).stem for p in paths if p.endswith(".py")}
                     for paths in (gitfiles.run(wt, "ls-tree", "-r", "--name-only", since).stdout.splitlines(), [p for s, p in changed if s == "A"]))
     rows = _changed_lines(gitfiles.run(wt, "diff", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD").stdout)
+    for path, numbers in _cut_assertions(wt, since, [c for c in cuts if c.partition("::")[0] in area], rows).items():
+        excused.setdefault(path, set()).update(numbers)
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
     found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded)

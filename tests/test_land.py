@@ -1099,6 +1099,20 @@ class TestDeclaredRemovals(Base):
         self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
         self.refused(f"{GUIDE}:6 removes 1 assertion(s)")
 
+    def test_a_declared_assertion_cut_from_a_test_that_stays_lands_and_a_second_cut_is_refused(self):  # #1955
+        self.body = f"Removes assertions: {NAMED}\n\nFiles area: {GUIDE}"
+        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", "").replace("        self.assertIsNone(None)\n", ""))
+        self.refused(f"{GUIDE}:")
+        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
+        with mock.patch.object(cmd_land, "_validates", return_value=True):
+            code, out = self.land()
+        self.assertEqual(0, code, out)
+
+    def test_a_declared_assertion_cut_in_a_file_the_files_area_does_not_list_is_refused_and_named(self):  # #1955
+        self.body = f"Removes assertions: {NAMED}\n\nFiles area: b.txt"
+        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
+        self.assertIn(f"{GUIDE} is on the Removes assertions line and the Files area does not list it", self.refused())
+
     def test_a_named_file_the_files_area_does_not_list_is_refused_and_named(self):
         self.body = f"Removes tests: {NAMED}\n\nFiles area: b.txt"
         self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
