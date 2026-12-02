@@ -34,7 +34,7 @@ DESCRIPTION = re.compile(r"^description:[ \t]*(.*(?:\n[ \t]+.*)*)", re.M)
 
 
 def skill_description(path: Path) -> str:
-    """The frontmatter description of a SKILL.md, or "" when it has none. Quotes and block markers are dropped."""
+    """The frontmatter description of a SKILL.md, or "" when it has none. A block marker (> or |) is dropped, and quotes are kept."""
     head = FRONTMATTER.match(path.read_text(encoding="utf-8", errors="ignore"))
     found = DESCRIPTION.search(head.group(1)) if head else None
     if not found:

@@ -123,8 +123,9 @@ def live_claims(now: float) -> dict:
 def runner_alive() -> bool:
     """True when a drain or dispatch process runs on this machine, read from the process table. No model call (#987)."""
     try:
-        # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself (#1379)
-        return subprocess.run(["pgrep", "-fa", "olivercode (drain|dispatch)"], capture_output=True).returncode == 0
+        # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself (#1379).
+        # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain (#1907)
+        return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain|dispatch)( |$)"], capture_output=True).returncode == 0
     except OSError:
         return False
 
@@ -449,14 +450,15 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     alive = alive or (lambda: bool(run_lock.active(slug, time.time())) if slug else runner_alive())
     if until_exit:
         return wait_for_exit(repo.name, alive, sleep, out)
-    log = run_log()
+    log, state = [], {}
+    grow_log(log, state)
     stamp = time.time()
     claims = repo_claims(live_claims(stamp), slug)
     for line in activity(stamp, claims, log, alive(), None, next_ready(log, slug, claims), run_holders(claims, slug, stamp), slug):
         out(line)
     seen, idle, prev = len(log), 0, None
     while idle < 3:
-        log = run_log()
+        grow_log(log, state)
         for i, row in enumerate(log[seen:], seen):
             if row.get("stage") not in (None, "queue") and (not repo or row.get("repo") == repo.name):
                 out(watch_line(row, log[:i + 1]))
@@ -583,54 +585,50 @@ def size_lines(log: list[dict], now: float, days: int = DAYS) -> list[str]:
     return lines
 
 
-def landed_today(log: list[dict], now: float) -> list[dict]:
-    """The stories landed on today's date in the owner's zone, newest first (#1334, #1486)."""
+def landed_today(stories: list[dict], now: float) -> list[dict]:
+    """The STORIES from landings that landed on today's date in the owner's zone, newest first (#1334, #1486)."""
     today = local_config.local_time(now, "%Y-%m-%d")
-    return [f for f in landings(log) if local_config.local_time(f["at"], "%Y-%m-%d") == today]
+    return [f for f in stories if local_config.local_time(f["at"], "%Y-%m-%d") == today]
 
 
-def live_lines(now: datetime, open_now: int | None, slug: str = "") -> list[str]:
+def live_lines(now: datetime, open_now: int | None, slug: str, log: list[dict] | None, unread: str) -> list[str]:
     """The Building and Landed today sections for this machine, read from the claims, the run log, the process table and the run lock (#1334).
     A next line and a last-run line come for SLUG's repo and for each other repo whose drain runs, each naming its repo (#1579).
-    A run log that cannot be read is named as unknown, and nothing is guessed from it."""
+    A run log that cannot be read (LOG is None, and UNREAD says why) is named as unknown, and nothing is guessed from it."""
+    if log is None:
+        return [f"Building and landed today: unknown, because the run log could not be read ({unread})."]
     stamp = now.timestamp()
-    try:
-        log = run_log()
-    except (OSError, ValueError) as err:
-        return [f"Building and landed today: unknown, because the run log could not be read ({err})."]
     claims = live_claims(stamp)
     building, warnings = building_block(stamp, claims, log, runner_alive(), open_now, run_holders(claims, slug, stamp), slug)
     repos = status_repos(slug, stamp)
     nexts = [next_line(next_ready(log, repo, claims), repo) for repo in repos]
-    found, last = landed_today(log, stamp), landings(log)
-    landed = [landing_line(row, "Landed") for row in found] or ["Nothing has landed today."]
+    done = landings(log)
+    found = landed_today(done, stamp)
+    landed_lines = [landing_line(row, "Landed") for row in found] or ["Nothing has landed today."]
     if not found:
-        landed.append(landing_line(last[0], "Last landed") if last else "Last landed: none recorded yet.")
+        landed_lines.append(landing_line(done[0], "Last landed") if done else "Last landed: none recorded yet.")
     runs = []
     for repo in repos:
         runs += last_run(log, repo) or ([f"Last run of {repo}: none recorded yet."] if repo else [])
     lines = ["Building:"] + building + nexts + warnings
-    return lines + ["", "Landed today:"] + landed + runs
+    return lines + ["", "Landed today:"] + landed_lines + runs
 
 
-def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slug: str) -> list[str]:
-    """The Pace section: the open count, the landing rate and the estimated finish from GitHub, then the tokens and the size medians from the run log.
-    A figure that cannot be read is named as unknown with why, and no figure is guessed (#1334)."""
+def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slug: str, log: list[dict] | None, unread: str) -> list[str]:
+    """The Pace section: the open count, the landing rate and the estimated finish from GitHub, then the tokens and the size medians from the run log (LOG).
+    A figure that cannot be read is named as unknown with why (UNREAD for the run log), and no figure is guessed (#1334)."""
     if open_now is None or rows is None:
         lines = [f"Open count, landing rate and finish date: unknown, because the issues of {slug} were not read from GitHub."]
     else:
         lines = [f"{slug}: " + summary(open_now, rows, now),
                  "The landing rate counts the stories closed as completed in the last 7 days, per day. The finish date divides the open count by the daily fall, so it is an estimate."]
-    try:
-        log = run_log()
-    except (OSError, ValueError) as err:
-        return ["Pace:"] + lines + [f"Tokens and sizes: unknown, because the run log could not be read ({err})."]
+    if log is None:
+        return ["Pace:"] + lines + [f"Tokens and sizes: unknown, because the run log could not be read ({unread})."]
     tokens_line = "Tokens per closed story: unknown, because the closed issues were not read from GitHub." if rows is None else tokens_per_story(rows, log)
     return ["Pace:"] + lines + [tokens_line] + size_lines(log, now.timestamp())
 
 
-def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print, live=None,
-        waiting=lambda: waiting_lines()) -> int:
+def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print, waiting=lambda: waiting_lines()) -> int:
     """The status page: what needs the owner first, then what is building and what landed today, then the pace. A figure that cannot be read from GitHub
     is printed as unknown, and the exit code is 1 (#1334)."""
     if not slug:
@@ -648,10 +646,15 @@ def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: dat
     for line in steps or ["Nothing."]:
         out(line)
     out("")
-    for line in (live(now, open_now, rows) if live else live_lines(now, open_now, slug)):
+    log, unread = None, ""  # the run log is read once for both sections below
+    try:
+        log = run_log()
+    except (OSError, ValueError) as err:
+        unread = str(err)
+    for line in live_lines(now, open_now, slug, log, unread):
         out(line)
     out("")
-    for line in pace_lines(now, open_now, rows, slug):
+    for line in pace_lines(now, open_now, rows, slug, log, unread):
         out(line)
     held = run_lock.active(slug, now.timestamp())
     if held:
@@ -672,6 +675,27 @@ def run_log() -> list[dict]:
     """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty.
     The daily check's row is left out, since it records no story or run (#1607)."""
     return _rows(agent_loop.run_log_lines())
+
+
+def grow_log(log: list[dict], state: dict) -> None:
+    """Bring LOG, the run-log rows so far, up to date. STATE remembers the live file's inode and the byte offset read, so a pass reads only the bytes
+    added since the last one. A roll (a new inode) or a shorter file reads the whole log again. The stat comes before the read, so a row written during
+    a roll is read twice rather than missed (#1907)."""
+    path = failure_log.home() / "run-log.jsonl"
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    if st is None or state.get("ino") != st.st_ino or st.st_size < state.get("at", 0):
+        log[:] = run_log()
+        state.update(ino=st.st_ino if st else None, at=st.st_size if st else 0)
+        return
+    with path.open("rb") as fh:
+        fh.seek(state["at"])
+        text = fh.read()
+    end = text.rfind(b"\n") + 1  # a line still being written waits for its newline
+    log.extend(_rows(text[:end].decode("utf-8", errors="ignore").splitlines()))
+    state["at"] += end
 
 
 def _objects(lines: list[str]) -> list[dict]:
@@ -738,8 +762,8 @@ def session_lines(slug: str, open_now: int, log: list[dict], path: Path) -> list
     return [f"{slug}: {open_now} open stories.", done, f"Read {path} before acting."]
 
 
-def _render(head: list[str], runs: list[str], run_total: int) -> str:
-    lines = head + [f"## Run log, {len(runs)} of {run_total}"] + runs
+def _render(head: list[str], runs: list[str], total: int) -> str:
+    lines = head + [f"## Run log, {len(runs)} of {total}"] + runs
     return "\n".join(lines) + "\n"
 
 
@@ -765,16 +789,32 @@ def build_digest(board: str, runs: list[dict], now: datetime, opened: list[dict]
     return text[: DIGEST_TOKENS * DIGEST_CHARS]
 
 
-def digest_rises() -> list[str]:
-    """The confirmed rises from the kept rows and the scheduled tasks, highest score first. Rows or task records that cannot be read add none, which
-    `status usage` then says (#1691, #1696)."""
-    series = []
-    for read in (lambda: figure_series(kept_rows()), lambda: task_series() or []):
-        try:
-            series += read()
-        except (OSError, ValueError):
-            pass
-    return [line for line, _ in confirmed(series)]
+def digest_rises(previous: tuple[str, ...] | list[str] = (), since: float = 0) -> list[str]:
+    """The confirmed rises from the kept rows and the scheduled tasks, highest score first, then the PREVIOUS task rise lines of the digest for each task with no
+    run started after SINCE, since their scores are not kept (#1907). Rows or task records that cannot be read add none, which `status usage` then says
+    (#1691, #1696)."""
+    series, tasks = [], []
+    try:
+        series += figure_series(kept_rows())
+    except (OSError, ValueError):
+        pass
+    try:
+        tasks = task_series(since=since) or []
+    except (OSError, ValueError):
+        pass
+    named = {t["task"] for t in tasks}
+    reused = [line for line in previous if line.startswith("scheduled task ") and line.split(", ", 1)[0][len("scheduled task "):] not in named]
+    return [line for line, _ in confirmed(series + tasks)] + reused
+
+
+def _last_rises(path: Path) -> tuple[float, list[str]]:
+    """When the digest at PATH was last written (epoch seconds, 0 when none) and the lines of its confirmed rises, without their "- " (#1907)."""
+    try:
+        since = path.stat().st_mtime
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return 0, []
+    return since, [line[2:] for line in text.partition("## Confirmed rises\n")[2].split("\n\n")[0].splitlines() if line.startswith("- ")]
 
 
 def write_digest(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print,
@@ -796,7 +836,8 @@ def write_digest(slug: str | None, count=issue_count.count_issues, fetch=recent,
         return None
     path = target or digest_path()
     log = runs()
-    text = build_digest(f"{slug}: " + summary(open_now, rows, now), log, now, stories, rows, waiting(), digest_rises())
+    since, previous = _last_rises(path)
+    text = build_digest(f"{slug}: " + summary(open_now, rows, now), log, now, stories, rows, waiting(), digest_rises(previous, since))
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as err:
@@ -1100,14 +1141,17 @@ def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, lis
     return (sum(totals), sorted({used["model"] for used in found if used["model"]})) if totals[0] else (0, [])
 
 
-def task_series(projects: Path | None = None) -> list[dict] | None:
+def task_series(projects: Path | None = None, since: float = 0) -> list[dict] | None:
     """The comparison of each scheduled task's tokens per run, shaped as figure_series gives them, with "task" (its id) and "models" (each session's), over its
-    newest finished runs that the desktop app records. A run with no recorded tokens is left out. None when this computer has no scheduled task records (#1696)."""
+    newest finished runs that the desktop app records. A run with no recorded tokens is left out. None when this computer has no scheduled task records (#1696).
+    A task with no run started after SINCE (epoch seconds) is left out, so its transcripts are not read (#1907)."""
     runs = schedules.task_runs()
     if not runs:
         return None
     found = []
     for task, held in sorted(runs.items()):
+        if since and held[-1].at / 1000 <= since:
+            continue
         seen, points, models = set(), [], {}
         for run in held[-RUN_NEW - RISE_BEFORE:]:  # oldest first, so a message a resumed session copied counts in the run that made it
             used, names = _run_usage(run.session, projects, seen)
@@ -1488,12 +1532,12 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         out(f"  {log_error}")
     else:
         layout = release_layout()
-        landed = landing_commits(tagged)
-        landed_stories, landed_stops = usage_stories(landed), usage_stops(landed)
-        placement = placed({str(r.get("commit") or "") for _, r in landed} | {str(c.get("commit") or "") for c in checks}, layout)
+        placed_rows = landing_commits(tagged)
+        landed_stories, landed_stops = usage_stories(placed_rows), usage_stops(placed_rows)
+        placement = placed({str(r.get("commit") or "") for _, r in placed_rows} | {str(c.get("commit") or "") for c in checks}, layout)
         at_of = dict(layout["closings"])
         for key in dict.fromkeys([*(sha for sha, _ in layout["closings"]), NOT_ON_MAIN, None]):
-            mine = [(repo, r) for repo, r in landed if placement[str(r.get("commit") or "")] == key]
+            mine = [(repo, r) for repo, r in placed_rows if placement[str(r.get("commit") or "")] == key]
             mychecks = [c for c in checks if placement[str(c.get("commit") or "")] == key]
             if not mine and not mychecks:
                 continue
@@ -1514,7 +1558,7 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
                     out(f"      {line}")
                 out("      Commit gate blocks by gate: unknown, because the failure log names no commit.")
             out(f"    {check_line(mychecks)}")
-        if not landed and not checks:
+        if not placed_rows and not checks:
             out("  unknown, because no row in the kept log names a commit.")
 
     builders = {r["session"] for r in rows if intake.runner(r) == "drain" and "round" in r and "stage" not in r and r.get("session")}

@@ -1,4 +1,4 @@
-"""The local failure log that the commit hooks write, and the gate-block report built on it.
+"""The local failure log that the commit hooks write, and repeated(), which finds the blockers it holds REPEAT or more times.
 
 One line per blocked commit or audit finding: time, repo, gate, reason, tab separated. The file sits in
 ~/.olivercode (OLIVERCODE_HOME overrides it), outside every repo, so no commit can carry it.
@@ -116,7 +116,8 @@ def trim(path: Path, keep: int = KEEP_LINES) -> None:
     """Cut a log to its newest `keep` lines once it holds twice that, so most appends cost no rewrite. The cut lines are kept in the backups folder (#1622),
     and a cut that cannot keep them leaves the log whole."""
     try:
-        if path.stat().st_size < 2 * keep * 8:  # a line is never under 8 bytes, so a smaller file cannot hold twice `keep`
+        # shortcut: a line is taken as 40 bytes or more, so a log of shorter lines is cut late, never not at all; upgrade if real lines run under 40 bytes
+        if path.stat().st_size < 2 * keep * 40:
             return
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     except OSError:
