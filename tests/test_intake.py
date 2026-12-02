@@ -12,11 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
-from _support import REPO_ROOT, access, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, access, git, git_env, recorded_writes, scheduled_runs, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import backlog_setup, cmd_owner, intake  # noqa: E402
-from test_status import scheduled_runs  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -84,30 +83,23 @@ class TestFit(unittest.TestCase):
         _, lines = intake.fit("Files area: a.py\n", "New", {}, empty)
         self.assertEqual(["New: the Files area check did not run, because the checkout holds no copy of main on origin or locally"], lines)
 
-    def test_a_dot_file_and_a_dot_folder_keep_their_leading_dot(self):  # #1680
-        self.assertEqual([".env.example", ".github/workflows/ci.yml"],
-                         intake.files_area("Files area: .env.example, .github/workflows/ci.yml\n"))
-
-    def test_punctuation_around_a_dot_path_is_dropped_and_the_dot_stays(self):  # #1680
-        self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
-                         intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
-
-    def test_a_backticked_path_with_spaces_is_one_entry(self):  # #1748
-        self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
-                         intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+    def test_files_area_keeps_dot_paths_reads_backticked_spaced_paths_and_plain_lists(self):  # #1680, #1748
+        with self.subTest("dot paths keep their dot"):
+            self.assertEqual([".env.example", ".github/workflows/ci.yml"],
+                             intake.files_area("Files area: .env.example, .github/workflows/ci.yml\n"))
+        with self.subTest("punctuation around a dot path is dropped"):
+            self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"],
+                             intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
+        with self.subTest("a backticked path with spaces is one entry"):
+            self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
+                             intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+        with self.subTest("a line without backticks reads as before"):
+            self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
 
     def test_the_land_gate_counts_a_spaced_file_as_inside_the_area(self):  # #1748
         area = intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`\n")
         self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
         self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
-
-    def test_a_line_without_backticks_reads_as_before(self):  # #1748
-        self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
-
-    def test_the_size_check_counts_a_backticked_spaced_path_once(self):  # #1748
-        import check_story_format as csf
-        body = "Files area: `Operations Vault/01 - Skills/a.py`, `Operations Vault/01 - Skills/b.py`\n"
-        self.assertEqual({"Operations Vault/01 - Skills/a.py", "Operations Vault/01 - Skills/b.py"}, csf.paths_of(body))
 
     def test_a_dot_file_on_origin_main_is_not_printed_as_missing(self):  # #1680
         _, _, clone = _origin_and_clone(self, [".env.example"])

@@ -110,6 +110,10 @@ class StorySize(unittest.TestCase):
         self.assertEqual([".env.example", ".github/workflows/ci.yml", ".env"], sf.files_of(text))
         self.assertEqual({".env.example", ".github/workflows/ci.yml"}, sf.paths_of("Files area: `.env.example`, [.github/workflows/ci.yml]."))
 
+    def test_the_size_check_counts_a_backticked_spaced_path_once(self):  # #1748
+        text = "Files area: `Operations Vault/01 - Skills/a.py`, `Operations Vault/01 - Skills/b.py`\n"
+        self.assertEqual({"Operations Vault/01 - Skills/a.py", "Operations Vault/01 - Skills/b.py"}, sf.paths_of(text))
+
     def test_a_line_count_target_in_a_scenario_is_refused_and_a_quoted_one_is_not(self):
         def given(text):
             return sf.check_body(body("story-good.body").replace("Then no message is sent", text))
