@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -294,7 +295,7 @@ class ClaimIo(RunIo):
     def __init__(self, repo, runner):
         super().__init__()
         self.repo, self.slug, self.runner = repo, "o/r", runner
-        self.claimed_at, self.claim_start = {}, {}
+        self.claimed_at, self.claim_start, self.claim_lock = {}, {}, threading.Lock()
 
     gh = cmd_drain.Io.gh
     claim = cmd_drain.Io.claim

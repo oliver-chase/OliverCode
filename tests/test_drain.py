@@ -48,6 +48,7 @@ class FakeIo:
     def __init__(self, issues, cap=2, builds=None, land_ok=True, tokens=10, stops=None):
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
         self.ghost_land = False
+        self.kept_reasons = []
         self.said = {}
         self.refuse_close = ""
         self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, tokens
@@ -158,7 +159,7 @@ class FakeIo:
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
     parks = {}  # story number -> the cause its parking comment names (#1348)
     def parked_for(self, n): return self.parks.get(n, "")
-    def keep_open(self, n, reason=""): self.kept.append(n)
+    def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))
     def save_work(self, wt, n): return self.saves.get(n, [])
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
     def landed(self, wt, n): return self.already or (n in self.on_main)
@@ -939,7 +940,7 @@ class DrainCase(unittest.TestCase):
         io.build = build
         code, _, st = self.run_drain(io)
         self.assertEqual((0, [1], [2]), (code, st["blocked"], st["closed"]))
-        self.assertIn(1, io.released)
+        self.assertEqual(1, io.released.count(1))  # one release comment, not a second from the reaper (#1875)
         self.assertTrue(any(n == 1 and "boom" in body for n, body in io.comments))
 
     def test_a_landing_that_puts_nothing_on_the_default_branch_closes_nothing(self):
@@ -2007,8 +2008,18 @@ class RunnerWrites(unittest.TestCase):
         self.assertEqual(1, len(recorded_writes(self.home)))
         self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
         self.assertEqual(2, len(recorded_writes(self.home)))
-        self.assertTrue(self.io.release(7))
+        io = self.io
+
+        class ReleasedAfterSnapshot(dict):  # a builder releases between the refresh's snapshot and its write (#1875)
+            def items(self):
+                snapshot = list(dict.items(self))
+                self.released = io.release(7)
+                return snapshot
+        io.claimed_at = ReleasedAfterSnapshot(io.claimed_at)
+        io.refresh_claims()
+        self.assertTrue(io.claimed_at.released)
         self.assertEqual((3, 3), (len(recorded_writes(self.home)), len(self.sent)))
+        self.assertNotIn("o/r#7", (self.home / "dispatch-claims.json").read_text())
 
     def test_at_the_share_or_the_cap_the_runners_writes_are_sent_and_recorded(self):
         for name, seeded in (("share", [int(time.time()) - 120] * 150), ("cap", [time.time() - 120] * 250)):
@@ -2083,6 +2094,26 @@ class StoppedRun(unittest.TestCase):
         with mock.patch.object(cmd_drain, "wait", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
         self.assertEqual(([1, 2], [1, 2]), (sorted(io.kept), sorted(io.released)))
+
+    def test_a_stop_during_a_landing_batch_counts_the_landed_story_and_names_the_refused_one(self):  # #1875
+        io = FakeIo([issue(1), issue(2)], cap=2)
+        entered = threading.Event()
+        def land_batch(io_, batch, say=print):
+            entered.set()
+            for _ in range(200):  # both builders have started and committed before the batch returns
+                if len(io.started) == 2:
+                    break
+                time.sleep(0.01)
+            time.sleep(0.2)
+            return [(issue(1), "closed", ""), (issue(2), "refused", "")]
+        def wait(fs, timeout=None, return_when=None):
+            entered.wait(5)
+            raise KeyboardInterrupt
+        st = state()
+        with mock.patch.object(cmd_drain, "land_batch", land_batch), mock.patch.object(cmd_drain, "wait", wait), self.assertRaises(KeyboardInterrupt):
+            cmd_drain.drain(io, st, sleep=lambda s: None, say=lambda t: None)
+        self.assertEqual([1], st["closed"])
+        self.assertIn((2, "its landing was refused"), io.kept_reasons)
 
     def test_sigterm_releases_the_run_lock_and_the_handler_is_put_back(self):
         """#1076: SIGTERM raises inside the run, so the lock goes and the process ends with 130 instead of being killed mid-claim."""
