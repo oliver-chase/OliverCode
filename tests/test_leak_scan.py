@@ -1,5 +1,7 @@
 """The leak scan names a tracked file that holds the owner's identifier, exempts the board file and writes a one-commit neutral release (#559)."""
 
+import contextlib
+import io
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -53,6 +55,8 @@ class TestLeakScan(unittest.TestCase):
         leak_scan.release(self.repo, dest)
         self.assertEqual(git(dest, "rev-list", "--count", "HEAD").stdout.strip(), "1")
         self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), "OliverCode Release <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(leak_scan.main([str(self.repo), "--release"]), 2)  # a trailing --release names no destination: usage, not IndexError
 
     def test_this_repo_has_no_hit_in_a_tracked_file(self):
         if not leak_scan.identifiers(REPO_ROOT):

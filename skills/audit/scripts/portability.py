@@ -46,6 +46,7 @@ from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, read, scan_r
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
 SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com", re.I)
+IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
@@ -256,7 +257,7 @@ def skill_findings(skill, memo=None, home=None):
                 if user and user.lower() not in PLACEHOLDER_USERS:
                     out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
             for address in EMAIL.findall(line):
-                if address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and not SAFE_EMAIL.search(address):
+                if address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and not SAFE_EMAIL.search(address) and not IMAGE_NAME.search(address):
                     out["email", rel, n, "personal address; use an example.com one, or have the skill ask for it"] = None
             if vendored:
                 continue

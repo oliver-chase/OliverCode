@@ -167,9 +167,11 @@ class Verdicts(Base):
             findings.report(self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
+        findings.add(self.led, "skills", item(author="ann"))
         self.crossed()
-        with self.assertRaises(findings.Refused):
-            findings.verdict(self.led, "lead", "F1", "skills", "confirmed", "P1")
+        for reader in ("skills", "ann"):  # the chunk that wrote it, and the author named on it
+            with self.subTest(reader=reader), self.assertRaises(findings.Refused):
+                findings.verdict(self.led, "lead", "F1", reader, "confirmed", "P1")
 
     def test_unproven_names_its_blocker_carries_no_priority_and_is_reported_unfiled(self):
         self.crossed()
