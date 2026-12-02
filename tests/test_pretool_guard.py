@@ -3,18 +3,19 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, load_script
+from _support import REPO_ROOT, load_script, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import claude_settings  # noqa: E402
-from lib import policy  # noqa: E402
+from lib import failure_log, policy  # noqa: E402
 
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_under_test")
 SCRIPT = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
@@ -68,9 +69,12 @@ class TestDispatch(unittest.TestCase):
                 if reason is not None:
                     self.assertEqual(reason, out["permissionDecisionReason"])
 
-    def test_a_broken_guard_does_not_hide_the_others_or_block(self):
+    def test_a_broken_guard_is_logged_as_a_hook_crash_and_does_not_hide_the_others_or_block(self):
+        home = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log")}))
         with quiet_guards(commit_guard__reason=RuntimeError("bug"), placement_guard__reason="Repos live under /x."):
             self.assertEqual("deny", run_main(BASH)["permissionDecision"])
+        self.assertIn("hook-crash", [entry[2] for entry in failure_log.entries()])
         with quiet_guards(commit_guard__reason=RuntimeError("bug"), gh_guard__refusal=RuntimeError("bug"),
                           policy_guard__decide=RuntimeError("bug"), placement_guard__reason=RuntimeError("bug")):
             self.assertIsNone(run_main(BASH))
