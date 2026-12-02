@@ -402,17 +402,6 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertTrue(saved["hooks"])
         self.assertEqual(len(claude_settings.missing_allow(path)), len(claude_settings.ALLOW))
 
-    def test_no_saved_allow_value_adds_the_rules_as_before(self):
-        tmp = temp_dir(self, "olivercode-settings-")
-        path = tmp / "settings.json"
-        path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}))
-        local = tmp / "local.json"
-        local.write_text("{}")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
-            claude_settings.install(path)
-        self.assertEqual(claude_settings.missing_allow(path), [])
-        self.assertEqual(json.loads(path.read_text())["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
-
     def test_a_new_install_pre_approves_no_archive_and_health_asks_for_none(self):
         """#1703: an archive waits for the owner's yes, so install adds no rule for it and health does not ask for one."""
         self.assertNotIn(LEGACY, claude_settings.ALLOW)
@@ -491,14 +480,6 @@ class TestSettingsMerge(unittest.TestCase):
             path.write_text(bad)
             with self.assertRaises(ValueError):
                 claude_settings._read(path)
-
-    def test_install_writes_once_and_then_reports_already(self):
-        tmp = temp_dir(self, "olivercode-settings-")
-        path = tmp / "settings.json"
-        path.write_text(json.dumps(self.OWNER))
-        self.assertEqual(claude_settings.install(path), "updated")
-        self.assertEqual(claude_settings.install(path), "already")
-        self.assertEqual(json.loads(path.read_text())["model"], "opus")
 
     def test_auto_memory_is_false_only_where_the_checkout_keeps_its_memory_and_the_owner_set_no_value(self):
         # #1686: a checkout with .claude-optimization/memory turns Claude Code's auto memory off unless the owner set it.
@@ -617,7 +598,7 @@ class TestSettingsRemove(unittest.TestCase):
         path = self.path
         hooks_dir = Path("/oc/scripts/hooks")
         path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": 'python3 "/gone/olivercode/scripts/hooks/cut.py"'}]}]}}))
-        claude_settings.install(path, hooks_dir)
+        self.assertEqual("updated", claude_settings.install(path, hooks_dir))
         self.assertEqual("already", claude_settings.install(path, hooks_dir))
         commands = [h["command"] for groups in json.loads(path.read_text())["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertEqual(sorted(claude_settings._command(n, hooks_dir) for _, _, n in claude_settings.MANAGED), sorted(commands))

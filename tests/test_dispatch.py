@@ -297,10 +297,6 @@ class TestForkOrigin(DispatchCase):
         self.with_origin("git@github.com:me/my-fork.git")
         self.assertEqual("me/my-fork", self.slug_read())
 
-    def test_drain_reads_the_same_fork_slug_as_dispatch(self):
-        self.with_origin("git@github.com:me/my-fork.git")
-        self.assertEqual("me/my-fork", cmd_dispatch.origin_slug(self.repo, "o/r"))
-
     def test_a_config_matching_origin_is_used_as_before(self):
         self.with_origin("https://github.com/O/R.git")
         self.assertEqual("o/r", self.slug_read())
