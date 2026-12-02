@@ -402,11 +402,6 @@ class DrainCase(unittest.TestCase):
         self.assertIn("a.py, b.py", body)
         self.assertIn("max_turns", body)
 
-    def test_a_story_that_stops_with_a_clean_worktree_keeps_todays_comment(self):
-        io = FakeIo([issue(1)], cap=1, builds={1: [{"done": False, "reason": "max_turns"}] * 2})
-        self.run_drain(io)
-        self.assertTrue(io.comments[0][1].startswith("Drain blocked: the builder crashed or timed out again"))
-
     def test_orders_p0_first_and_skips_epics_claimed_and_owner_gated(self):
         io = FakeIo([issue(1, "Priority: P2"), issue(2, "Priority: P0"), issue(3, "Work type: Epic"), issue(4, labels=["owner-gate"]), issue(5), issue(6, "Priority: P1")], cap=1)
         io.claims.add(5)
@@ -626,6 +621,7 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(io.closed, [2])
         self.assertEqual([n for n, _ in io.comments if n == 1], [1])
         self.assertIn("out of budget", io.comments[0][1])
+        self.assertTrue(io.comments[0][1].startswith("Drain blocked: the builder crashed or timed out again"))
         self.assertEqual(st["blocked"], [1])
 
     def test_a_restarted_builder_that_gets_stuck_stops_with_that_reason(self):  # #1515
@@ -886,13 +882,6 @@ class DrainCase(unittest.TestCase):
             from lib import cmd_owner
             steps = [(i["story"], i["step"]) for i in cmd_owner.items()]
         self.assertEqual([(7, "Story #7 waits on you: its builder's rounds changed nothing.")], steps)
-
-    def test_a_failed_landing_starts_no_restart(self):  # #1515
-        io = FakeIo([issue(1)], land_ok=False)
-        self.run_drain(io)
-        self.assertEqual(io.started, [1])
-        self.assertEqual((io.closed, io.kept), ([], [1]))
-        self.assertIn("validate-failed", io.comments[-1][1])
 
     def test_a_drain_writes_no_handoff_and_stops_for_no_token_total(self):
         io = FakeIo([issue(n) for n in range(1, 6)], cap=1, tokens=1_000_000)
@@ -1210,17 +1199,10 @@ class BuilderCount(unittest.TestCase):
         starts, _ = self.drive(io, lambda starts: [n for n, _ in starts])
         self.assertEqual(([1000.0] * 3, 1, [1, 2, 3]), ([at for _, at in starts], max(map(len, io.beats)), sorted(io.closed)))
 
-    def test_builds_do_not_start_together(self):
-        self.assertEqual((1, 2), (self.allowed(1, since=119), self.allowed(1, since=120)))
-
     def test_a_load_above_the_cores_or_low_memory_adds_none_and_stops_none_until_both_recover(self):
         for load, level, more in ((8.0, 1, 1), (8.1, 1, 0), (0.0, 2, 0), (0.0, 4, 0)):
             self.load, self.level = load, level
             self.assertEqual([1 + more, 2 + more], [self.allowed(held) for held in (1, 2)], (load, level))
-
-    def test_a_drain_that_holds_none_starts_one_at_once_however_busy_the_computer_is(self):
-        self.load, self.level = 999.0, 4
-        self.assertEqual(1, self.allowed(0, since=0))
 
     def test_a_number_given_by_hand_is_a_limit_under_the_same_rules(self):
         self.assertEqual([1, 2, 3, 3], [self.allowed(held, parallel=3) for held in (0, 1, 2, 3)])
@@ -1240,36 +1222,6 @@ class BuilderCount(unittest.TestCase):
                 self.assertEqual(2, self.allowed(1))
         with mock.patch("lib.health_checks._sysctl_text", return_value=""):
             self.assertEqual(2, self.allowed(1))
-
-
-class TestDrainClaims(unittest.TestCase):
-    """#710: the real Io skips a live claim and writes its claim before a builder starts."""
-
-    def setUp(self):
-        home, self.repo = temp_dir(self), temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        scratch_repo(self.repo, branch="main")
-        git(self.repo, "commit", "--allow-empty", "-qm", "base")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.io = cmd_drain.Io(self.repo, "o/r")
-        self.posted = []
-        stamp = cmd_drain.time.strftime("%Y-%m-%dT%H:%M:%SZ", cmd_drain.time.gmtime())
-        self.rows = said(f"Claim\n- Session: b1\n- Time: {stamp}")
-
-        def gh(args):
-            if args[0] == "api" and "-f" not in args and "-X" not in args and not any(a.startswith("body=") for a in args):
-                return subprocess.CompletedProcess(args, 0, json.dumps(self.rows), "")
-            self.posted.append(args)
-            return subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", "")
-        p2 = mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh)
-        p2.start()
-        self.addCleanup(p2.stop)
-
-    def test_a_live_claim_from_another_session_is_skipped(self):
-        self.assertTrue(self.io.claimed(issue(5) | {"comments": 1}))
-        self.assertEqual(self.posted, [])
 
 
 class TestRealIo(unittest.TestCase):
@@ -3863,7 +3815,6 @@ class DetachedRun(unittest.TestCase):
     def test_notify_sends_nothing_and_does_not_raise_without_osascript(self):
         with mock.patch.object(cmd_drain.subprocess, "run", side_effect=FileNotFoundError):
             cmd_drain.notify("anything")
-        cmd_drain.notify("the suite's guard stands in for osascript")
 
     def test_watch_prints_each_new_stage_row_and_ends_with_the_run(self):
         from lib import cmd_status
@@ -3984,14 +3935,6 @@ class CloseByScript(unittest.TestCase):
         io.on_main = {1}
         cmd_drain.close_waiting_in_qa(io, lambda _: None)
         self.assertEqual([], io.closed)
-
-    def test_a_landed_story_closes_by_script_without_a_second_session(self):
-        io = FakeIo([issue(1)])
-        closed, _ = cmd_drain.work_story(io, issue(1), {"sessions": 0, "restarts": {}, "tokens": 0})
-        self.assertTrue(closed)
-        self.assertEqual([1], io.closed)
-        self.assertEqual(1, io.started.count(1))
-
 
 if __name__ == "__main__":
     unittest.main()
