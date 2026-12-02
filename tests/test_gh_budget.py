@@ -193,14 +193,18 @@ class TestRecordedWrites(Isolated):
         self.assertEqual([], self.replay(["issue", "close", "1"]))
         self.assertEqual([], recorded_writes(self.home))
 
-    def test_at_the_cap_or_the_share_a_recorded_or_replayed_write_is_sent_and_recorded(self):
+    def test_a_recorded_write_is_sent_at_the_cap_and_a_replay_holds_there(self):
         for name, seeded, lane in (("cap", [time.time() - 10] * 250, ""), ("share", [int(time.time()) - 10] * 150, "drain")):
             with self.subTest(name):
                 self.seed(seeded)
-                self.assertTrue(gh_budget.reserve_write(lane=lane))
                 gh_budget.record_write(lane)
-                self.assertEqual(1, len(self.replay(["issue", "close", "1"], lane=lane)))
-                self.assertEqual(len(seeded) + 2, len(recorded_writes(self.home)))
+                self.assertEqual(len(seeded) + 1, len(recorded_writes(self.home)))
+                self.assertEqual([], self.replay(["issue", "close", "1"], lane=lane))
+                self.assertEqual(len(seeded) + 1, len(recorded_writes(self.home)))
+
+    def test_a_replay_sends_at_most_the_minute_cap_and_the_next_run_continues(self):
+        self.assertEqual(gh_budget.WRITES_PER_MINUTE, len(self.replay(*(["issue", "close", str(n)] for n in range(100)))))
+        self.assertEqual(100 - gh_budget.WRITES_PER_MINUTE, len(gh_budget._read()))
 
     def check_first_fit(self, now, free_at, lane=""):
         """A write is refused until `free_at`, which the refusal names, and passes then."""
@@ -523,7 +527,7 @@ class TestCostLog(Isolated):
         patcher.start()
         self.addCleanup(patcher.stop)
         # The report asks GitHub for its own count, so a test that reads the report gives GitHub a figure too.
-        patcher = mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 3950, "reset": time.time() + 600, "rest": 4900})
+        patcher = mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 3950, "reset": time.time() + 600, "rest": 4900, "limit": 9000})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -534,7 +538,7 @@ class TestCostLog(Isolated):
         gh_budget.note_before("a", fetch=self.points(4000), now=100)
         gh_budget.note_after("a", "s1", "gh project item-list 15", fetch=self.points(3950), now=101)
         lines = gh_budget.report(now=110).splitlines()
-        self.assertIn("GitHub has 3,950 of its 5,000 GraphQL points left", lines[0])
+        self.assertIn("GitHub has 3,950 of its 9,000 GraphQL points left", lines[0])
         self.assertIn("resets at about", lines[0])
         self.assertTrue(any("cover only the gh calls this machine's hooks saw" in l for l in lines[1:]), lines)
 
@@ -555,7 +559,7 @@ class TestCostLog(Isolated):
             gh_budget.note_after(key, session, cmd, fetch=self.points(4000 - spent), now=101 + 2 * n)
         text = gh_budget.report(now=110)
         self.assertLess(text.index("s1"), text.index("s2"))
-        self.assertIn("GraphQL: 65 of the 5,000 hourly points", text)
+        self.assertIn("GraphQL: 65 of the 9,000 hourly points", text)
 
     def test_the_report_shows_rest_and_graphql_use_on_separate_lines(self):
         gh_budget.note_before("a", fetch=self.points(4000, rest=4900), now=100)
@@ -563,7 +567,7 @@ class TestCostLog(Isolated):
         gh_budget.note_before("b", fetch=self.points(3950, rest=4900), now=102)
         gh_budget.note_after("b", "s2", "gh api repos/o/r/issues/5", fetch=self.points(3950, rest=4897), now=103)
         lines = gh_budget.report(now=110).splitlines()
-        self.assertIn("GraphQL: 50 of the 5,000 hourly points", next(l for l in lines if l.startswith("GraphQL:")))
+        self.assertIn("GraphQL: 50 of the 9,000 hourly points", next(l for l in lines if l.startswith("GraphQL:")))
         self.assertIn("REST: 3 of the 5,000 hourly requests", next(l for l in lines if l.startswith("REST:")))
         self.assertTrue(any(l.split()[:3] == ["0", "3", "s2"] for l in lines), lines)
 
@@ -620,8 +624,8 @@ class TestCostLog(Isolated):
     def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
         gh_budget.note_before("a", fetch=self.points(5000), now=100)
         gh_budget.note_after("a", "s1", "gh old", fetch=self.points(4990), now=101)
-        gh_budget.note_before("b", fetch=self.points(5000), now=100 + 90000)
-        gh_budget.note_after("b", "s1", "gh new", fetch=self.points(4990), now=100 + 90001)
+        gh_budget.note_before("b", fetch=self.points(5000), now=100 + 100000)
+        gh_budget.note_after("b", "s1", "gh new", fetch=self.points(4990), now=100 + 100001)
         lines = (gh_budget.home() / gh_budget.COST_LOG).read_text().splitlines()
         self.assertEqual(1, len(lines))
         self.assertIn("gh new", lines[0])
@@ -633,20 +637,15 @@ class TestCostLog(Isolated):
 
 
 class TestPointsReading(Isolated):
-    def test_each_cost_reading_asks_the_rate_limit_afresh(self):
+    def test_a_call_costs_one_read_before_and_one_after_and_the_refusal_check_shares_the_before(self):
         with mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 4000, "reset": 0, "rest": 4900}) as fetch:
-            for n in range(5):
-                gh_budget.note_before(f"k{n}", now=100 + 10 * n)
-                self.assertEqual(2 * n + 1, fetch.call_count)
-                gh_budget.note_after(f"k{n}", "s1", "gh x", now=100 + 10 * n)
-            self.assertEqual(10, fetch.call_count)
             gh_budget.points_refusal(now=200)
-            gh_budget.note_before("reuse", now=202)
-            self.assertEqual(11, fetch.call_count)
-            gh_budget.note_after("reuse", "s1", "gh x", now=202)
-            self.assertEqual(12, fetch.call_count)
+            gh_budget.note_before("a", now=202)
+            self.assertEqual(1, fetch.call_count)
+            gh_budget.note_after("a", "s1", "gh x", now=202)
+            self.assertEqual(2, fetch.call_count)
             gh_budget.note_before("late", now=202 + gh_budget.POINTS_TTL + 1)
-            self.assertEqual(13, fetch.call_count)
+            self.assertEqual(3, fetch.call_count)
 
 
 class TestGuardCheck(Isolated):
