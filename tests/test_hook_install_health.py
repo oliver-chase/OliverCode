@@ -1,4 +1,4 @@
-"""Tests for repo_gates.hook_problems() and _install_hook_pair() in scripts/olivercode.
+"""Tests for repo_gates.hook_problems() and _install_hook_pair() in scripts/lib/cmd_fleet.py.
 
 When core.hooksPath is unset or points elsewhere, or the hook is missing, not executable or the wrong variant, git runs weaker
 gates or none and says nothing. `olivercode health` is the detector for OliverCode and each adopted repo, so it must not report OK then.
