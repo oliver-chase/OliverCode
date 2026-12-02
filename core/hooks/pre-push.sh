@@ -137,7 +137,7 @@ echo "[pre-push] Gate 4/5: no unpublished commit of a public repo carries your p
 if ! grep -qF 'Pre-commit hook: public repos' "$HOOK_DIR/pre-commit" 2>/dev/null; then
   echo "  Gate 4 not needed (no public pre-commit hook beside this one)."
 else
-  # personal_rows and my_rows read tab-separated lines that start with an address and a name. pii.sh holds the
+  # personal_rows and my_rows read tab-separated lines that start with an address and a name. the other hook holds the
   # same two functions, and its safe pattern is SAFE_EMAIL in the audit's portability.py.
   # personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
   # PUBLIC entry, an address or an @domain, covers it.
@@ -178,13 +178,13 @@ else
   echo "  Gate 4 passed."
 fi
 echo "[pre-push] Gate 5/5: passing validation on record for a push to the default branch..."
-GATE3_REFS=0
+PUSH_DEFAULT_REFS=0
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue
-  case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") GATE3_REFS=$((GATE3_REFS + 1)) ;; esac
+  case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") PUSH_DEFAULT_REFS=$((PUSH_DEFAULT_REFS + 1)) ;; esac
 done <<< "$PUSH_INPUT"
-if [ "$GATE3_REFS" -eq 0 ]; then
+if [ "$PUSH_DEFAULT_REFS" -eq 0 ]; then
   echo "  Gate 5 not needed (no push to the default branch)."
 elif [ ! -x "$LAUNCHER" ]; then
   echo "  BLOCKED: no olivercode launcher resolves, so Gate 5 cannot check for a passing validation."

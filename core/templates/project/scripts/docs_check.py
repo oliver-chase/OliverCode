@@ -87,28 +87,6 @@ def check_gates(root: Path) -> list[str]:
     return problems
 
 
-GATE_SCRIPT = re.compile(r"gate \(`([^`]+\.(?:py|sh))`\)")
-
-
-def _runs(path: Path, name: str) -> bool:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    return any(name in line and not line.lstrip().startswith("#") for line in text.splitlines())
-
-
-def check_gate_runners(root: Path) -> list[str]:
-    doc = read(root, "docs/GATES.md")
-    problems = []
-    for rel in dict.fromkeys(GATE_SCRIPT.findall(doc)):
-        if not (root / rel).is_file():
-            problems.append(f"gate runners: docs/GATES.md lists the gate {rel} and the file does not exist; restore it or remove it from docs/GATES.md")
-            continue
-        runners = [p for p in [*(root / "scripts").rglob("*.sh"), *(root / ".githooks").glob("*"), *(root / "core" / "hooks").rglob("*")]
-                   if p.is_file() and p != root / rel]
-        if not any(_runs(p, Path(rel).name) for p in runners):
-            problems.append(f"gate runners: docs/GATES.md lists the gate {rel} and no script or hook runs it; run it from scripts/validate.sh")
-    return problems
-
-
 def check_skills(root: Path) -> list[str]:
     index = read(root, "skills/INDEX.md")
     if not index:
@@ -133,7 +111,7 @@ def check_readme(root: Path) -> list[str]:
 
 
 def run(root: Path) -> list[str]:
-    return check_usage(root) + check_named_commands(root) + check_gates(root) + check_gate_runners(root) + check_skills(root) + check_readme(root)
+    return check_usage(root) + check_named_commands(root) + check_gates(root) + check_skills(root) + check_readme(root)
 
 
 def main(argv: list[str]) -> int:

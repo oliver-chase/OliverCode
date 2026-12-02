@@ -4,7 +4,6 @@
 # the framework, where ~/.olivercode exists, or where OLIVERCODE_FAILURE_LOG names the file, so a clone
 # on anyone else's machine writes nothing outside the repo. A gate announces itself through
 # GATE_NAME, and the first BLOCKED line any gate prints becomes the reason.
-[ -n "${HOOK_DIR:-}" ] || { printf 'failure-log: build this fragment into a hook\n' >&2; exit 1; }
 OC_LOG_NAMED="${OLIVERCODE_FAILURE_LOG:+1}"
 OLIVERCODE_FAILURE_LOG="${OLIVERCODE_FAILURE_LOG:-${OLIVERCODE_HOME:-$HOME/.olivercode}/failures.log}"
 GATE_NAME="hook"

@@ -121,7 +121,7 @@ def gate_problem(root: Path) -> str:
 _BUILT = re.compile(r"^# Generated (from a shared hook source|by the repo's hook generator|by OliverCode's scripts/build-hooks\.py)", re.M)
 _GATE_NAME = re.compile(r"""^[ \t]*GATE_NAME=["']?([^"'\n;]+)""", re.M)
 # Checks with no GATE_NAME of their own: the text that shows a hook holds one, and the name it is listed by.
-_MARKERS = {"SIZE-RAISE-1": "Size baseline cap", "CLOSES-CARD-1": "Closes card"}
+_MARKERS = {"SIZE-RAISE-1": "Size baseline cap"}
 
 
 def _checks(text: str) -> list[str]:
