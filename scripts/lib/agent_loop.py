@@ -2,7 +2,7 @@
 
 The builder session runs `claude -p` on the task and exits at its commit. The runner then runs the repo's own validation directly, outside any session. A pass ends the loop. A failure starts one short fix session whose brief is the story, the diff and the last 60 lines of the gate (#888). Each later failure that differs from the last round's earns another. The loop
 stops when validation passes, when a builder ends with no commit and no changed file, when two rounds in a row change nothing in the worktree or fail validation the same way, when the fresh reader returns findings a second time, when the story's spend reaches BACKSTOP, when `claude` exits with an error or when
-the session's token budget refuses the next call or when the caller's gate refuses the commit ahead of the reader, and a stopped loop leaves the working tree as it is. The model's tools run under the installed pretool guards, and the repo's commit gates run on every commit it makes.
+the caller's gate refuses the commit ahead of the reader, and a stopped loop leaves the working tree as it is. The model's tools run under the installed pretool guards, and the repo's commit gates run on every commit it makes.
 """
 
 from __future__ import annotations
@@ -355,12 +355,8 @@ def restart_model(session: str, base: str) -> str:
     failed on is left out, so the build before it still decides (#1489)."""
     reached = before = 0
     slug = STORY_SLUG.get(session)  # rows of another repo's same-numbered story are left out (#1860)
-    for line in run_log_lines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or row.get("story") != session or (slug and row.get("slug", slug) != slug):
+    for row in run_log_rows():
+        if row.get("story") != session or (slug and row.get("slug", slug) != slug):
             continue
         if row.get("review") == "none":
             reached = before
@@ -532,16 +528,28 @@ def run_log_lines() -> list[str]:
     return lines
 
 
-def logged_spend(story: str, slug: str) -> float:
-    """Dollars the run log's cost rows hold for a story of repo `slug`, reader reviews included, so its spend toward BACKSTOP survives a new drain (#1481).
-    shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is not read; upgrade when a story is capped by either."""
-    total = 0.0
-    for line in run_log_lines():
+def json_objects(lines):
+    """The JSON objects among LINES, in order. A line that is not one is skipped."""
+    for line in lines:
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and row.get("story") in (story, f"{story}-review") and row.get("slug", slug) == slug and not row.get("reader_failed"):  # as in SPEND (#1489)
+        if isinstance(row, dict):
+            yield row
+
+
+def run_log_rows() -> list[dict]:
+    """The run log's JSON object rows, oldest first."""
+    return list(json_objects(run_log_lines()))
+
+
+def logged_spend(story: str, slug: str) -> float:
+    """Dollars the run log's cost rows hold for a story of repo `slug`, reader reviews included, so its spend toward BACKSTOP survives a new drain (#1481).
+    shortcut: a row that names no repo counts for every repo, and a row older than the log's one backup is not read; upgrade when a story is capped by either."""
+    total = 0.0
+    for row in run_log_rows():
+        if row.get("story") in (story, f"{story}-review") and row.get("slug", slug) == slug and not row.get("reader_failed"):  # as in SPEND (#1489)
             total += float(row.get("cost_usd") or 0)
     return total
 
@@ -568,18 +576,14 @@ def append_run_log(row: dict) -> None:
 def log_review(story: str, verdict: str, text: str, **extra) -> None:
     """Append the reader's pass or findings for a story to the run log, with `extra` such as the hash of the diff it read. A log that cannot be written never stops a loop."""
     append_run_log({"story": story, "review": verdict, "findings": "" if verdict == "pass" else text[:2000],
-                    "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **extra})
+                    "at": failure_log.stamp(), **extra})
 
 
 def passed_before(story: str, key: str) -> bool:
     """True when the run log's last verdict for a story on the diff hashed as `key` is a PASS, so a findings verdict is never reused (#1549)."""
     last = ""
-    for line in run_log_lines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("story") == story and row.get("diff") == key:
+    for row in run_log_rows():
+        if row.get("story") == story and row.get("diff") == key:
             last = row.get("review")
     return last == "pass"
 
@@ -592,11 +596,8 @@ def start_size(session_id: str, projects: Path | None = None) -> int | None:
         return None
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    message = json.loads(line).get("message") or {}
-                except (ValueError, AttributeError):
-                    continue
+            for row in json_objects(fh):
+                message = row.get("message") or {}
                 usage = message.get("usage") or {}
                 if message.get("role") == "assistant" and usage:
                     return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
@@ -623,7 +624,7 @@ def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: in
            "cache_read": usage.get("cache_read", 0), "cache_write": usage.get("cache_write", 0), "cost_usd": reply.get("cost_usd"),
            "stop": reply.get("stop", ""), "stderr_tail": reply.get("stderr", ""), "resumed": bool(reply.get("resumed")),
            "settings": reply.get("settings", ""),  # which setup ran, so the two start sizes can be compared (#911)
-           "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # when the row was written, so a stall shows as no newer row (#987)
+           "at": failure_log.stamp()}  # when the row was written, so a stall shows as no newer row (#987)
     if reply.get("session_id"):
         row["session"] = reply["session_id"]
     if STORY_SIZE.get(story):
@@ -772,8 +773,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
                         "rounds": n, "tokens": tokens, "summary": summary}
             if gate and (refused := gate(cwd)):  # the free check runs before the paid one (#1551)
                 return {"done": False, "refused": refused, "reason": refused, "rounds": n, "tokens": tokens, "summary": summary}
-            verdict = review(task, cwd, session, tail, run=run, say=say, model_name=reader_for(model_name),
-                             max_turns=READER_TURNS, attempts=2)
+            verdict = review(task, cwd, session, tail, run=run, say=say, model_name=reader_for(model_name))
             if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none (#1677)
                 return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
                         "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in {cwd}: {verdict['text']}",

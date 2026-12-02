@@ -154,7 +154,7 @@ class ClaimAuthors(StateCase):
         rows = [row for page in pages for row in page]
         with mock.patch.object(cmd_drain.time, "time", return_value=self.NOW):
             drained = cmd_drain.Io(self.home, "o/r", "agent-x", runner=runner).claimed({"number": 5, "comments": len(rows)})
-        return cmd_dispatch.live_claim(runner, "o/r", 5, {"comments": rows}, self.NOW), drained
+        return cmd_dispatch.live_claim("o/r", 5, {"comments": rows}, self.NOW), drained
 
     def test_an_own_people_claim_is_held_by_its_session(self):
         for who in log_action.OWN_PEOPLE:

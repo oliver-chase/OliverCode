@@ -447,7 +447,7 @@ class Io:
         """Who holds a live claim on the story, as 'claimed by NAME at TIME' or 'held by NAME', else ''."""
         n, now = issue["number"], time.time()
         rows = self.own_comments(n)[0] if issue.get("comments") else []  # every page; a failed read leaves only the local claim
-        return cmd_dispatch.live_claim(self.gh, self.slug, n, {"comments": rows}, now)
+        return cmd_dispatch.live_claim(self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
         """The most builders this run may hold: --parallel N, else the machine-wide limit (#1055)."""
@@ -1498,10 +1498,7 @@ def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
     behind (#1076), or one whose release comment is still to be posted (#1603). Any other claim under another agent is a chat session's, which
     only ages out (#1536). A dead `dispatch --from` run claims as its session, and the lock's building list names its story."""
-    try:
-        claims = json.loads((gh_budget.home() / "dispatch-claims.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    claims = gh_budget.read_claims()
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.items()
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") in ("drain", "dispatch") or mine.get("release")))

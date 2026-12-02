@@ -166,9 +166,8 @@ def reject_extra(cmd: str, rest: list[str]) -> None:
 
 
 def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
-    """(values by flag, repeated --option list, positionals, plain flags seen), or None for an unknown or valueless flag."""
+    """(values by flag, positionals, plain flags seen), or None for an unknown or valueless flag."""
     vals: dict[str, str] = {}
-    options: list[str] = []
     pos: list[str] = []
     seen: set[str] = set()
     i = 0
@@ -177,10 +176,7 @@ def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
         if a in valued:
             if i + 1 >= len(argv):
                 return None
-            if a == "--option":
-                options.append(argv[i + 1])
-            else:
-                vals[a] = argv[i + 1]
+            vals[a] = argv[i + 1]
             i += 2
         elif a in plain:
             seen.add(a)
@@ -190,4 +186,4 @@ def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
         else:
             pos.append(a)
             i += 1
-    return vals, options, pos, seen
+    return vals, pos, seen

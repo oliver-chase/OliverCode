@@ -486,14 +486,7 @@ def destination(where: Path, root: Path, gh=gh_api) -> tuple[str, int] | None:
 
 def run_rows() -> list[dict]:
     """The run log's JSON object rows, oldest first. A half-written line is skipped."""
-    rows = []
-    for l in agent_loop.run_log_lines():
-        if l.startswith("{"):
-            try:
-                rows.append(json.loads(l))
-            except ValueError:
-                pass  # a half-written last line
-    return rows
+    return agent_loop.run_log_rows()
 
 
 VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds and no usual time is measured (#1640)

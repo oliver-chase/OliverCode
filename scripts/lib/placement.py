@@ -11,7 +11,6 @@ refuses a new clone or worktree outside the root, and `clean` removes what is re
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -296,10 +295,7 @@ def _last_touched(wt: Worktree) -> float:
 
 def _claimed(number: str) -> bool:
     """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by cmd_dispatch."""
-    try:
-        claims = json.loads((gh_budget.home() / "dispatch-claims.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
+    claims = gh_budget.read_claims()
     now = time.time()
     return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600
                for key, v in claims.items())
