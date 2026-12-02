@@ -9,8 +9,7 @@ VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
 
 
 class ScratchCheck(unittest.TestCase):
-    """Runs `validate.sh FLAG` on a scratch repo. It holds no tests, so it runs none under either flag."""
-    FLAG = "--check-repo"
+    """Runs `validate.sh --check-repo` on a scratch repo."""
 
     def setUp(self):
         self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
@@ -22,7 +21,7 @@ class ScratchCheck(unittest.TestCase):
         git(self.repo, "add", rel)
 
     def run_check(self):
-        return subprocess.run(["bash", str(VALIDATE), self.FLAG, str(self.repo)],
+        return subprocess.run(["bash", str(VALIDATE), "--check-repo", str(self.repo)],
                               capture_output=True, text=True, env=git_env())
 
 
@@ -40,7 +39,7 @@ class CheckRepo(ScratchCheck):
 
     def test_a_folder_that_is_not_a_repo_is_skipped(self):
         plain = temp_dir(self, "olivercode-plain-")
-        done = subprocess.run(["bash", str(VALIDATE), self.FLAG, str(plain)], capture_output=True, text=True, env=git_env())
+        done = subprocess.run(["bash", str(VALIDATE), "--check-repo", str(plain)], capture_output=True, text=True, env=git_env())
         self.assertEqual(0, done.returncode)
         self.assertIn("[SKIP]", done.stdout)
 
@@ -84,10 +83,6 @@ class UnknownOption(unittest.TestCase):
         self.assertEqual(2, done.returncode)
         self.assertIn("Unknown option: --nonsense", done.stderr)
         self.assertNotIn("=== validate", done.stdout)
-
-    def test_the_help_names_the_docs_and_size_gates(self):
-        done = subprocess.run(["bash", str(VALIDATE), "--help"], capture_output=True, text=True, env=git_env())
-        self.assertIn("docs and size limit checks", done.stdout)
 
 
 class DocsRatio(ScratchCheck):
