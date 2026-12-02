@@ -276,6 +276,8 @@ class TestEvaluate(unittest.TestCase):
             self.assertNotIn("gateFailures", policy.DEFAULT["triggers"])
             self.assertNotIn("gateFailures", (REPO_ROOT / ".olivercode" / "policy.json").read_text())
 
+
+class TestGuardProcess(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, resolve=True)
         self.repo = scratch_repo(self.tmp / "app")

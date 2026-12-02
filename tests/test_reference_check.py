@@ -48,14 +48,8 @@ class TestOcPaths(RepoCase):
         self.assertEqual([], self.check(f"Set {BT}$HOME/docs/anything.md{BT} yourself.\n"))
 
 
-class TestWhatCounts(unittest.TestCase):
+class TestWhatCounts(RepoCase):
     """Which tokens are references, which files are read, and which paths are exempt."""
-
-    def setUp(self):
-        self.repo = temp_dir(self, "reference-check-")
-        scratch_repo(self.repo)
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "REAL.md").write_text("# Real\n")
 
     def write(self, rel, text):
         path = self.repo / rel
