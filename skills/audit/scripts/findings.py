@@ -375,8 +375,8 @@ def verdicts(led, session, source, claims):
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
     for r in live:
-        chunk = r["id"].split("-")[0]  # B1-R1 is chunk B1, which a verdicts file creates already done
-        led["chunks"].setdefault(chunk, {"done": True})
+        chunk = r["id"].split("-")[0]  # B1-R1 is chunk B1; its verdict line means the chunk has finished reading
+        led["chunks"].setdefault(chunk, {"done": True})["done"] = True
         r["new"] = add(led, chunk, {"lens": r["lens"], "priority": r["priority"], "where": r["where"], "defect": r["text"],
                                                    "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]})
     if live:
@@ -494,7 +494,11 @@ def main(argv):
             if not Path(prose_path).exists():
                 raise Refused(f"no prose file {prose_path!r}. Fix: write the owner's prose to a JSON file with the keys named in SKILL.md")
             prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
+            t0 = time.perf_counter()
             print(report_full(led, opts.get("session", ""), prose, opts.get("target") or led["target"]))
+            issues = {f["issue"] for f in led["findings"] if f["issue"]}
+            # on stderr, so the report on stdout stays clean for check_report.py
+            print(f"report: {len(led['findings'])} findings, {len(issues)} issues, {time.perf_counter() - t0:.2f}s", file=sys.stderr)
             return 0
         elif cmd == "report":
             print(report(led, opts.get("session", "")))

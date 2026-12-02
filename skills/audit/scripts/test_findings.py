@@ -243,6 +243,7 @@ class Pipeline(Base):
     def test_verdicts_load_confirmed_lines_and_remember_the_rejected_claim(self):
         for c in self.led["chunks"]:
             findings.done(self.led, c)
+        self.led["chunks"]["B1"] = {"done": False}  # still running until its verdict lines close it
         findings.save(self.path, self.led)
         src = Path(self.tmp.name) / "verdicts.txt"
         src.write_text("B1-R1 | confirmed | P1 | ran the count | fix the count\nB1-R2 | rejected | P2 | ran it | leave it\n")
