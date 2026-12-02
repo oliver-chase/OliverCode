@@ -13,6 +13,14 @@ from pathlib import Path
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024
 
 
+def _signed_in() -> bool:
+    """Whether `gh auth status` succeeds; false when gh is missing too."""
+    try:
+        return subprocess.run(["gh", "auth", "status"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
     """Every repo's origin must actually exist on the remote host.
 
@@ -61,9 +69,13 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
         err = (r.stderr or "").lower()
         if r.returncode == 0:
             passed += 1
-        elif "not found" in err or "does not exist" in err or "repository not found" in err:
-            print(f"  [FAIL] {name}: origin does not exist ({url}) — this repo is not backed up")
-            failed += 1
+        elif "not found" in err or "does not exist" in err:
+            if _signed_in():
+                print(f"  [FAIL] {name}: origin does not exist ({url}) — this repo is not backed up")
+                failed += 1
+            else:  # a signed-out gh gets "not found" for a private repo too, so it is not proof (#1886)
+                print(f"  [WARN] {name}: origin not found ({url}) while gh is signed out — unverified")
+                skipped += 1
         elif "could not resolve host" in err or "network" in err or "timed out" in err:
             print(f"  [WARN] {name}: host unreachable — unverified, so only a warning")
             skipped += 1
@@ -104,6 +116,7 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
                     over.append((rel, f.stat().st_size))
             except OSError:
                 print(f"  [WARN] {name}: cannot stat {rel}, so it is not in the size check")
+                skipped += 1
                 continue
         if over:
             for rel, size in over[:5]:

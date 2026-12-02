@@ -16,7 +16,7 @@ from unittest import mock
 from _support import git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, health_topology  # noqa: E402
+from lib import backlog_setup, gh_budget, health_topology  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -68,7 +68,9 @@ class VaultSkillLinks(HealthBase):
         (self.linked / "broken").symlink_to(self.root / "nowhere")
         misdirected = self.skill("misdirected")
         (self.linked / "misdirected").symlink_to(broken)
-        self.assertEqual((0, 3, 0), self.check())
+        self.skill("folder")
+        (self.linked / "folder").mkdir()
+        self.assertEqual((0, 4, 0), self.check())
 
     def test_a_skill_folder_inside_the_checkout_is_left_to_the_placement_check(self):
         """One dangling link must not print a FAIL here and a second one from the placement drift check."""
@@ -88,10 +90,12 @@ class RemotesResolve(HealthBase):
             git(path, "remote", "add", "origin", origin)
         return path
 
-    def check(self, repos, ls_remote_stderr=None, ls_remote_code=0):
+    def check(self, repos, ls_remote_stderr=None, ls_remote_code=0, signed_in=True):
         real_run = subprocess.run
 
         def fake_run(cmd, *args, **kwargs):
+            if cmd[:2] == ["gh", "auth"]:
+                return subprocess.CompletedProcess(cmd, 0 if signed_in else 1, stdout="", stderr="")
             if "ls-remote" in cmd and ls_remote_stderr is not None:
                 return subprocess.CompletedProcess(cmd, ls_remote_code, stdout="", stderr=ls_remote_stderr)
             return real_run(cmd, *args, **kwargs)
@@ -129,6 +133,7 @@ class RemotesResolve(HealthBase):
         work = self.repo("work", origin="https://example.invalid/gone.git")
         # The two messages hosts actually send: GitHub over ssh, and git itself over https.
         self.assertEqual((0, 1, 0), self.check([("work", work)], "ERROR: Repository not found.", 128))
+        self.assertEqual((0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", 128, signed_in=False))
         self.assertEqual(
             (0, 1, 0),
             self.check([("work", work)], "fatal: repository 'https://example.invalid/gone.git/' not found", 128),
@@ -224,14 +229,16 @@ class GitHubStandards(HealthBase):
         cases = {
             "held": {"stop": "GitHub is on a rate-limit hold"},
             "failed read": {"board_error": SystemExit("gh project field-list failed: no scope")},
+            "rate limit": {"board_error": SystemExit("gh project field-list failed: API rate limit exceeded")},
         }
         for name, case in cases.items():
-            with self.subTest(name):
+            with self.subTest(name), mock.patch.object(gh_budget, "note_limit") as note:
                 gaps, run, read = self.run_checks(**case)
                 self.assertEqual([gap.requirement for gap in gaps], ["board", "delete-on-merge"])
                 self.assertTrue(all(gap.warn for gap in gaps))
                 self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "gh"])
                 self.assertEqual(read.call_count, 0 if name == "held" else 1)
+                self.assertEqual(note.call_count, 1 if name == "rate limit" else 0)  # a limit holds later GitHub calls too (#1886)
 
 
 class PythonVersion(unittest.TestCase):
@@ -328,12 +335,12 @@ class PathCheckout(HealthBase):
             self.assertEqual(self.check(str(launcher))[0], expected)
 
     def test_no_olivercode_on_path_is_skipped(self):
-        self.assertEqual(self.check(None)[0], (0, 0, 1))
+        self.assertEqual(self.check(None)[0], (0, 0, 0))
 
     def test_no_claude_md_link_is_skipped(self):
         self.claude_md.unlink()
         self.claude_md.write_text("rules\n")
-        self.assertEqual(self.check(str(self.main / "scripts" / "olivercode"))[0], (0, 0, 1))
+        self.assertEqual(self.check(str(self.main / "scripts" / "olivercode"))[0], (0, 0, 0))
 
 
 class GhAuth(unittest.TestCase):
@@ -686,6 +693,13 @@ class StaleWorktreeHook(HealthBase):
         git(self.wt, "rebase", "-q", "origin/main")
         self.assertEqual("", health.stale_hook(self.wt))
 
+    def test_a_checkout_without_origin_main_warns_instead_of_ok(self):
+        bare = scratch_repo(self.root / "bare-checkout", branch="main")
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health, "OC_ROOT", bare):
+            self.assertEqual((0, 0, 1), quiet(health._check_worktree_hooks)[0])
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health, "OC_ROOT", self.repo):
+            self.assertEqual((1, 0, 0), quiet(health._check_worktree_hooks)[0])
+
     def test_a_checkout_without_gates_or_without_origin_main_says_nothing(self):
         plain = scratch_repo(self.root / "plain", branch="main")
         (plain / "README.md").write_text("x\n")
@@ -728,6 +742,11 @@ class WeakenedCommitGate(HealthBase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         git(self.repo, "reset", "-q", "--hard", "HEAD~1")
         self.assertIn("commit-msg differs from origin/main", " ".join(health.hook_drift(self.repo)))
+
+    def test_a_commit_not_on_main_is_named_as_committed(self):
+        (self.repo / ".githooks" / "commit-msg").write_text("#!/bin/sh\n# stronger gate\n")
+        git(self.repo, "commit", "-qam", "Stronger commit gate (#2)")
+        self.assertIn("commit-msg is committed, not on origin/main", " ".join(health.hook_drift(self.repo)))
 
     def test_an_intact_gate_reports_nothing(self):
         self.assertEqual([], health.hook_drift(self.repo))
@@ -813,7 +832,8 @@ class AutoCompact(Transcripts):
 
     def test_each_chat_past_the_limit_with_no_summary_is_counted_in_one_warning(self):
         self.chat("a", self.reply(260_000, "a"), self.reply(310_000, "a2"))
-        self.chat("b", self.summary(960_000, uuid="b"))  # summarized only far past the window
+        self.chat("b", self.summary(960_000, uuid="b"))  # summarized far past the window, so it has a summary
+        self.chat("c", self.summary(310_000, uuid="d"))  # a marker alone is no call past the window
         self.chat("asked", self.summary(120_000, trigger="manual", uuid="c"))
         self.chat("side", self.reply(400_000, "s", isSidechain=True))
         self.chat("headless", self.reply(400_000, "h", entrypoint="sdk-cli"))
@@ -821,7 +841,7 @@ class AutoCompact(Transcripts):
         result, out = self.check()
         self.assertEqual((0, 0, 1), result)
         self.assertIn("no chat has been summarized early", out)
-        self.assertIn("[WARN] 2 chat(s) passed 300,000 tokens", out)
+        self.assertIn("[WARN] 1 chat(s) passed 300,000 tokens", out)
 
     def test_another_window_set_since_is_named_and_nothing_is_counted(self):
         self.set_window(900000)
@@ -890,6 +910,8 @@ class ChatStart(Transcripts):
         self.assertIn("1 chat(s) summarized within their first 20 calls", out)
         calls = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
         self.assertEqual(2, len(calls))
+        capped = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1, health.EARLY_CALLS + 1) if c[0].stem == "late"]
+        self.assertEqual(["call"] * (health.EARLY_CALLS + 1), [c[2] for c in capped])
 
     def test_no_transcript_says_no_starting_size_is_measured(self):
         result, out = self.check()
