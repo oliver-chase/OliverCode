@@ -1,6 +1,6 @@
 # Block commits containing personal identifiers: home folder paths and email addresses.
 # A repo whose own files must hold a pattern, such as a gate that names the patterns it blocks, lists
-# those files under "exempt" in docs/PII-GATE.json, each with a line in "reasons". A personal address from git
+# those files under "exempt" in docs/PII-GATE.json. A personal address from git
 # history or user.email blocks even there, unless "publicAddresses" covers it, and so does a personal commit identity.
 echo "[pre-commit] Gate {{N}}/{{TOTAL}}: PII scan..."
 PII_EXEMPT="$(gate_list docs/PII-GATE.json exempt)"

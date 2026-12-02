@@ -35,7 +35,7 @@ DEFAULTS: dict = {
     "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "fleetRegistry": None, "liveCopies": {}, "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
-    "skillsRoot": None, "timeZone": "America/New_York", "voiceFile": None, "watchRoots": None,
+    "skillsRoot": None, "timeZone": "local", "voiceFile": None, "watchRoots": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file
@@ -167,19 +167,19 @@ def daily_cap() -> float:
     return saved if isinstance(saved, (int, float)) and not isinstance(saved, bool) and saved >= 0 else DEFAULTS["dailyCapDollars"]
 
 
-DEFAULT_ZONE = "America/New_York"  # the zone local_time formats in when the local file names no timeZone (#1386)
+DEFAULT_ZONE = "local"  # the zone local_time formats in when the local file names no timeZone (#1386)
 
 
 def zone():
-    """The owner's timeZone for datetime.astimezone: the named zone, New York when none is set or the database does not hold it (#1386). The value
-    "local" gives None, which astimezone reads as this computer's own zone (#1486)."""
+    """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386).
+    The value "local" gives None, which astimezone reads as this computer's own zone (#1486)."""
     name = str(setting("timeZone") or DEFAULT_ZONE)
     if name == "local":
         return None
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo(DEFAULT_ZONE)
+        return None if DEFAULT_ZONE == "local" else ZoneInfo(DEFAULT_ZONE)
 
 
 def local_time(at, spec: str = "%H:%M %Z") -> str:

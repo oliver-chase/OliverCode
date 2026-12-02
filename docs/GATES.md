@@ -196,7 +196,7 @@ The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone f
 
 ## Rename check
 
-A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists or the feature register, and it lists each file and line. A line that says "alias", "formerly" or "renamed from", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
+A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly" or "renamed from", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
 
 
 ## Before a release
