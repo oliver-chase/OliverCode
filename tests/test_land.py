@@ -1118,6 +1118,18 @@ class TestDeclaredRemovals(Base):
         code, out = self.land()
         self.assertEqual(0, code, out)
 
+    def test_a_file_deleted_whole_with_every_test_named_takes_its_helpers_assertion_and_one_unnamed_test_refuses(self):  # #1956
+        self.commit(GUIDE_TESTS + "\n\ndef helper(case):\n    case.assertTrue(True)\n")
+        git(self.wt, "push", "-q", "origin", "HEAD:main")
+        git(self.wt, "rm", "-q", GUIDE); git(self.wt, "commit", "-q", "-m", "Drop the guide tests (#9)")
+        self.body = f"Removes tests: {NAMED}\nFiles area: {GUIDE}"
+        self.refused(f"{GUIDE}:")
+        self.body = f"Removes tests: {NAMED}, {NAMED}\nFiles area: {GUIDE}"  # a repeated name is not a second test
+        self.refused(f"{GUIDE}:")
+        self.body = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
+        code, out = self.land()
+        self.assertEqual(0, code, out)
+
 
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
 MOVE_TESTS = """import unittest
