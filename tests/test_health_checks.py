@@ -934,3 +934,16 @@ class TestGhVersion(unittest.TestCase):
         self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.60.0 (x)"))))
         self.assertIsNone(cli.gh_problem(mock.Mock(side_effect=FileNotFoundError)))
 
+
+class SpentWorktrees(unittest.TestCase):
+    def test_a_clean_merged_worktree_is_listed_with_the_removing_command(self):
+        from lib import cmd_health, placement
+        wt, main = Path("/x/wt"), Path("/x/main")
+        spent = placement.Worktree(wt, "story/9", False, True, main)
+        with mock.patch.object(placement, "worktrees", return_value=[spent]):
+            lines = cmd_health.spent_worktree_lines()
+        self.assertEqual(1, len(lines))
+        self.assertIn(f"git -C {main} worktree remove {wt}", lines[0])
+        self.assertIn("maintain --fix", lines[0])
+        with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
+            self.assertEqual([], cmd_health.spent_worktree_lines())

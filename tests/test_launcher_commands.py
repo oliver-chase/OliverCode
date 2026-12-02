@@ -1,5 +1,5 @@
-"""Tests for the launcher's command surface: `install`, `bootstrap`, and argument
-handling.
+"""Tests for the launcher's command surface: `uninstall`, the root flag, argument
+handling, `bootstrap`, and removed jobs.
 
 Argument handling gets tests because an ignored unknown flag is a wrong success:
 `sync-hooks --root /somewhere` would sync the default fleet and report that it worked.
@@ -351,7 +351,7 @@ class TestUninstall(HomeCase):
         return path
 
     def test_removes_every_job_this_checkout_creates_and_boots_each_out(self):
-        from lib import cmd_ghreplay, cmd_version, maintain
+        from lib import cmd_version
         labels = [m.LABEL for m in (cmd_ghreplay, cmd_version, maintain)]
         self.assertEqual(3, len(set(labels)))
         labels.append("com.olivercode.from-a-newer-version")  # not in this code, but it runs this checkout
@@ -369,7 +369,6 @@ class TestUninstall(HomeCase):
         self.assertIn(f"{len(labels)} scheduled job(s) removed", out)
 
     def test_install_removes_a_job_of_this_checkout_the_code_does_not_define(self):
-        from lib import cmd_ghreplay
         stale = self._plist("com.olivercode.dropped-job", self.root)
         kept = self._plist(cmd_ghreplay.LABEL, self.root)
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
@@ -545,6 +544,8 @@ class TestUnknownArgsRejected(unittest.TestCase):
     def test_invalid_command_still_fails(self):
         result = self._run("not-a-command")
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("is not a valid command", result.stdout + result.stderr)
         # Commands removed from the launcher (#1767) fail at once, and each names its replacement (#1835).
         for name, replacement in cmd_install.REMOVED_COMMANDS.items():
             with self.subTest(name):
@@ -552,9 +553,6 @@ class TestUnknownArgsRejected(unittest.TestCase):
                 self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
                 self.assertIn(f"'{name}' is not a valid command", gone.stdout + gone.stderr)
                 self.assertIn(replacement, gone.stdout + gone.stderr)
-        gone = self._run("overlap", ".")
-        self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
-        self.assertIn("is not a valid command", gone.stdout + gone.stderr)
 
     def test_help_aliases_all_exit_zero(self):
         for args in ([], ["--help"], ["-h"], ["help"]):
