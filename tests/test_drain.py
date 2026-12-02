@@ -364,7 +364,7 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(([1], [2], [1, 2]), (st["closed"], st["blocked"], sorted(io.started)))
         self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
         self.assertEqual([(2, "Drain blocked: Landing failed: RESULT validate-failed")], io.comments)
-        notify.assert_called_once_with("#2 didn't land yet. It'll try again on its own.")
+        notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
 
     def test_a_refused_landing_comments_its_refusal_and_promises_no_retry(self):  # #1539
         io = FakeIo([issue(1)])
@@ -372,7 +372,7 @@ class DrainCase(unittest.TestCase):
         with mock.patch.object(cmd_drain, "notify") as notify:
             self.run_drain(io)
         self.assertEqual(([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
-        notify.assert_called_once_with("#1 needs you. The story says what to do.")
+        notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
@@ -382,7 +382,7 @@ class DrainCase(unittest.TestCase):
             _, _, st = self.run_drain(io)
         self.assertEqual([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\n{weak}")], io.comments)
         self.assertEqual(([1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no restart, and the card goes to Backlog
-        notify.assert_called_once_with("#1 needs you. The story says what to do.")
+        notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_one_committed_story_lands_with_no_stack(self):  # #1317
         io = FakeIo([issue(1)], cap=1)
@@ -607,7 +607,7 @@ class DrainCase(unittest.TestCase):
             self.assertTrue(io.comments[0][1].startswith(cmd_drain.IDLE))
             self.assertIn("I cannot meet scenario 2.", io.comments[0][1])
             self.assertEqual([1], [n for n, _ in io.owner])
-            notify.assert_called_once_with("#1 needs you. The story says what to do.")
+            notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_crashed_or_timed_out_builder_restarts_once_on_the_same_worktree_then_lands(self):  # #1515
         for reason in ("claude exited 1 in round 1.", "claude -p ran past 1800 seconds and was stopped."):
@@ -1015,19 +1015,12 @@ class DrainCase(unittest.TestCase):
         self.assertNotIn("still on after the reset it named", texts[1])
         self.assertNotIn("rate-limit", texts[0] + texts[1])
 
-    def test_a_story_that_stops_without_landing_notifies_in_plain_words_without_the_reason(self):  # #1325, #1374
+    def test_a_story_that_stops_without_landing_sends_no_notification(self):  # #1325, #1950
         io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "review still failing"} for _ in range(4)]})
         io.said[1] = "review still failing"
         with mock.patch.object(cmd_drain, "notify") as notify:
             self.run_drain(io)
-        notify.assert_called_once_with("#1 didn't land yet. It'll try again on its own.")
-
-    def test_an_io_with_no_said_map_still_notifies_a_stopped_story(self):  # #1325, dispatch's RunIo has none
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "x"} for _ in range(4)]})
-        del io.said
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            self.run_drain(io)
-        self.assertIn("didn't land yet", notify.call_args.args[0])
+        notify.assert_not_called()
 
     def test_a_story_that_lands_sends_no_notification(self):  # #1325
         io = FakeIo([issue(1)])
@@ -3232,7 +3225,7 @@ class NotTheStorysFailure(unittest.TestCase):
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
         self.assertEqual(([1, 2], [2], [], [1], 0), (io.started, io.closed, st["blocked"], io.kept, st["restarts"][1]))
         self.assertEqual([1], [n for n, _ in io.comments])
-        self.assertEqual([mock.call("#1 didn't land yet. It'll try again on its own.")], self.notify.call_args_list)
+        self.notify.assert_not_called()
         self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
         self.assertIn("base branch fails validation with the same failing line", io.comments[0][1])
         self.assertIn(BROKEN, io.comments[0][1])
@@ -3244,7 +3237,7 @@ class NotTheStorysFailure(unittest.TestCase):
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         self.assertEqual(([1], [], [1], [1]), (io.started, st["blocked"], io.kept, io.released))
         self.assertIn(BROKEN, io.comments[0][1])
-        self.assertEqual([mock.call("#1 didn't land yet. It'll try again on its own.")], self.notify.call_args_list)
+        self.notify.assert_not_called()
 
     def test_the_runs_last_message_counts_a_story_the_base_held_as_one_that_tries_again(self):
         io = FakeIo([issue(1)], cap=1)
@@ -3693,7 +3686,7 @@ class UsageLimitStop(unittest.TestCase):
 
 
 class OwnerNotice(unittest.TestCase):
-    """#1496: one needs-you notification per owner-gated story, across drain restarts."""
+    """#1496, #1950: one notification per owner-gated story, its title, across drain restarts."""
 
     def setUp(self):
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
@@ -3704,17 +3697,17 @@ class OwnerNotice(unittest.TestCase):
         """One new drain over `issues`, as a restart makes. Returns (its needs-you texts, its log)."""
         self.notify.reset_mock()
         _, out, _ = DrainCase.run_drain(self, Remembering(issues))
-        return [c.args[0] for c in self.notify.call_args_list if "needs you" in c.args[0]], out
+        return [c.args[0] for c in self.notify.call_args_list], out
 
     def test_a_restarted_drain_logs_the_skip_and_sends_no_second_notification(self):
         gated = issue(1309, labels=["owner-action"])
-        self.assertEqual(["#1309 needs you. The story says what to do."], self.run_over(gated)[0])
+        self.assertEqual(["Story 1309"], self.run_over(gated)[0])
         told, out = self.run_over(gated)
         self.assertEqual(([], 1), (told, out.count("Skipped #1309: it is owner-gated")))
 
     def test_a_story_that_newly_waits_on_the_owner_is_named_once(self):
         self.assertEqual([], self.run_over(issue(1))[0])
-        self.assertEqual(["#1 needs you. The story says what to do."], self.run_over(issue(1, labels=["owner-action"]))[0])
+        self.assertEqual(["Story 1"], self.run_over(issue(1, labels=["owner-action"]))[0])
 
     def test_a_gate_that_is_cleared_and_returns_is_told_again(self):
         gated = issue(1, labels=["owner-action"])
