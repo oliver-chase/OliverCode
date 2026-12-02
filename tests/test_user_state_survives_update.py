@@ -48,7 +48,7 @@ class SettingsHaveOnePerUserHome(WithIgnore):
 
 
 class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
-    def test_an_untracked_note_let_the_update_run(self):
+    def test_an_untracked_note_lets_the_update_run(self):
         write(self.clone, "olivercode.local.json", '{"auditMode": "gated"}')
         write(self.clone, "notes.txt", "mine")
         self.release("skills/shipped/SKILL.md", "shipped v2")

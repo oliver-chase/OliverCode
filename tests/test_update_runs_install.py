@@ -45,20 +45,13 @@ class UpdateRunsInstall(unittest.TestCase):
     def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
         self.assertEqual(self.run_update([0, 0, 0, 0]), (0, ["pull", "install", "sync-hooks"]))
 
-    def test_install_and_sync_run_the_launcher_the_pull_updated(self):
-        argvs = []
-        with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(launcher.subprocess, "run",
-                                  side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
-            launcher.command_update()
-        self.assertTrue(all(a[1].endswith("scripts/olivercode") for a in argvs[1:]), argvs)
-
-    def test_a_story_makes_the_hook_sync_commit(self):
+    def test_install_and_sync_run_the_launcher_the_pull_updated_and_a_story_makes_the_hook_sync_commit(self):
         argvs = []
         with mock.patch("lib.update_state.problem", return_value=None), \
                 mock.patch.object(launcher.subprocess, "run",
                                   side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
             launcher.command_update(story="848")
+        self.assertTrue(all(a[1].endswith("scripts/olivercode") for a in argvs[1:]), argvs)
         sync = next(a for a in argvs if "sync-hooks" in a)
         self.assertEqual(sync[-3:], ["--commit", "--story", "848"])
 
