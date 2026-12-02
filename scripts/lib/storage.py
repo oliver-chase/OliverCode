@@ -135,7 +135,9 @@ def sizes(repo_root: Path) -> list[maintain.Problem]:
                ("Claude Code scratchpads", Path(run_scope.BASE) / f"claude-{os.getuid()}"),
                ("chat transcripts", local_config.claude_dir() / "projects"), ("chat side notes", support / "side-session-notes"),
                ("kept log backups", failure_log.home() / "backups")]
-    found = [_report(f"{what}: {folder} holds {readable(measure(folder))}") for what, folder in folders if os.path.lexists(folder)]
+    present = [(what, folder) for what, folder in folders if os.path.lexists(folder)]
+    found = [_report(f"{what}: {folder} holds {readable(measure(folder))}") for what, folder in present  # a folder inside a listed one is in its total
+             if not any(folder != other and folder.is_relative_to(other) for _, other in present)]
     compiled, unread = [], []
     for here, dirs, _ in os.walk(repo_root, onerror=unread.append) if repo_root.is_dir() else ():
         if "__pycache__" in dirs:

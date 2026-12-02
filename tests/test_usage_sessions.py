@@ -6,7 +6,7 @@ import unittest
 from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import usage_sessions  # noqa: E402
+from lib import intake, usage_sessions  # noqa: E402
 
 
 class TestTranscript(unittest.TestCase):
@@ -110,8 +110,8 @@ class TestUsageBetween(unittest.TestCase):
         self.assertEqual(1100, usage_sessions.usage_between(path, start, start + 60, counted=(start + 20, start + 30))["input"])
 
     def test_a_row_with_no_runner_reads_as_drain(self):
-        self.assertEqual("drain", usage_sessions.runner({"story": "story-1"}))
-        self.assertEqual("thread", usage_sessions.runner({"runner": "thread"}))
+        self.assertEqual("drain", intake.runner({"story": "story-1"}))
+        self.assertEqual("thread", intake.runner({"runner": "thread"}))
 
 
 if __name__ == "__main__":

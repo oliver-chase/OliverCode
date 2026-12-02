@@ -489,6 +489,11 @@ def run_rows() -> list[dict]:
     return agent_loop.run_log_rows()
 
 
+def runner(row: dict) -> str:
+    """Who wrote a run-log row: "drain" when the row has no runner field."""
+    return row.get("runner") or "drain"
+
+
 VALIDATION_BUDGET = 300  # seconds, when the repo's backlog config names no validationBudgetSeconds and no usual time is measured (#1640)
 VALIDATION_FLOOR = 60  # seconds, the least a measured budget may be (#1766)
 SLOW_RUNS = 3  # the newest counted drain validations that must each run past the budget before a repo is reported slow

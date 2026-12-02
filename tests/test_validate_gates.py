@@ -137,6 +137,13 @@ class ParallelGates(unittest.TestCase):
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
         self.assertEqual(2, done.returncode)
 
+    def test_a_bad_argument_prints_the_usage_and_returns_2(self):
+        for argv in (["--timeout"], ["--max-gates", "x"], ["--timeout", "soon", "a=b"], ["not-a-gate"], []):
+            out = io.StringIO()
+            with self.subTest(argv=argv), mock.patch("sys.stdout", out):
+                self.assertEqual(2, validate_gates.main(argv))
+            self.assertEqual(validate_gates.__doc__.strip(), out.getvalue().strip())
+
 
 class SmokeRunner(unittest.TestCase):
     def make(self, body):

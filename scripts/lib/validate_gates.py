@@ -159,18 +159,20 @@ def main(argv: list[str]) -> int:
     timeout = max_gates = None
     gates: list[tuple[str, str]] = []
     it = iter(argv)
-    for arg in it:
-        if arg == "--timeout":
-            timeout = float(next(it))
-        elif arg == "--max-gates":
-            max_gates = int(next(it))
-        elif "=" in arg:
-            name, command = arg.split("=", 1)
-            gates.append((name, command))
-        else:
-            print(__doc__.strip())
-            return 2
-    if not gates:
+    try:
+        for arg in it:
+            if arg == "--timeout":
+                timeout = float(next(it))
+            elif arg == "--max-gates":
+                max_gates = int(next(it))
+            elif "=" in arg:
+                name, command = arg.split("=", 1)
+                gates.append((name, command))
+            else:
+                raise ValueError(arg)
+        if not gates:
+            raise ValueError("no gate")
+    except (StopIteration, ValueError):  # a flag with no value, a value that is no number, an argument that is no gate, or none
         print(__doc__.strip())
         return 2
     return run_gates(gates, timeout, max_gates=max_gates)

@@ -96,8 +96,8 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
     return {**total, "model": model}
 
 
-def _recent(projects: Path, oldest: float, times: list, failed: list):
-    """Each transcript under PROJECTS last written at OLDEST or later. An older one only adds its write time to TIMES, and a file or folder that cannot be read
+def _recent(projects: Path, oldest: float, earliest: list, failed: list):
+    """Each transcript under PROJECTS last written at OLDEST or later. An older one only lowers EARLIEST[0] to its write time, and a file or folder that cannot be read
     adds its error to FAILED."""
     for folder, _, names in os.walk(projects, onerror=failed.append) if projects.exists() else []:
         for path in (Path(folder) / name for name in names if name.endswith(".jsonl")):
@@ -107,7 +107,7 @@ def _recent(projects: Path, oldest: float, times: list, failed: list):
                 failed.append(err)
                 continue
             if changed < oldest:
-                times.append(changed)
+                earliest[0] = min(earliest[0], changed)
             else:
                 yield path
 
@@ -134,12 +134,12 @@ def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, l
     projects = projects or claude_dir() / "projects"
     totals = [dict.fromkeys(TOKENS, 0) for _ in windows]
     chats = [{"steps": 0, "priced": 0, "dollars": 0.0, "summaries": 0} for _ in windows]
-    seen, times, failed = set(), [], []
-    for path in sorted(_recent(projects, min(start for start, _ in windows), times, failed), key=lambda p: _session(p) not in logged):
+    seen, earliest, failed = set(), [float("inf")], []
+    for path in sorted(_recent(projects, min(start for start, _ in windows), earliest, failed), key=lambda p: _session(p) not in logged):
         builder = _session(path) in logged
         try:
             for at, message, _ in messages(path):
-                times.append(at)
+                earliest[0] = min(earliest[0], at)
                 i = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
                 if i is None or (message.get("id") and message["id"] in seen):
                     continue
@@ -156,7 +156,7 @@ def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, l
                     chats[i]["summaries"] += 1
         except OSError as err:
             failed.append(err)
-    return totals, chats, min(times, default=None), len(failed)
+    return totals, chats, earliest[0] if earliest[0] < float("inf") else None, len(failed)
 
 
 def _session(path: Path) -> str:
@@ -173,13 +173,13 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
     that usage_in returns."""
     projects = projects or claude_dir() / "projects"
     found = [{"chats": {}, "seconds": {}} for _ in windows]
-    owner, times, failed = {}, [], []
-    recent = list(_recent(projects, min(start for start, _ in windows), times, failed))
+    owner, earliest, failed = {}, [float("inf")], []
+    recent = list(_recent(projects, min(start for start, _ in windows), earliest, failed))
     for path in sorted(recent, key=lambda p: (_session(p) not in logged, str(p))):
         session, last = _session(path), None
         try:
             for at, message, cwd in messages(path):
-                times.append(at)
+                earliest[0] = min(earliest[0], at)
                 mid = message.get("id")
                 first = not mid or mid not in owner
                 if not first and owner[mid] != path:  # a copy another transcript already counted
@@ -204,7 +204,7 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
                         part["dollars"].append(price(message))
         except OSError as err:
             failed.append(err)
-    return found, {_session(path) for path in recent}, min(times, default=None), len(failed)
+    return found, {_session(path) for path in recent}, earliest[0] if earliest[0] < float("inf") else None, len(failed)
 
 
 def day_spend(state: dict, since: float, seconds: float, projects: Path | None = None) -> tuple[dict, bool]:
@@ -247,7 +247,3 @@ def day_spend(state: dict, since: float, seconds: float, projects: Path | None =
             break
     return state, bool(late or failed or state["unpriced"])
 
-
-def runner(row: dict) -> str:
-    """Who wrote a run-log row: "drain" when the row has no runner field."""
-    return row.get("runner") or "drain"

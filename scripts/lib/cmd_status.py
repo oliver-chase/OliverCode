@@ -32,7 +32,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, open_issues, repo_state, run_lock, schedules, usage_sessions
+from lib import agent_loop, cmd_owner, failure_log, gh_budget, gitfiles, local_config, intake, open_issues, repo_state, run_lock, schedules, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -223,7 +223,7 @@ def _cost(rows: list[dict]) -> float:
 def _tokens(rows: list[dict]) -> int:
     """The input, output, cache_read and cache_write tokens of the round rows in ROWS. A chat row that names no session is left out, since the stories one session
     built side by side each summed the same messages into such rows (#1621)."""
-    return sum(int(r.get(k) or 0) for r in rows if "round" in r and (usage_sessions.runner(r) == "drain" or r.get("session"))
+    return sum(int(r.get(k) or 0) for r in rows if "round" in r and (intake.runner(r) == "drain" or r.get("session"))
                for k in usage_sessions.TOKENS)
 
 
@@ -906,7 +906,7 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
         sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
         calls, used, gaps = _session_totals(mine)
         found.append({"repo": repo, "story": key[1], "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
-                      "chat": any(usage_sessions.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
+                      "chat": any(intake.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
                       "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
                       "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
                       "tokens": sum(used.values()) if used and not gaps else None,
@@ -1517,7 +1517,7 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         if not landed and not checks:
             out("  unknown, because no row in the kept log names a commit.")
 
-    builders = {r["session"] for r in rows if usage_sessions.runner(r) == "drain" and "round" in r and "stage" not in r and r.get("session")}
+    builders = {r["session"] for r in rows if intake.runner(r) == "drain" and "round" in r and "stage" not in r and r.get("session")}
     totals, chats, chat_first, failed = usage_sessions.usage_in([(start, end) for _, start, end in periods], projects, builders)
     out("")
     out("All Claude Code sessions on this computer, each message counted once, beside the runner's total:")
@@ -1529,7 +1529,7 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         out(f"  {name}, all sessions{note}: " + (unknown or (f"{token_kinds(total)}." if any(total.values()) else "unknown, no usage is recorded.")))
         out(f"  {name}, chat steps{note}: " + (unknown or chat_words(chat)))
         unknown, since = (log_error, "") if log_error else coverage(start, end, first, "run log", stamp)
-        _, used, gaps = _session_totals([r for r in rows if usage_sessions.runner(r) == "drain" and inside(_epoch(r["at"]), start, end)])
+        _, used, gaps = _session_totals([r for r in rows if intake.runner(r) == "drain" and inside(_epoch(r["at"]), start, end)])
         note = f" (from {since} only)" if since else ""
         missing = f" Unknown for {gaps} sessions." if gaps else ""
         out(f"  {name}, runner{note}: " + (unknown or (f"{token_kinds(used)}.{missing}" if used else "unknown, no session usage is recorded.")))
@@ -1581,7 +1581,7 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
         return None
 
     # shortcut: a call is logged when it ends, so one still running counts as a chat; note each session at its start when a window is read during a run.
-    calls = [r for r in rows if "round" in r and "stage" not in r and usage_sessions.runner(r) == "drain"]
+    calls = [r for r in rows if "round" in r and "stage" not in r and intake.runner(r) == "drain"]
     logged = {r["session"] for r in calls if r.get("session")}
     since = min((_epoch(r.get("at")) for r in calls if r.get("session") and _epoch(r.get("at"))), default=None)
     first = min((_epoch(r.get("at")) for r in rows if _epoch(r.get("at"))), default=None)
@@ -1619,7 +1619,7 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
                 split[slug]["chats"] = chats
             for row in rows:  # a chat landing names its session, so a transcript that is gone is known to be missing
                 slug = row.get("slug") or folders.get(str(row.get("repo")))
-                if (usage_sessions.runner(row) != "drain" and row.get("session") and slug in split and start <= _epoch(row.get("at")) < end
+                if (intake.runner(row) != "drain" and row.get("session") and slug in split and start <= _epoch(row.get("at")) < end
                         and row["session"] not in transcripts):
                     for measure in MEASURES:
                         split[slug]["chats"][measure].append(None)
@@ -1912,7 +1912,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table (#1662)."""
     start, end = record["start"], record["ended"]
     # only the drains' rows: a story built in a chat during the run is not the run's work
-    mine = {repo["slug"]: [r for r in log or [] if usage_sessions.runner(r) == "drain"
+    mine = {repo["slug"]: [r for r in log or [] if intake.runner(r) == "drain"
                            and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
     facts = {slug: None if log is None else _run_facts([r for r in rows if int(start) <= _epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
     stamp = "%Y-%m-%d %H:%M %Z"
