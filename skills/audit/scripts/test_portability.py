@@ -160,9 +160,9 @@ class PortabilityTest(unittest.TestCase):
         with contextlib.redirect_stdout(shown):
             portability.main(["portability.py", str(root)])
         self.assertIn("personal-email", shown.getvalue())
-        for argv in ([str(root)], ["--time", str(root)], ["--all", str(root)], ["--help"]):
+        for argv in ([str(root)], ["--skills", str(root)], ["--staged", str(root)], ["--help"]):
             out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sys.stdin", io.StringIO("")):
                 portability.main(["portability.py", *argv])
             text = out.getvalue() + err.getvalue()
             for leak in (PERSONAL, "z" * 24, *hashes, *(h[:7] for h in hashes)):
@@ -249,6 +249,7 @@ class SkillRulesTest(unittest.TestCase):
         for name, (files, row) in cases.items():
             with self.subTest(name):
                 self.assertEqual({row}, found(skill(files)))
+        self.assertEqual(set(), found(skill({"a.md": "Logo logo" + AT + "2x.png and icon" + AT + "3x.jpeg here.\n"})))  # an image name is no address
 
     def test_setup_is_needed_only_for_what_a_fresh_copy_lacks(self):
         needs = {".env.example": "A=\n", ".env.local.example": "A=\n", "settings.yaml.template": "a: 1\n", "Brewfile": "brew 'jq'\n",

@@ -3,7 +3,7 @@
 
 Usage:
     findings.py LEDGER start --target T --coordinator S --chunks a,b,c
-    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY]
+    findings.py LEDGER add --chunk C --lens L --priority P1 --where file:line --defect TEXT --evidence TEXT --fix TEXT [--rule KEY] [--author S]
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
     findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
@@ -77,7 +77,8 @@ def add(led, chunk, item):
     led["next"] += 1
     row = {"id": fid, "chunks": [chunk], "lens": lens.lower(), "priority": item["priority"], "where": where,
            "defect": item["defect"].strip(), "evidence": item["evidence"].strip(), "fix": item["fix"].strip(),
-           "rule": (item.get("rule") or "").strip(), "issue": None, "verdict": None}
+           "rule": (item.get("rule") or "").strip(), "author": (item.get("author") or "").strip(),
+           "issue": None, "verdict": None}
     led["findings"].append(row)
     return fid
 
