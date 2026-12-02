@@ -2,24 +2,29 @@
 """The audit's mechanical sweep: candidates for deletion, splitting and merging, found with no model.
 
 Usage:
-    sweep.py [repo]   # prints one `kind  file:line  detail` row per candidate
+    sweep.py [repo]            # prints one `kind  file:line  detail` row per candidate
+    sweep.py --gate FILE...    # the commit gate: prints the rows the staged FILE... add, exits 1 when there are any
 Kinds:
     unused-def   a top-level function or class in non-test code that nothing else names
     test-only    a top-level function or class that only its own tests name
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
     oversized    a tracked code file over 400 lines
+    no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
+    duplicate-test  a test whose body (three statements or more) is identical to another test's body
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 """
 
+import ast
 import collections
 import re
 import sys
+import time
 from pathlib import Path
 
-from _fleet import is_test, read, tracked as git_tracked
+from _fleet import accepted, git, is_test, read, tracked as git_tracked
 
 CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
@@ -35,6 +40,62 @@ SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 
 def tracked(repo):
     return [f for f in git_tracked(repo) if Path(f).suffix in TEXT]
+
+
+def _can_fail(fn):
+    """A test can fail when an assert statement, an assert*/fail* name or a raises context sits outside every except handler."""
+    def walk(node, in_except):
+        for ch in ast.iter_child_nodes(node):
+            bad = in_except or isinstance(ch, ast.ExceptHandler)
+            name = ch.attr if isinstance(ch, ast.Attribute) else ch.id if isinstance(ch, ast.Name) else ""
+            if not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises"):
+                return True
+            if walk(ch, bad):
+                return True
+        return False
+    return walk(fn, False)
+
+
+def test_rows(repo, files):
+    """no-assert and duplicate-test rows for the test files named, a repeat judged against every test file in the repo."""
+    seen, rows = {}, []
+    for rel in sorted(f for f in tracked(repo) if f.endswith(".py") and is_test(f)):
+        try:
+            tree = ast.parse(read(repo, rel))
+        except SyntaxError:
+            continue
+        for fn in ast.walk(tree):
+            if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test")):
+                continue
+            body = fn.body[1:] if ast.get_docstring(fn) else fn.body
+            key = ast.dump(ast.Module(body=body, type_ignores=[])) if len(body) >= 3 else None
+            where = f"{rel}:{fn.lineno}"
+            if rel in files and not _can_fail(fn):
+                rows.append(("no-assert", where, fn.name))
+            if key in seen and rel in files:
+                rows.append(("duplicate-test", where, f"{fn.name} repeats {seen[key]}"))
+            if key:
+                seen.setdefault(key, where)
+    return rows
+
+
+def gate_rows(repo, files):
+    """The rows this commit adds on the files named: not already at HEAD, not accepted."""
+    keep, new = accepted(repo), []
+    for kind, where, detail in sweep(repo):
+        rel = where.rsplit(":", 1)[0]
+        if kind == "debt" or rel not in files or (kind, where) in keep or (kind, rel) in keep:
+            continue
+        head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
+        name = detail.split()[0]
+        if kind in ("unused-def", "test-only", "no-assert", "duplicate-test") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
+            continue
+        if kind == "orphan" and head:
+            continue
+        if kind == "oversized" and head.count("\n") > LIMIT:
+            continue
+        new.append((kind, where, detail))
+    return new
 
 
 def sweep(repo):
@@ -78,7 +139,7 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows
+    return rows + test_rows(repo, set(files))
 
 
 def show(kind, where, detail):
@@ -87,6 +148,15 @@ def show(kind, where, detail):
 
 
 def main(argv):
+    if len(argv) > 1 and argv[1] == "--gate":
+        start = time.time()
+        rows = gate_rows(".", argv[2:])
+        for kind, where, detail in rows:
+            show(kind, where, detail)
+        if rows:
+            print("Fix: delete it, merge it into the test it repeats, give the test an assertion, or add 'Accepted: KIND WHERE - reason' to docs/AUDIT-ACCEPTED.md")
+            print(f"audit sweep: {len(rows)} rows in {time.time() - start:.1f}s")
+        return 1 if rows else 0
     repo = argv[1] if len(argv) > 1 else "."
     rows = sweep(repo)
     for kind, where, detail in rows:
