@@ -33,8 +33,8 @@ Usage:
     check_skill_structure.py <path-or-dir>   # scan one folder
     check_skill_structure.py --weight        # print the ranked weight table, then exit
     check_skill_structure.py --routes        # route rows that load more than 2,000 words for one task
-    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 16 and 17,
-                                             # with every skill finding of portability.py, opted out or accepted
+    check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 13, 16 and 17,
+                                             # rule 13 through portability.py, with every skill finding of it, opted out or accepted
 Tests: python3 -m unittest test_check_skill_structure   (from this scripts/ folder)
 """
 
