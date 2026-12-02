@@ -50,7 +50,6 @@ class ParallelGates(unittest.TestCase):
             self.assertIn(word, out)
 
     def test_gates_overlap_in_time(self):
-        import time
         began = time.monotonic()
         code, _, _ = run([(f"g{i}", "sleep 1") for i in range(4)], timeout=20)
         self.assertEqual(0, code)
@@ -108,7 +107,6 @@ class ParallelGates(unittest.TestCase):
         self.assertNotIn("again", err)
 
     def test_at_most_max_gates_run_at_once_and_the_rest_wait_their_turn(self):
-        import time
         began = time.monotonic()
         code, _, err = run([(f"g{i}", "sleep 0.5") for i in range(4)], timeout=20, max_gates=2)
         self.assertEqual(0, code)

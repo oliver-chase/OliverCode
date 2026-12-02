@@ -5,12 +5,10 @@ import contextlib
 import io
 import re
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from _support import load_script
+from _support import load_script, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_rewritten")
 from lib import update_state  # noqa: E402
@@ -23,8 +21,7 @@ def git(cwd, *args):
 
 class RewrittenRemote(unittest.TestCase):
     def setUp(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(tmp)]))
+        tmp = temp_dir(self)
         self.origin, self.clone = tmp / "origin", tmp / "clone"
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.origin)], check=True)
         git(self.origin, "commit", "-q", "--allow-empty", "-m", "base")
@@ -61,8 +58,7 @@ class StableCheckout(unittest.TestCase):
     """A steady copy checked out at the stable tag, which names no branch (#1611). The setup guide's commands make it."""
 
     def setUp(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(tmp)]))
+        tmp = temp_dir(self)
         self.origin, self.clone = tmp / "origin", tmp / "clone"
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.origin)], check=True)
         (self.origin / "VERSION").write_text("1.0.0\n")

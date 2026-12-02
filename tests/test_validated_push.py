@@ -123,7 +123,9 @@ class ValidatedPush(unittest.TestCase):
     def test_the_launcher_recorded_by_a_pass_is_found(self):
         del self.env["OLIVERCODE_LAUNCHER"]
         (self.home / "launcher").write_text(str(LAUNCHER) + "\n")
-        self.assertNotEqual(self.push().returncode, 0)
+        result = self.push(HOME=str(self.tmp / "emptyhome"), PATH="/usr/bin:/bin")
+        self.assertNotIn("no olivercode launcher resolves", result.output)
+        self.assertIn("validated", result.output)
 
     def oc_checkout(self):
         """A home whose ~/.claude/CLAUDE.md links into a checkout holding scripts/olivercode, as `olivercode land` finds it."""

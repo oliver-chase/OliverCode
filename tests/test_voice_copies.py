@@ -1,9 +1,7 @@
 """A suite's docs/VOICE.md copy drifting from OliverCode's must fail health."""
 import contextlib
 import io
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,7 +13,7 @@ from lib.health_checks import _check_voice_copies  # noqa: E402
 
 class TestVoiceCopies(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="voice-copies-"))
+        self.tmp = _support.temp_dir(self, "voice-copies-")
         self.oc = self.tmp / "OliverCode"
         (self.oc / "docs").mkdir(parents=True)
         (self.oc / "docs" / "VOICE.md").write_text("voice\n")
@@ -25,7 +23,6 @@ class TestVoiceCopies(unittest.TestCase):
         self.skills = self.tmp / "home-skills"
         self.skills.mkdir()
         (self.skills / "one").symlink_to(self.suite / "skills" / "one")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def check(self, skills=None):
         with contextlib.redirect_stdout(io.StringIO()):
