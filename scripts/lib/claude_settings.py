@@ -62,10 +62,6 @@ ALLOW = (
 # `validate.sh*` runs whatever script the repo in front of the session ships. Install takes them back out.
 RETIRED_ALLOW = ("Bash(git worktree remove *)", "Bash(git -C * worktree remove *)", "Bash(bash scripts/validate.sh*)")
 
-# Pre-approved by an earlier install and no longer added (#1703): an archive waits for the owner's yes, so the app asks.
-# Uninstall still takes it out of settings that hold it, and install leaves it alone.
-LEGACY_ALLOW = ("mcp__ccd_session_mgmt__archive_session",)
-
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
     "mcp__ccd_session__start_session": "start a new Claude Code session, for a builder on a backlog story",
@@ -311,9 +307,8 @@ def without(settings: dict, oc_root: Path = OC_ROOT, auto_memory: bool = False, 
     _check_shape(settings)
     out = json.loads(json.dumps(settings))
     perms = out.get("permissions")
-    owned = (*allow, *LEGACY_ALLOW)
-    if isinstance(perms, dict) and any(a in (perms.get("allow") or []) for a in owned):
-        perms["allow"] = [a for a in perms["allow"] if a not in owned]
+    if isinstance(perms, dict) and any(a in (perms.get("allow") or []) for a in allow):
+        perms["allow"] = [a for a in perms["allow"] if a not in allow]
         if not perms["allow"]:
             del perms["allow"]
         if not perms:
