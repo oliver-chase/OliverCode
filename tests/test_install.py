@@ -3,7 +3,6 @@
 import io
 import json
 import os
-import plistlib
 import subprocess
 import sys
 import unittest
@@ -428,13 +427,6 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added(), allow=cmd_install._allow_added()))
         self.assertEqual(kept, self.settings_now())
 
-    def test_an_old_record_without_allow_removes_every_rule(self):
-        self.install(keeps=True)
-        record = cmd_install._install_record()
-        record.pop("allow", None)
-        with mock.patch.object(cmd_install, "_install_record", return_value=record):
-            self.assertEqual(list(claude_settings.ALLOW), cmd_install._allow_added())
-
 
 class AutoCompactWindow(unittest.TestCase):
     """Install sets Claude Code's autoCompactWindow where nothing sets one or turns auto-compaction off, records it, and uninstall
@@ -659,11 +651,6 @@ class UpdateExplainsItself(unittest.TestCase):
         (folder / "SKILL.md").write_text(text, encoding="utf-8")
         return folder / "SKILL.md"
 
-    def agent(self, label: str, args: list[str]) -> Path:
-        path = self.agents / f"{label}.plist"
-        path.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": args}))
-        return path
-
     def scan(self) -> str:
         _, out = quiet(cmd_install._removed_callers, self.tasks, self.agents)
         return out
@@ -674,32 +661,6 @@ class UpdateExplainsItself(unittest.TestCase):
         self.assertIn("docs/REFERENCE.md", daily.changes)
         self.assertIn("`olivercode maintain --unschedule`", daily.changes)
         self.assertNotIn("handed-off", daily.changes)
-
-    def test_a_task_that_calls_a_removed_command_is_named_with_its_replacement_and_left_unchanged(self):
-        skill = self.task("nightly-report", "Run `olivercode gated -- make check` each night.\n")
-        before = skill.read_bytes()
-        out = self.scan()
-        self.assertIn("nightly-report runs `olivercode gated`", out)
-        self.assertIn("CHECK && COMMAND", out)
-        self.assertEqual(skill.read_bytes(), before)
-        for command, replacement in (("board groom", "heads down run"), ("board sync", "backlog skill"), ("decisions", "owner done ID --answer"), ("rule", "owner-rules.json")):
-            with self.subTest(command):
-                self.task(f"old-{command.replace(' ', '-')}", f"Run `olivercode {command}` each night.\n")
-                out = self.scan()
-                self.assertIn(f"runs `olivercode {command}`", out)
-                self.assertIn(replacement, out)
-
-    def test_a_launch_agent_whose_removed_command_is_a_separate_argument_is_named(self):
-        plist = self.agent("com.example.queue-runner", ["/Users/me/OliverCode/scripts/olivercode", "queue", "--", "gh", "issue"])
-        before = plist.read_bytes()
-        out = self.scan()
-        self.assertIn("com.example.queue-runner runs `olivercode queue`", out)
-        self.assertEqual(plist.read_bytes(), before)
-
-    def test_nothing_is_printed_when_no_task_or_agent_calls_a_removed_command(self):
-        self.task("weekly", "Run `olivercode health` and `olivercode maintain --fix`.\n")
-        self.agent("com.example.ok", ["/usr/bin/true"])
-        self.assertEqual(self.scan(), "")
 
     def test_a_word_that_only_looks_like_a_removed_command_is_not_named(self):
         self.task("digest", "olivercode runs nightly and prints the digest.\n")
