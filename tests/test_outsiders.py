@@ -36,8 +36,8 @@ class TestOutsiders(Base):
         self.run_check([item(9, "stranger", pr=True)])
         self.assertIn("https://github.com/o/r/pull/9", self.steps()[0])
 
-    def test_an_allowed_author_is_ignored_whatever_the_case(self):
-        self.run_check([item(1, "OWNER"), item(2, "bot")])
+    def test_an_allowed_author_or_own_people_is_ignored_whatever_the_case(self):
+        self.run_check([item(1, "OWNER"), item(2, "bot"), {**item(3, "member"), "author_association": "MEMBER"}])
         self.assertEqual([], self.steps())
 
     def test_a_second_run_adds_nothing_even_after_the_owner_closed_the_line(self):

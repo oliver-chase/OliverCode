@@ -153,7 +153,7 @@ def _checked_out(repo: Path) -> set[str]:
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
     """Merged local branches are clutter, and with --fix only those are deleted (`git branch -d` refuses an unmerged one).
     An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
-    now = __import__("time").time() if now is None else now
+    now = time.time() if now is None else now
     found = []
     for repo in _repos(cfg):
         if (base := _base_ref(repo)) is None:
@@ -657,6 +657,15 @@ def _free_lock(path: Path, remove: bool) -> bool:
         return False
 
 
+def _size_mtime(path: Path) -> tuple[int, float]:
+    """The size and mtime of a log, or an empty log written now when it was deleted since the listing."""
+    try:
+        info = path.stat()
+    except OSError:
+        return 0, time.time()
+    return info.st_size, info.st_mtime
+
+
 def _cut_log(path: Path, cap: int) -> None:
     """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
     log's cut lines are saved in its backups folder first (#1622), and a cut that cannot save them leaves the log whole."""
@@ -714,13 +723,13 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found.append(Problem(STATE_STEP, f"{len(old)} marker(s) in marks older than {MARK_DAYS} days", fixable=True,
                              fixed=fix and not any(p.exists() for p in old), removed=_gone(old, "old marker(s)")))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
-    quiet = [p for p in logs if time.time() - p.stat().st_mtime >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
-    big = [p for p in quiet if cap and p.stat().st_size > cap and p not in dead]
+    quiet = [p for p in logs if time.time() - _size_mtime(p)[1] >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
+    big = [p for p in quiet if cap and _size_mtime(p)[0] > cap and p not in dead]
     if big:
         if fix:
             for path in big:
                 _cut_log(path, cap)
-        cut = [p for p in big if p.stat().st_size <= cap]
+        cut = [p for p in big if _size_mtime(p)[0] <= cap]
         found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {_names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {_names(cut)}" if cut else ""))
     if real:

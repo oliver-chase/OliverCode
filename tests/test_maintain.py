@@ -1282,6 +1282,18 @@ class TestStateFolder(Base):
         self.assertFalse(stale.exists())
         self.assertTrue(held.exists())
 
+    def test_a_log_deleted_after_the_listing_does_not_stop_the_run(self):
+        (self.home / "gone.log").write_text("x" * 500)
+        real = Path.stat
+
+        def stat(path, *args, **kwargs):
+            if path.name == "gone.log":
+                raise FileNotFoundError(path)
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "is_file", lambda path: True), mock.patch.object(Path, "stat", stat):  # the file is listed, then gone
+            self.assertIsInstance(maintain.check_state(False, self.home, self.LIMITS), list)
+
     def test_the_slot_folder_the_test_runner_holds_is_left_in_place(self):
         """#1639: removing it would free the slots running validations hold."""
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_VALIDATE_JOBS": "2"}), smoke_runner.share():
