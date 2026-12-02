@@ -1245,10 +1245,13 @@ class TestMovedTests(Base):
     def test_a_file_the_runner_does_not_collect_covers_nothing(self):
         self.assertIn(f"{MOVE_FROM}:1 removes 4 assertion(s)", self.move({"extra/tests/lane.py": MOVE_TESTS}))
 
-    def test_an_assertion_added_to_a_test_file_that_was_there_covers_nothing(self):
-        self.put(MOVE_TO, "")
-        self.push()
-        self.assertIn(f"{MOVE_FROM}:1 removes 4 assertion(s)", self.move({MOVE_TO: MOVE_TESTS}))
+    def test_a_test_file_that_was_there_and_gains_the_assertions_covers_them(self):  # #1951
+        for held in ("", MOVE_TESTS):  # the file held nothing, or the statements once already: each copy covers one removal
+            with self.subTest(held=bool(held)):
+                git(self.wt, "reset", "-q", "--hard", "origin/main")
+                self.put(MOVE_TO, held)
+                self.push()
+                self.assertEqual("", self.move({MOVE_TO: held + MOVE_TESTS}))
 
     def test_a_statement_only_quoted_in_a_new_file_covers_nothing(self):
         self.assertIn("removes 4 assertion(s)", self.move({MOVE_TO: f"TEXT = '''\n{MOVE_TESTS}'''\n"}))
