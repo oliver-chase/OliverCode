@@ -7,14 +7,12 @@ import subprocess
 import sys
 import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from _support import git, quiet, temp_dir
+from _support import REPO_ROOT, git, quiet, temp_dir
 import test_land
 from lib import cmd_fleet, cmd_install
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 setUpModule = test_land.setUpModule  # unittest runs setUpModule only for the module that defines the class, so this file borrows test_land's template
 
 

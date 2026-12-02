@@ -7,13 +7,12 @@ import unittest
 from pathlib import Path
 
 from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
+from test_precommit_gates import MINE, THEIRS
 
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
 # Built at runtime so this file never holds a value the secret gates would match.
 TOKEN = "ghp_" + "a" * 36
 Z, ONES = "0" * 40, "1" * 40
-# Personal addresses, built at runtime under the reserved .example ending: mine and another person's.
-MINE, THEIRS = "pat" + "@" + "mail.example", "ada" + "@" + "post.example"
 MAIN = "refs/heads/main {sha} refs/heads/main "
 # (commits as (file, content), with None for an empty commit whose subject is the name; the ref line git hands the
 # hook; env, where None unsets; exit code, or None when only the words matter; words, where "!" must be absent).
