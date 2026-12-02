@@ -313,7 +313,7 @@ class TestTidy(Base):
         self.assertNotIn(str(a), open_steps[0])
         self.assertNotIn(str(b), open_steps[0])
         log = (self.home / "maintenance.log").read_text()
-        self.assertIn(f"[REPORTED] in use: 1 worktree(s) stay while in use:", log)
+        self.assertIn("[REPORTED] in use: 1 worktree(s) stay while in use:", log)
         self.assertIn(f"{a} (used in the last 2 hours", log)
 
     def test_a_stray_process_older_than_a_day_is_listed_with_age_and_owner_and_another_accounts_is_not(self):

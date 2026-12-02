@@ -22,7 +22,9 @@ class TestSyncedRoot(Base):
     def synced(self):
         root = self.root / "Dropbox" / "Repos"
         root.mkdir(parents=True)
-        p = mock.patch("pathlib.Path.home", return_value=self.root); p.start(); self.addCleanup(p.stop)
+        p = mock.patch("pathlib.Path.home", return_value=self.root)
+        p.start()
+        self.addCleanup(p.stop)
         repo = root / "app"
         scratch_repo(repo)
         (repo / "a.txt").write_text("a")
@@ -94,7 +96,9 @@ class TestSynced(Base):
     def setUp(self):
         super().setUp()
         self.home = temp_dir(self, resolve=True)
-        p = mock.patch.object(placement, "has_file_provider_xattr", return_value=False); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(placement, "has_file_provider_xattr", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def cfg_at(self, root):
         root.mkdir(parents=True, exist_ok=True)
