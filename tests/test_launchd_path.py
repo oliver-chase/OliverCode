@@ -27,11 +27,8 @@ class TestJobPath(unittest.TestCase):
         (plist,) = (home / "Library" / "LaunchAgents").glob("com.olivercode.*.plist")
         return plistlib.loads(plist.read_bytes())
 
-    def test_a_job_built_by_launchd_job_runs_with_the_folder_holding_gh(self):
-        self.assertEqual("/opt/homebrew/bin", self.installed(cmd_version)["EnvironmentVariables"]["PATH"].split(":")[0])
-
-    def test_a_job_with_its_own_plist_builder_runs_with_the_folder_holding_gh(self):
-        for module in (cmd_ghreplay, maintain):
+    def test_every_job_runs_with_the_folder_holding_gh(self):
+        for module in (cmd_version, cmd_ghreplay, maintain):
             self.assertEqual("/opt/homebrew/bin", self.installed(module)["EnvironmentVariables"]["PATH"].split(":")[0])
 
     def test_the_path_names_the_usual_folders_when_gh_is_not_found(self):
