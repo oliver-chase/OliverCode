@@ -65,8 +65,9 @@ if [ -s "$PII_KNOWN" ]; then
   while IFS= read -r file; do
     case "$file" in ''|docs/PII-GATE.json) continue ;; esac
     # grep reads to the end, so staged_content never gets SIGPIPE, which pipefail would read as no match.
-    [ -n "$(staged_content "$file" 2>/dev/null | grep -iF -f "$PII_KNOWN")" ] || continue
-    echo "  BLOCKED: $file holds a personal address from git history or user.email."
+    lines="$(staged_content "$file" 2>/dev/null | grep -niF -f "$PII_KNOWN" | cut -d: -f1 | sed -n '1,3p' | tr '\n' ' ' || true)"   # numbers only: the line holds the address
+    [ -n "$lines" ] || continue
+    echo "  BLOCKED: $file:${lines% } holds a personal address from git history or user.email."
     PII_HELD="$PII_HELD$file"$'\n'
     VIOLATIONS=$((VIOLATIONS + 1))
   done <<< "$(search_snapshot -iF -f "$PII_KNOWN")"

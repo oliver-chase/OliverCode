@@ -239,11 +239,11 @@ class TestPersonalAddresses(PersonalAddressCases):
                     self.stage(path, f"contact {THEIRS.upper()}\n")
                     code, out = self.commit()
                     self.assertNotEqual(0, code, out)
-                    self.assertIn(f"BLOCKED: {path} holds a personal address", out)
+                    self.assertIn(f"BLOCKED: {path}:1 holds a personal address", out)
                     self.assertSilentOn(out)
                     git(self.tmp, "commit", "-q", "--no-verify", "-m", "slipped")
                     scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
-                    self.assertIn(f"BLOCKED: {path} holds a personal address", scan.stdout)
+                    self.assertIn(f"BLOCKED: {path}:1 holds a personal address", scan.stdout)
                     self.assertSilentOn(scan.stdout + scan.stderr)
 
     def test_the_address_in_user_email_is_searched_for_before_any_commit_uses_it(self):
@@ -252,7 +252,7 @@ class TestPersonalAddresses(PersonalAddressCases):
         git(self.tmp, "config", "user.email", MINE)
         self.stage("notes/me.txt", MINE + "\n")
         out = self.assertBlocked("user.email").stdout
-        self.assertIn("BLOCKED: notes/me.txt holds a personal address", out)
+        self.assertIn("BLOCKED: notes/me.txt:1 holds a personal address", out)
         self.assertSilentOn(out)
 
     def test_the_config_file_and_other_exempt_content_keep_their_exemption(self):
