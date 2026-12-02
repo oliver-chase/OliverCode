@@ -52,5 +52,8 @@ def read(owner: str, number, fetch, use_cache: bool = True, clock=time.time) -> 
 
 def invalidate() -> None:
     """Mark every cached board stale after a write."""
-    for path in gh_budget.home().glob("board-*.json"):
-        path.unlink(missing_ok=True)
+    home = gh_budget.home()
+    for stem in {p.stem for pattern in ("board-*.json", "board-*.lock") for p in home.glob(pattern)}:
+        with open(home / f"{stem}.lock", "w") as lock:  # the lock may not exist yet beside an old copy
+            fcntl.flock(lock, fcntl.LOCK_EX)  # wait for a refresh in flight, so its write cannot land after this unlink
+            (home / f"{stem}.json").unlink(missing_ok=True)

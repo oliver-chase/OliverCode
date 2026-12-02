@@ -490,7 +490,8 @@ def _auto_memory_added() -> bool:
 
 def _allow_added() -> list[str]:
     """The ALLOW rules install added, so uninstall leaves the ones the owner had before (#1859)."""
-    return list(_install_record().get("allow") or [])
+    record = _install_record()
+    return list(record["allow"] or []) if "allow" in record else list(_claude_settings.ALLOW)  # an old record has no key, and install added them all
 
 
 def _record_install(memory: bool, allow: list[str]) -> None:

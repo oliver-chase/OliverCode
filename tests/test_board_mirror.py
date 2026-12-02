@@ -60,6 +60,21 @@ class TestBoardMirror(unittest.TestCase):
         board_mirror.read("o", 1, fetch)
         self.assertEqual(2, fetch.call_count)
 
+    def test_an_invalidate_during_a_fetch_wins(self):
+        started = threading.Event()
+
+        def slow_fetch():
+            started.set()
+            threading.Event().wait(0.2)
+            return [{"id": 1}]
+
+        reader = threading.Thread(target=lambda: board_mirror.read("o", 1, slow_fetch))
+        reader.start()
+        started.wait()
+        board_mirror.invalidate()
+        reader.join()
+        self.assertFalse(board_mirror._path("o", 1).exists())
+
     def test_agents_reading_together_cause_one_fetch(self):
         calls = []
 

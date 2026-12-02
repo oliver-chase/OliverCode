@@ -71,7 +71,7 @@ def with_queue(fn):
                 fh.seek(0)
                 damaged = fh.read()
                 queue = []
-                if damaged.strip():  # an empty file is a new queue, not damage
+                if damaged.strip():  # an empty file is a new queue
                     (home / "gh-project-queue.json.bad").write_text(damaged, encoding="utf-8")
                     print("batch_project: the queue could not be parsed; a copy is kept as gh-project-queue.json.bad", file=sys.stderr)
             result, queue = fn(queue)
