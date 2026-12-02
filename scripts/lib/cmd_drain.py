@@ -265,6 +265,7 @@ class Io:
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed (#1306)
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
+        self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
         self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records (#1291)
         self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N (#1328), its rounds changed nothing (#1531), its landing was refused (#1539), or its build ended on a conflict (#1715)
         self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit (#1058)
@@ -829,7 +830,10 @@ class Io:
         claim window has passed. A run that dies stops renewing, so its claim expires (#1033)."""
         now = now or time.time()
         for n, posted in list(self.claimed_at.items()):
-            cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
+            with self.claim_lock:
+                if n not in self.claimed_at:  # released since the list was taken
+                    continue
+                cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
             if now - posted < cmd_dispatch.log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             body = cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
@@ -839,7 +843,8 @@ class Io:
     def release(self, n: int) -> bool:
         """Post the release comment and drop the local claim, so no outcome leaves the story held (#877). When the comment cannot be posted,
         the local claim stays, one line says why, and the next run that takes the repo posts it (#1603). Returns True when it was posted."""
-        self.claimed_at.pop(n, None)
+        with self.claim_lock:
+            self.claimed_at.pop(n, None)
         why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
         if not why:
             stamp = cmd_dispatch.datetime.datetime.now(cmd_dispatch.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -848,7 +853,8 @@ class Io:
                                                      lambda args: self.gh(["api", *args]))
             except RuntimeError as exc:
                 why = str(exc)
-        cmd_dispatch._local_claim(self.slug, n, time.time(), write=self.agent if why else "", clear=not why, owed=bool(why))
+        with self.claim_lock:
+            cmd_dispatch._local_claim(self.slug, n, time.time(), write=self.agent if why else "", clear=not why, owed=bool(why))
         if why:
             print(f"#{n} keeps its claim until a later run posts Claim released: {' '.join(why.split())}", flush=True)
         return not why
@@ -856,8 +862,9 @@ class Io:
     def claim(self, n: int, size: str = "") -> None:
         """Write the claim, locally and as a comment, before the builder starts. While REST is held or the drain is at its write share, no comment is posted and the card's move to In Progress is queued."""
         now = time.time()
-        cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
-        self.claimed_at[n] = self.claim_start[n] = now
+        with self.claim_lock:
+            cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
+            self.claimed_at[n] = self.claim_start[n] = now
         if size:
             agent_loop.STORY_SIZE[f"story-{n}"] = size
         agent_loop.STORY_SLUG[f"story-{n}"] = self.slug
@@ -1136,11 +1143,11 @@ def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict
     return rows
 
 
-def stop_builders(io, running: dict) -> None:
+def stop_builders(io, running: dict, reasons: dict | None = None) -> None:
     """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim (#1076). Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
-        for effect in (lambda: io.keep_open(n, "drain was stopped before the builder landed"), lambda: io.release(n)):
+        for effect in (lambda: io.keep_open(n, (reasons or {}).get(n, "drain was stopped before the builder landed")), lambda: io.release(n)):
             try:
                 effect()
             except Exception:
@@ -1278,7 +1285,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 closed, used = False, 0
                 n = issue["number"]
                 say(f"Story #{n} crashed: {exc!r}")
-                for effect in (lambda: io.comment(n, f"Drain blocked: the worker crashed with {exc!r}."), lambda: io.keep_open(n), lambda: io.release(n)):
+                for effect in (lambda: io.comment(n, f"Drain blocked: the worker crashed with {exc!r}."), lambda: io.keep_open(n)):  # work_story's finally has released the claim already
                     try:
                         effect()
                     except Exception:
@@ -1450,19 +1457,23 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     except BaseException:  # Ctrl-C, SIGTERM or SIGHUP (#1076): the stories in flight go back to Ready and their claims go, then the stop goes on
         stopped = True
         unfinished = {i["number"]: i for i in [*running.values(), *committed.values()]}
+        reasons = {}
         for fut, batch in landing.items():  # the batch in flight is waited for, so a story it lands is not put back on Ready
             try:
                 rows = fut.result()
             except BaseException:
                 rows = [(issue, "crashed", "") for issue, _ in batch]
             for issue, status, _ in rows:
+                if status == "refused":
+                    reasons[issue["number"]] = "its landing was refused"
                 if status == "closed":
+                    state["closed"].append(issue["number"])
                     unfinished.pop(issue["number"], None)
                     try:
                         io.release(issue["number"])
                     except Exception:
                         pass
-        stop_builders(io, unfinished)
+        stop_builders(io, unfinished, reasons)
         say(f"Drain stopped: {len(unfinished)} building stories released to Ready. Their builders are not waited for.")
         raise
     finally:
