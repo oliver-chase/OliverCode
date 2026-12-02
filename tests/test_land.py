@@ -415,9 +415,11 @@ class TestLand(Base):
     def test_a_failing_validation_does_not_push_and_the_log_says_so(self):
         (self.wt / "scripts" / "validate.sh").write_text("exit 1\n")
         git(self.wt, "commit", "-qam", "break validation")
+        head = git(self.wt, "rev-parse", "HEAD").stdout
         code, out = self.land()
         self.assertEqual(1, code)
         self.assertIn("RESULT validate-failed", out)
+        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout, "the branch keeps its own commits (#1901)")
         self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
 
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
@@ -1752,7 +1754,7 @@ class TestLandingWritesAreCounted(Base):
                   mock.patch.object(cmd_land, "_story_slug", return_value="o/r"), mock.patch.object(cmd_land, "_main_checkout", return_value=None),
                   mock.patch("log_action.write_refusal", return_value="")):
             p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"check_runs": []}'))
+        p = mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=""))
         self.sent = p.start(); self.addCleanup(p.stop)
 
     def test_a_comment_and_a_label_each_record_one_write(self):
@@ -1848,7 +1850,7 @@ class TestPromote(Base):
 
         def run(argv, *a, **kw):
             if argv[:2] == ["gh", "api"] and "check-runs" in argv[2]:
-                return mock.Mock(returncode=0, stdout=json.dumps({"check_runs": self.ci}), stderr="")
+                return mock.Mock(returncode=0, stdout="\n".join(json.dumps(c) for c in self.ci), stderr="")
             if argv[:2] == ["gh", "api"]:
                 self.labels.append(argv[2])
                 return mock.Mock(returncode=int(argv[2] in self.refused), stdout="", stderr="")
@@ -1926,6 +1928,7 @@ class TestPromote(Base):
         code, out = self.promote()
         self.assertEqual(0, code, out)
         self.assertIn(f"{day}-{old[:8]}", out)
+        self.assertIn("could not be pushed", out)
         self.assertEqual(old, git(self.root / "origin.git", "rev-parse", f"{day}-{old[:8]}^{{commit}}").stdout.strip())
 
     def test_main_ahead_of_staging_pushes_nothing(self):

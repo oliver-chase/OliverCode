@@ -814,8 +814,8 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
-def land(wt: Path, story: str, log) -> tuple[str, str]:
-    """Run the landing recipe in wt, writing to log. Returns (result word, short sha)."""
+def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
+    """Run the landing recipe in wt, writing to log. Returns (result word, short sha). A caller that already read the story body passes it."""
     word, why = refusal(wt)
     if word:
         log.write(why + "\n")
@@ -824,7 +824,7 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
     if main and main != wt and link_venv(main, wt):
         log.write(f"linked the dependency folders of {main} into {wt}\n")
     base = agent_loop.default_branch(wt)
-    body = story_body(wt, story)
+    body = story_body(wt, story) if body is None else body
     if body is None:
         log.write(f"Refused: story #{story} could not be read over REST, so its Files area is unknown and nothing landed.\n")
         return "scope-unchecked", ""
@@ -877,8 +877,10 @@ def land(wt: Path, story: str, log) -> tuple[str, str]:
         _run(wt, log, "git", "fetch", "-q", "origin")
         try:
             if not rebased() and not _validates(wt, log, after_wait=waited):
+                _run(wt, log, "git", "reset", "-q", "--keep", head)  # the branch's own commits, not the one squashed commit
                 return "validate-failed", ""
         except _Stop as stop:
+            _run(wt, log, "git", "reset", "-q", "--keep", head)
             return stop.args[0], ""
         _run(wt, log, "git", "fetch", "-q", "origin")
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
@@ -1052,12 +1054,13 @@ def command_land(argv: list[str]) -> int:
             print(f"A land for story #{story} is already running (pid {running}). Its log: {path}")
             return 1
         with path.open("w") as log:
-            result, sha = land(wt, story, log)
+            body = story_body(wt, story)
+            result, sha = land(wt, story, log, body)
             line = f"RESULT {result} {sha}".strip()
             log.write(line + "\n")
     print(f"{line} (log: {path})")
     if session and result == "pushed":
-        log_chat_build(wt, story, session, intake.size_of({"body": story_body(wt, story) or ""}), began)
+        log_chat_build(wt, story, session, intake.size_of({"body": body or ""}), began)
     if result in ("dirty-worktree", "no-validate"):
         print(refusal(wt)[1])
     if result != "pushed":
@@ -1086,8 +1089,9 @@ def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
 def _ci_refusal(slug: str, sha: str) -> str:
     """The check and its state when CI has not passed on sha, else "" (#1305)."""
     try:
-        runs = json.loads(_gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100") or "")["check_runs"]
-    except (ValueError, KeyError):
+        out = _gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
+        runs = None if out is None else [json.loads(line) for line in out.splitlines()]
+    except ValueError:
         runs = None
     if runs is None:
         return f"Refused: CI on {sha[:8]} could not be read, so nothing was promoted."
@@ -1149,8 +1153,8 @@ def promote(repo: Path, say=print) -> int:
             old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
             archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
             if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                archive += f"-{old[:8]}"  # the day's tag is taken by an earlier promote, so this one takes a name of its own
-                say(f"The day's archive tag exists, so main's old head is tagged {archive}.")
+                say(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
+                archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
                 if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
                     say(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
                     return 1

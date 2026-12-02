@@ -39,6 +39,11 @@ class TestOwnerQueue(unittest.TestCase):
             self.assertIn("gh auth login", text)
             self.assertNotIn("Pick a price", text)
             self.assertEqual(2, len(cmd_owner.items()))
+            cmd_owner._append({"id": 99, "status": "done"})  # a row with no created line no longer breaks summary (#1901)
+            self.assertIn("1 open, 2 added and 1 done", cmd_owner.summary())
+            first = cmd_owner.queue_denied("s1", "k", "Allow it", "ls", "denied", {})
+            self.assertIsNone(cmd_owner.queue_denied("s1", "k", "Allow it", "ls", "denied", {}))
+            self.assertEqual(1, sum(i.get("key") == "k" for i in cmd_owner.items()))
 
     def test_queueing_and_answering_a_step_prints_no_title_or_pin_call(self):  # #1781
         home = temp_dir(self)
