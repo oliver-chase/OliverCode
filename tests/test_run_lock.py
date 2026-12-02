@@ -23,7 +23,7 @@ NOW = 1_700_000_000.0
 
 class FakeIo:
     def __init__(self, slug="o/r"):
-        self.slug, self.released, self.drained = slug, [], 0
+        self.slug, self.released = slug, []
 
     def release(self, n): self.released.append(n)
     def write_refusal(self): return ""
@@ -52,6 +52,11 @@ class TestRunLock(LockCase):
             self.assertIn(part, text)
         self.assertEqual([77], run_lock.release("o/r", 111))
         self.assertEqual([], run_lock.release("o/r", 111))
+        self.acquire("drain r", 111)
+        self.acquire("dispatch 5", 222, NOW + 1, want=[5])
+        self.assertEqual([5], run_lock.release("o/r", 111))
+        self.assertEqual([], run_lock.release("o/r", 111))
+        self.assertEqual({}, run_lock.active("o/r", NOW + 2, lambda p: True))
 
     def test_a_dead_process_or_a_silent_run_does_not_block(self):
         self.acquire("drain r", 111)
@@ -71,13 +76,6 @@ class TestRunLock(LockCase):
         self.acquire("drain r", 222, NOW + 41 * 60)
         run_lock.beat("o/r", 111, NOW + 42 * 60, [9])
         self.assertEqual(222, run_lock.active("o/r", NOW + 42 * 60, lambda p: True)["pid"])
-
-    def test_release_keeps_the_lock_while_a_queued_story_remains(self):
-        self.acquire("drain r", 111)
-        self.acquire("dispatch 5", 222, NOW + 1, want=[5])
-        self.assertEqual([5], run_lock.release("o/r", 111))
-        self.assertEqual([], run_lock.release("o/r", 111))
-        self.assertEqual({}, run_lock.active("o/r", NOW + 2, lambda p: True))
 
     def test_different_repos_hold_separate_locks(self):
         self.acquire("drain r", 111)
@@ -123,9 +121,8 @@ class TestTakeRun(LockCase):
         self.assertIn("resumes from the board", out)
 
     def test_a_drain_that_finds_a_live_run_builds_nothing(self):
-        built = []
-        factory = lambda repo, slug, parallel=None: built.append(slug) or FakeIo(slug)
-        run_lock.acquire("o/r", "drain r", __import__("time").time(), pid=os.getpid())
+        factory = lambda repo, slug, parallel=None: FakeIo(slug)
+        run_lock.acquire("o/r", "drain r", time.time(), pid=os.getpid())
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x")), mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), \
                 mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a second run started")), mock.patch.object(run_lock.os, "getpid", return_value=os.getpid() + 1):
             code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], factory)
@@ -138,7 +135,7 @@ class TestNotices(LockCase):
     def test_a_session_in_a_repo_with_an_active_run_is_told_the_story_in_flight(self):
         repo = temp_dir(self)
         self.acquire("drain r", 111)
-        run_lock.beat("o/r", 111, __import__("time").time(), [42])
+        run_lock.beat("o/r", 111, time.time(), [42])
         with mock.patch.object(session.repo_gates, "repo_root", return_value=repo), mock.patch("lib.repo_state.origin", return_value="o/r"), \
                 mock.patch.object(run_lock, "pid_alive", return_value=True):
             lines = session.run_notes(repo)
@@ -485,6 +482,8 @@ class TestKeepAwake(HeadsDownCase):
         self.assertEqual(0, code)
         self.assertTrue(record["awake"])
         self.assertEqual(["-i", "-s", "-w", str(record["pid"])], caffeinate.args())
+        self.assertIn("-w", caffeinate.args())
+        self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
         self.assertIn("Sleep is prevented while it runs.", out)
 
     def test_the_hold_stays_while_the_run_waits_and_is_taken_once(self):
@@ -496,13 +495,6 @@ class TestKeepAwake(HeadsDownCase):
         io = FakeDrains(ticks=[still, still])
         self.run_it(io)
         self.assertEqual([os.getpid()], io.holds)
-
-    def test_no_model_session_is_started_to_keep_the_hold(self):
-        caffeinate, io = FakeCaffeinate(self), RealHold()
-        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), self.mac():
-            self.start(io, hours=1)
-        self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
-        self.assertIn("-w", caffeinate.args())
 
     def test_an_ended_run_gives_its_held_time_and_its_hold_is_tied_to_the_run_process(self):
         io = FakeDrains({"a": [(1, 0)]})
@@ -854,6 +846,8 @@ class TestHeadsDownCap(HeadsDownCase):
         cost_row(None, story="story-2")
         cmd_headsdown.read_spend(record, counted)
         self.assertEqual((5.0, True), (record["spent"], record["partial"]))
+
+    def test_the_drains_and_the_spend_are_looked_at_within_a_minute(self):
         self.assertLessEqual(cmd_headsdown.CHECK_SECONDS, 60)
 
 

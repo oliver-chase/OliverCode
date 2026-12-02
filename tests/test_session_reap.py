@@ -1,7 +1,4 @@
-"""What real work a process does, judged by the program it runs, so a waiting command never counts as work (#1613).
-
-The chat-ending code that used this module is gone, so only the work rule is tested here.
-"""
+"""What real work a process does, judged by the program it runs, so a waiting command never counts as work (#1613)."""
 
 import sys
 import unittest
