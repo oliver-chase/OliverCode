@@ -3724,6 +3724,9 @@ class DetachedRun(unittest.TestCase):
         lines = cmd_status.activity(time.time(), {}, self.rows(), False, 0, "")
         self.assertRegex(lines[2], r"^Last run of o/r ended \d{4}-\d\d-\d\d \d\d:\d\d (EST|EDT): 2 stories landed, 1 stopped\.$")
         self.assertNotIn("reason", end)
+        with mock.patch.object(cmd_drain.run_scope, "_stopped", False), mock.patch.object(cmd_drain, "drain", side_effect=lambda io, st, sleep=None: st["closed"].append(1) or (_ for _ in ()).throw(KeyboardInterrupt)):
+            quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]), exit_now=lambda code: None)  # a stop after one landing (#1875)
+        self.assertEqual((1, "The run was interrupted."), (self.rows()[-1]["landed"], self.rows()[-1]["reason"]))
         with mock.patch.object(cmd_drain, "drain", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
         self.assertEqual("The run crashed.", self.rows()[-1]["reason"])
