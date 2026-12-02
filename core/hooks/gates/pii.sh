@@ -15,7 +15,7 @@ strip_fixture_placeholders() {
   esac
 }
 
-# personal_rows and my_rows read tab-separated lines that start with an address and a name. pre-push.sh holds the
+# personal_rows and my_rows read tab-separated lines that start with an address and a name. the other hook holds the
 # same two functions, and its safe pattern is SAFE_EMAIL in the audit's portability.py.
 # personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
 # PUBLIC entry, an address or an @domain, covers it.

@@ -31,7 +31,7 @@ else
   MESSAGE="$(cat "$MSG_FILE")"
 fi
 # Every blocking finding is printed and counted, and the hook refuses once at the end, so one run lists all of them. A voice finding is a
-# warning and never counts. `olivercode commit-check` sets OLIVERCODE_COMMIT_CHECK to run these checks on a draft: it changes nothing and queues nothing (#881).
+# warning and never counts. `olivercode commit-check` sets OLIVERCODE_COMMIT_CHECK to run these checks on a draft: it changes nothing and queues nothing.
 BLOCK_COUNT=0
 block() { BLOCK_COUNT=$((BLOCK_COUNT + 1)); }
 # REPO-NAME-1. The framework's own commits never name the owner's other repos. The names come from the local
@@ -201,10 +201,7 @@ EOF_REFS
   fi
 fi
 
-# A card reads Complete only after its work lands. A commit that says "closes #N" moves no card here, and STORY-EXISTS-1 above still
-# checks that N names a story. GitHub closes the issue once the commit reaches the default branch, which is after the push. Nothing
-# moves that card to Status Complete here, so an issue closed outside the backlog skill keeps a stale card until the Item closed
-# workflow is on or a board sweep clears it (#1045, #1772).
+# A commit that says "closes #N" moves no card here: a card reads Complete only after its work lands.
 if [ "$BLOCK_COUNT" -gt 0 ]; then
   echo "[commit-msg] $BLOCK_COUNT blocking finding$([ "$BLOCK_COUNT" -eq 1 ] || echo s). Fix all of them, then commit again."
   exit 1
