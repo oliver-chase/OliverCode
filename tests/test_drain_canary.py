@@ -1,6 +1,6 @@
 """The canary (#1118): one fake story goes through the real drain, land and complete_story.py in a throwaway repo, and the run fails when it does not
 reach origin's main in time. Only the model (a stub builder) and GitHub (a fake `gh` on PATH, which keeps the issue in a file) are replaced, so a runner
-change that stalls the backlog fails here and not on the board. Two runs with a known fault show that the canary fails and names the step."""
+change that stalls the backlog fails here and not on the board. One run with a known fault shows that the canary fails and names the step."""
 
 import json
 import os

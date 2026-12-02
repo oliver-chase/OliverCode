@@ -511,7 +511,6 @@ class TestGuide(LocalFile):
 
     def test_the_launcher_runs_guide_and_rejects_extra_arguments(self):
         import sys
-        from unittest import mock
         with mock.patch.object(sys, "argv", ["olivercode", "guide"]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(launcher.main(), 0)
         with mock.patch.object(sys, "argv", ["olivercode", "guide", "x", "y"]), contextlib.redirect_stdout(io.StringIO()):
