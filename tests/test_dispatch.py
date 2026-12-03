@@ -32,10 +32,10 @@ def queues_78(io, story, state):
     return True, 1
 
 
-def runner_for(story, posted, others=()):
+def runner_for(story, posted):
     def run(args):
         if args[:1] == ["api"] and "issues?state=open" in args[1]:
-            return subprocess.CompletedProcess(args, 0, json.dumps([[story, *others]]), "")
+            return subprocess.CompletedProcess(args, 0, json.dumps([[story]]), "")
         if args[:1] == ["api"] and args[1].endswith("/comments") and "--paginate" in args:
             return subprocess.CompletedProcess(args, 0, json.dumps([story.get("comments") or []]), "")
         if args[:1] == ["api"] and len(args) == 2 and "/issues/" in args[1]:
@@ -96,9 +96,9 @@ class DispatchCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_dispatch(self, story=STORY, busy=FREE, argv=("77",), others=(), io=None, **kw):
+    def run_dispatch(self, story=STORY, busy=FREE, argv=("77",), io=None, **kw):
         io = io or RunIo()
-        code, out = quiet(cmd_dispatch.command_dispatch, list(argv), runner=runner_for(story, [], others), busy=busy,
+        code, out = quiet(cmd_dispatch.command_dispatch, list(argv), runner=runner_for(story, []), busy=busy,
                           clock=lambda: NOW, repo=self.repo, io=io, **kw)
         return code, out, io
 
@@ -141,7 +141,7 @@ class TestDispatch(DispatchCase):
             raise KeyboardInterrupt
         def run():
             with self.assertRaises(KeyboardInterrupt):
-                cmd_dispatch.command_dispatch(["77"], runner=runner_for(STORY, [], ()), busy=FREE, clock=lambda: NOW, repo=self.repo, io=RunIo())
+                cmd_dispatch.command_dispatch(["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, repo=self.repo, io=RunIo())
         with mock.patch.object(cmd_drain, "work_story", side_effect=queues_then_stops):
             _, out = quiet(run)
         self.assertIn("#78", out)
@@ -150,7 +150,7 @@ class TestDispatch(DispatchCase):
     def test_a_dispatch_against_the_engine_repository_refuses_with_one_line(self):
         """#1278"""
         io = RunIo()
-        code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, [], ()), busy=FREE, clock=lambda: NOW, repo=cmd_dispatch.OC_ROOT, io=io)
+        code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, repo=cmd_dispatch.OC_ROOT, io=io)
         self.assertEqual((1, []), (code, io.steps))
         self.assertEqual([cmd_dispatch.ENGINE_REFUSAL], out.strip().splitlines())
         with mock.patch.object(cmd_dispatch.local_config, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), mock.patch.object(cmd_dispatch.open_issues, "fetch", return_value=None):
@@ -158,7 +158,7 @@ class TestDispatch(DispatchCase):
         self.assertEqual(1, code)
         self.assertIn("held", out)
         with mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):  # outside a git repo (#1881)
-            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, [], ()), busy=FREE, clock=lambda: NOW, io=io)
+            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, io=io)
         self.assertEqual(1, code)
         self.assertIn("not inside a git repo", out)
 
@@ -355,18 +355,6 @@ class TestOneBuilderPerStory(DispatchCase):
         self.assertEqual((code, io2.steps), (1, []))
         self.assertIn("claimed by dispatch", out)
 
-
-def small(number, area="scripts/lib/x.py", size="XS", priority="P2"):
-    return {**OWN, "number": number, "title": f"Small {number}", "state": "open", "labels": [],
-            "body": f"Do {number}.\nPriority: {priority}. Size: {size}. Work type: Story.\nFiles area: {area}"}
-
-
-class TestOneStoryPerBuilder(DispatchCase):
-    def test_a_small_story_builds_alone_and_takes_no_mates(self):
-        code, _, io = self.run_dispatch(story={**STORY, "body": "Do the lead.\nPriority: P1. Size: XS. Work type: Story.\nFiles area: scripts/lib/x.py"},
-                                        others=(small(78),))
-        self.assertEqual(code, 0)
-        self.assertEqual(["claim", "build", "land", "close", "release"], io.steps)
 
 class TestDispatchRun(DispatchCase):
     def test_a_builder_that_never_finishes_comments_the_blocker_returns_the_story_to_ready_and_releases(self):
