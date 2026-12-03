@@ -84,9 +84,11 @@ class TestHookProblems(unittest.TestCase):
         self.assertIn("not executable", self.problems()[0])
 
     def test_diverged_hook_is_reported(self):
-        self.install()
-        (self.hooks / "pre-commit").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        self.assertTrue(any("pre-commit diverges" in p for p in self.problems()), self.problems())
+        for name in ("pre-commit", "commit-msg"):
+            with self.subTest(hook=name):
+                self.install()
+                (self.hooks / name).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+                self.assertTrue(any(f"{name} diverges" in p for p in self.problems()), self.problems())
 
     def test_a_public_repo_running_the_private_hook_is_reported(self):
         self.install(private=True)
@@ -97,10 +99,6 @@ class TestHookProblems(unittest.TestCase):
         (self.hooks / "pre-push").unlink()
         self.assertIn("no pre-push", "; ".join(self.problems()))
 
-    def test_a_stale_commit_msg_is_reported(self):
-        self.install()
-        (self.hooks / "commit-msg").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        self.assertIn("commit-msg diverges", "; ".join(self.problems()))
 
 class TestInstallHookPair(unittest.TestCase):
     """What sync-hooks deploys to each repo, file by file."""

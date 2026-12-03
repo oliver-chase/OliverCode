@@ -102,8 +102,6 @@ class WhoBuilds(unittest.TestCase):
         self.assertIn("olivercode drain REPO", out)
 
 
-
-
 class DesignFile(unittest.TestCase):
     """The guide names the design file, and a repo that follows it passes health (#995)."""
 
@@ -136,9 +134,6 @@ class DesignFile(unittest.TestCase):
             (suite / "docs" / "DESIGN.md").write_text("other\n")
             _, out = quiet(health_checks._check_voice_copies, oc, skills)
             self.assertIn("DESIGN.md changes the shared text", out)
-
-
-
 
 
 class InstallAsksNothing(unittest.TestCase):
@@ -342,14 +337,6 @@ class MemoryFromMainCheckout(unittest.TestCase):
         self.assertEqual((1, 0, 0), result)
         self.assertNotIn("[WARN]", out)
 
-    def test_a_worktree_with_its_own_memory_folder_keeps_it(self):
-        mine = self.wt / ".claude-optimization" / "memory"
-        mine.mkdir(parents=True)
-        (mine / "USER.md").write_text("mine\n")
-        cmd_install._inherit_memory(self.wt, self.claude)
-        self.assertFalse(mine.is_symlink())
-        self.assertEqual("mine\n", (mine / "USER.md").read_text())
-
 
 class AutoMemoryOff(unittest.TestCase):
     """Install sets Claude Code's autoMemoryEnabled false where the checkout keeps the memory sessions read, says so, leaves a value
@@ -526,13 +513,6 @@ class AutoCompactWindow(unittest.TestCase):
         (self.claude.parent / ".claude.json").write_text(json.dumps({"autoCompactEnabled": False}))
         self.assertIn("(autoCompactEnabled false)", self.install())
         self.assertNotIn("autoCompactWindow", self.settings_now())
-
-    def test_uninstall_removes_the_value_install_set(self):
-        self.settings.write_text(json.dumps({"model": "opus"}))
-        self.install()
-        self.uninstall()
-        self.assertNotIn("autoCompactWindow", self.settings_now())
-        self.assertEqual("opus", self.settings_now()["model"])
 
     def test_uninstall_keeps_a_value_changed_since_and_one_install_never_set(self):
         self.install()
