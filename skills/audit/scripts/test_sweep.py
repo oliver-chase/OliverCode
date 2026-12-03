@@ -126,7 +126,7 @@ class GateTest(unittest.TestCase):
         root = git_repo({"a.py": "def dead():\n    pass\n", "docs/AUDIT-ACCEPTED.md": "Accepted: unused-def a.py:1 - hook entry point named in settings.json\n"})
         self.assertEqual([], sweep.gate_rows(root, ["a.py"]))
 
-    def test_the_gate_exits_1_with_a_fix_and_seconds_when_it_refuses_and_0_silently_when_clean(self):
+    def test_the_gate_exits_1_with_a_fix_and_seconds_when_it_refuses_and_0_with_only_seconds_when_clean(self):
         cwd = os.getcwd()
         results = []
         for files in ({"a.py": "def dead():\n    pass\n"}, {"a.py": "x = 1\n"}):
@@ -144,4 +144,6 @@ class GateTest(unittest.TestCase):
         self.assertIn("unused-def  a.py:1  dead", text)
         self.assertIn("Fix: ", text)
         self.assertRegex(text.splitlines()[-1], r"^audit sweep: 1 rows in \d+\.\ds$")
-        self.assertEqual((0, ""), (clean, quiet))
+        self.assertEqual(0, clean)
+        self.assertEqual(1, len(quiet.splitlines()))
+        self.assertRegex(quiet, r"^audit sweep: 0 rows in \d+\.\ds\n$")

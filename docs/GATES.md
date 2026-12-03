@@ -117,7 +117,7 @@ A repo adds its own blocking checks in an executable `pre-commit.local` file bes
 
 A repo can also list checks in `docs/SUITE-CHECKS.json`, as `{"checks": [{"name", "files": [globs], "command"}]}`. Every variant runs each check on the staged files that match its globs.
 
-The `audit sweep` check in that list runs `skills/audit/scripts/sweep.py --gate` on staged code, tests and docs, and refuses the commit when it adds a `unused-def`, `test-only`, `orphan` or `oversized` row, a `no-assert` test (no assertion that can fail) or a `duplicate-test` (a test whose body of three statements or more repeats another's). Only rows the commit adds block: a row already at HEAD passes, and so does one that an `Accepted: KIND WHERE - reason` row in `docs/AUDIT-ACCEPTED.md` names. `debt` never blocks. It makes no model call and stays under a 6-second budget on OliverCode (about 3 seconds today).
+The `audit sweep` check in that list runs `skills/audit/scripts/sweep.py --gate` on staged code, tests and docs, and refuses the commit when it adds a `unused-def`, `test-only`, `orphan` or `oversized` row, a `no-assert` test (no assertion that can fail) or a `duplicate-test` (a test whose body of three statements or more repeats another's). Only rows the commit adds block: a row already at HEAD passes, and so does one that an `Accepted: KIND WHERE - reason` row in `docs/AUDIT-ACCEPTED.md` names. `debt` never blocks. It makes no model call, prints its own seconds as the last line on every run, and stays under a 6-second budget on OliverCode (about 3 seconds today).
 
 ### Commit guard limits
 
