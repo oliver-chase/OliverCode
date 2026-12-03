@@ -2397,6 +2397,10 @@ class HeadsDown(unittest.TestCase):
             self.repos.append(str(root / name))
         self.spawned = []
 
+    def test_a_start_takes_no_release_and_the_record_holds_none(self):  # #2013
+        with self.assertRaises(TypeError):
+            cmd_headsdown.start(self.repos[:1], hours=1, release="v1")
+
     def command(self, *argv, factory=None):
         def spawn(cmd, **kwargs):
             self.spawned.append((cmd, kwargs))
