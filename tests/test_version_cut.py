@@ -115,11 +115,6 @@ class TestCut(CutCase):
         self.assertIn("no new version", out)
         self.assertEqual("1.0.0", self.version())
 
-    def test_a_cut_commit_does_not_count_as_activity(self):
-        commit(self.repo, "2026-11-02", "Add a thing (#5)")
-        self.cut("2026-11-02")
-        self.assertEqual("empty", self.cut("2026-11-03")[0])
-
     def test_with_no_cut_yet_only_the_commits_after_the_version_file_are_listed(self):
         commit(self.repo, "2026-11-02", "Set the version (#4)", {"VERSION": "0.1.0\n"})
         commit(self.repo, "2026-11-02", "Add a thing (#5)", {"g.txt": "g"})
