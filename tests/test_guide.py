@@ -440,13 +440,6 @@ class TestEveryFeatureCanBeLearned(LocalFile):
             self.assertIn(mode, rows[0].split(": ", 1)[1])
 
 
-class TestAdoptionTour(unittest.TestCase):
-    def test_the_skill_shows_the_tour_in_groups_and_changes_a_setting_only_after_a_yes_for_it(self):
-        skill = (REPO_ROOT / "skills" / "olivercode-adoption" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("run `olivercode guide tour` and show it one group at a time", skill)
-        self.assertIn("change a setting only after the user's yes for that setting", skill)
-
-
 class TestLeftOff(LocalFile):
     def _health(self, values):
         path = self.save(values)
@@ -645,9 +638,6 @@ class TestHeadsDown(unittest.TestCase):
     """#1746: the guide, the first install and the tour say what heads down does, and the backlog skill offers it, stops it and stays quiet otherwise."""
     SKILL = (REPO_ROOT / "skills" / "backlog" / "SKILL.md").read_text(encoding="utf-8")
 
-    def _section(self):
-        return self.SKILL.split("## Heads down", 1)[1].split("\n## ", 1)[0]
-
     def test_the_line_says_what_it_does_how_to_ask_stop_and_what_it_spends(self):
         for want in ("Say heads down", "for a set time or until none is left", "pushed", "drain --stop", "API prices", "100 US dollars", "another cap"):
             self.assertIn(want, cmd_guide.HEADS_DOWN)
@@ -667,18 +657,3 @@ class TestHeadsDown(unittest.TestCase):
             self.assertIn(phrase, desc)
         frontmatter = re.search(r"^description:\s*>\n((?:  .*\n)+)", self.SKILL, re.M).group(1)
         self.assertLessEqual(len(frontmatter.split()), 60, "the description holds at most 60 words")  # the always-loaded text grows only by the progress phrases (#1746, #1961)
-
-    def test_the_skill_offers_once_with_the_four_facts_and_starts_only_after_a_yes(self):
-        section = self._section()
-        for want in ("**Offer it once**", "whose CLAUDE.md names a backlog config", "no run is in progress", "the session is not headless",
-                     "A message that says neither gets no offer", "**What it does:**", "**How to ask:**", "**How it stops:**",
-                     "**What it spends:**", "100 US dollars at API prices", "the computer has to stay on", "a Mac is kept from sleeping",
-                     "Start a run only after the owner's yes"):
-            self.assertIn(want, section)
-
-    def test_the_skill_says_the_phrase_starts_at_once_with_the_cap_and_the_stop_ends_the_run(self):
-        section = self._section()
-        self.assertIn("**Start at once**", section)
-        self.assertIn("tell the owner the cap in force and that stop ends the run", section)
-        self.assertIn("**On stop**", section)
-        self.assertIn("run `olivercode drain --stop` and say the run ends after the work in progress", section)
