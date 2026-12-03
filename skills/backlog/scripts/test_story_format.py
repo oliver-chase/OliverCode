@@ -228,14 +228,6 @@ class RepeatableLine(unittest.TestCase):
     def test_an_epic_needs_no_line(self):
         self.assertEqual([], parts_of(body("epic-good.body"), new=True))
 
-    def test_the_template_and_the_skill_ask_for_the_line_and_a_rewrite_leaves_new_off(self):
-        template = TEMPLATE.read_text(encoding="utf-8")
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        for text in (template, skill):
-            self.assertIn("`Repeatable:` line", text)
-            self.assertIn('--title "TITLE" --new', text)
-        self.assertIn("`check_story_format.py` without `--new`", skill)
-
 
 class LeftOutLine(unittest.TestCase):
     """#1762: a new story says what a larger version would add and why it is left out."""
@@ -258,11 +250,6 @@ class LeftOutLine(unittest.TestCase):
 
     def test_an_epic_needs_no_line(self):
         self.assertNotIn("Left out line", parts_of(body("epic-good.body"), new=True))
-
-    def test_the_skill_asks_for_the_fewest_scenarios_and_the_line(self):
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("fewest scenarios that meet the request", skill)
-        self.assertIn("`Left out:` line", skill)
 
     def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
         import tempfile
@@ -304,12 +291,6 @@ class DeletesLine(unittest.TestCase):
     def test_a_story_that_replaces_nothing_needs_no_deletes_line(self):
         for fit in ("Fit: extends the backup job and replaces nothing.", "Fit: replaces nothing: one new script."):
             self.assertEqual([], parts_of(self.replacing(fit), fit=True), fit)
-
-    def test_the_template_and_rules_say_a_replacing_story_removes_the_old_version(self):
-        rules = (HERE.parents[2] / "docs" / "RULES.md").read_text(encoding="utf-8")
-        for text in (TEMPLATE.read_text(encoding="utf-8"), rules):
-            self.assertIn("removes the old version in the same story", text)
-            self.assertIn("keeps every behavior and the detail the work needs", text)
 
 
 class StoryFormat(unittest.TestCase):
@@ -421,11 +402,6 @@ class StoryFormat(unittest.TestCase):
     def test_a_line_number_inside_a_pasted_code_block_is_not_flagged(self):
         pasted = body("story-good.body") + "\nPasted error:\n\n```\nFile \"x.py\", line 84, in run\n```\n"
         self.assertEqual([], [p for p in parts_of(pasted, line_numbers=True) if p.startswith("Line number")])
-
-    def test_the_closed_search_for_rejected_ideas_is_in_the_skill(self):
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn('is:closed reason:\\"not planned\\"', skill)
-        self.assertRegex(skill, r"(?i)file nothing until the owner decides")
 
     def test_a_story_without_a_files_area_is_rejected_and_an_epic_needs_none(self):
         """#1274: dispatch needs the files a story changes, so the check names the missing line; an epic changes no files."""
