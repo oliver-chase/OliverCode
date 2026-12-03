@@ -102,21 +102,6 @@
           "name": "Story"
         }
       ]
-    },
-    {
-      "id": "PVTSSF_Area",
-      "name": "Area",
-      "type": "ProjectV2SingleSelectField",
-      "options": [
-        {
-          "id": "Ar0",
-          "name": "backlog"
-        },
-        {
-          "id": "Ar1",
-          "name": "audit"
-        }
-      ]
     }
   ],
   "totalCount": 8

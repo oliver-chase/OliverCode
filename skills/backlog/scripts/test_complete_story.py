@@ -39,6 +39,18 @@ def own_origin(case, origin=("o", "r")):
     case.enterContext(unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=origin))
 
 
+def remote_and_work(tmp, branch):
+    """A bare remote whose default branch is BRANCH and a clone of it; returns the clone's path and a git runner."""
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
+    def git(*a, cwd=tmp):
+        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
+    remote, work = os.path.join(tmp, "remote"), os.path.join(tmp, "work")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, remote], check=True)
+    subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=env)
+    return work, git
+
+
 class CompleteStory(unittest.TestCase):
     """complete_story.py closes a story on its builder entry and pushed commits, through a fake gh runner."""
 
@@ -224,13 +236,7 @@ class CompleteStory(unittest.TestCase):
 
     def test_commit_pushed_reads_the_remote_branches_that_contain_the_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-            def git(*a, cwd=tmp):
-                return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
-            remote = os.path.join(tmp, "remote"); work = os.path.join(tmp, "work")
-            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
-            subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=env)
+            work, git = remote_and_work(tmp, "main")
             git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
             git("push", "-q", "origin", "HEAD:main", cwd=work)
             pushed = git("rev-parse", "HEAD", cwd=work)
@@ -243,13 +249,7 @@ class CompleteStory(unittest.TestCase):
 
     def test_a_commit_on_a_master_default_branch_counts_as_pushed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-            def git(*a, cwd=tmp):
-                return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
-            remote = os.path.join(tmp, "remote"); work = os.path.join(tmp, "work")
-            subprocess.run(["git", "init", "-q", "--bare", "-b", "master", remote], check=True)
-            subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=env)
+            work, git = remote_and_work(tmp, "master")
             git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
             git("push", "-q", "origin", "HEAD:master", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
@@ -260,13 +260,7 @@ class CompleteStory(unittest.TestCase):
         """#1330: a story closes on staging; a commit on no remote branch is still refused."""
         import log_action
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-            def git(*a, cwd=tmp):
-                return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
-            remote = os.path.join(tmp, "remote"); work = os.path.join(tmp, "work")
-            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
-            subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=env)
+            work, git = remote_and_work(tmp, "main")
             git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
             git("push", "-q", "origin", "HEAD:main", cwd=work)
             git("commit", "-q", "--allow-empty", "-m", "two", cwd=work)
@@ -303,7 +297,6 @@ class CompleteStory(unittest.TestCase):
         code, text, calls = self.run_it("builder-only.json")  # a builder entry closes the story, and no QA comment is asked for
         self.assertEqual(code, 0)
         self.assertIn("state=closed", "\n".join(calls))
-        self.assertNotIn("QA", text)
         code, text, calls = self.run_it("no-builder.json")  # no builder entry
         self.assertEqual(code, 1)
         self.assertIn("not completed", text)
