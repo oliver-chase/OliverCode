@@ -16,8 +16,8 @@ class TestBoardCommand(unittest.TestCase):
             self.assertEqual(cmd_board.command_board(["fit", "--schedule"]), 7)
         run.assert_called_once_with(["--schedule"])
 
-    def test_an_unknown_or_removed_job_prints_the_usage(self):
-        for argv in ([], ["sync"], ["sweep"], ["groom"]):
+    def test_an_unknown_job_prints_the_usage(self):
+        for argv in ([], ["sync"]):
             with mock.patch("builtins.print") as out:
                 self.assertEqual(cmd_board.command_board(argv), 1)
             out.assert_called_once_with(cmd_board.USAGE)

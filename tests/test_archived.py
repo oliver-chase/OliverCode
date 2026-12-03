@@ -126,9 +126,9 @@ class TestEveryCommandSkips(FakeGh):
         self.assertNotRegex(out, r"old-app\s+rules=")
 
     def test_sync_hooks_leaves_it_untouched(self):
-        shutil_templates = REPO_ROOT / "core" / "templates" / "project"
+        templates = REPO_ROOT / "core" / "templates" / "project"
         with mock.patch.object(cmd_fleet, "_private_repos", return_value={"old-app": self.old, "live-app": self.live}), \
-                mock.patch.object(cmd_fleet.repo_gates, "hook_templates", return_value=shutil_templates):
+                mock.patch.object(cmd_fleet.repo_gates, "hook_templates", return_value=templates):
             code, out = quiet(launcher.command_sync_hooks, REPO_ROOT)
         self.assertEqual(0, code, out)
         self.assertIn("skip old-app: archived on GitHub", out)

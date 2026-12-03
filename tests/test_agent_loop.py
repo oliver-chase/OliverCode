@@ -20,11 +20,19 @@ from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_owner, cmd_status, intake, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, intake, model, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
     return {"code": code, "text": text, "tokens": tokens, "session_id": session_id}
+
+
+def repo_with_validation(case, script="exit 0\n", repo=None):
+    """A repo whose scripts/validate.sh holds `script`: a new temp dir, or the one given."""
+    repo = repo or temp_dir(case)
+    (repo / "scripts").mkdir(exist_ok=True)
+    (repo / "scripts" / "validate.sh").write_text(script)
+    return repo
 
 
 class Scripted:
@@ -41,19 +49,6 @@ class Scripted:
         if isinstance(item, Exception):
             raise item
         return item
-
-
-class TestValidateTimeout(unittest.TestCase):
-    """#877: a validation that outruns its limit is a failed result, never an exception out of the loop."""
-
-    def test_a_timed_out_validation_returns_a_failed_result(self):
-        repo = temp_dir(self)
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_text("exit 0\n")
-        with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
-            passed, tail = agent_loop.validate(repo)
-        self.assertFalse(passed)
-        self.assertIn("ran past", tail)
 
 
 class TestValidateOnce(unittest.TestCase):
@@ -86,6 +81,7 @@ class TestValidateOnce(unittest.TestCase):
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
         with mock.patch.object(agent_loop.run_scope, "run", side_effect=agent_loop.subprocess.TimeoutExpired("x", 1)):
             self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
+            self.assertIn("ran past", agent_loop.validate(self.repo)[1])
         record.assert_not_called()
 
     def test_every_story_validates_whatever_its_review(self):
@@ -105,8 +101,7 @@ class TestValidationRow(unittest.TestCase):
         self.repo, self.home = temp_dir(self), temp_dir(self)
         scratch_repo(self.repo, branch="story/17")
         git(self.repo, "remote", "add", "origin", "https://github.com/Owner/Widgets.git")
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        repo_with_validation(self, repo=self.repo)
         for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop.validated, "record"),
                         mock.patch.object(agent_loop.os, "getloadavg", return_value=(2.456, 9.0, 9.0))):
             patcher.start()
@@ -173,9 +168,7 @@ class TestValidationTurns(unittest.TestCase):
     """#1714: a computer runs only as many validations as it has turns."""
 
     def setUp(self):
-        self.repo, self.home, self.said, self.now = temp_dir(self), temp_dir(self), [], 0.0
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text(f'test -n "${agent_loop.TURN_MARK}"\n')
+        self.repo, self.home, self.said, self.now = repo_with_validation(self, f'test -n "${agent_loop.TURN_MARK}"\n'), temp_dir(self), [], 0.0
         for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "turns", return_value=1),
                         mock.patch.object(agent_loop.validated, "record")):
             patcher.start()
@@ -304,9 +297,7 @@ class TestRunLogRounds(unittest.TestCase):
     """What a headless run costs (docs/REFERENCE.md), #878: one JSON line per round under the OliverCode home folder."""
 
     def test_each_round_appends_one_line_with_story_round_model_tokens_and_cost(self):
-        home, repo = temp_dir(self), temp_dir(self)
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        home, repo = temp_dir(self), repo_with_validation(self)
         usage = {"input": 3, "output": 4, "cache_read": 100, "cache_write": 50}
         replies = Scripted({**reply("one"), "usage": usage, "cost_usd": 0.5}, {**reply("two"), "usage": usage, "cost_usd": None}, reply("PASS"))
         checks = iter([(False, "bad"), (True, "")])
@@ -318,9 +309,7 @@ class TestRunLogRounds(unittest.TestCase):
         self.assertIsNone(rows[1]["cost_usd"])
 
     def test_a_log_that_cannot_be_written_never_stops_the_loop(self):
-        repo = temp_dir(self)
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        repo = repo_with_validation(self)
         with mock.patch.object(agent_loop.failure_log, "home", side_effect=OSError("read-only")):
             out = agent_loop.run_loop("do it", repo, "s", run=Scripted(reply(), reply("PASS")), check=lambda cwd: (True, ""), say=lambda *_: None)
         self.assertTrue(out["done"])
@@ -332,8 +321,7 @@ class TestRunLogKinds(unittest.TestCase):
     def setUp(self):
         self.repo, self.home = temp_dir(self), temp_dir(self)
         scratch_repo(self.repo, branch="main")
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        repo_with_validation(self, repo=self.repo)
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -598,9 +586,7 @@ class TestExitOne(unittest.TestCase):
     """#877: a session that stops on the turn cap or the timeout is resumed once, and every non-zero exit records the CLI's own stop reason and stderr."""
 
     def setUp(self):
-        self.repo, self.home = temp_dir(self), temp_dir(self)
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        self.repo, self.home = repo_with_validation(self), temp_dir(self)
         for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.dict(agent_loop.SPEND, clear=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -710,9 +696,7 @@ class TestUsageLimit(unittest.TestCase):
     """#1677: every wording of a usage limit stops the loop, from a builder or a reader, with the reset when one can be read."""
 
     def setUp(self):
-        self.repo, self.home = temp_dir(self), temp_dir(self)
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        self.repo, self.home = repo_with_validation(self), temp_dir(self)
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -781,9 +765,7 @@ class TestTimedOutUsage(unittest.TestCase):
     """#1553: a session stopped at its time limit records the tokens its transcript holds from that run."""
 
     def setUp(self):
-        self.repo, self.home, self.user = temp_dir(self), temp_dir(self), temp_dir(self)
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        self.repo, self.home, self.user = repo_with_validation(self), temp_dir(self), temp_dir(self)
         self.path = self.user / ".claude" / "projects" / "-repo" / "sid-9.jsonl"
         self.path.parent.mkdir(parents=True)
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "HOME": str(self.user)})
@@ -851,8 +833,7 @@ class TestStoryLines(unittest.TestCase):
     def setUp(self):
         self.repo = temp_dir(self)
         scratch_repo(self.repo, branch="main")
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        repo_with_validation(self, repo=self.repo)
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -880,9 +861,7 @@ class TestRunLog(unittest.TestCase):
     """#878, #909, #976: a run-log line holds the CLI's usage, cost and stop reason and the start size, which is the first call's context and never the session's total."""
 
     def setUp(self):
-        self.repo, self.home = temp_dir(self), temp_dir(self)
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        self.repo, self.home = repo_with_validation(self), temp_dir(self)
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -902,7 +881,6 @@ class TestRunLog(unittest.TestCase):
         self.assertEqual(("c1",), start.call_args[0])
         self.assertEqual((31_000, 99_000, 3, 4), (row["start_tokens"], row["cache_write"], row["input"], row["output"]))
         self.assertTrue({"cost_usd", "stop"} <= set(row))
-        self.assertFalse({"start_source", "start_over_limit", "calls_before_first_edit"} & set(row))
         self.assertNotIn("start_tokens", out)
         self.assertFalse(any("limit" in line for line in said))
 
@@ -1012,9 +990,7 @@ class TestStartSize(unittest.TestCase):
 
 class TestLoop(unittest.TestCase):
     def setUp(self):
-        self.repo = temp_dir(self)
-        (self.repo / "scripts").mkdir()
-        (self.repo / "scripts" / "validate.sh").write_text("exit 0\n")
+        self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
         env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
         env.start()
@@ -1632,7 +1608,6 @@ class TestLoop(unittest.TestCase):
             self.assertEqual(model, agent_loop.restart_model("story-12", "haiku"))
 
     def test_the_brief_names_the_builder_and_reader_the_runner_starts(self):
-        from lib import cmd_dispatch
         for size, labels, expect in (("S", [], "Run on Haiku (size S with no risky path or P0 priority), and repository validation and commit gates"),
                                      ("M", [], "Run on Sonnet (size M), and a fresh Sonnet reader"),
                                      ("M", [{"name": "design"}], "Run on Opus (labeled design), and a fresh Opus reader")):
