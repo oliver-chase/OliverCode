@@ -736,3 +736,34 @@ class LiveCheck(unittest.TestCase):
         reason, proof = cs.live_check([c], self.oc, self.oc, loaded=lambda label: self.fail(f"{label} is not scheduled"), scheduled=lambda label: False)
         self.assertIsNone(reason)
         self.assertNotIn("launchd job", proof)
+
+
+class LogLandedBuilder(unittest.TestCase):
+    """#2029: a story whose commit already names it on the landing branch gets its builder entry from the close."""
+
+    def make_repo(self, subject):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        def git(*a):
+            subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "--allow-empty", "-qm", subject)
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return root
+
+    def test_a_commit_that_names_the_story_writes_the_entry(self):
+        root = self.make_repo("Do the thing (#7)")
+        real, seen = subprocess.run, []
+        def fake(args, **kw):
+            if args[0] == "git":
+                return real(args, **kw)
+            seen.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"), unittest.mock.patch.object(cs.subprocess, "run", side_effect=fake):
+            self.assertTrue(cs.log_landed_builder(7, root, "docs/backlog-config.json"))
+        self.assertEqual("builder", seen[0][seen[0].index("--role") + 1])
+
+    def test_no_commit_that_names_the_story_refuses(self):
+        root = self.make_repo("Do another thing (#8)")
+        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+            self.assertFalse(cs.log_landed_builder(7, root, "docs/backlog-config.json"))

@@ -96,6 +96,18 @@ def sub_issues(repo, story, runner):
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
+def log_landed_builder(story, root, config):
+    """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written (#2029)."""
+    base = f"origin/{agent_loop.default_branch(root)}"
+    found = _git(root, "log", base, "--format=%h", "--fixed-strings", f"--grep=(#{story})", "-n", "1").stdout.split()
+    if not found:
+        return False
+    run = subprocess.run([sys.executable, str(Path(__file__).with_name("log_action.py")), "--config", str(config), "--story", str(story),
+                          "--agent", "claude", "--role", "builder", "--commit", found[0], "--files", "1", "--result", "Landed; entry written by the close"],
+                         capture_output=True, text=True)
+    return run.returncode == 0
+
+
 def epic_refusal(subs, evidence):
     """Why closed sub-issues do not close an epic that has no builder entry, or None when they do (#1568)."""
     if not any(s["state_reason"] == "completed" for s in subs):
@@ -309,6 +321,10 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
         return 1
+    if "builder" not in roles and not subs and not args.report and log_landed_builder(args.story, Path(args.config).resolve().parent.parent, args.config):
+        data, body = fetch(repo, args.story, runner)  # the entry the close just wrote counts
+        bodies = own_bodies(data)
+        roles = {a[1] for a in (parse_action(b) for b in bodies) if a}
     if "builder" not in roles and not subs and not args.report:
         print(f"complete_story: #{args.story} has no builder entry by an owner, member or collaborator; log one with log_action.py --role builder", file=out)
         print(f"complete_story: #{args.story} not completed", file=out)
