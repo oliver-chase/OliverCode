@@ -93,10 +93,6 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     return None if state == "active" else state
 
 
-def skip_line(name: str, state: str) -> str:
-    return f"skip {name}: {state} on GitHub"
-
-
 def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
     """True when the repo is archived; says so once per repo per process, on `out`."""
     state = archived(repo_path, runner=runner)
@@ -104,7 +100,7 @@ def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
         return False
     if str(repo_path) not in _said:
         _said.add(str(repo_path))
-        out(f"  {skip_line(name, state)}")
+        out(f"  skip {name}: {state} on GitHub")
     return True
 
 

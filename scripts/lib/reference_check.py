@@ -144,10 +144,10 @@ LINK_ROOTS = ("docs/", "core/", "shared/", "skills/", "README.md", "CLAUDE.md") 
 
 def check_markdown_links(repo_root: Path) -> tuple[int, list[str]]:
     """(links checked, [failure lines]) for inline markdown links ending in .md, resolved relative to the file that holds them. External and
-    anchor-only links pass, docs/archive is skipped. Files come from _tracked_files, so an ignored .md is not read (#1885)."""
+    anchor-only links pass. Files come from _tracked_files, so an ignored .md is not read (#1885)."""
     root, checked, failures = Path(repo_root), 0, []
     for rel in _tracked_files(root):
-        if not rel.endswith(".md") or not rel.startswith(LINK_ROOTS) or "archive" in Path(rel).parts:
+        if not rel.endswith(".md") or not rel.startswith(LINK_ROOTS):
             continue
         try:
             text = (root / rel).read_text(encoding="utf-8", errors="ignore")
@@ -171,7 +171,7 @@ def report(repo_root: Path, quiet: bool = False) -> int:
     ref_checked, ref_failures = check_references(repo_root)
     for line in failures + ref_failures:
         print(line)
-    broken = len(failures) + sum(1 for line in ref_failures if "BROKEN REF" in line)
+    broken = len(failures) + len(ref_failures)
     say("\n--- Summary ---")
     say(f"  Markdown links checked:   {checked}")
     say(f"  Backtick refs checked:    {ref_checked}")

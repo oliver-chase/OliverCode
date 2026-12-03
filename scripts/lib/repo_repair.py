@@ -297,7 +297,7 @@ def check(cfg, fix: bool) -> list:
     from lib.health_checks import Gap
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
-    templates = cmd_fleet.repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
+    templates = repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
     for path in adopted(cfg):
         held = _fast_forward(path, fix, problems)
         gaps = _gaps(path)
