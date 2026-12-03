@@ -3,8 +3,8 @@ name: backlog
 description: >
   Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files, closes and sweeps
   the board's items. Trigger on "file this", "add a story", "add an epic", "close this out", "backlog status",
-  "groom the backlog", "board hygiene", "heads down", "I'll be away", "finish everything", or new scope a
-  skill names to track.
+  "groom the backlog", "board hygiene", "heads down", "I'll be away", "finish everything", "how's it going",
+  "update", "status", "progress", or new scope a skill names to track.
 ---
 
 # Backlog
@@ -92,6 +92,14 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 5. **On stop**, when the owner says stop while a run is in progress, run `olivercode drain --stop` and say the run ends after the work in progress.
 
 **Only the owner answers** a release, a permission, spending, deleting, a public change, an account change or an outside write. Ask nothing else during the run. A run's groom, before its first drain and once its backlog grows by a quarter, applies its P1/P2 moves, blocker changes and exact duplicates without asking; every other sweep still asks.
+
+## Progress question
+
+For "how's it going", "update", "status" or "progress" in a repo whose CLAUDE.md names a backlog config, run `olivercode status --root ROOT`, with ROOT from `git rev-parse --show-toplevel`. Report its open count, what landed and what needs the owner.
+
+Offer the watch line only when status names a run holding the repo: a `Run:` line, or a story under Building. Name the repo by its folder name, NAME, and write the line as `cd ROOT && olivercode watch NAME --until-exit`, last and on its own line. A session that runs it does so in the background, as the watch guard requires.
+
+When this chat has already given the watch line, repeat it and say the live view needs no further asking. With no run holding the repo, status is the whole answer.
 
 ## Sweep the board
 

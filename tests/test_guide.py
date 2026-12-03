@@ -665,8 +665,10 @@ class TestHeadsDown(unittest.TestCase):
         desc = next(text for name, text in cmd_guide.skill_triggers(REPO_ROOT) if name == "backlog")
         self.assertIn("I'll be away", desc)
         self.assertIn("finish everything", desc)
+        for phrase in ("how's it going", "update", "status", "progress"):
+            self.assertIn(phrase, desc)
         frontmatter = re.search(r"^description:\s*>\n((?:  .*\n)+)", self.SKILL, re.M).group(1)
-        self.assertLessEqual(len(frontmatter.split()), 59, "the description held 59 words before #1746")  # the always-loaded text does not grow
+        self.assertLessEqual(len(frontmatter.split()), 60, "the description held 59 words before #1746 and 60 after #1961's four progress phrases")  # the always-loaded text grows only by those phrases
 
     def test_the_skill_offers_once_with_the_four_facts_and_starts_only_after_a_yes(self):
         section = self._section()
