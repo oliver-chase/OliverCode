@@ -29,11 +29,14 @@ def read(root: Path, rel: str) -> str:
     return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
 
 
-def check_usage(root: Path) -> list[str]:
+def launcher_commands(root: Path) -> list[str]:
+    """The command names in the launcher's table, in table order and without repeats."""
     cli = read(root, "scripts/lib/cli.py")
-    if not cli:
-        return []
-    names = list(dict.fromkeys(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M)))
+    return list(dict.fromkeys(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M)))
+
+
+def check_usage(root: Path) -> list[str]:
+    names = launcher_commands(root)
     docs = read(root, "README.md") + "\n" + read(root, "docs/SETUP.md")
     return [f"usage: `olivercode {n}` is in the command table and neither README.md nor docs/SETUP.md names it; add it to the Commands section of README.md"
             for n in names if not re.search(rf"olivercode {re.escape(n)}\b|`{re.escape(n)}[` ]", docs)]
@@ -41,10 +44,9 @@ def check_usage(root: Path) -> list[str]:
 
 def check_named_commands(root: Path) -> list[str]:
     """A backticked `olivercode NAME` in the docs is a command the launcher table has, or a two-word spelling of one."""
-    cli = read(root, "scripts/lib/cli.py")
-    if not cli:
+    names = launcher_commands(root)
+    if not names:
         return []
-    names = set(re.findall(r'^\s*\("olivercode ([a-z][a-z-]*)', cli, re.M))
     problems = []
     for rel in ("README.md", "docs/SETUP.md", "CLAUDE.md"):
         for first, second in dict.fromkeys(re.findall(r"`olivercode ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", read(root, rel))):
