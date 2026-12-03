@@ -1687,7 +1687,7 @@ class TestRunReport(unittest.TestCase):  # #1662
                   {"number": 2, "body": "", "labels": [{"name": "owner-action"}], "author_association": "OWNER"},
                   {"number": 3, "body": "Blocked by: #2", "labels": [], "author_association": "OWNER", "status": "Ready", "size": "S"}]
         repo = {"slug": "o/a", "path": "/x/a"}
-        with mock.patch.object(cmd_drain.Io, "list_open", return_value=issues), mock.patch.object(cmd_drain, "skip_reason", side_effect=["it is owner-gated", ""]):
+        with mock.patch.object(cmd_drain.Io, "list_open", return_value=issues), mock.patch.object(cmd_drain, "skip_reason", side_effect=[("other", "it is owner-gated"), ("", "")]):
             found, why = cmd_status.board_open(repo)
         self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
         with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):

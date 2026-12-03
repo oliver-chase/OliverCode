@@ -146,26 +146,26 @@ def text_mark(issue: dict) -> str:
     return hashlib.sha256(f"{issue.get('title')}\n{issue.get('body')}".encode()).hexdigest()
 
 
-def skip_reason(issue: dict, repo: Path | None = None) -> str:
-    """Why drain does not start an open story now, or '' when it may. Only a Ready story of the repo's own people (#1627) with a board Size and a
+def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
+    """(kind, why) drain does not start an open story now, or ("", "") when it may. The kind is "size" for a text Size of L or XL, else "other". Only a Ready story of the repo's own people (#1627) with a board Size and a
     Files area is built (#1014)."""
     if not cmd_dispatch.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
-        return cmd_dispatch.OUTSIDER
+        return "other", cmd_dispatch.OUTSIDER
     if owner_gated(issue):
-        return "it is owner-gated"
+        return "other", "it is owner-gated"
     needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
     if not issue.get("size"):
         needs.append("a Size of XS, S or M (it has none)")
     if needs:  # every missing card field in one line, so one round of edits is enough (#1511)
-        return f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
+        return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
     if (size := intake.size_of(issue)) in ("L", "XL"):  # the text's Size routes the builder, so it also decides the refusal (#1342)
-        return f"its Size is {size}, so drain skips it until its Size is XS, S or M"
+        return "size", f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:
-        return NO_AREA
+        return "other", NO_AREA
     if wide := intake.folders(area, repo):
-        return f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
-    return ""
+        return "other", f"its Files area names the folder {wide[0]}, which would hold every other story back; name the files instead"
+    return "", ""
 
 
 def past_end(io, state: dict, say=print) -> bool:
@@ -268,9 +268,13 @@ class Io:
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
         return (self.runner or cmd_dispatch.gh)(args)
 
+    def api(self, args: list[str]):
+        """`gh api` with `args`, the callable the log_action and intake helpers take."""
+        return self.gh(["api", *args])
+
     def write_refusal(self) -> str:
         """Why this run may write nothing in its repo, or "" when it may (#1744)."""
-        return cmd_dispatch.log_action.write_refusal(self.slug, self.repo, lambda args: self.gh(["api", *args]))
+        return cmd_dispatch.log_action.write_refusal(self.slug, self.repo, self.api)
 
     def write(self, args: list[str]):
         """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
@@ -336,7 +340,7 @@ class Io:
     def ci_failure(self) -> str:
         """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "" (#1482). One flaky run is not a red staging (#1492).
         shortcut: a run that cannot be read counts as passing, upgrade when a story is seen to land on red CI after a failed read."""
-        run = intake.failed_ci_run(self.slug, lambda args: self.gh(["api", *args]), self.branch(), runs=2)
+        run = intake.failed_ci_run(self.slug, self.api, self.branch(), runs=2)
         return f"CI run {run.get('html_url', '')} failed" if run else ""
 
     def fix_story(self, line: str, issues: list[dict]) -> int | None:
@@ -344,7 +348,7 @@ class Io:
         else None, and says why when none could be filed."""
         covering, number = intake.covering_base(line, issues), None
         if not covering:
-            number, why = intake.file_base_story(self.repo, line, self.base_output, lambda args: self.gh(["api", *args]),
+            number, why = intake.file_base_story(self.repo, line, self.base_output, self.api,
                                                  lambda args: self.write(["api", *args]))
             if not number:
                 print(f"No fix story was filed for the failing base: {why}.", flush=True)
@@ -526,7 +530,7 @@ class Io:
             print(f"#{n}: {reason}", flush=True)
             return {"done": False, "fatal": True, "reason": reason}
         extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree), cmd_dispatch.comment_section(comments)) if part)
-        brief = cmd_dispatch.headless_brief(n, issue, self.agent, worktree, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding (#1474)
+        brief = cmd_dispatch.headless_brief(n, issue, self.agent, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding (#1474)
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
         review = agent_loop.review_mode(size, issue.get("labels") or (), files, intake.priority_of(issue))
@@ -805,9 +809,8 @@ class Io:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
-        cfg = backlog_config(self.repo)
         status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split (#1328), and a refused landing (#1539) or a conflict (#1715) for a fix, not a rebuild
-        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": status}}]}]))
+        self.set_card(n, {"status": status})
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit and push what a stopped builder left uncommitted in its worktree to story/N, and return the files changed. A clean worktree
@@ -825,6 +828,10 @@ class Io:
         self.saved.add(n)
         return files
 
+    def claim_body(self, now: float) -> str:
+        """The claim comment for time `now`."""
+        return cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
+
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
         claim window has passed. A run that dies stops renewing, so its claim expires (#1033)."""
@@ -836,8 +843,7 @@ class Io:
                 cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
             if now - posted < cmd_dispatch.log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
-            body = cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
-            cmd_dispatch.log_action.post_comment(self.slug, n, body, lambda args: self.gh(["api", *args]))
+            cmd_dispatch.log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
             self.claimed_at[n] = now
 
     def release(self, n: int) -> bool:
@@ -850,7 +856,7 @@ class Io:
             stamp = cmd_dispatch.datetime.datetime.now(cmd_dispatch.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             try:
                 cmd_dispatch.log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
-                                                     lambda args: self.gh(["api", *args]))
+                                                     self.api)
             except RuntimeError as exc:
                 why = str(exc)
         with self.claim_lock:
@@ -871,12 +877,10 @@ class Io:
         agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent (#1481)
         agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed")
         if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
-            cfg = backlog_config(self.repo)
-            cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": {"status": "In Progress"}}]}]))
+            self.set_card(n, {"status": "In Progress"})
             return
-        body = cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
         try:
-            cmd_dispatch.log_action.post_comment(self.slug, n, body, lambda args: self.gh(["api", *args]))
+            cmd_dispatch.log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
         except RuntimeError:
             pass
 
@@ -1371,21 +1375,21 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         io.set_card(issue["number"], {"status": "Ready"})
                         io.comment(issue["number"], f"{RETURNED} " + ("the drain builds stories that share files one after the other." if cause == "overlap" else f"its text Size {intake.size_of(issue)} fits one builder."))
                         issue["status"] = "Ready"
-                why = skip_reason(issue, io.repo)
+                kind, why = skip_reason(issue, io.repo)
                 if why == NO_AREA and issue["number"] not in filled:  # a Ready story gets its Files area once per drain, just before it builds (#1316)
                     filled.add(issue["number"])
                     if io.add_files_area(issue):
-                        why = skip_reason(issue, io.repo)
+                        kind, why = skip_reason(issue, io.repo)
                     else:
                         why += " and none could be found"
                 if why:  # each skipped story is named once per drain, with the reason (#1014)
-                    skipped[issue["number"]] = "owner" if owner_gated(issue) else "size" if "drain skips it until its Size" in why else "other"
+                    skipped[issue["number"]] = "owner" if owner_gated(issue) else kind
                     reasons[issue["number"]] = why
                     if issue["number"] not in reported:
                         reported.add(issue["number"])
                         say(f"Skipped #{issue['number']}: {why}.")
                     continue
-                if re.search(r"Size:\s*(XS|S|M|L|XL)\b", issue.get("body") or "") and (text_size := intake.size_of(issue)) != str(issue["size"]).strip().upper() and issue["number"] not in mismatched:
+                if intake.SIZE_LINE.search(issue.get("body") or "") and (text_size := intake.size_of(issue)) != str(issue["size"]).strip().upper() and issue["number"] not in mismatched:
                     mismatched.add(issue["number"])
                     say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size} (#1342, #1348).")
                     io.set_card(issue["number"], {"size": text_size})
@@ -1509,7 +1513,7 @@ def resolve_repo(name: str) -> Path | None:
 
 
 def status_page() -> str:
-    """The page the run lock names for watching a run: the status digest until the status page lands (#990)."""
+    """The page the run lock names for watching a run: the status digest until the status page lands (#990). "" when it cannot be read."""
     try:
         from lib import cmd_status
         return str(cmd_status.digest_path())
