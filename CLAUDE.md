@@ -5,7 +5,7 @@ Resolve `$OC`, the OliverCode repo, once, and read bare paths such as `scripts/v
 OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"; [ -f "$OC/docs/RULES.md" ] || echo "OliverCode not installed. See its docs/SETUP.md"
 ```
 ## Memory
-Rules live in the skill, check or story that carries them, and a rule with no home gets a story. Local memory in `$OC/.claude-optimization/memory/` holds owner and environment facts only: read `MEMORY.md` and `USER.md` before decision-dependent work, keep handoff in `state/current_state.md`, and never write auto-memory under `~/.claude/projects/`.
+Rules live in the skill, check or story that carries them, and a rule with no home gets a story. Local memory in `$OC/.claude-optimization/memory/` holds owner and environment facts only: read `MEMORY.md` and `USER.md` before decision-dependent work, keep the work's state in `state/current_state.md`, and never write auto-memory under `~/.claude/projects/`.
 ## Voice
 @~/.claude/VOICE.md
 It applies to every reply and file, and skill messages and drafted documents go out word for word.
