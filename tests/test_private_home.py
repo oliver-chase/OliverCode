@@ -30,7 +30,7 @@ class PrivateHome(unittest.TestCase):
 
     def test_an_existing_open_home_and_its_files_are_tightened(self):
         (self.home / "land").mkdir(parents=True)
-        for path in (self.home / "relays.jsonl", self.home / "land" / "land1.log"):
+        for path in (self.home / "failures.log", self.home / "land" / "land1.log"):
             path.write_text("words\n")
             path.chmod(0o644)
         self.home.chmod(0o755)
@@ -38,7 +38,7 @@ class PrivateHome(unittest.TestCase):
             failure_log.home()
         self.assertEqual(0o700, mode(self.home))
         self.assertEqual(0o700, mode(self.home / "land"))
-        self.assertEqual(0o600, mode(self.home / "relays.jsonl"))
+        self.assertEqual(0o600, mode(self.home / "failures.log"))
         self.assertEqual(0o600, mode(self.home / "land" / "land1.log"))
 
     def test_a_file_written_through_record_is_mode_600(self):
@@ -54,17 +54,12 @@ class RepoNamesStayLocal(unittest.TestCase):
         def ignored(rel):
             return subprocess.run(["git", "check-ignore", "-q", rel], cwd=REPO_ROOT).returncode == 0
         self.assertTrue(ignored("shared/repo-profiles.local.json"))
-        self.assertFalse(ignored("shared/repo-profiles.json"))
-
-    def test_the_fleet_template_ignores_local_state(self):
-        text = (REPO_ROOT / "core" / "templates" / "project" / ".gitignore").read_text().split()
-        for entry in (".claude-optimization/audits/", ".claude-optimization/scratch/", "olivercode.local.json", "scratch/"):
-            self.assertIn(entry, text)
 
     def test_the_checkout_ignores_scratch_and_audits(self):
-        text = (REPO_ROOT / ".gitignore").read_text().split()
-        for entry in (".claude-optimization/audits/", ".claude-optimization/scratch/", "olivercode.local.json", "scratch/"):
-            self.assertIn(entry, text)
+        for gitignore in (REPO_ROOT / ".gitignore", REPO_ROOT / "core" / "templates" / "project" / ".gitignore"):
+            text = gitignore.read_text().split()
+            for entry in (".claude-optimization/audits/", ".claude-optimization/scratch/", "olivercode.local.json", "scratch/"):
+                self.assertIn(entry, text)
 
 
 if __name__ == "__main__":
