@@ -36,7 +36,7 @@ class TestDeniedJob(unittest.TestCase):
         self.assertIsNone(denials.record("ls -la", DENIED, "s1"))
         self.assertEqual([], self.open_lines())
 
-    def test_the_manager_check_closes_the_line_when_the_job_is_loaded(self):
+    def test_the_maintenance_check_closes_the_line_when_the_job_is_loaded(self):
         denials.record(LOAD, DENIED, "s1")
         with mock.patch.object(denials, "_run", return_value=""):
             self.assertEqual(0, denials.close_resolved())

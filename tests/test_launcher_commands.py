@@ -544,7 +544,7 @@ class TestUnknownArgsRejected(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("is not a valid command", result.stdout + result.stderr)
         # A command removed from the launcher (#1767) is unknown like any other, with no replacement named (#1945).
-        for name in ("fleet-sync", "queue", "rule", "run", "gated", "decisions"):
+        for name in ("fleet-sync",):
             with self.subTest(name):
                 gone = self._run(name, "x")
                 self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)

@@ -16,7 +16,7 @@ from unittest import mock
 
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
-launcher = load_script("scripts/olivercode", "olivercode_launcher")
+load_script("scripts/olivercode", "olivercode_launcher")
 session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
 from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, maintain, usage_sessions, validated  # noqa: E402
 
@@ -1804,8 +1804,8 @@ class TestWeakenedTests(unittest.TestCase):
         self.assertEqual(["tests/test_gone.py:1 removes 1 assertion(s) without removing the code they cover"], cmd_land.weakened(cmd_land._changed_lines(diff)))
 
 
-class TestPromote(Base):
-    """`olivercode promote` fast-forwards main to staging after CI and one validation, and labels the stories (#1305)."""
+class PromoteBase(Base):
+    """The promote fixture: a staging branch with two stories ahead of main, and fake CI, validation and labels. Holds no tests."""
 
     def setUp(self):
         super().setUp()
@@ -1854,6 +1854,13 @@ class TestPromote(Base):
     def sha(self, ref):
         return git(self.main, "rev-parse", ref).stdout.strip()
 
+    def queue(self):
+        return Path(os.environ["OLIVERCODE_HOME"]) / cmd_land.gh_budget.QUEUE
+
+
+class TestPromote(PromoteBase):
+    """`olivercode promote` fast-forwards main to staging after CI and one validation, and labels the stories (#1305)."""
+
     def test_promote_fast_forwards_and_labels(self):
         stg = self.sha("origin/staging")
         code, out = self.promote(seconds=300)  # the limit itself passes
@@ -1867,9 +1874,6 @@ class TestPromote(Base):
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
         self.assertIn("2 stories carry on-main.", out)
         self.assertFalse(self.queue().exists())
-
-    def queue(self):
-        return Path(os.environ["OLIVERCODE_HOME"]) / cmd_land.gh_budget.QUEUE
 
     def test_refused_labels_are_queued_and_promote_succeeds(self):
         (self.main / "s7.txt").write_text("7")

@@ -16,7 +16,7 @@ from lib import cmd_fleet
 setUpModule = test_land.setUpModule  # unittest runs setUpModule only for the module that defines the class, so this file borrows test_land's template
 
 
-class TestPromoteUpgrade(test_land.TestPromote):
+class TestPromoteUpgrade(test_land.PromoteBase):
     """The promote fixture of test_land, with its own tests only."""
 
     def rehearsal(self, repo, wt, head):
@@ -99,7 +99,5 @@ class TestFleetRegistryRepos(SandboxHome):
         self.assertNotIn("gh repo archive", out)  # no git repo in the fleet folder, so no archive line
 
 
-for _name in [n for n in dir(test_land.TestPromote) if n.startswith("test_")]:
-    setattr(TestPromoteUpgrade, _name, None)  # the inherited promote tests run once, in test_land
 if __name__ == "__main__":
     unittest.main()
