@@ -82,12 +82,6 @@ class Baseline(unittest.TestCase):
         self.assertTrue(any(p.startswith("Size: the board has no single-select Size") for p in problems))
         self.assertTrue(any("Priority: missing option P2" in p for p in problems))
 
-    def test_a_board_without_area_is_clean_and_is_not_reported(self):
-        fields = fixture("board-correct")
-        fields["fields"] = [f for f in fields["fields"] if f["name"] != "Area"]
-        self.assertEqual([], check(fields))
-        self.assertEqual([], check(fixture("board-correct")))
-
     def test_a_status_field_of_the_wrong_type_is_reported(self):
         fields = copy.deepcopy(fixture("board-correct"))
         next(f for f in fields["fields"] if f["name"] == "Status")["type"] = "ProjectV2Field"

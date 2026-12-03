@@ -39,7 +39,7 @@ class ProjectItems(unittest.TestCase):
         def run(args):
             calls.append(args)
             if "fields?per_page=100" in args[3]:
-                return lines({"id": 11, "name": "Status"}, {"id": 12, "name": "Assignees"})
+                return lines({"id": 11, "name": "Status"}, {"id": 12, "name": "Assignees"}, {"id": 14, "name": "area"})
             return page(ITEM, {**ITEM, "archived_at": "2026-01-01"})
 
         items = br.project_items(self.CFG, run)
@@ -48,6 +48,7 @@ class ProjectItems(unittest.TestCase):
         self.assertEqual("A story", items[0]["title"])
         self.assertEqual("o/r", items[0]["content"]["repository"])
         self.assertNotIn("12", calls[1][-1].split("fields=")[1])
+        self.assertNotIn("14", calls[1][-1].split("fields=")[1])
 
     def test_a_field_name_spelled_with_other_capitals_is_read(self):
         calls = []
@@ -60,19 +61,6 @@ class ProjectItems(unittest.TestCase):
 
         br.project_items(self.CFG, run)
         self.assertIn("fields=13", calls[1][-1])
-
-    def test_an_area_field_on_an_old_board_is_not_asked_for(self):
-        calls = []
-
-        def run(args):
-            calls.append(args)
-            if "fields?per_page=100" in args[3]:
-                return lines({"id": 11, "name": "Status"}, {"id": 14, "name": "Area"})
-            return page(ITEM)
-
-        br.project_items(self.CFG, run)
-        self.assertIn("fields=11", calls[1][-1])
-        self.assertNotIn("14", calls[1][-1].split("fields=")[1])
 
     def test_a_user_path_that_fails_falls_to_the_organization_path(self):
         seen = []

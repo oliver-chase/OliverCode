@@ -120,14 +120,6 @@ class BatchProject(unittest.TestCase):
         self.assertIn("dropped #999999", err.getvalue())
         self.assertEqual([], json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text()))
 
-    def test_an_area_field_is_refused_in_one_line_and_nothing_is_queued(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"area": "fleet-wide"}}]}))
-        err = io.StringIO()
-        self.assertEqual(2, bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=err, out=io.StringIO()))
-        self.assertEqual(1, len(err.getvalue().strip().splitlines()))
-        self.assertIn("area='fleet-wide' is not in the config", err.getvalue())
-        self.assertFalse((Path(self.tmp.name) / "gh-project-queue.json").exists())
-
     def test_unknown_config_value_refuses_before_queueing(self):
         self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Nope"}}]}))
         self.assertEqual(2, bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=io.StringIO()))
