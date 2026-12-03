@@ -104,8 +104,10 @@ class LegacyScan(ScratchCheck):
         for i, (_, text) in enumerate(rows):
             self.add(f"code{i}.py", text)
         self.add("notes.md", "legacy text in docs is not code\n")
+        self.add("tests/test_old.py", "# legacy record shape\n")
         result = self.run_scan()
         self.assertEqual(1, result.returncode)
+        self.assertNotIn("tests/test_old.py", result.stdout)
         for i, (label, _) in enumerate(rows):
             with self.subTest(label=label):
                 self.assertIn(f"code{i}.py:1 ({label}) replaced by", result.stdout)
