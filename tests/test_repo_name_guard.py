@@ -24,11 +24,9 @@ class GuardTests(unittest.TestCase):
         self.assertIn("another repo", reason)
         self.assertNotIn("zz-example", reason)
 
-    def test_clean_text_and_longer_words_pass(self):
+    def test_clean_text_longer_words_and_a_machine_with_no_other_repo_pass(self):
         self.assertEqual(guard.refusal("zz-example-repository is another word", NAMES), "")
         self.assertEqual(guard.refusal("nothing here", NAMES), "")
-
-    def test_a_machine_with_no_other_repo_passes_everything(self):
         self.assertEqual(guard.refusal("zz-example-repo", []), "")
 
     def test_the_names_come_from_the_checkouts_under_repoRoot_and_privateRepos(self):
