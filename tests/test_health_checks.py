@@ -1020,10 +1020,10 @@ class TestMemoryAndVersion(Base):
         return root
 
     def test_memory_over_budget_fails_and_names_the_largest_file(self):
-        root = self.make("word " * 50)
-        out = quiet(health._check_memory, root, 10)
+        root = self.make("word " * 5001)
+        out = quiet(health._check_memory, root)
         self.assertEqual(out[0][1], 1)
-        self.assertIn("MEMORY.md (50)", out[1])
+        self.assertIn("MEMORY.md (5001)", out[1])
 
     def test_a_stale_path_is_listed_and_nothing_is_deleted(self):
         root = self.make("See `" + "scripts/" + "gone.py` for details.")
