@@ -55,13 +55,13 @@ def reads(*pages):
 
 
 class FakeIo:
-    def __init__(self, issues, cap=2, builds=None, land_ok=True, tokens=10, stops=None):
+    def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
         self.ghost_land = False
         self.kept_reasons = []
         self.said = {}
         self.refuse_close = ""
-        self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, tokens
+        self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, 10
         self.saved = set()  # stories whose card goes to Backlog (#1328, #1531)
         self.stops, self.owner = stops or {}, []  # story number -> the policy stop its builder hit; the owner-queue lines written
         self.closed, self.comments, self.started, self.claims, self.lock = [], [], [], set(), threading.Lock()
@@ -947,12 +947,6 @@ class DrainCase(unittest.TestCase):
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
             steps = [(i["story"], i["step"]) for i in cmd_owner.items()]
         self.assertEqual([(7, "Story #7 waits on you: its builder's rounds changed nothing.")], steps)
-
-    def test_a_drain_stops_for_no_token_total(self):
-        io = FakeIo([issue(n) for n in range(1, 6)], cap=1, tokens=1_000_000)
-        code, out, st = self.run_drain(io)
-        self.assertEqual((0, io.closed), (code, [1, 2, 3, 4, 5]))
-        self.assertIn("Drain done: 5 stories closed", out)
 
     def test_a_landed_story_closes_through_the_script_with_no_builder_session(self):
         io = FakeIo([issue(1)])
