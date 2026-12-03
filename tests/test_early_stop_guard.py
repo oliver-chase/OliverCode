@@ -89,11 +89,9 @@ class EarlyStopGuard(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout or "{}")
 
-    def test_a_turn_that_ends_under_250_000_tokens_is_not_held(self):
-        self.assertFalse(self.blocks(user("x"), sized(249_999)))
-
-    def test_a_headless_session_is_not_held(self):
-        self.assertEqual({}, self.stop(user("x"), sized(400_000), headless=True))
+    def test_a_turn_that_ends_in_a_long_chat_is_not_held_for_a_handoff(self):
+        for headless in (False, True):
+            self.assertEqual({}, self.stop(user("x"), sized(400_000), headless=headless))
 
     def test_the_turn_that_asked_in_its_next_step_box_about_a_payment_is_not_blocked(self):
         self.assertFalse(self.blocks(user("start phase 2"),
