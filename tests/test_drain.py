@@ -1,5 +1,6 @@
 """`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment and the summary line. Every effect is injected."""
 
+import contextlib
 import json
 import os
 import re
@@ -20,6 +21,15 @@ from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, sc
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
+
+
+@contextlib.contextmanager
+def queued_stories(cfg=None):
+    """Patch the backlog config to `cfg` and collect the board moves the drain queues."""
+    queued = []
+    with mock.patch.object(cmd_drain, "backlog_config", lambda repo: cfg or {}), \
+            mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        yield queued
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -892,7 +902,6 @@ class DrainCase(unittest.TestCase):
             io = cmd_drain.Io(Path("/repo"), "o/r")
             io.queue_owner(1012, stop)
             io.queue_owner(1012, stop)
-            from lib import cmd_owner
             open_steps = [i for i in cmd_owner.items() if i["status"] == "open"]
         self.assertEqual(1, len(open_steps))
         self.assertIn("Story #1012 waits on you", open_steps[0]["step"])
@@ -906,7 +915,6 @@ class DrainCase(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
-            from lib import cmd_owner
             steps = [(i["story"], i["step"]) for i in cmd_owner.items()]
         self.assertEqual([(7, "Story #7 waits on you: its builder's rounds changed nothing.")], steps)
 
@@ -977,7 +985,7 @@ class DrainCase(unittest.TestCase):
         code, out, _ = self.run_drain(FakeIo([]))
         self.assertEqual(out.strip(), "Drain done: 0 stories closed, 0 blocked, 0 sessions, 0 tokens.")
 
-    def hold_clock(self, io, holds):
+    def hold_clock(self, holds):
         """Patch the hold: `holds` is the list of epoch offsets blocked_until returns in turn (0 = free). Returns the sleeps and logged rows."""
         naps, rows = [], []
         offsets = list(holds)
@@ -988,7 +996,7 @@ class DrainCase(unittest.TestCase):
 
     def test_a_hold_before_the_board_is_read_waits_for_the_reset_then_builds(self):  # #1314
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock(io, [600, 0])
+        naps, rows, blocked = self.hold_clock([600, 0])
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay") as replay, \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
             code, out = quiet(cmd_drain.drain, io, state(), sleep=naps.append)
@@ -998,7 +1006,7 @@ class DrainCase(unittest.TestCase):
 
     def test_a_hold_that_starts_mid_run_lets_builders_finish_then_waits(self):  # #1314
         io = FakeIo([issue(1), issue(2)], cap=1)
-        naps, rows, blocked = self.hold_clock(io, [0, 600, 0])
+        naps, rows, blocked = self.hold_clock([0, 600, 0])
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
             code, out = quiet(cmd_drain.drain, io, state(), sleep=naps.append)
@@ -1006,7 +1014,7 @@ class DrainCase(unittest.TestCase):
 
     def test_a_hold_still_on_after_the_wait_stops_the_run_and_names_it(self):  # #1314
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock(io, [600])
+        naps, rows, blocked = self.hold_clock([600])
         st = state()
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
@@ -1016,7 +1024,7 @@ class DrainCase(unittest.TestCase):
 
     def test_a_hold_notifies_once_when_the_wait_starts_and_once_when_the_run_quits(self):  # #1325
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock(io, [600])
+        naps, rows, blocked = self.hold_clock([600])
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))), \
                 mock.patch.object(cmd_drain, "notify") as notify:
@@ -1044,7 +1052,7 @@ class DrainCase(unittest.TestCase):
 
     def test_no_hold_means_no_waiting_row(self):  # #1314
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock(io, [0])
+        naps, rows, blocked = self.hold_clock([0])
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append(a[2])):
             quiet(cmd_drain.drain, io, state(), sleep=naps.append)
         self.assertEqual((naps, "waiting" in rows), ([], False))
@@ -1430,14 +1438,13 @@ class TestRealIo(unittest.TestCase):
             self.assertNotIn("run this instead", brief)
 
     def test_the_claim_posts_through_the_runner_as_the_agent_and_a_held_budget_queues_the_card(self):
-        posted, queued = [], []
+        posted = []
         self.io = cmd_drain.Io(self.repo, "o/r", "dispatch", lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", ""))
         self.io.claim(7)
         self.assertIn("Claim\n- Session: dispatch", " ".join(posted[0]))
         self.assertEqual("held by dispatch", cmd_drain.cmd_dispatch._local_claim("o/r", 7, cmd_drain.time.time()))
         cfg = {"repoOwner": "o"}
-        with mock.patch.object(cmd_drain.gh_budget, "refusal", return_value="held"), mock.patch.object(cmd_drain, "backlog_config", lambda repo: cfg), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        with mock.patch.object(cmd_drain.gh_budget, "refusal", return_value="held"), queued_stories(cfg) as queued:
             self.io.claim(8)
         self.assertEqual(1, len(posted))
         self.assertEqual([{"cfg": cfg, "issues": [{"number": 8, "fields": {"status": "In Progress"}}]}], queued)
@@ -1657,8 +1664,7 @@ class TestRealIo(unittest.TestCase):
             calls.append(args)
             return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
         cfg = {"repoOwner": "o"}
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), mock.patch.object(cmd_drain, "backlog_config", lambda repo: cfg), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued:
             self.io.keep_open(9, "claude exited 1")
         self.assertTrue(any("PATCH" in c and "state=open" in c for c in calls))
         self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
@@ -1716,10 +1722,8 @@ class TestRealIo(unittest.TestCase):
             self.assertTrue(self.io.pending(7))
 
     def test_a_stopped_owner_gated_story_goes_to_backlog_and_not_ready(self):  # #1496
-        queued = []
         story = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, story, "")), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, story, "")), queued_stories() as queued:
             self.io.keep_open(9)
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
@@ -1732,9 +1736,7 @@ class TestRealIo(unittest.TestCase):
         self.assertIn("Partial work from a stopped builder (#7)", git(self.repo, "log", "-1", "--format=%s").stdout)
         self.assertIn("refs/heads/story/7", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
-        queued = []
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
             self.io.keep_open(7)
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
@@ -1788,9 +1790,7 @@ class TestRealIo(unittest.TestCase):
                     landed, why = self.io.land(Path(f"/wt/{n}"), n)
                 self.assertEqual(word == "pushed", landed)
                 self.assertIn(quoted, why)
-                queued = []
-                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
-                        mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
                     self.io.keep_open(n)
                 self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
                 reader = cmd_drain.Io(self.repo, "o/r", runner=reads(said(parking, f"Drain blocked: Landing failed: {why}")))
@@ -3737,7 +3737,6 @@ class DetachedRun(unittest.TestCase):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: FakeIo([]))
         end = self.rows()[-1]
         self.assertEqual(("run-end", 2, 1), (end["stage"], end["landed"], end["stopped"]))
-        from lib import cmd_status
         lines = cmd_status.activity(time.time(), {}, self.rows(), False, 0, "")
         self.assertRegex(lines[2], r"^Last run of o/r ended \d{4}-\d\d-\d\d \d\d:\d\d (EST|EDT): 2 stories landed, 1 stopped\.$")
         self.assertNotIn("reason", end)
@@ -3792,7 +3791,6 @@ class DetachedRun(unittest.TestCase):
         self.assertIn("Not started: 1 already claimed.", notify.call_args.args[0])
 
     def test_a_run_that_skips_every_story_says_why_in_watch_and_the_notification(self):  # #1510
-        from lib import cmd_status
         io = FakeIo([issue(1, status="Backlog"), issue(2, status="Backlog"), issue(3)])
         io.deps = {3: [9]}
         with mock.patch.object(cmd_drain, "notify") as notify:
@@ -3810,7 +3808,6 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual(1, len(lines))
 
     def test_status_and_watch_name_the_ready_story_the_drain_can_start_and_none_once_it_can_start_none(self):  # #1570
-        from lib import cmd_status
         stories = [issue(1, "Priority: P0", status="Backlog"), issue(2, "Priority: P0", labels=("owner-action",)), issue(3, "Priority: P0", labels=("epic",)),
                    issue(4, "Priority: P2", title="Ready one")]
         waiting = FakeIo(stories, cap=0)  # no builder slot frees up, so the run ends with #4 still to start
@@ -3825,7 +3822,6 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual("o/r", self.rows()[-1]["slug"])
 
     def test_a_story_another_session_claims_is_not_one_the_drain_can_start(self):  # #1570
-        from lib import cmd_status
         io = FakeIo([issue(1)])
         io.claims = {1}
         quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=lambda s: None)
@@ -3837,7 +3833,6 @@ class DetachedRun(unittest.TestCase):
             cmd_drain.notify("anything")
 
     def test_watch_prints_each_new_stage_row_and_ends_with_the_run(self):
-        from lib import cmd_status
         from lib.agent_loop import log_stage
         log_stage("story-168", "r", "building")  # already in the log before watch starts: the opening block shows it, the rows after it stream
         steps = iter([lambda: (log_stage("story-169", "r", "claimed"), log_stage("story-169", "r", "validating")),
@@ -3853,7 +3848,6 @@ class DetachedRun(unittest.TestCase):
         self.assertTrue(lines[6].endswith("1 story landed, 0 stopped."))
 
     def test_watch_keeps_reading_through_a_restart_and_ends_at_the_real_run_end(self):
-        from lib import cmd_status
         from lib.agent_loop import log_stage
         steps = iter([lambda: (log_stage("run-r", "r", "restarting"), log_stage("run-r", "r", "run-end", landed=0, stopped=0)),
                       lambda: (log_stage("story-170", "r", "claimed"), log_stage("story-170", "r", "landed"), log_stage("run-r", "r", "run-end", landed=1, stopped=0))])
@@ -3869,7 +3863,6 @@ class DetachedRun(unittest.TestCase):
         self.assertEqual(8, len(lines))
 
     def test_watch_exits_when_no_drain_holds_the_run_lock_and_leaves_the_drain_alone(self):
-        from lib import cmd_status
         lines = []
         with mock.patch.object(cmd_status.run_lock, "active", return_value={}):
             code = cmd_status.command_watch(["r"], sleep=lambda s: None, out=lines.append)

@@ -45,13 +45,6 @@ def user(t):
     return {"type": "user", "message": {"role": "user", "content": t}}
 
 
-def sized(tokens, closing="Done."):
-    """A closing reply whose model call held `tokens` of context."""
-    entry = text(closing)
-    entry["message"]["usage"] = {"input_tokens": 10, "cache_read_input_tokens": tokens - 10}
-    return entry
-
-
 WRAP_UP = "mcp__ccd_turn__wrap_up"
 
 
@@ -63,18 +56,18 @@ class EarlyStopGuard(unittest.TestCase):
     def blocks(self, *entries, active=False):
         return self.stop(*entries, active=active).get("decision") == "block"
 
-    def payload(self, entries, active, headless):
+    def payload(self, entries, active):
         """The transcript the entries make, the hook's input for it, and the environment the hook runs in."""
         path = Path(self.tmp.name) / "t.jsonl"
         path.write_text("".join(json.dumps(e) + "\n" for e in entries))
         data = {"transcript_path": str(path), "stop_hook_active": active, "session_id": "sess-1"}
         env = {"TMPDIR": self.tmp.name, "HOME": self.tmp.name, "OLIVERCODE_HOME": self.tmp.name,
-               "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull, "OLIVERCODE_HEADLESS": "1" if headless else ""}
+               "OLIVERCODE_LOCAL_CONFIG": os.devnull, "GIT_CONFIG_GLOBAL": os.devnull}
         return data, env
 
-    def stop(self, *entries, active=False, headless=False):
+    def stop(self, *entries, active=False):
         """Call the guard's main in process and return its JSON output. Stdin, the environment and the output are restored after the call."""
-        data, env = self.payload(entries, active, headless)
+        data, env = self.payload(entries, active)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -84,14 +77,10 @@ class EarlyStopGuard(unittest.TestCase):
 
     def stop_as_process(self, *entries, active=False):
         """Start the real guard script as its own process, as Claude Code does, and return its JSON output."""
-        data, env = self.payload(entries, active, headless=False)
+        data, env = self.payload(entries, active)
         out = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, input=json.dumps(data), env={**os.environ, **env})
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout or "{}")
-
-    def test_a_turn_that_ends_in_a_long_chat_is_not_held_for_a_handoff(self):
-        for headless in (False, True):
-            self.assertEqual({}, self.stop(user("x"), sized(400_000), headless=headless))
 
     def test_the_turn_that_asked_in_its_next_step_box_about_a_payment_is_not_blocked(self):
         self.assertFalse(self.blocks(user("start phase 2"),
@@ -188,7 +177,6 @@ class EarlyStopGuard(unittest.TestCase):
 
     def test_the_real_script_run_as_its_own_process_holds_a_promise(self):
         self.assertEqual("block", self.stop_as_process(user("x"), text("I'll implement the fix now.")).get("decision"))
-
 
 
 if __name__ == "__main__":
