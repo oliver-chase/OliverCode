@@ -91,12 +91,8 @@ run_code_quality() {
 }
 
 run_smoke_tests() {
-  # Skipped when tests/ does not exist. Tests read the one tracked shared/repo-profiles.json, so they pass identically everywhere.
-  #
-  # Python-only by design. A `node --test <dir>/*.mjs` block with no .mjs test present
-  # exits 0 on the unmatched glob and reports success on zero tests. The one .mjs this repo ships
-  # (core/templates/project/scripts/check-structure-contract.mjs) is a template that runs
-  # in downstream repos. Re-add a runner deliberately if JS tests ever land.
+  # Skipped when tests/ does not exist. Tests build their own fixtures, so they pass identically everywhere.
+  # Python-only: smoke tests run through scripts/lib/smoke_runner.py, so no node --test block is kept.
   [[ -d "${REPO_ROOT}/tests" ]] || return 0
   echo "=== validate: running smoke tests ==="
   # Each test module runs in its own process, several at a time (scripts/lib/smoke_runner.py), with failures replayed in full.
