@@ -1,11 +1,13 @@
-"""`validate.sh --check-repo`: the bloat and code quality checks (scripts/lib/repo_checks.py), run on a scratch repo."""
+"""`validate.sh --check-repo`: the bloat and code quality checks, and `repo_checks.py legacy` (#1949), on a scratch repo."""
 
 import subprocess
+import sys
 import unittest
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
+REPO_CHECKS = REPO_ROOT / "scripts" / "lib" / "repo_checks.py"
 
 
 class ScratchCheck(unittest.TestCase):
@@ -83,6 +85,40 @@ class UnknownOption(unittest.TestCase):
         self.assertEqual(2, done.returncode)
         self.assertIn("Unknown option: --nonsense", done.stderr)
         self.assertNotIn("=== validate", done.stdout)
+
+
+class LegacyScan(ScratchCheck):
+    """`repo_checks.py legacy DIR`: code that serves a replaced version, with the story that replaced it (#1949)."""
+
+    def run_scan(self):
+        return subprocess.run([sys.executable, str(REPO_CHECKS), "legacy", str(self.repo)], capture_output=True, text=True)
+
+    def test_each_kind_of_replaced_version_is_listed_with_file_line_and_replacement(self):
+        rows = [
+            ("old format", "parse_old(line)  # legacy record shape\n"),
+            ("removed command", "# the sync command was removed in #1944\n"),
+            ("deprecated name", "def old_name():  # deprecated, use new_name\n"),
+            ("fallback", "# fall back to the old key when the record has no newer one\n"),
+            ("previous behavior", "if compat:  # kept for backward compatibility\n"),
+        ]
+        for i, (_, text) in enumerate(rows):
+            self.add(f"code{i}.py", text)
+        self.add("notes.md", "legacy text in docs is not code\n")
+        result = self.run_scan()
+        self.assertEqual(1, result.returncode)
+        for i, (label, _) in enumerate(rows):
+            with self.subTest(label=label):
+                self.assertIn(f"code{i}.py:1 ({label}) replaced by", result.stdout)
+        self.assertIn("replaced by #1944", result.stdout)
+        self.assertIn("replaced by none cited", result.stdout)
+        self.assertNotIn("notes.md", result.stdout)
+        self.assertIn("=== legacy scan: 5 place(s) ===", result.stdout)
+
+    def test_a_clean_repo_prints_a_count_of_0_and_exits_0(self):
+        self.add("tool.py", "print('ok')\n")
+        result = self.run_scan()
+        self.assertEqual(0, result.returncode)
+        self.assertIn("=== legacy scan: 0 place(s) ===", result.stdout)
 
 
 class DocsRatio(ScratchCheck):
