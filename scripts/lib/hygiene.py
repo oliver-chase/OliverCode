@@ -113,7 +113,6 @@ def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> int:
     return cleared
 
 
-
 NOSYNC = ".git.nosync"
 
 
