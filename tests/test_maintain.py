@@ -1287,38 +1287,36 @@ class TestStateFolder(Base):
             self.assertEqual([], maintain.check_state(True, self.home, self.LIMITS))
             self.assertEqual(2, smoke_runner.held(self.home / "validate-slots"))
 
-    def test_output_of_a_removed_job_is_removed_and_a_live_output_stays(self):
-        dead = [self.home / "idle-sessions.out", self.home / "burndown.json", self.home / "work-map-state.json", self.home / "city.html", self.home / "city-github.json"]
-        for path in dead:
-            path.write_text("x")
+    def test_output_of_a_removed_job_is_removed_and_a_retired_name_is_not_named(self):
+        dead = self.home / "idle-sessions.out"
+        retired = [self.home / name for name in ("burndown.json", "work-map-state.json", "city.html", "city-github.json")]
         live = self.home / "maintain.out"
-        live.write_text("x")
+        for path in [dead, *retired, live]:
+            path.write_text("x")
         self.assertFalse(maintain.check_state(False, self.home, self.LIMITS)[0].fixed)
-        self.assertTrue(all(p.exists() for p in dead))
+        self.assertTrue(dead.exists())
         found = maintain.check_state(True, self.home, self.LIMITS)
-        self.assertIn("5 output file(s) of removed jobs", found[0].text)
+        self.assertIn("1 output file(s) of removed jobs", found[0].text)
         self.assertTrue(found[0].fixed)
-        self.assertFalse(any(p.exists() for p in dead))
-        self.assertTrue(live.exists())
+        self.assertFalse(dead.exists())
+        self.assertTrue(all(p.exists() for p in [*retired, live]))  # no retired name is named or removed
 
     def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):  # #1726
-        old = [self.home / name for name in ("hook-fires", "long-thread-s1", "owner-shown-400", "validate-runs.jsonl", "validate-timings.json")]
-        old[0].mkdir()
-        (old[0] / "fire").write_text("x")
-        for path in old[1:]:
-            path.write_text("x")
+        old = self.home / "owner-shown-400"  # a root-level marker that an old install may hold
+        old.write_text("x")
         (self.home / "marks").mkdir()
-        kept = [self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
+        retired = [self.home / name for name in ("hook-fires", "long-thread-s1", "validate-runs.jsonl", "validate-timings.json")]  # no code writes these now
+        kept = [*retired, self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
         for path in kept:
             path.write_text("x")
         found = maintain.check_state(False, self.home, self.LIMITS)
-        self.assertEqual([f"5 file(s) no code reads: {', '.join(p.name for p in old)}"], [p.text for p in found])
+        self.assertEqual(["1 file(s) no code reads: owner-shown-400"], [p.text for p in found])
         self.assertFalse(found[0].fixed)
-        self.assertTrue(all(p.exists() for p in old))
+        self.assertTrue(old.exists())
         found = maintain.check_state(True, self.home, self.LIMITS)
         self.assertTrue(found[0].fixed)
-        self.assertTrue(found[0].removed.startswith("5 file(s) no code reads: "), found[0].removed)
-        self.assertFalse(any(p.exists() for p in old))
+        self.assertEqual("1 file(s) no code reads: owner-shown-400", found[0].removed)
+        self.assertFalse(old.exists())
         self.assertTrue(all(p.exists() for p in kept))
         aged = self.home / "marks" / "spend-shown-2020-01-01"
         aged.write_text("x")

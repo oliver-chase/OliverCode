@@ -627,21 +627,16 @@ OLD_SECONDS = 3 * 86400  # nothing under a temp entry changed for this long befo
 LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characters as tempfile draws them
 BARE_RUN_NAME = re.compile(rf"{run_scope.RUN_PREFIX}[a-z0-9_]{{8}}")
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
-RETIRED_OUTPUTS = ("burndown.json", "gap-sweep-state.json", "sweep-state.json", "work-map-state.json", "city.html", "city-github.json")  # written by removed jobs under names that differ from theirs
-UNREAD_STATE = ("684-close.md", "blocker-seen.json", "commands.log", "conform-due.json", "disabled-launchagents", "drain-*.out", "first-context.jsonl", "first-run.json",
-                "fleet-staging", "fleet-sync.out", "groom-state.json*", "hookspath-watch.log", "inbox", "lesson-flags", "limits.json",
-                "manager-edits.jsonl", "manager.json*", "migrations.json", "owner-decisions.jsonl*", "owner-morning.md", "owner-prompts.json", "owner-report.md", "pending-starts*",
-                "retired-sessions.json", "retro.json", "structure-lessons.jsonl", "trace-checks.json", "trace.jsonl", "usage-profile.json",
-                "hook-fires", "long-thread-*", "owner-shown-*", "validate-runs.jsonl", "validate-timings.json")  # names no code reads or writes (#1429, #1726)
+UNREAD_STATE = ("owner-shown-*",)  # root-level markers from before status_hint moved them to marks/ (#1726), which an old install may still hold
 MARK_DAYS = 30
 PREFIX = "com.olivercode."
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
 
 
 def _removed_outputs() -> set[str]:
-    """The file names a removed job wrote: its name with each output suffix, plus the RETIRED_OUTPUTS."""
+    """The file names a removed job wrote: its name with each output suffix."""
     from lib.cmd_install import REMOVED_JOBS
-    return {label[len(PREFIX):] + suffix for label in REMOVED_JOBS for suffix in OUTPUT_SUFFIXES} | set(RETIRED_OUTPUTS)
+    return {label[len(PREFIX):] + suffix for label in REMOVED_JOBS for suffix in OUTPUT_SUFFIXES}
 
 
 def _free_lock(path: Path, remove: bool) -> bool:
