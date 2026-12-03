@@ -509,7 +509,7 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
             done.append((f"{root.name}: its hook files already matched, and core.hooksPath is now .githooks", True))
     if plan.runner:
         try:
-            (root / RUNNER).write_bytes((oc_root / RUNNER_SOURCE).read_bytes())
+            _update_runner(oc_root, root)
             said = gitfiles.commit_changes(root, [RUNNER], _message("test runner", f"#{story}", _daily("test runner", root)))
         except OSError as exc:
             said = f"not committed, the file could not be written ({exc})"
