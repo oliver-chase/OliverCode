@@ -117,8 +117,8 @@ class TestPassingOrFailingRun(Base):
         fake = temp_dir(self) / "claude"
         fake.write_text(LEAVES)
         fake.chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}"}):
-            self.assertEqual(0, model.run_cli("task", str(self.repo), project_only=False)["code"])
+        with mock.patch.dict(os.environ, {"PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}", "OLIVERCODE_PROJECT_SETTINGS": "0"}):
+            self.assertEqual(0, model.run_cli("task", str(self.repo))["code"])
         self.folder()
 
     def test_a_process_left_holding_the_output_ends_with_the_run(self):
