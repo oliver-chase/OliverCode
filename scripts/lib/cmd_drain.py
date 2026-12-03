@@ -69,6 +69,9 @@ REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the s
                 "the report holds, for every scenario of the story, a line starting `Run output:` followed by output of a run that proves that scenario. Read or "
                 "search the worktree to check what the report claims. Answer PASS on the first line when every scenario is proven. Otherwise name each unproven "
                 "scenario on its own line and say why. " + agent_loop.VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe builder's report:\n{tail}")
+WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: restore each removed assertion in the file and test named, or add the "
+            "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round (#1957)
+UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark (#1783)
@@ -685,6 +688,12 @@ class Io:
                 return False, f"{REFUSED} {word}\n\n{quote}"
         return out.returncode == 0, (out.stdout + out.stderr).strip()[-300:]
 
+    def declare(self, n: int, lines: list[str]) -> None:
+        """Append the builder's Removes lines to story n's body, so the landing reads them (#1957)."""
+        body = cmd_land.story_body(self.repo, str(n))
+        if lines and body is not None:
+            self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "body=" + body.rstrip() + "\n" + "\n".join(lines)])
+
     def stack(self, items: list[tuple[Path, int]]) -> bool:
         """Validate several committed stories once as a stack, so each one's land reuses the pass (#1317)."""
         return cmd_land.stack([(wt, str(n)) for wt, n in items])
@@ -1023,7 +1032,10 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
     except RuntimeError as exc:
         io.comment(n, f"Drain blocked: the worktree was not created: {exc}")
         return False, 0
-    for restart in (0, 1):  # one restart, and only after a crash or a timeout (#1515)
+    fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from (#1957)
+    tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout (#1515), and one fix round after a refusal (#1957)
+    while tries < 2:
+        restart, tries = tries, tries + 1
         if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it (#1650, #1844)
             io.comment(n, f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}")
             return False, tokens
@@ -1035,6 +1047,8 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
+        if note.startswith(WAYS_OUT):  # the one body edit of the fix round: the reply's Removes lines join the story (#1957)
+            io.declare(n, [ln.strip() for ln in out.get("summary", "").splitlines() if re.match(r"\s*Removes (tests|assertions):", ln)])
         if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report (#1793)
             report = out.get("summary", "").strip()
             verdict = io.read_report(issue, worktree, report)
@@ -1047,6 +1061,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                     raise
                 return True, tokens
             if verdict["verdict"] == "findings":
+                if not fixed:
+                    fixed, tries, note = True, restart, f"{UNPROVEN}\n\n{verdict['text'][:2000]}"
+                    continue
                 io.saved.add(n)
                 io.comment(n, f"{IDLE} its builder left no commit on the branch, and the fresh reader did not pass the report as proof that the work is already met.\n\n"
                               f"Unproven:\n{verdict['text'][:2000]}\n\nThe builder's report:\n{report[:2000] or 'none'}")
@@ -1059,6 +1076,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts (#1489)
             io.comment(n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}")
             return False, tokens
+        if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress (#1957)
+            fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{out['refused']}"
+            continue
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid (#1551)
             io.saved.add(n)
             io.comment(n, f"Drain blocked: Landing failed: {REFUSED} weakened-test\n\n{out['refused']}")
@@ -1084,6 +1104,10 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                 raise
             if closed:
                 return True, tokens
+            if not fixed and f"{REFUSED} weakened-test" in note:  # the gate's text goes back to the builder once (#1957)
+                io.saved.discard(n)
+                fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{note.partition(chr(10) * 2)[2]}"
+                continue
         else:
             note = out["reason"]
         if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides (#1531)
@@ -1217,6 +1241,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         for issue, status, note in rows:
             n = issue["number"]
             committed.pop(n, None)
+            if status == "failed" and f"{REFUSED} weakened-test" in note and n not in state.setdefault("refused", []):  # the first landing refusal goes back to the builder (#1957)
+                state["refused"].append(n)
+                state.setdefault("fix", {})[n] = note.partition("\n\n")[2]
+                io.saved.discard(n)
+                running[pool.submit(work_story, io, issue, state, enqueue)] = issue
+                continue
             if status == "closed":
                 state["closed"].append(n)
             elif status == "blameless":
