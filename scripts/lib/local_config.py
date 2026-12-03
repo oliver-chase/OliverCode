@@ -18,6 +18,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+try:
+    from lib import failure_log
+except ImportError:  # loaded bare, with scripts/lib on the path
+    import failure_log  # type: ignore[no-redef]
+
 OC_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -115,9 +120,7 @@ def save_local(updates: dict) -> None:
         raise RuntimeError("no local config file in use (OLIVERCODE_LOCAL_CONFIG is /dev/null)")
     data = json.loads(path.read_text()) if path.is_file() else {}
     data.update(updates)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    tmp.replace(path)
+    failure_log.write_private(path, json.dumps(data, indent=2) + "\n")
 
 
 def settings() -> dict:
