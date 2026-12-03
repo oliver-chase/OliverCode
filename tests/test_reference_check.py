@@ -2,6 +2,7 @@
 
 A `$OC/...` path names a file in this repo, so a broken one must fail too.
 """
+import json
 import unittest
 
 from _support import load_script, scratch_repo, temp_dir
@@ -60,7 +61,7 @@ class TestWhatCounts(RepoCase):
         self.write("docs/GUIDE.md", f"See {BT}docs/REAL.md{BT} and {BT}scripts/gone.sh{BT}.\n")
         checked, failures = check_references(self.repo)
         self.assertEqual(2, checked)
-        self.assertEqual([f"  [BROKEN REF] docs/GUIDE.md -> {BT}scripts/gone.sh{BT} (not found on disk)"], failures)
+        self.assertEqual([f"  [BROKEN REF] docs/GUIDE.md:1 -> {BT}scripts/gone.sh{BT} (not found on disk)"], failures)
 
     def test_tokens_outside_the_tracked_roots_are_not_references(self):
         self.write("docs/GUIDE.md", f"Run {BT}npm test{BT} on {BT}lib/missing.ts{BT} and {BT}README.md{BT}.\n")
@@ -100,6 +101,32 @@ class TestWhatCounts(RepoCase):
         self.assertEqual((0, []), check_references(self.repo))
         self.write("new.md", f"{BT}docs/MISSING.md{BT}\n")
         self.assertEqual(1, len(check_references(self.repo)[1]))
+
+
+class TestJsonConfigs(RepoCase):
+    """A JSON config's paths and skill names are references, reported with the line that names them."""
+
+    def test_a_config_naming_a_missing_file_or_skill_fails_with_its_line(self):
+        (self.repo / "skills" / "real").mkdir(parents=True)
+        (self.repo / "skills" / "real" / "SKILL.md").write_text("# Real\n")
+        (self.repo / "shop-config.json").write_text(
+            '{\n  "file": "docs/REAL.md",\n  "gone": "docs/MISSING.md",\n  "skill": "real",\n  "skills": ["ghost"]\n}\n'
+        )
+        checked, failures = check_references(self.repo)
+        self.assertEqual(4, checked)
+        self.assertEqual(
+            [
+                f"  [BROKEN REF] shop-config.json:3 -> {BT}docs/MISSING.md{BT} (not found on disk)",
+                f"  [BROKEN REF] shop-config.json:5 -> {BT}ghost{BT} (no skills/ghost/SKILL.md)",
+            ],
+            failures,
+        )
+
+    def test_a_downstream_target_and_unparseable_json_are_not_references(self):
+        (self.repo / "manifest.json").write_text(json.dumps({"files": [{"source": "docs/REAL.md", "target": "docs/gone.md"}]}))
+        self.assertEqual((1, []), check_references(self.repo))
+        (self.repo / "broken.json").write_text('{ "gone": "docs/MISSING.md"')
+        self.assertEqual((1, []), check_references(self.repo))
 
 
 class TestMarkdownLinks(RepoCase):

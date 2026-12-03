@@ -6,11 +6,13 @@ orders of magnitude more of them. A link checker that only reads markdown link
 syntax cannot see a stale path in a backtick.
 
 A "reference" here is a backtick-quoted token whose first path segment is a tracked
-top-level directory. Anything else (prose, commands, identifiers) is ignored.
+top-level directory. A JSON config's string values name paths and skills the same way, so a
+config that names a missing file or skill fails too. Anything else (prose, commands, identifiers) is ignored.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -35,6 +37,13 @@ TRACKED_ROOTS = (
 # `$OC/...` is how CLAUDE.md names a path inside this repo from any working directory, so it
 # is a real reference once the prefix comes off. Any other `$` still marks a placeholder.
 OC_PREFIX = "$OC/"
+
+# A JSON string under one of these keys names a skill: a bare name is checked as skills/<name>/SKILL.md.
+SKILL_KEYS = frozenset({"skill", "skills"})
+
+# A JSON value under one of these keys names where a file lands in a downstream repo (the bootstrap manifest's
+# `target`), so it is correct as written and absent here, like DOWNSTREAM_RELATIVE.
+DOWNSTREAM_KEYS = frozenset({"target"})
 
 # Placeholder syntax — the token names a shape, and no such file exists.
 PLACEHOLDER_CHARS = set("<>*|$")
@@ -89,19 +98,56 @@ def _tracked_files(repo_root: Path) -> list[str]:
     return sorted(set(tracked_files(repo_root, "--cached", "--others", "--exclude-standard")))
 
 
+def _is_path(token: str) -> bool:
+    return token.startswith(TRACKED_ROOTS)
+
+
 def _is_exempt(token: str) -> bool:
     return any(c in token for c in PLACEHOLDER_CHARS) or token in DOWNSTREAM_RELATIVE or token in BUILT_HOOKS or token.startswith(OPTIONAL_PREFIXES)
 
 
-def _candidates(text: str) -> list[str]:
+def _candidates(text: str) -> list[tuple[int, str]]:
+    """(line, token) for each backtick repo path in the text."""
     found = []
-    for raw in BACKTICK.findall(text):
+    for match in BACKTICK.finditer(text):
+        raw = match.group(1)
         token = raw.strip().split()[0] if raw.strip() else ""
         token = token.rstrip(".,;:)").split("(")[0]
         if token.startswith(OC_PREFIX):
             token = token[len(OC_PREFIX):]
-        if token.startswith(TRACKED_ROOTS):
-            found.append(token)
+        if _is_path(token):
+            found.append((text.count("\n", 0, match.start()) + 1, token))
+    return found
+
+
+def _json_strings(node, skill: bool = False):
+    """(text, names_skill) for every string in a parsed JSON config, keys included (a key can name a file too)."""
+    if isinstance(node, str):
+        yield node, skill
+    elif isinstance(node, list):
+        for item in node:
+            yield from _json_strings(item, skill)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield key, False
+            if key not in DOWNSTREAM_KEYS:
+                yield from _json_strings(value, key in SKILL_KEYS)
+
+
+def _json_candidates(text: str) -> list[tuple[int, str, bool]]:
+    """(line, token, names_skill) for each JSON string that is a repo path or names a skill. Unparseable JSON names nothing."""
+    try:
+        strings = list(_json_strings(json.loads(text)))
+    except ValueError:
+        return []
+    lines = text.splitlines()
+    found = []
+    for token, skill in strings:
+        if not (_is_path(token) or skill):
+            continue
+        needle = json.dumps(token, ensure_ascii=False)
+        line = next((n for n, value in enumerate(lines, 1) if needle in value), 1)
+        found.append((line, token, skill and not _is_path(token)))
     return found
 
 
@@ -125,14 +171,22 @@ def check_references(repo_root: Path) -> tuple[int, list[str]]:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        for token in _candidates(text):
+        refs = [(line, token, False) for line, token in _candidates(text)]
+        if rel.endswith(".json"):
+            refs += _json_candidates(text)
+        for line, token, skill in refs:
             if _is_exempt(token):
                 continue
             checked += 1
+            if skill:
+                target = repo_root / "skills" / token / "SKILL.md"
+                if not target.is_file():
+                    failures.append(f"  [BROKEN REF] {rel}:{line} -> `{token}` (no skills/{token}/SKILL.md)")
+                continue
             # pathlib drops a trailing slash, so `exists()` alone let a file pass as a directory.
             target = repo_root / token
             if not (target.is_dir() if token.endswith("/") else target.exists()):
-                failures.append(f"  [BROKEN REF] {rel} -> `{token}` (not found on disk)")
+                failures.append(f"  [BROKEN REF] {rel}:{line} -> `{token}` (not found on disk)")
 
     return checked, failures
 
@@ -174,7 +228,7 @@ def report(repo_root: Path, quiet: bool = False) -> int:
     broken = len(failures) + len(ref_failures)
     say("\n--- Summary ---")
     say(f"  Markdown links checked:   {checked}")
-    say(f"  Backtick refs checked:    {ref_checked}")
+    say(f"  Repo path refs checked:   {ref_checked}")
     say(f"  Broken: {broken}")
     if broken:
         print(f"\nFAIL: {broken} broken internal reference(s) found")
