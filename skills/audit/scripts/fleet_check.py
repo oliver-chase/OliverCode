@@ -149,12 +149,18 @@ def main(argv=None):
             problems += 0 if passed else 1
 
     print("== Voice")
-    findings = voice_findings(repo, files) if voice_configured() else []
+    configured = voice_configured()
+    findings = voice_findings(repo, files) if configured else []
     kinds = {}
     for rel, n, kind in findings:
         print(f"{rel}:{n}: {kind}")
         kinds[kind] = kinds.get(kind, 0) + 1
-    print("voice: " + ("skipped, no voice file is configured" if not voice_configured() else ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())) if kinds else "no violations found"))
+    if not configured:
+        print("voice: skipped, no voice file is configured")
+    elif kinds:
+        print("voice: " + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
+    else:
+        print("voice: no violations found")
     problems += len(findings)
 
     print("== Board")
