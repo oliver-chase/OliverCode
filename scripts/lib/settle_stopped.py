@@ -194,7 +194,7 @@ def loosened(issue: dict, new: str, root) -> str:
 def unsafe(text: str, repo: dict) -> str:
     """Why a reply may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
     leaves out the story's own repo."""
-    if cmd_owner._SECRET.search(text) or any(shape.search(text) for shape in cmd_status._secret_shapes()):
+    if cmd_owner.holds_secret(text) or any(shape.search(text) for shape in cmd_status.secret_shapes()):
         return "it holds a secret"
     own = {repo["name"].lower(), repo["slug"].rsplit("/", 1)[-1].lower()}
     if repo_name_guard.refusal(text, [name for name in fleet_names() if name not in own]):
@@ -223,9 +223,13 @@ def queue(io, kind: str, n: int, step: str, **extra) -> None:
         cmd_owner.add(io.agent, step, extra={"key": key, "story": n, **extra})
 
 
+def has_security_label(issue: dict) -> bool:
+    return any(str(l.get("name", "") if isinstance(l, dict) else l).lower() == "security" for l in issue.get("labels") or [])
+
+
 def barred(issue: dict, lifted: str) -> dict:
     """The hold on a rewrite that no reviewer can lift, as `check_rewrite` returns it, or {}."""
-    if any(str(l.get("name", "") if isinstance(l, dict) else l).lower() == "security" for l in issue.get("labels") or []):
+    if has_security_label(issue):
         return {"held": "the story is labelled security", "category": "permission"}
     return {"held": lifted} if lifted else {}
 
@@ -643,9 +647,8 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     if why := groomable(io, issue, snapshot.get(n)):
         return f"#{n} is left alone, since {why}."
     question = f"Should #{n} close as a duplicate of #{m}?"
-    security = any(str(l.get("name", "") if isinstance(l, dict) else l).lower() == "security" for l in issue.get("labels") or [])
     pn, pm = priority(issue), priority(kept)
-    if security or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
+    if has_security_label(issue) or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
         return ask(io, repo, n, question, reason)
     if n in named_blockers(kept.get("body") or "", io.slug) or not same_work(issue.get("body") or "", kept.get("body") or ""):
         return ask(io, repo, n, question, reason)
