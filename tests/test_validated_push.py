@@ -160,7 +160,7 @@ class ValidatedPush(unittest.TestCase):
                 self.assertIn("no olivercode launcher resolves", result.output)
                 self.assertIn(fix, result.output)
 
-    def test_gate_3_applies_to_a_default_branch_with_another_name(self):
+    def test_push_gate_covers_a_default_branch_not_named_main(self):
         self.git("checkout", "-q", "-b", "trunk")
         self.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")

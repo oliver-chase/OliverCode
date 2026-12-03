@@ -1,7 +1,4 @@
-"""The structure checker that bootstrap copies into a repo must pass a repo shaped the way bootstrap leaves it.
-
-It once required a retired story registry under .github, so every freshly bootstrapped repo failed it.
-"""
+"""The structure checker bootstrap copies must pass a freshly bootstrapped repo (it once required a retired .github registry)."""
 import shutil
 import subprocess
 import unittest
@@ -21,7 +18,7 @@ class TestStructureContract(unittest.TestCase):
     def run_checker(self):
         return subprocess.run(["node", str(CHECKER)], cwd=self.repo, capture_output=True, text=True)
 
-    def test_a_repo_without_the_retired_story_registry_passes(self):
+    def test_a_clean_repo_passes(self):
         result = self.run_checker()
         self.assertEqual(0, result.returncode, result.stderr)
 
