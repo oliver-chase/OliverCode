@@ -6,13 +6,7 @@ status-digest.md (cmd_status.digest_path). A message that is only a status quest
 turn runs and the message never enters the thread. A mixed message goes through with the lines added as context. Every other prompt, a prompt that
 starts with "ask:", and every message from another session or a notification, gets no status lines. The hook fails open on its own error.
 
-It numbers a new OliverCode chat (#1488): on the first prompt of an interactive session that starts in a checkout of the OliverCode repo, or that names OliverCode
-when the settings name an engineBranch (#1699), it records the next thread number and gives the calls that title and pin the session.
-
-It sets up a session another session started (#1573): on its first prompt it gives the detach call, and in a repo with a backlog config also the repo's
-next thread number with the same title and pin calls.
-
-It names each story the drain handed back (#1532): the owner's next prompt in an interactive OliverCode chat gets one line per open owner-queue item that
+It names each story the drain handed back (#1532): the owner's next prompt in an interactive chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
 the same folder keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
 
@@ -37,7 +31,6 @@ import failure_log  # noqa: E402
 from lib import cmd_owner, cmd_status, gh_budget  # noqa: E402
 
 STALE_SECONDS = 3600  # a digest older than this is labeled with its age
-TAIL_BYTES = 1_000_000  # the last model call's usage is near the end of the transcript
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
 SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)
 CHARS = 1200 # the board line and the open list, about three hundred tokens, is what a status answer needs
@@ -50,8 +43,6 @@ STATUS_RE = re.compile(r"\bwhat(?:'s| is| are)\s+(?:the\s+)?status\b|\bstatus\s+
                        r"|\bwhen\s+(?:will|is|does)\s+(?:it|this|that|everything|the\s+\w+)\s+(?:finish|land|complete|be\s+done|be\s+ready|done|ready)\b",
                        re.IGNORECASE | re.MULTILINE)
 ASK_RE = re.compile(r"\s*ask:", re.IGNORECASE)  # the owner's way to force a model turn on a status question
-OC_ROOT = Path(__file__).resolve().parents[2]
-NAMES_OC_RE = re.compile(r"\bolivercode\b", re.IGNORECASE)
 # Words that may remain once the status phrase is cut out: a message that leaves any other word, such as "and fix the parser", also asks for work.
 FILLER = {"a", "about", "along", "and", "any", "are", "board", "done", "far", "finish", "how", "i", "is", "it", "left", "now", "of", "on", "please",
           "queue", "ready", "right", "so", "still", "status", "that", "the", "this", "thanks", "what", "when", "whats", "will", "you", "everything"}
@@ -130,78 +121,6 @@ def context(prompt: str, path: Path | None = None) -> str:
             f"End your answer with these two lines:\n{FOLLOW}")
 
 
-def context_tokens(transcript: Path) -> int:
-    """The context size at the transcript's last model call: its input, cache-read and cache-write tokens, or 0 when none can be read (#1319)."""
-    try:
-        with transcript.open("rb") as handle:
-            handle.seek(0, 2)
-            handle.seek(max(0, handle.tell() - TAIL_BYTES))  # shortcut: reads only the tail, so a final record over TAIL_BYTES reads as 0; upgrade if usage lines grow that large
-            lines = handle.read().decode("utf-8", errors="ignore").splitlines()
-    except OSError:
-        return 0
-    for line in reversed(lines):
-        try:
-            usage = json.loads(line).get("message", {}).get("usage")
-        except (json.JSONDecodeError, AttributeError):
-            continue
-        if isinstance(usage, dict):
-            return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-    return 0
-
-THREAD_NUMBERS = "thread-numbers.json"  # project -> last thread number, in the OliverCode home
-THREAD_SESSIONS = "thread-sessions.json"  # each session's thread number, each project's pinned session and each session's app id
-KEEP_SESSIONS = 20
-DETACH_STEP = 'Detach: if this session nests under the session that started it, call detach_session with "self". Skip it when this session is top level or placed.'
-
-
-def app_session() -> str:
-    """This thread's id in the desktop app, '' outside the app."""
-    return os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
-
-
-def name_steps(project: str, number: int, sid: str, old: str, old_app: str) -> list[str]:
-    """The calls that title and pin a thread and unpin `old`, the session that held the pin."""
-    who = app_session() or "this session"
-    return [f'Title: call set_session_title for {who} with "{project} {number}".', f"Pin: call set_pinned for {who} with pinned=true.",
-            *([f"Pin: call set_pinned for {old_app} with pinned=false."] if old and old != sid and old_app else [])]
-
-
-def stored(name: str) -> dict:
-    """A state file in the OliverCode home, or {} when it is absent or unreadable."""
-    try:
-        found = json.loads((failure_log.home() / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
-
-
-def next_thread(project: str) -> int:
-    """The next thread number for `project`, 1 to 10 and wrapping. Call it under the thread-sessions lock."""
-    counts = stored(THREAD_NUMBERS)
-    number = counts[project] % 10 + 1 if isinstance(counts.get(project), int) else 1
-    failure_log.write_private(failure_log.home() / THREAD_NUMBERS, json.dumps({**counts, project: number}, indent=2) + "\n")
-    return number
-
-
-def claim_thread(project: str, sid: str) -> tuple[int, list[str]]:
-    """Number session `sid` once and pin it. Returns its number and the title and pin lines, [] for a session that already holds a number."""
-    path = failure_log.home() / THREAD_SESSIONS
-    with failure_log.locked(path):
-        found = stored(THREAD_SESSIONS)
-        state = {key: found[key] if isinstance(found.get(key), dict) else {} for key in ("sessions", "pinned", "apps")}
-        state["apps"].update({sid: app_session()} if sid and app_session() else {})
-        held = state["sessions"].get(sid, {}).get(project)
-        old = state["pinned"].get(project, "")
-        number, steps = (held, []) if held else (next_thread(project), None)
-        if steps is None:
-            steps = name_steps(project, number, sid, old, state["apps"].get(old, ""))
-            if sid:
-                state["sessions"][sid], state["pinned"][project] = {project: number}, sid
-        state.update({key: dict(list(state[key].items())[-KEEP_SESSIONS:]) for key in ("sessions", "apps")})
-        failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
-    return number, steps
-
-
 def interactive_session(data: dict) -> str:
     """The session's id, or '' for a headless builder or input with no id."""
     if os.environ.get("OLIVERCODE_HEADLESS") == "1":  # model.HEADLESS_ENV
@@ -224,13 +143,6 @@ def rev_parse(folder: str, what: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def in_olivercode(folder: str) -> bool:
-    """Whether `folder` is in any checkout of the repo this hook runs from, which may itself be a worktree."""
-    shared = "--git-common-dir"  # the .git folder a checkout shares with its worktrees
-    found = rev_parse(folder, shared) if folder else ""
-    return bool(found) and found == rev_parse(str(OC_ROOT), shared)
-
-
 def repo_name(folder: str) -> str:
     """The repoName in the backlog config of the repo that holds `folder`, or '' when there is none to read."""
     root = rev_parse(folder, "--show-toplevel") if folder else ""
@@ -243,39 +155,6 @@ def repo_name(folder: str) -> str:
         return ""
 
 
-def started_note(folder: str, session: str) -> str:
-    """The calls that detach a session another session started and, in a backlog repo, number and pin it (#1573). '' once it holds a number."""
-    project, head, steps = repo_name(folder), "Another session started this one.", []
-    if project:
-        number, steps = claim_thread(project, session)
-        if not steps:
-            return ""
-        head = f"Another session started this one, {project} thread {number}."
-    return "\n".join([f"{head} Make these calls before the turn's work:", DETACH_STEP, *steps])
-
-
-def new_thread_note(data: dict) -> str:
-    """The calls that number and pin a new OliverCode chat (#1488), or set up a started session (#1573), or ''.
-    Only a first prompt counts, so a later mention never takes the pin."""
-    prompt, session = str(data.get("prompt") or ""), interactive_session(data)
-    started = prompt.lstrip().lower().startswith(STARTED_PREFIX)
-    if not session or not (started or from_owner(prompt)):
-        return ""
-    if context_tokens(Path(str(data.get("transcript_path") or ""))):  # a model call is on record, so this is not the first prompt
-        return ""
-    folder = str(data.get("cwd") or "")
-    if started:
-        return started_note(folder, session)
-    from lib import local_config  # imported only for a new chat, not on every prompt
-    named = NAMES_OC_RE.search(prompt) and local_config.setting("engineBranch")  # a user's mention renames nothing (#1699)
-    if not (named or in_olivercode(folder)):
-        return ""
-    number, steps = claim_thread("OliverCode", session)
-    if not steps:
-        return ""
-    return f"This is a new OliverCode chat, thread {number}. Make these calls before the turn's work:\n" + "\n".join(steps)
-
-
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
     """(marker, item) for each open owner-queue story or slowdown no chat has shown, or [] unless the owner typed the prompt in an interactive OliverCode
     chat (#1532, #1695)."""
@@ -284,10 +163,7 @@ def handed_back(data: dict) -> list[tuple[Path, dict]]:
         return []
     marked = ((mark_path(f"owner-shown-{item['id']}"), item) for item in cmd_owner.open_items() if item.get("story") or item.get("slowdown"))
     new = [(marker, item) for marker, item in marked if not marker.exists()]
-    if not new or in_olivercode(str(data.get("cwd") or "")):
-        return new[:STOPS_PER_PROMPT]
-    numbered = stored(THREAD_SESSIONS).get("sessions", {}).get(session, {})
-    return new[:STOPS_PER_PROMPT] if "OliverCode" in numbered else []
+    return new[:STOPS_PER_PROMPT]
 
 
 def story_title(item: dict) -> str:
@@ -384,8 +260,8 @@ def main() -> int:
         print(json.dumps({"decision": "block", "reason": block_reason(cmd_status.digest_path()),
                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context(prompt)}}))
         return 0
-    # stop_note comes last: it sees a chat new_thread_note just numbered, and marks nothing shown if an earlier part fails.
-    text = "\n".join(part for part in (context(prompt), new_thread_note(data), spend, stop_note(data)) if part)
+    # stop_note comes last: it marks nothing shown if an earlier part fails.
+    text = "\n".join(part for part in (context(prompt), spend, stop_note(data)) if part)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     return 0

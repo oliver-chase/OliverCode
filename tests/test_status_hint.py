@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status_hint` finds _support
-from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
 from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
@@ -124,140 +124,16 @@ class StatusOnly(unittest.TestCase):
 
 
 class NewThread(unittest.TestCase):
-    """#1488: a new OliverCode chat takes the next thread number and the pin, once, however it starts."""
+    """#1962: a new chat gets no title, pin or detach step and writes no thread state."""
 
-    def setUp(self):
-        self.tmp = temp_dir(self, resolve=True)
-        self.home = self.tmp / "home"
-        self.home.mkdir()
-        (self.home / hint.THREAD_NUMBERS).write_text('{"OliverCode": 8}', encoding="utf-8")
-        (self.home / hint.THREAD_SESSIONS).write_text(
-            json.dumps({"sessions": {"A": {"OliverCode": 8}}, "pinned": {"OliverCode": "A"}, "apps": {"A": "app-A"}}), encoding="utf-8")
-        self.settings = self.tmp / "local.json"
-        self.settings.write_text('{"engineBranch": "staging"}', encoding="utf-8")  # a maintainer's install; a test of a user's rewrites it
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
-        os.environ.pop("CLAUDE_CODE_HOST_SESSION_ID", None)  # each hook run sets the app id of its own session
-
-    def run_hook(self, prompt="we need to go back to olivercode", session="B", cwd=None, transcript="absent.jsonl", process=False):
-        data = {"prompt": prompt, "session_id": session, "cwd": str(cwd or self.tmp), "transcript_path": str(self.tmp / transcript)}
-        run = run_as_process if process else run_in_process
-        out = run(self, data, CLAUDE_CODE_HOST_SESSION_ID=f"app-{session}")
-        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
-
-    def state(self):
-        return json.loads((self.home / hint.THREAD_SESSIONS).read_text(encoding="utf-8"))
-
-    def last_number(self):
-        return json.loads((self.home / hint.THREAD_NUMBERS).read_text(encoding="utf-8"))["OliverCode"]
-
-    def test_a_chat_opened_by_hand_that_names_olivercode_is_numbered_and_pinned(self):
-        out = self.run_hook(process=True)  # the one test that starts the real script as its own process
-        self.assertIn('call set_session_title for app-B with "OliverCode 9"', out)
-        self.assertIn("call set_pinned for app-B with pinned=true", out)
-        self.assertIn("call set_pinned for app-A with pinned=false", out)
-        self.assertNotIn("set_session_model", out)
-        self.assertNotIn("for B with", out)  # the calls name the app id, never the session key
-        self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
-        self.assertEqual("B", self.state()["pinned"]["OliverCode"])
-
-    def test_a_chat_in_the_olivercode_repo_is_numbered_whatever_the_prompt_says(self):
-        for session, cwd in (("B", REPO_ROOT), ("C", REPO_ROOT / "scripts")):
-            self.assertIn(f"call set_pinned for app-{session} with pinned=true", self.run_hook("fix the parser", session, cwd))
-        self.assertEqual(10, self.last_number())
-
-    def test_the_main_checkout_counts_when_the_hook_runs_from_a_worktree(self):
-        main, worktree = scratch_repo(self.tmp / "OC", branch="main"), self.tmp / "oc-staging"
-        git(main, "commit", "-q", "--allow-empty", "-m", "first")
-        git(main, "worktree", "add", "-q", str(worktree))
-        with mock.patch.object(hint, "OC_ROOT", worktree), mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": "app-B"}):
-            out = hint.new_thread_note({"prompt": "fix the parser", "session_id": "B", "cwd": str(main)})
-        self.assertIn("call set_pinned for app-B with pinned=true", out)
-
-    def test_a_users_chat_that_only_mentions_olivercode_keeps_its_title(self):
-        self.settings.write_text("{}", encoding="utf-8")  # #1699: no engineBranch
-        self.assertEqual("", self.run_hook())
-        self.assertNotIn("B", self.state()["sessions"])
-        self.assertEqual(8, self.last_number())
-        self.assertIn("call set_pinned for app-C with pinned=true", self.run_hook(session="C", cwd=REPO_ROOT))
-
-    def test_a_chat_about_something_else_is_left_alone(self):
-        self.assertEqual("", self.run_hook("fix the parser"))
-        self.assertEqual(8, self.last_number())
-
-    def test_a_session_is_numbered_once(self):
-        self.run_hook()
-        self.assertEqual("", self.run_hook("more olivercode work"))
-        self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
-        self.assertEqual(9, self.last_number())
-
-    def test_a_later_prompt_of_an_unnumbered_chat_takes_no_pin(self):
-        (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
-        self.assertEqual("", self.run_hook(transcript="t.jsonl"))
-        self.assertEqual(8, self.last_number())
-
-    def test_an_open_owner_step_does_not_keep_the_old_pin_and_stays_open(self):
-        cmd_owner.add("A", "approve the deploy")
-        out = self.run_hook()
-        self.assertIn("call set_pinned for app-A with pinned=false", out)
-        self.assertNotIn("stays pinned", out)
-        self.assertEqual(["approve the deploy"], [i["step"] for i in cmd_owner.open_items()])
-
-    def test_a_headless_builder_and_a_message_from_another_session_are_left_alone(self):
-        self.assertEqual("", self.run_hook("<cross-session-message>olivercode</cross-session-message>"))
-        os.environ["OLIVERCODE_HEADLESS"] = "1"
-        self.assertEqual("", self.run_hook(cwd=REPO_ROOT))
-        self.assertEqual(8, self.last_number())
-
-    def started(self, config=True, prompt=STARTED, session="B"):
-        repo = scratch_repo(self.tmp / "app", branch="main")
-        (repo / "docs").mkdir(exist_ok=True)
-        if config:
-            (repo / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "App"}', encoding="utf-8")
-        return self.run_hook(prompt, session, repo / "docs")
-
-    def claim_as(self, session, project="App"):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": f"app-{session}"}):
-            return hint.claim_thread(project, session)
-
-    def test_a_started_session_in_a_backlog_repo_is_detached_numbered_and_pinned(self):
-        self.claim_as("old")
-        out = self.started()
-        self.assertIn('call detach_session with "self"', out)
-        self.assertIn('call set_session_title for app-B with "App 2"', out)
-        self.assertIn("call set_pinned for app-B with pinned=true", out)
-        self.assertIn("call set_pinned for app-old with pinned=false", out)
-        self.assertNotIn("for A with", out)
-        self.assertEqual(({"App": 2}, "B"), (self.state()["sessions"]["B"], self.state()["pinned"]["App"]))
-
-    def test_a_started_session_outside_a_backlog_repo_is_only_detached(self):
-        for out in (self.started(config=False), self.run_hook(STARTED, "C")):  # a repo with no config, and no repo
-            self.assertIn('call detach_session with "self"', out)
-            self.assertNotIn("set_session_title", out)
-            self.assertNotIn("set_pinned", out)
-        self.assertNotIn("B", self.state()["sessions"])
-
-    def test_a_numbered_started_session_gets_no_more_steps(self):
-        self.started()
-        self.assertEqual("", self.run_hook(STARTED, cwd=self.tmp / "app"))
-        (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
-        for prompt in (STARTED, "more olivercode work"):
-            self.assertEqual("", self.run_hook(prompt, cwd=self.tmp / "app", transcript="t.jsonl"), prompt)
-        self.assertEqual({"App": 1}, self.state()["sessions"]["B"])
-
-    def test_a_started_builder_or_scheduled_task_gets_no_steps(self):
-        for prompt in (f"<scheduled-task>{STARTED}</scheduled-task>",):
-            self.assertEqual("", self.run_hook(prompt, cwd=REPO_ROOT), prompt)
-        os.environ["OLIVERCODE_HEADLESS"] = "1"
-        self.assertEqual("", self.run_hook(STARTED, cwd=REPO_ROOT))
-        self.assertEqual(8, self.last_number())
-
-    def test_the_session_map_keeps_its_newest_twenty(self):
-        for number in range(25):
-            hint.claim_thread("OliverCode", f"s{number}")
-        self.assertEqual([f"s{n}" for n in range(5, 25)], list(self.state()["sessions"]))
+    def test_a_new_or_started_chat_gets_no_steps_and_writes_no_thread_files(self):
+        home = temp_dir(self)
+        os.environ.pop("OLIVERCODE_HEADLESS", None)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            for prompt in ("we need to go back to olivercode", STARTED):
+                data = {"prompt": prompt, "session_id": "B", "cwd": str(REPO_ROOT), "transcript_path": str(home / "absent.jsonl")}
+                self.assertEqual("", run_as_process(self, data, CLAUDE_CODE_HOST_SESSION_ID="app-B"), prompt)
+        self.assertEqual([], [p.name for p in home.glob("thread-*")])
 
 
 class LongThread(unittest.TestCase):
@@ -295,9 +171,6 @@ class LongThread(unittest.TestCase):
             self.size(size)
             self.assertEqual("", self.added(), size)
             self.assertEqual("", self.run_hook(headless=True), size)
-
-    def test_an_unreadable_transcript_counts_as_short(self):
-        self.assertEqual(0, hint.context_tokens(self.tmp / "absent.jsonl"))
 
 
 class DailySpend(unittest.TestCase):
@@ -435,8 +308,7 @@ class HandedBack(unittest.TestCase):
         step = "Slowdown in o/r, S stories, building minutes: 4.0 minutes before, 6.0 minutes now. Filed as story #77. Proposed fix: read it once."
         cmd_owner.add("bug-intake", step, extra={"key": "slowdown:o/r:S:building minutes", "slowdown": True})
         (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")  # no title is read for it
-        self.assertEqual("", self.added(cwd=self.tmp))
-        out = self.added()
+        out = self.added(cwd=self.tmp)
         self.assertEqual(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {step}", out)
         self.assertNotIn("handed back", out)
         self.assertEqual("", self.added())
@@ -449,11 +321,9 @@ class HandedBack(unittest.TestCase):
             self.assertEqual("", self.added())
         self.assertEqual(self.line(7), self.added())
 
-    def test_only_an_olivercode_chat_gets_the_line_wherever_it_runs(self):
+    def test_a_chat_outside_the_repo_gets_the_line_with_no_thread_number(self):
         self.hand_back(7)
-        self.assertEqual("", self.added(cwd=self.tmp))
-        hint.claim_thread("OliverCode", "s2")
-        self.assertEqual(self.line(7), self.added(session="s2", cwd=self.tmp))
+        self.assertEqual(self.line(7), self.added(cwd=self.tmp))
 
     def test_a_status_only_prompt_goes_through_to_carry_a_new_item_and_is_blocked_after(self):
         (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
