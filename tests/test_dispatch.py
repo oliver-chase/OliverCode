@@ -269,6 +269,7 @@ class TestBriefComments(unittest.TestCase):
         brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
         self.assertIn("Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`", brief)
         self.assertNotIn("/comments", brief)
+        self.assertIn("a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name", brief)  # #2025
 
 
 class TestForkOrigin(DispatchCase):
