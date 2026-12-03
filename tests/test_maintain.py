@@ -312,16 +312,24 @@ class TestBranches(Base):
     def test_a_standing_rule_discards_an_old_unmerged_branch_after_a_snapshot_and_logs_it(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
-        tip = git(repo, "rev-parse", "old").stdout.strip()
-        old = time.time() + 25 * 3600
-        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log") as log:
+        git(repo, "branch", "-m", "old", "story/7")
+        tip = git(repo, "rev-parse", "story/7").stdout.strip()
+        old = time.time() + 15 * 86400
+        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log") as log, \
+                mock.patch.object(maintain, "_open_story_numbers", return_value={7}):
+            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # story 7 is open: asked about, never removed
+            self.assertIn("land when validation passes", maintain.check_branches(self.cfg, True, now=old)[0].text)
+            self.assertIn("story/7", git(repo, "branch", "--format=%(refname:short)").stdout.split())
+        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log") as log, \
+                mock.patch.object(maintain, "_open_story_numbers", return_value=set()):
+            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)))  # closed but parked under 14 days
             policy.add_standing(self.root / "oc", "maintain-placement", "discard-after-snapshot", "2026-12-03")
             self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # no rule for this kind of branch yet
             policy.add_standing(self.root / "oc", "maintain-branches", "discard-after-snapshot", "2026-12-03")
             self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
         self.assertEqual(["main"], git(repo, "branch", "--format=%(refname:short)").stdout.split())
-        self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/old").stdout.strip())
-        self.assertEqual(("old", "maintain-branches discard-after-snapshot 2026-12-03"), (log.call_args[0][0]["branch"], log.call_args[0][0]["rule"]))
+        self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/story/7").stdout.strip())
+        self.assertEqual(("story/7", "maintain-branches discard-after-snapshot 2026-12-03"), (log.call_args[0][0]["branch"], log.call_args[0][0]["rule"]))
 
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()
