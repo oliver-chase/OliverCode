@@ -305,6 +305,25 @@ class Io:
         ran = subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
         return ran.stdout.strip() if ran.returncode == 0 else ""
 
+    def update_checkout(self) -> bool:
+        """Run `olivercode update` on the installed checkout, True when it succeeded (#2026)."""
+        return subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "update"], capture_output=True, text=True).returncode == 0
+
+    def checkout_blocker(self) -> str:
+        """Why the installed checkout cannot take a landing, or "" when it can. A clean checkout that is behind origin is updated; one with tracked edits, or off main,
+        gets one owner question naming the edited files, since the drain discards nothing (#2026).
+        shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
+        from lib import maintain
+        behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True)
+        if state == "clean" and behind:
+            return "" if self.update_checkout() else "`olivercode update` failed on the installed checkout"
+        if state == "edited" or (behind and state != "unknown"):
+            files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
+            why = f"the installed checkout is {state} ({files}) and cannot take a landing"
+            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", extra={"key": "checkout-blocked"})
+            return why
+        return ""
+
     def validation(self) -> list[str] | None:
         """The repo's own validation command, which a story needs before a builder starts (#1012)."""
         return agent_loop.validation_command(self.repo)
@@ -974,6 +993,8 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
     """Close a landed story, or with stage "met" one whose report a reader passed, through complete_story.py, which accepts a commit on the engine branch as well as the default branch (#1330).
     A refused close comments the gate's message, logs its one stopped row and raises CloseRefused (#912, #1291)."""
     closed, reason = io.close_by_script(worktree, n, why, stage=stage)
+    if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more (#2026)
+        closed, reason = io.close_by_script(worktree, n, why, stage=stage)
     if not closed:
         io.comment(n, f"Close refused by complete_story.py: {reason}")
         io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix (#1291, #1371)
@@ -1278,6 +1299,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
     checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), once the
     end time has passed (#1650), or once the spend reached the cap (#1844). None starts while the disk is nearly full, and `state['disk']` then holds the free space (#1712)."""
+    if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing (#2026)
+        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=blocker)
+        say(f"Drain stopped: {blocker}.")
+        return 1
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
     lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded (#1317)

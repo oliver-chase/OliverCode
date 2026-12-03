@@ -171,6 +171,8 @@ class FakeIo:
         self.moved.append(n)
         return True, ""
     def release(self, n): self.released.append(n)
+    def checkout_blocker(self): return getattr(self, "blocker", "")
+    def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
     parks = {}  # story number -> the cause its parking comment names (#1348)
     def parked_for(self, n): return self.parks.get(n, "")
@@ -970,6 +972,32 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(([], [], [1]), (io.started, io.closed, st["blocked"]))
         self.assertEqual([], io.kept)
         self.assertIn("Close refused by complete_story.py", io.comments[0][1])
+
+    def test_a_checkout_that_cannot_take_a_landing_stops_the_drain_before_any_build(self):  # #2026
+        io = FakeIo([issue(1)])
+        io.blocker = "the installed checkout is edited (a.py) and cannot take a landing"
+        _, _, st = self.run_drain(io)
+        self.assertEqual(([], []), (io.started, io.closed))
+
+    def test_a_close_refused_for_a_checkout_that_lacks_the_commit_is_retried_once_after_an_update(self):  # #2026
+        io = FakeIo([issue(1)])
+        refusals = iter(["the installed checkout at /oc lacks abc even after `olivercode update`", ""])
+        close = io.close_by_script
+        io.close_by_script = lambda wt, n, why, stage="landed": (False, r) if (r := next(refusals)) else close(wt, n, why, stage)
+        cmd_drain.finish(io, Path("/wt/1"), 1, "pushed")
+        self.assertEqual(([1], 1), (io.closed, io.updated))
+
+    def test_checkout_blocker_updates_a_clean_checkout_that_is_behind_and_asks_the_owner_about_edits(self):  # #2026
+        io = mock.Mock(agent="a")
+        for lag, update_ok, asks, want in [((0, "clean"), True, 0, ""), ((3, "clean"), True, 0, ""), ((3, "clean"), False, 0, "failed"),
+                                           ((0, "edited"), True, 1, "edited (a.py)"), ((3, "off main"), True, 1, "off main")]:
+            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(maintain, "main_checkout_lag", return_value=lag), \
+                    mock.patch.object(cmd_drain.gitfiles, "out", return_value="a.py\n"), mock.patch.object(cmd_drain.cmd_owner, "add") as add:
+                io.update_checkout.reset_mock(return_value=True)
+                io.update_checkout.return_value = update_ok
+                self.assertIn(want, cmd_drain.Io.checkout_blocker(io))
+                self.assertEqual(asks, add.call_count)
+                self.assertEqual(int(lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)
 
     def test_new_commits_land_before_the_landed_shortcut_and_no_commit_takes_it_only_when_main_holds_the_story(self):
         io = FakeIo([issue(1)])
