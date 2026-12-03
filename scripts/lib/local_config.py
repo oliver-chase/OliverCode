@@ -44,7 +44,7 @@ LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user
 def load_local() -> dict:
     """The local file's contents. OLIVERCODE_LOCAL_CONFIG names another file; the test harness
     points it at /dev/null so no test reads this machine's real repo paths."""
-    path = Path(os.environ["OLIVERCODE_LOCAL_CONFIG"]) if "OLIVERCODE_LOCAL_CONFIG" in os.environ else LOCAL_FILE
+    path = local_path()
     if path == REAL_LOCAL_FILE and "unittest" in sys.modules and path.is_file():
         raise RuntimeError(f"a test read the real {path}; import tests/_support.py or set OLIVERCODE_LOCAL_CONFIG")
     if not path.is_file():
@@ -167,19 +167,16 @@ def daily_cap() -> float:
     return saved if isinstance(saved, (int, float)) and not isinstance(saved, bool) and saved >= 0 else DEFAULTS["dailyCapDollars"]
 
 
-DEFAULT_ZONE = "local"  # the zone local_time formats in when the local file names no timeZone (#1386)
-
-
 def zone():
     """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386).
     The value "local" gives None, which astimezone reads as this computer's own zone (#1486)."""
-    name = str(setting("timeZone") or DEFAULT_ZONE)
+    name = str(setting("timeZone") or DEFAULTS["timeZone"])
     if name == "local":
         return None
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
-        return None if DEFAULT_ZONE == "local" else ZoneInfo(DEFAULT_ZONE)
+        return None
 
 
 def local_time(at, spec: str = "%H:%M %Z") -> str:

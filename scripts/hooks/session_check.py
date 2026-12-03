@@ -37,7 +37,7 @@ import repo_gates  # noqa: E402
 RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
 
 
-def notes(cwd: Path, claude_dir: Path, session_id: str = "") -> list[str]:
+def notes(cwd: Path, claude_dir: Path) -> list[str]:
     out = []
     try:
         for name in RULE_LINKS:
@@ -256,7 +256,7 @@ def main() -> int:
     except json.JSONDecodeError:
         data = {}
     cwd = Path(data.get("cwd") or ".")
-    found = notes(cwd, Path.home() / ".claude", str(data.get("session_id") or ""))
+    found = notes(cwd, Path.home() / ".claude")
     report, told = run_report()
     parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd) + told
     if parts:

@@ -12,8 +12,7 @@ USAGE = "Usage: olivercode board fit [FLAGS]   (fit takes BODY_FILE --title TITL
 
 
 def command_board(argv: list[str]) -> int:
-    run = {"fit": intake.command_fit}.get(argv[0] if argv else "")
-    if run is None:
+    if argv[:1] != ["fit"]:
         print(USAGE)
         return 1
-    return run(argv[1:])
+    return intake.command_fit(argv[1:])
