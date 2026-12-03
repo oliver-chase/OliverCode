@@ -181,3 +181,33 @@ def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
                              "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
+
+
+def run_install(claude, owner=False, **extra_patches):
+    """Run `olivercode install` into CLAUDE with the scheduler, launcher, board and inherit steps patched out and no input to read.
+
+    Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
+    import contextlib
+    import io
+    from unittest import mock
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import claude_settings, cmd_install
+    patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
+               "_inherit_memory": None, **extra_patches}
+    with contextlib.ExitStack() as stack:
+        for name, value in patches.items():
+            target = claude_settings if name == "keeps_memory" else cmd_install
+            if value is None:
+                stack.enter_context(mock.patch.object(target, name))
+            elif isinstance(value, mock.Mock):
+                stack.enter_context(mock.patch.object(target, name, value))
+            else:
+                stack.enter_context(mock.patch.object(target, name, return_value=value))
+        stack.enter_context(mock.patch("builtins.input", side_effect=AssertionError("install read input")))
+        stack.enter_context(mock.patch("sys.stdin", io.StringIO("")))
+        return quiet(cmd_install.command_install, REPO_ROOT)
+
+
+def clean_compact_env():
+    """The environment without the variables that set or turn off Claude Code's auto-compaction."""
+    return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}

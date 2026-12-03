@@ -529,16 +529,13 @@ class TestApprovedCopy(unittest.TestCase):
         named = set(re.findall(r"olivercode ([a-z][a-z-]*)", text))
         self.assertTrue(named)
         self.assertEqual(set(), named - set(_names()))
-
-    def test_the_guide_names_no_retired_command(self):
-        _, text = quiet(cmd_guide.command_guide, REPO_ROOT)
-        for gone in ("status publish", "candidates", "olivercode story", "status page", "guide city"):  # retired commands and topics the guide must not name
-            self.assertNotIn(gone, text)
+        for retired in ("status publish", "candidates", "status page", "guide city"):
+            self.assertNotIn(retired, text)
 
 
 class TestCommandsByJob(unittest.TestCase):
-    def test_the_command_sets_cover_every_launcher_command_except_the_fleet_ones(self):
-        # A subcommand line such as `board groom` is listed under its launcher name, `board`.
+    def test_the_command_sets_cover_every_launcher_command(self):
+        # A subcommand line such as `board fit` is listed under its launcher name, `board`.
         listed = [c for _, cmds in cmd_guide.COMMAND_SETS for c in cmds.split(" · ")]
         self.assertEqual(len(listed), len(set(listed)), "a command line appears twice")
         self.assertEqual({c.split()[0] for c in listed}, set(_names()))
@@ -550,7 +547,8 @@ class TestCommandsByJob(unittest.TestCase):
 
     def test_a_name_says_what_a_command_gate_guard_job_or_skill_does_and_where_it_lives(self):
         for name, wants in (("land", ("Command:", "scripts/lib/cmd_land.py")), ("pii", ("Gate: PII", "docs/GATES.md")),
-                            ("commit_guard", ("Guard:", "scripts/hooks/commit_guard.py")),                            ("audit", ("Skill: audit", "skills/audit/SKILL.md")), ("board groom", ("Command: olivercode board", "cmd_board.py"))):
+                            ("commit_guard", ("Guard:", "scripts/hooks/commit_guard.py")),
+                            ("audit", ("Skill: audit", "skills/audit/SKILL.md")), ("board fit", ("Command: olivercode board", "cmd_board.py"))):
             code, text = quiet(cmd_guide.command_guide, REPO_ROOT, name)
             self.assertEqual(0, code, name)
             for want in wants:
@@ -668,7 +666,7 @@ class TestHeadsDown(unittest.TestCase):
         for phrase in ("how's it going", "update", "status", "progress"):
             self.assertIn(phrase, desc)
         frontmatter = re.search(r"^description:\s*>\n((?:  .*\n)+)", self.SKILL, re.M).group(1)
-        self.assertLessEqual(len(frontmatter.split()), 60, "the description held 59 words before #1746 and 60 after #1961's four progress phrases")  # the always-loaded text grows only by those phrases
+        self.assertLessEqual(len(frontmatter.split()), 60, "the description holds at most 60 words")  # the always-loaded text grows only by the progress phrases (#1746, #1961)
 
     def test_the_skill_offers_once_with_the_four_facts_and_starts_only_after_a_yes(self):
         section = self._section()
