@@ -46,7 +46,6 @@ from lib.cmd_version import command_docs_check, command_version_cut  # noqa: E40
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
 from lib.cmd_limits import command_limits  # noqa: E402
-from lib.cmd_handoff import command_handoff  # noqa: E402
 from lib.cmd_owner import command_owner  # noqa: E402
 from lib.maintain import command_maintain  # noqa: E402
 from lib.validated import command as command_validated  # noqa: E402
@@ -137,8 +136,6 @@ def main() -> int:
         return command_dispatch(argv)
     if cmd == "drain":
         return command_drain(argv)
-    if cmd == "handoff":
-        return command_handoff(argv)
     if cmd == "limits":
         return command_limits(argv)
     if cmd == "owner":

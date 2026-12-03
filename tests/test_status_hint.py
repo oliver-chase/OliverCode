@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
-from lib import cmd_handoff, cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
+from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
 
 DIGEST = """# Status digest
 Written 2026-11-23 13:00 UTC.
@@ -130,8 +130,8 @@ class NewThread(unittest.TestCase):
         self.tmp = temp_dir(self, resolve=True)
         self.home = self.tmp / "home"
         self.home.mkdir()
-        (self.home / cmd_handoff.THREAD_NUMBERS).write_text('{"OliverCode": 8}', encoding="utf-8")
-        (self.home / cmd_handoff.THREAD_SESSIONS).write_text(
+        (self.home / hint.THREAD_NUMBERS).write_text('{"OliverCode": 8}', encoding="utf-8")
+        (self.home / hint.THREAD_SESSIONS).write_text(
             json.dumps({"sessions": {"A": {"OliverCode": 8}}, "pinned": {"OliverCode": "A"}, "apps": {"A": "app-A"}}), encoding="utf-8")
         self.settings = self.tmp / "local.json"
         self.settings.write_text('{"engineBranch": "staging"}', encoding="utf-8")  # a maintainer's install; a test of a user's rewrites it
@@ -148,10 +148,10 @@ class NewThread(unittest.TestCase):
         return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
 
     def state(self):
-        return json.loads((self.home / cmd_handoff.THREAD_SESSIONS).read_text(encoding="utf-8"))
+        return json.loads((self.home / hint.THREAD_SESSIONS).read_text(encoding="utf-8"))
 
     def last_number(self):
-        return json.loads((self.home / cmd_handoff.THREAD_NUMBERS).read_text(encoding="utf-8"))["OliverCode"]
+        return json.loads((self.home / hint.THREAD_NUMBERS).read_text(encoding="utf-8"))["OliverCode"]
 
     def test_a_chat_opened_by_hand_that_names_olivercode_is_numbered_and_pinned(self):
         out = self.run_hook(process=True)  # the one test that starts the real script as its own process
@@ -198,18 +198,6 @@ class NewThread(unittest.TestCase):
         self.assertEqual("", self.run_hook(transcript="t.jsonl"))
         self.assertEqual(8, self.last_number())
 
-    def test_a_handoff_thread_holds_the_one_number_handoff_read_gives_it(self):
-        prompt = cmd_handoff.read_prompt("OliverCode", self.tmp)
-        quoted = "Run '/a b/scripts/olivercode' handoff read OliverCode /tmp"
-        for text in (prompt, quoted):
-            self.assertEqual("", self.run_hook(text, cwd=REPO_ROOT), text)
-        (self.tmp / "OliverCode-handoff-2026-11-27.md").write_text("next", encoding="utf-8")
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "B"}):
-            quiet(cmd_handoff.read, "OliverCode", self.tmp)
-        self.assertEqual("", self.run_hook())
-        self.assertEqual({"OliverCode": 9}, self.state()["sessions"]["B"])
-        self.assertEqual(9, self.last_number())
-
     def test_an_open_owner_step_does_not_keep_the_old_pin_and_stays_open(self):
         cmd_owner.add("A", "approve the deploy")
         out = self.run_hook()
@@ -232,7 +220,7 @@ class NewThread(unittest.TestCase):
 
     def claim_as(self, session, project="App"):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_HOST_SESSION_ID": f"app-{session}"}):
-            return cmd_handoff.claim_thread(project, session)
+            return hint.claim_thread(project, session)
 
     def test_a_started_session_in_a_backlog_repo_is_detached_numbered_and_pinned(self):
         self.claim_as("old")
@@ -259,8 +247,8 @@ class NewThread(unittest.TestCase):
             self.assertEqual("", self.run_hook(prompt, cwd=self.tmp / "app", transcript="t.jsonl"), prompt)
         self.assertEqual({"App": 1}, self.state()["sessions"]["B"])
 
-    def test_a_started_builder_scheduled_task_or_handoff_thread_gets_no_steps(self):
-        for prompt in (f"<scheduled-task>{STARTED}</scheduled-task>", f"{STARTED}\n{cmd_handoff.read_prompt('App', self.tmp)}"):
+    def test_a_started_builder_or_scheduled_task_gets_no_steps(self):
+        for prompt in (f"<scheduled-task>{STARTED}</scheduled-task>",):
             self.assertEqual("", self.run_hook(prompt, cwd=REPO_ROOT), prompt)
         os.environ["OLIVERCODE_HEADLESS"] = "1"
         self.assertEqual("", self.run_hook(STARTED, cwd=REPO_ROOT))
@@ -268,7 +256,7 @@ class NewThread(unittest.TestCase):
 
     def test_the_session_map_keeps_its_newest_twenty(self):
         for number in range(25):
-            cmd_handoff.claim_thread("OliverCode", f"s{number}")
+            hint.claim_thread("OliverCode", f"s{number}")
         self.assertEqual([f"s{n}" for n in range(5, 25)], list(self.state()["sessions"]))
 
 
@@ -278,7 +266,7 @@ class LongThread(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self)
         self.transcript = self.tmp / "t.jsonl"
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "OLIVERCODE_HANDOFF_DIR": str(self.tmp / "handoffs")})
+        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp)})
         env.start()
         self.addCleanup(env.stop)
         for key in ("OLIVERCODE_HEADLESS", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"):  # restored with the patch
@@ -464,7 +452,7 @@ class HandedBack(unittest.TestCase):
     def test_only_an_olivercode_chat_gets_the_line_wherever_it_runs(self):
         self.hand_back(7)
         self.assertEqual("", self.added(cwd=self.tmp))
-        cmd_handoff.claim_thread("OliverCode", "s2")
+        hint.claim_thread("OliverCode", "s2")
         self.assertEqual(self.line(7), self.added(session="s2", cwd=self.tmp))
 
     def test_a_status_only_prompt_goes_through_to_carry_a_new_item_and_is_blocked_after(self):
