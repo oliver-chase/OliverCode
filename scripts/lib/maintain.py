@@ -150,6 +150,19 @@ def _checked_out(repo: Path) -> set[str]:
     return {l[len("branch refs/heads/"):] for l in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout.splitlines() if l.startswith("branch refs/heads/")}
 
 
+PARKED_BRANCH_DAYS = 14
+STORY_BRANCH = re.compile(r"story/(\d+)")
+
+
+def _open_story_numbers(repo: Path) -> set[int] | None:
+    """Numbers of the repo's open stories, or None when it has no backlog config or GitHub could not be read."""
+    try:
+        board = local_config.backlog_config(repo)
+        return set(intake.open_stories(f"{board['repoOwner']}/{board['repoName']}"))
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return None
+
+
 def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -> list[Problem]:
     """Merged local branches are clutter, and with --fix only those are deleted (`git branch -d` refuses an unmerged one).
     An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
@@ -181,8 +194,15 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
         rule = policy.standing(OC_ROOT, "maintain-branches")
-        if stale and fix and rule and rule["action"] == "discard-after-snapshot":
+        open_now = _open_story_numbers(repo) if any(STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
+        waiting = sorted(n for n in stale if open_now is not None and (m := STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
+        if waiting:  # open work is asked about once per repo and never removed (#2003)
+            found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
+            stale = [n for n in stale if n not in waiting]
+        if stale and fix and rule and rule["action"] == "discard-after-snapshot" and open_now is not None:
             for name in sorted(stale):  # a recoverable ref first, then the branch (#2008)
+                if not STORY_BRANCH.fullmatch(name) or now - int(gitfiles.run(repo, "log", "-1", "--format=%ct", name, timeout=60).stdout.strip() or 0) < PARKED_BRANCH_DAYS * 86400:
+                    continue  # only a branch of a closed story, parked 14 days, is the rule's
                 tip = gitfiles.run(repo, "rev-parse", name, timeout=60).stdout.strip()
                 if gitfiles.run(repo, "update-ref", f"refs/olivercode/snapshots/{name}", tip, timeout=60).returncode == 0 \
                         and gitfiles.run(repo, "branch", "-D", name, timeout=60).returncode == 0:
