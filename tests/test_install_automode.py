@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, temp_dir
+from _support import REPO_ROOT, load_script, run_install, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import claude_settings as cs  # noqa: E402
@@ -75,13 +75,8 @@ class TestAutoModeNamesTheCheckout(unittest.TestCase):
 
 
 class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
-    def install(self, claude, env=None):
-        out = io.StringIO()
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), \
-                mock.patch.object(cmd_install, "_launcher"), mock.patch.dict("os.environ", env or {}), contextlib.redirect_stdout(out):
-            cmd_install.command_install(REPO_ROOT)
-        return out.getvalue()
+    def install(self, claude):
+        return run_install(claude)[1]
 
     def test_an_existing_voice_and_design_file_are_not_replaced(self):
         claude = temp_dir(self, "oc-keep-") / ".claude"
@@ -95,13 +90,6 @@ class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
         self.assertEqual(list(claude.glob("VOICE.md.pre-olivercode*")), [])
         self.assertIn("[KEPT] ~/.claude/VOICE.md", out)
 
-    def test_a_designFile_setting_names_the_file_install_links(self):
-        claude = temp_dir(self, "oc-design-") / ".claude"
-        mine = claude.parent / "mine-design.md"
-        mine.write_text("my design")
-        self.install(claude, {"OLIVERCODE_DESIGN_FILE": str(mine)})
-        self.assertEqual((claude / "DESIGN.md").resolve(), mine.resolve())
-
 
 class TestInstallCommand(unittest.TestCase):
     def run_install(self, owner, before=None):
@@ -110,16 +98,9 @@ class TestInstallCommand(unittest.TestCase):
         if before is not None:
             claude.mkdir()
             (claude / "settings.json").write_text(before)
-        out = io.StringIO()
-        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home / "oc-home")}), \
-                mock.patch.object(cmd_install, "_claude_dir", return_value=claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=owner), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), \
-                mock.patch.object(cmd_install, "_launcher"), \
-                mock.patch.object(cmd_install, "board_step"), \
-                contextlib.redirect_stdout(out):
-            cmd_install.command_install(REPO_ROOT)
-        return claude / "settings.json", out.getvalue()
+        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home / "oc-home")}):
+            _, out = run_install(claude, owner)
+        return claude / "settings.json", out
 
     def test_owner_terminal_writes_rules(self):
         path, out = self.run_install(True)

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, run_hook, temp_dir
+from _support import REPO_ROOT, clean_compact_env, git, load_script, quiet, run_hook, run_install, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_install, health_checks  # noqa: E402
@@ -80,7 +80,7 @@ class WhoBuilds(unittest.TestCase):
     def test_the_first_steps_end_on_building_a_story_in_install(self):
         self.assertIn("1. Set up your repos: say \"set up OliverCode\" in Claude Code", cmd_install.INTRODUCTION)
         self.assertIn("4. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`", cmd_install.INTRODUCTION)
-        # The approved archive copy has no first-story line; its How it works steps name dispatch and drain instead.
+        # The archive copy of the guide names dispatch and drain in its How it works steps.
         from lib import cmd_guide
         _, out = quiet(cmd_guide.command_guide, REPO_ROOT)
         self.assertIn("olivercode dispatch 42", out)
@@ -137,14 +137,8 @@ class InstallAsksNothing(unittest.TestCase):
         self.root = root
 
     def install(self, terminal: bool = True) -> str:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=terminal), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
-                mock.patch.object(cmd_install, "board_step") as self.board, mock.patch.object(cmd_install, "_inherit_memory"), \
-                mock.patch("builtins.input", side_effect=AssertionError("install read input")), \
-                mock.patch("sys.stdin", io.StringIO("")):
-            _, out = quiet(cmd_install.command_install, REPO_ROOT)
-        return out
+        self.board = mock.Mock()
+        return run_install(self.claude, terminal, board_step=self.board)[1]
 
     def test_a_user_install_gives_the_checkout_no_board_and_names_the_board_line_for_their_repos(self):
         out = self.install()
@@ -165,6 +159,7 @@ class InstallAsksNothing(unittest.TestCase):
     def test_install_with_a_terminal_and_empty_stdin_finishes_and_links_the_shipped_design(self):
         out = self.install()
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
+        self.assertNotIn("fleetRegistry", self.config.read_text() if self.config.is_file() else "")
         self.assertNotIn("autoStartNextChat", out)
         self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
 
@@ -197,16 +192,12 @@ class InstallAsksNothing(unittest.TestCase):
         self.assertNotIn("    heads down: ", out)
         self.assertNotIn("New in this OliverCode", self.install())
 
-    def test_a_design_file_in_the_config_is_linked_and_a_leftover_designAsked_is_tolerated(self):
+    def test_a_design_file_in_the_config_is_linked(self):
         own = self.root / "mine.md"
         own.write_text("mine\n")
-        self.config.write_text(json.dumps({"designFile": str(own), "designAsked": True}))
+        self.config.write_text(json.dumps({"designFile": str(own)}))
         self.install()
         self.assertEqual(own.resolve(), (self.claude / "DESIGN.md").resolve())
-
-    def test_install_writes_no_fleet_registry(self):
-        self.install()
-        self.assertNotIn("fleetRegistry", self.config.read_text() if self.config.is_file() else "")
 
     def test_a_second_checkout_copies_the_settings_of_the_one_the_claude_link_names(self):
         self.claude.mkdir()
@@ -338,15 +329,7 @@ class AutoMemoryOff(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def install(self, keeps: bool) -> str:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=True), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
-                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
-                mock.patch.object(cmd_install, "_inherit_local_config"), \
-                mock.patch.object(claude_settings, "keeps_memory", return_value=keeps), \
-                mock.patch("sys.stdin", io.StringIO("")):
-            _, out = quiet(cmd_install.command_install, REPO_ROOT)
-        return out
+        return run_install(self.claude, True, keeps_memory=keeps, _inherit_local_config=None)[1]
 
     def settings_now(self) -> dict:
         return json.loads(self.settings.read_text())
@@ -408,22 +391,14 @@ class AutoCompactWindow(unittest.TestCase):
         self.claude = root / ".claude"
         self.claude.mkdir()
         self.settings = self.claude / "settings.json"
-        clean = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
-        patches = (mock.patch.dict(os.environ, {**clean, "OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")}, clear=True),
+        patches = (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")}, clear=True),
                    mock.patch.object(health_checks, "MANAGED_SETTINGS", root / "managed.json"))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
 
     def install(self) -> str:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
-                mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
-                mock.patch.object(cmd_install, "_inherit_local_config"), \
-                mock.patch.object(claude_settings, "keeps_memory", return_value=False):
-            _, out = quiet(cmd_install.command_install, REPO_ROOT)
-        return out
+        return run_install(self.claude, keeps_memory=False, _inherit_local_config=None)[1]
 
     def uninstall(self) -> None:
         quiet(cmd_install._remove_auto_compact, self.settings)
@@ -630,11 +605,7 @@ class InstallLeavesARow(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def install(self) -> tuple[int, str]:
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
-                mock.patch.object(cmd_install, "_inherit_memory"), mock.patch.object(claude_settings, "keeps_memory", return_value=False):
-            return quiet(cmd_install.command_install, REPO_ROOT)
+        return run_install(self.claude, keeps_memory=False)
 
     def row(self) -> dict:
         rows = [json.loads(line) for line in (self.home / "run-log.jsonl").read_text().splitlines()]

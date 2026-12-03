@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, scratch_repo, quiet, temp_dir
+from _support import REPO_ROOT, clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, failure_log, gh_budget, health_topology, local_config, run_scope  # noqa: E402
@@ -27,6 +27,14 @@ FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt insta
 class HealthBase(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
+
+
+class HomeBase(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
 class VaultSkillLinks(HealthBase):
@@ -772,8 +780,7 @@ class Transcripts(HealthBase):
         home.mkdir()
         self.record = home / health.AUTO_COMPACT_RECORD
         self.record.write_text(json.dumps({"window": 283000, "at": self.SET_AT}))
-        clean = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
-        for patch in (mock.patch.dict(os.environ, {**clean, "OLIVERCODE_HOME": str(home)}, clear=True),
+        for patch in (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(home)}, clear=True),
                       mock.patch.object(health, "MANAGED_SETTINGS", self.root / "managed.json")):
             patch.start()
             self.addCleanup(patch.stop)
@@ -994,15 +1001,7 @@ class SpentWorktrees(unittest.TestCase):
             self.assertEqual([], cmd_health.spent_worktree_lines())
 
 
-class Base(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-
-class TestFailureLog(Base):
+class TestFailureLog(HomeBase):
     def test_a_log_past_twice_its_kept_size_keeps_only_its_newest_lines(self):
         path = failure_log.log_path()
         path.write_text("".join(f"{i:040d}\n" for i in range(2 * failure_log.KEEP_LINES)))  # 41-byte lines, the floor's 40 bytes a line
@@ -1012,7 +1011,7 @@ class TestFailureLog(Base):
         self.assertIn("Secrets", lines[-1])
 
 
-class TestMemoryAndVersion(Base):
+class TestMemoryAndVersion(HomeBase):
     def make(self, text):
         root = temp_dir(self)
         (root / ".claude-optimization" / "memory").mkdir(parents=True)
@@ -1058,7 +1057,7 @@ class TestMemoryAndVersion(Base):
         self.assertIn("not counted", text)
 
 
-class TestVoiceOverride(Base):
+class TestVoiceOverride(HomeBase):
     def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):
             self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
