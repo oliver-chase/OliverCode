@@ -17,8 +17,9 @@ import time
 from pathlib import Path
 
 try:
-    from lib import gh_budget
+    from lib import failure_log, gh_budget
 except ImportError:  # run from scripts/lib itself, as the other shared-state modules are
+    import failure_log  # type: ignore[no-redef]
     import gh_budget  # type: ignore[no-redef]
 
 TTL_SECONDS = 24 * 3600
@@ -56,10 +57,7 @@ def _remember(slug: str, state: str, now: float) -> None:
     try:
         entries = _cache()
         entries[slug] = {"state": state, "at": now}
-        gh_budget.home().mkdir(parents=True, exist_ok=True)
-        whole = gh_budget.home() / (FILE + ".tmp")
-        whole.write_text(json.dumps(entries) + "\n", encoding="utf-8")
-        os.replace(whole, gh_budget.home() / FILE)
+        failure_log.write_private(gh_budget.home() / FILE, json.dumps(entries) + "\n")
     except OSError:
         pass  # an unwritable cache only costs the next call another lookup
 

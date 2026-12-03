@@ -8,7 +8,6 @@ STALL_MINUTES, is dead, and the next run takes the lock over. Different repos ha
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import threading
@@ -16,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from lib import gh_budget
+from lib import failure_log, gh_budget
 
 STALL_MINUTES = 30  # a lock that has not reported for this long is dead (#987 reports the same limit as a stall)
 BEAT_SECONDS = 60
@@ -30,9 +29,7 @@ def path(slug: str) -> Path:
 def _exclusive(slug: str):
     """Serialize every read-modify-write of one repo's record across processes."""
     target = path(slug)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target.with_suffix(".lock"), "w") as handle:  # closing the file drops the flock
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    with failure_log.locked(target):
         yield target
 
 
@@ -45,9 +42,7 @@ def _read(target: Path) -> dict:
 
 
 def _write(target: Path, rec: dict) -> None:
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rec), encoding="utf-8")
-    os.replace(tmp, target)
+    failure_log.write_private(target, json.dumps(rec))
 
 
 def pid_alive(pid: int) -> bool:
