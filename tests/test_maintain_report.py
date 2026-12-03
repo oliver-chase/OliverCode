@@ -73,10 +73,11 @@ class TestOwnerLines(Base):
     def daily(self, fix=True, real=(), cfg=None, with_health=True, **found):
         """A daily run and its report, on this machine's config unless `cfg` is given. Each check returns found[its name] or nothing, and one named
         in `real` runs."""
-        checks = [n for n in dir(maintain) if n.startswith("check_") and n[6:] not in real]
+        checks = Base.stub_checks(keep=tuple("check_" + r for r in real))
+        for name, stub in checks.items():
+            stub.return_value = found.get(name[6:], [])
         with contextlib.ExitStack() as patches:
-            for name in checks:
-                patches.enter_context(mock.patch.object(maintain, name, return_value=found.get(name[6:], [])))
+            patches.enter_context(mock.patch.multiple(maintain, **checks))
             for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_checks, "memory_pressure", None),
                                         (maintain.agent_loop, "append_run_log", None)):
                 patches.enter_context(mock.patch.object(target, name, return_value=value))

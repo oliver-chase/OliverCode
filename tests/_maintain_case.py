@@ -20,3 +20,8 @@ class Base(unittest.TestCase):
                   mock.patch.object(maintain, "claude_dir", return_value=self.claude)):
             p.start(); self.addCleanup(p.stop)
         self.cfg = placement.Config(root=self.root, worktrees=self.root / "_worktrees", archive=self.root / "_archive", watch=[], allow=[])
+
+    @staticmethod
+    def stub_checks(keep=()):
+        """The patches for mock.patch.multiple: every maintain check returns nothing, except the names in `keep`."""
+        return {n: mock.Mock(return_value=[]) for n in dir(maintain) if n.startswith("check_") and n not in keep}

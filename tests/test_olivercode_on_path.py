@@ -9,7 +9,7 @@ from unittest import mock
 
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
-launcher = load_script("scripts/olivercode", "olivercode_launcher_path")
+load_script("scripts/olivercode", "olivercode_launcher_path")
 from lib import cmd_install, cmd_health, launcher as lib_launcher  # noqa: E402
 
 BASE_PATH = "/usr/bin:/bin"
