@@ -283,6 +283,35 @@ class LeftOutLine(unittest.TestCase):
                 self.assertIn('Open story #9 "Show the status" touches the same files', out.getvalue())
 
 
+class DeletesLine(unittest.TestCase):
+    """#1948: a story whose Fit line says it replaces or reworks something names the old version it deletes."""
+
+    def replacing(self, fit="Fit: replaces the old status table with one view."):
+        return with_fit(with_blocker(body("story-good.body"))).replace("Fit: extends the backup job.", fit)
+
+    def test_a_replacing_story_passes_with_what_goes_or_nothing_and_why(self):
+        for line in ("Deletes: the old status table and its reader.", "Deletes: nothing, because the view is new."):
+            self.assertEqual([], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
+
+    def test_a_replacing_story_with_no_or_a_bare_deletes_line_is_named_and_exits_1(self):
+        for line in ("", "Deletes: nothing.", "Deletes:"):
+            self.assertEqual(["Deletes line"], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
+        done = subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline"],
+                              input=self.replacing(), capture_output=True, text=True)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("MISSING Deletes line. Fix:", done.stdout)
+
+    def test_a_story_that_replaces_nothing_needs_no_deletes_line(self):
+        for fit in ("Fit: extends the backup job and replaces nothing.", "Fit: replaces nothing: one new script."):
+            self.assertEqual([], parts_of(self.replacing(fit), fit=True), fit)
+
+    def test_the_template_and_rules_say_a_replacing_story_removes_the_old_version(self):
+        rules = (HERE.parents[2] / "docs" / "RULES.md").read_text(encoding="utf-8")
+        for text in (TEMPLATE.read_text(encoding="utf-8"), rules):
+            self.assertIn("removes the old version in the same story", text)
+            self.assertIn("keeps every behavior and the detail the work needs", text)
+
+
 class StoryFormat(unittest.TestCase):
     def test_a_files_area_that_names_a_folder_is_rejected_and_a_file_is_not(self):
         """#1077: a folder in the Files area holds every other story back, so filing names it; a file with no extension passes."""

@@ -32,6 +32,10 @@ COVERAGE_TEXT = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:(.*)$", r
 AREA = intake.AREA  # one reader of the Files area line, shared with the filing check and the land gate (#1680)
 FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line (#1514)
 FIT_LINE = re.compile(r"^[ \t*-]*Fit:[ \t*]*\S", re.I | re.M)
+FIT_TEXT = re.compile(r"^[ \t*-]*Fit:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)  # the Fit answer up to its blank line (#1948)
+# shortcut: verb list, so a replacing Fit line in other words passes; "replaces nothing" is none. Add a word when one is filed.
+REPLACES = re.compile(r"\b(?:replac(?:es|ing|ed|e)|rework(?:s|ing|ed)?)\b(?!\s+(?:nothing|no)\b)", re.I)
+DELETES_LINE = re.compile(r"^[ \t*-]*Deletes:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what goes, or nothing and why (#1948)
 REPEATABLE_LINE = re.compile(r"^[ \t*-]*Repeatable:[ \t*]*(?:yes|no)\b[^\w\n]*\w", re.I | re.M)  # an answer and its reason
 LEFT_OUT_LINE = re.compile(r"^[ \t*-]*Left out:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what a larger version adds, not a bare none
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
@@ -212,7 +216,8 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
     and the library default leaves them off so intake's scan and the generated bodies are judged as they were.
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it (#1274).
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
-    `fit=True` requires a story's Fit line and a second-opinion result on its coverage line; the command and bug intake set it.
+    `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
+    line says it replaces or reworks something; the command and bug intake set it.
     `new=True` requires a story's Repeatable and Left out lines; only the command's `--new` sets it, so a filed story is not judged (#1676, #1762).
     A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for (#1437).
     """
@@ -241,6 +246,10 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
         if covered and not SECOND_OPINION.search(covered.group(1)):
             problems.append(("Second-opinion result", "add `second opinion agreed`, `differed` or `skipped` and why to the "
                                                       "`Existing coverage checked:` line, as in " + TEMPLATE))
+        fit_text = FIT_TEXT.search(body)
+        if fit_text and REPLACES.search(fit_text.group(1)) and not DELETES_LINE.search(body):
+            problems.append(("Deletes line", "add `Deletes:` naming the old version this story removes, or `Deletes: nothing, because <why>`, "
+                                             "as in " + TEMPLATE))
     if new and kind == "Story" and not REPEATABLE_LINE.search(body):
         problems.append(("Repeatable line", "add `Repeatable: yes, <how it applies again>` or `Repeatable: no, <why it is one time>`, "
                                             "as in " + TEMPLATE))
