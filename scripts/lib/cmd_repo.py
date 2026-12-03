@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lib.cli import require_dir
 from lib import gitfiles, repo_gates, repo_state
-from lib.local_config import OC_ROOT, claude_dir as _claude_dir
+from lib.local_config import claude_dir as _claude_dir
 
 
 def _report_claude_dir(oc_root: Path) -> None:
