@@ -1761,7 +1761,7 @@ def board_open(repo: dict) -> tuple[list[dict] | None, str]:
         if cmd_drain.is_epic(issue):
             continue
         blocked = io.blockers(issue, numbers)
-        held = cmd_drain.skip_reason(issue, io.repo) or (f"it is blocked by open {', '.join(f'#{n}' for n in blocked)}" if blocked else "")
+        held = cmd_drain.skip_reason(issue, io.repo)[1] or (f"it is blocked by open {', '.join(f'#{n}' for n in blocked)}" if blocked else "")
         found.append({**issue, "blocked_by": blocked, "held": held})
     return found, ""
 

@@ -420,7 +420,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
 
 def buildable(io, issue: dict, still_open: set[int]) -> bool:
     """True when a drain may start the story now: it passes the drain's own checks, no open story blocks it and no one holds it (#1788)."""
-    return not cmd_drain.skip_reason(issue, io.repo) and not io.blockers(issue, still_open) and not io.claimed(issue)
+    return not cmd_drain.skip_reason(issue, io.repo)[1] and not io.blockers(issue, still_open) and not io.claimed(issue)
 
 
 def judge_answer(item: dict, say=print) -> None:

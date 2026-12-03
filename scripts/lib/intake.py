@@ -1,5 +1,5 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and bug intake. Only bug intake and a drain's failing base file a story. Standard library only."""
+repeated-blocker report and bug intake. Four callers file a story through `file_story`: bug intake, a drain's failing base, the first-run check and repo repair. Standard library only."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 SECURITY = re.compile(r"secret|credential|leak|vulnerab|security|data loss|lose data|lost data", re.I)
 DEFECT = re.compile(r"\b(bug|broken|fails?|failing|crash|regress\w*|wrong)\b", re.I)
 SIZES = ((500, "XS"), (1000, "S"), (2000, "M"), (4000, "L"))
+SIZE_LINE = open_issues.SIZE_LINE  # the Size a body states, one pattern for intake, drain and the board read
 FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line; quoted ones sit inside a scenario (#1514)
 
 
@@ -37,8 +38,7 @@ def priority_of(story):
 def size_of(story):
     """The Size the fields line states, else the first one the body states, else one by the length of its body."""
     body = story.get("body") or ""
-    size = r"Size:\s*(XS|S|M|L|XL)\b"
-    if m := re.search(FIELDS_LINE + ".*?" + size, body, re.M) or re.search(size, body):
+    if m := re.search(FIELDS_LINE + ".*?" + SIZE_LINE.pattern, body, re.M) or SIZE_LINE.search(body):
         return m.group(1)
     return next((name for limit, name in SIZES if len(body) < limit), "XL")
 

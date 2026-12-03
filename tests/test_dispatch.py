@@ -311,7 +311,7 @@ class ClaimIo(RunIo):
         self.claimed_at, self.claim_start, self.claim_lock = {}, {}, threading.Lock()
 
     gh = cmd_drain.Io.gh
-    claim = cmd_drain.Io.claim
+    api, claim, claim_body = cmd_drain.Io.api, cmd_drain.Io.claim, cmd_drain.Io.claim_body
 
     def release(self, n): cmd_dispatch._local_claim(self.slug, n, time.time(), clear=True)
 

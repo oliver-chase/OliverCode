@@ -691,8 +691,8 @@ class DrainCase(unittest.TestCase):
         repo = temp_dir(self)
         (repo / "scripts" / "lib").mkdir(parents=True)
         wide = issue(1, body="Files area: scripts/lib, tests")
-        self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo))
-        self.assertEqual("", cmd_drain.skip_reason(issue(2), repo))
+        self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo)[1])
+        self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2), repo))
         io = FakeIo([wide, issue(2), issue(3)], cap=4)
         io.repo = repo
         _, out, _ = self.run_drain(io)
@@ -702,9 +702,10 @@ class DrainCase(unittest.TestCase):
     def test_an_l_or_xl_story_is_skipped_for_splitting_and_the_rest_run(self):
         """#1307: a large story is split into S and M stories before it costs anything."""
         for size in ("L", "XL"):
-            self.assertIn("drain skips it until its Size is XS, S or M", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size)))
+            self.assertIn("drain skips it until its Size is XS, S or M", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))[1])
+            self.assertEqual("size", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))[0])
         for size in ("XS", "S", "M"):
-            self.assertEqual("", cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
+            self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
         io = FakeIo([issue(1, "Size: XL", size="XL"), issue(2)], cap=4)
         _, out, _ = self.run_drain(io)
         self.assertEqual([2], io.started)
@@ -716,8 +717,8 @@ class DrainCase(unittest.TestCase):
         _, out, _ = self.run_drain(io)
         self.assertEqual([1], io.started)
         self.assertEqual(1, out.count("its card says Size XL but its text says M"))
-        self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S")))
-        self.assertEqual("", cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
+        self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S"))[1])
+        self.assertEqual(("", ""), cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
 
     def test_a_mismatched_card_is_set_from_the_text_and_a_parked_story_returns_when_its_cause_is_gone(self):
         """#1348: the card follows the text Size; Backlog stories parked for an overlap or a fitting Size go to Ready with one comment; a text Size XL stays."""

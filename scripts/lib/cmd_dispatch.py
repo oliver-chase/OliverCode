@@ -77,7 +77,7 @@ def check_rule(body: str) -> str:
     return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
 
 
-def headless_brief(n: int, story: dict, agent: str, worktree=None, extras: str = "", note: str = "") -> str:
+def headless_brief(n: int, story: dict, agent: str, extras: str = "", note: str = "") -> str:
     """The one brief a headless builder gets, for `dispatch` and `drain` alike (#877): the story, what it names, and rules that end at the commit.
     `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
