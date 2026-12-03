@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,8 +24,8 @@ from lib import gh_budget, repo_gates
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
 from lib import gitfiles, repo_state
 
-# A builder's worktree and its dispatch claim are held this long. CLAIM_HOURS matches skills/backlog/scripts/log_action.py.
-CLAIM_HOURS = 2
+sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
+
 FRESH_HOURS = 2
 
 SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
@@ -43,7 +44,7 @@ class Config:
 
 @dataclass
 class Finding:
-    kind: str  # repo, worktree, backup, broken-link
+    kind: str  # repo, worktree, backup, broken-link, other-device, worktree-hooks
     path: Path
     fix: str
 
@@ -295,6 +296,7 @@ def _last_touched(wt: Worktree) -> float:
 
 def _claimed(number: str) -> bool:
     """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by cmd_dispatch."""
+    from log_action import CLAIM_HOURS  # noqa: PLC0415 -- log_action reaches this module at import, so a top import is circular
     claims = gh_budget.read_claims()
     now = time.time()
     return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600
