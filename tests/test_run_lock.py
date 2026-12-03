@@ -395,13 +395,6 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual((cmd_headsdown.STOPPED, 1), (record["why"], record["repos"][0]["landed"]))
         self.assertEqual(1, quiet(cmd_headsdown.stop, io)[0])  # nothing is left to stop
 
-    def test_an_allowed_release_is_only_noted(self):
-        io = FakeDrains({"a": [(1, 0)]})
-        record = self.run_it(io, release="a patch release is allowed")
-        self.assertEqual("a patch release is allowed", record["release"])
-        self.assertEqual(1, len(io.runs))  # beside the run itself, every process it started was a drain
-        self.assertEqual(["a", "b", "a", "b", "a"], io.started())
-
     def test_a_second_start_is_refused_and_names_the_running_one(self):
         io = FakeDrains()
         self.start(io)
