@@ -631,6 +631,14 @@ class TestHeadsDownLimit(HeadsDownCase):  # #1681
         self.assertEqual([["--foreground"]] * 2, io.flags[-2:])
         self.assertEqual([None] * 4, [w["reset"] for w in record["waits"][:4]])
 
+    def test_buildable_stories_are_the_open_ones_no_hold_or_blocker_keeps_back(self):  # #2027
+        io = mock.Mock()
+        io.open_stories.return_value = ([{"number": 4, "held": "", "blocked_by": []}, {"number": 5, "held": "owner-gated", "blocked_by": []},
+                                         {"number": 6, "held": "", "blocked_by": [4]}], "")
+        self.assertEqual([4], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+        io.open_stories.side_effect = OSError("no network")
+        self.assertEqual([], cmd_headsdown.buildable(io, {"slug": "o/r"}))
+
     def test_a_try_that_ends_for_another_reason_starts_the_other_repos(self):
         io = FakeDrains(ticks=[ending(a=LIMITED, b=LIMITED), passes(HOUR), sees(self, "a", "b", "a"), ending(a={})])
         record = self.run_it(io)
