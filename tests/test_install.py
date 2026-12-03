@@ -366,13 +366,6 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertIn("[HELD] autoMemoryEnabled not set in ~/.claude/settings.json: 2 folder(s) under ~/.claude/projects", out)
         self.assertFalse(cmd_install._install_record().get("added") is True)
 
-    def test_an_old_record_without_allow_reads_as_no_rules(self):
-        self.install(keeps=True)
-        record = cmd_install._install_record()
-        record.pop("allow", None)
-        with mock.patch.object(cmd_install, "_install_record", return_value=record):
-            self.assertEqual([], list(cmd_install._install_record().get("allow") or []))
-
     def test_uninstall_takes_out_only_the_setting_install_added(self):
         kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
         self.settings.write_text(json.dumps(kept))
