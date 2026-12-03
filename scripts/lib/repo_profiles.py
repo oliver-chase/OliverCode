@@ -5,8 +5,9 @@ The stopped-hook check in health and the fleet sync use own_hooks_path.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
+
+from lib import repo_gates
 
 
 # The client-side hooks a repo's own hooks folder runs on a commit or a push.
@@ -19,11 +20,7 @@ def own_hooks_path(root: Path) -> str:
 
     Such a repo already runs its own hooks, so sync-hooks leaves the setting alone. A folder with no hook file, such as scripts or an
     empty .husky, runs no hook at all, so health still reports the stopped gates."""
-    try:
-        out = subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    configured = out.stdout.strip()
+    configured = repo_gates.hooks_path(root)
     if not configured or Path(configured).expanduser().is_absolute():
         return ""
     folder = (root / configured).resolve()
