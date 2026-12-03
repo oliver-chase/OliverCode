@@ -143,11 +143,15 @@ class FakeIo:
         self.stacked = getattr(self, "stacked", []) + [[n for _, n in items]]
         return self.stack_ok
     stack_ok = True
+    land_refusals = []  # the gate's refusal text each landing returns before it lands (#1957)
     def land(self, wt, n):
+        if self.land_refusals:
+            return False, f"{cmd_drain.REFUSED} weakened-test\n\n{self.land_refusals.pop(0)}"
         if self.land_ok and not self.ghost_land:
             self.on_main.add(n)
         return self.land_ok, "RESULT pushed abc1234" if self.land_ok else "RESULT validate-failed"
     def comment(self, n, body): self.comments.append((n, body))
+    def declare(self, n, lines): self.declared = [*getattr(self, "declared", []), (n, lines)]
     def close_by_script(self, wt, n, why, stage="landed"):
         self.close_args = (why, stage)
         if self.refuse_close:
@@ -376,13 +380,31 @@ class DrainCase(unittest.TestCase):
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": weak, "reason": weak}]})
+        io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": weak, "reason": weak}] * 2})
         io.land = lambda wt, n: self.fail("a refused commit reached the landing")
+        notes, build = [], io.build
+        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
         with mock.patch.object(cmd_drain, "notify") as notify:
             _, _, st = self.run_drain(io)
+        self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and both ways out
         self.assertEqual([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\n{weak}")], io.comments)
-        self.assertEqual(([1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no restart, and the card goes to Backlog
+        self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
         notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
+
+    def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal_and_the_story_lands(self):  # #1957
+        refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."
+        for queued in (True, False):  # the landing queue's refusal and the builder loop's own landing
+            with self.subTest(queued=queued):
+                io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a"}]})
+                io.land_refusals = [refusal]
+                notes, build = [], io.build
+                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+                if queued:
+                    self.run_drain(io)
+                else:
+                    cmd_drain.work_story(io, issue(1), state())
+                self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{refusal}"], notes)
+                self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
 
     def test_one_committed_story_lands_with_no_stack(self):  # #1317
         io = FakeIo([issue(1)], cap=1)
@@ -768,11 +790,15 @@ class DrainCase(unittest.TestCase):
                 ({"verdict": "pass", "text": "PASS"}, "branch story/1 holds a commit", [], set(), [(1, {"status": "Backlog"})], "holds a commit"),
                 ({"verdict": "none", "text": "claude exited 1"}, "", [], set(), None, "reader failed")):
             with self.subTest(verdict=verdict["verdict"], refuse=refuse):
-                io = FakeIo([issue(1)], builds={1: [dict(built)]})
+                io = FakeIo([issue(1)], builds={1: [dict(built)] * 2})  # a findings verdict gives the builder one more round (#1957)
                 io.verdict, io.refuse_close = verdict, refuse
+                notes, build = [], io.build
+                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
                 with mock.patch.object(cmd_drain, "notify"):
                     self.run_drain(io)
-                self.assertEqual(([1], closed, saved, cards), (io.started, io.closed, io.saved, getattr(io, "cards", None)))
+                if verdict["verdict"] == "findings":
+                    self.assertEqual(["", f"{cmd_drain.UNPROVEN}\n\n{verdict['text']}"], notes)
+                self.assertEqual(([1, 1] if verdict["verdict"] == "findings" else [1], closed, saved, cards), (io.started, io.closed, io.saved, getattr(io, "cards", None)))
                 self.assertIn(said, " ".join(body for _, body in io.comments))
                 if closed:
                     self.assertEqual(((report, "met"), []), (io.close_args, io.comments))
