@@ -7,8 +7,7 @@ turn runs and the message never enters the thread. A mixed message goes through 
 starts with "ask:", and every message from another session or a notification, gets no status lines. The hook fails open on its own error.
 
 It numbers a new OliverCode chat (#1488): on the first prompt of an interactive session that starts in a checkout of the OliverCode repo, or that names OliverCode
-when the settings name an engineBranch (#1699), it records the next thread number and gives the calls that title and pin the session. A `handoff read` prompt is
-left to that command, which numbers its thread.
+when the settings name an engineBranch (#1699), it records the next thread number and gives the calls that title and pin the session.
 
 It sets up a session another session started (#1573): on its first prompt it gives the detach call, and in a repo with a backlog config also the repo's
 next thread number with the same title and pin calls.
@@ -53,7 +52,6 @@ STATUS_RE = re.compile(r"\bwhat(?:'s| is| are)\s+(?:the\s+)?status\b|\bstatus\s+
 ASK_RE = re.compile(r"\s*ask:", re.IGNORECASE)  # the owner's way to force a model turn on a status question
 OC_ROOT = Path(__file__).resolve().parents[2]
 NAMES_OC_RE = re.compile(r"\bolivercode\b", re.IGNORECASE)
-HANDOFF_READ_RE = re.compile(r"""olivercode['"]?\s+handoff\s+read\b""", re.IGNORECASE)  # the launcher path may be quoted
 # Words that may remain once the status phrase is cut out: a message that leaves any other word, such as "and fix the parser", also asks for work.
 FILLER = {"a", "about", "along", "and", "any", "are", "board", "done", "far", "finish", "how", "i", "is", "it", "left", "now", "of", "on", "please",
           "queue", "ready", "right", "so", "still", "status", "that", "the", "this", "thanks", "what", "when", "whats", "will", "you", "everything"}
@@ -150,6 +148,59 @@ def context_tokens(transcript: Path) -> int:
             return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return 0
 
+THREAD_NUMBERS = "thread-numbers.json"  # project -> last thread number, in the OliverCode home
+THREAD_SESSIONS = "thread-sessions.json"  # each session's thread number, each project's pinned session and each session's app id
+KEEP_SESSIONS = 20
+DETACH_STEP = 'Detach: if this session nests under the session that started it, call detach_session with "self". Skip it when this session is top level or placed.'
+
+
+def app_session() -> str:
+    """This thread's id in the desktop app, '' outside the app."""
+    return os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "")
+
+
+def name_steps(project: str, number: int, sid: str, old: str, old_app: str) -> list[str]:
+    """The calls that title and pin a thread and unpin `old`, the session that held the pin."""
+    who = app_session() or "this session"
+    return [f'Title: call set_session_title for {who} with "{project} {number}".', f"Pin: call set_pinned for {who} with pinned=true.",
+            *([f"Pin: call set_pinned for {old_app} with pinned=false."] if old and old != sid and old_app else [])]
+
+
+def stored(name: str) -> dict:
+    """A state file in the OliverCode home, or {} when it is absent or unreadable."""
+    try:
+        found = json.loads((failure_log.home() / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def next_thread(project: str) -> int:
+    """The next thread number for `project`, 1 to 10 and wrapping. Call it under the thread-sessions lock."""
+    counts = stored(THREAD_NUMBERS)
+    number = counts[project] % 10 + 1 if isinstance(counts.get(project), int) else 1
+    failure_log.write_private(failure_log.home() / THREAD_NUMBERS, json.dumps({**counts, project: number}, indent=2) + "\n")
+    return number
+
+
+def claim_thread(project: str, sid: str) -> tuple[int, list[str]]:
+    """Number session `sid` once and pin it. Returns its number and the title and pin lines, [] for a session that already holds a number."""
+    path = failure_log.home() / THREAD_SESSIONS
+    with failure_log.locked(path):
+        found = stored(THREAD_SESSIONS)
+        state = {key: found[key] if isinstance(found.get(key), dict) else {} for key in ("sessions", "pinned", "apps")}
+        state["apps"].update({sid: app_session()} if sid and app_session() else {})
+        held = state["sessions"].get(sid, {}).get(project)
+        old = state["pinned"].get(project, "")
+        number, steps = (held, []) if held else (next_thread(project), None)
+        if steps is None:
+            steps = name_steps(project, number, sid, old, state["apps"].get(old, ""))
+            if sid:
+                state["sessions"][sid], state["pinned"][project] = {project: number}, sid
+        state.update({key: dict(list(state[key].items())[-KEEP_SESSIONS:]) for key in ("sessions", "apps")})
+        failure_log.write_private(path, json.dumps(state, indent=2) + "\n")
+    return number, steps
+
 
 def interactive_session(data: dict) -> str:
     """The session's id, or '' for a headless builder or input with no id."""
@@ -194,14 +245,13 @@ def repo_name(folder: str) -> str:
 
 def started_note(folder: str, session: str) -> str:
     """The calls that detach a session another session started and, in a backlog repo, number and pin it (#1573). '' once it holds a number."""
-    from lib import cmd_handoff
     project, head, steps = repo_name(folder), "Another session started this one.", []
     if project:
-        number, steps = cmd_handoff.claim_thread(project, session)
+        number, steps = claim_thread(project, session)
         if not steps:
             return ""
         head = f"Another session started this one, {project} thread {number}."
-    return "\n".join([f"{head} Make these calls before the turn's work:", cmd_handoff.DETACH_STEP, *steps])
+    return "\n".join([f"{head} Make these calls before the turn's work:", DETACH_STEP, *steps])
 
 
 def new_thread_note(data: dict) -> str:
@@ -209,18 +259,18 @@ def new_thread_note(data: dict) -> str:
     Only a first prompt counts, so a later mention never takes the pin."""
     prompt, session = str(data.get("prompt") or ""), interactive_session(data)
     started = prompt.lstrip().lower().startswith(STARTED_PREFIX)
-    if not session or not (started or from_owner(prompt)) or HANDOFF_READ_RE.search(prompt):
+    if not session or not (started or from_owner(prompt)):
         return ""
     if context_tokens(Path(str(data.get("transcript_path") or ""))):  # a model call is on record, so this is not the first prompt
         return ""
     folder = str(data.get("cwd") or "")
     if started:
         return started_note(folder, session)
-    from lib import cmd_handoff, local_config  # imported only for a new chat, not on every prompt
+    from lib import local_config  # imported only for a new chat, not on every prompt
     named = NAMES_OC_RE.search(prompt) and local_config.setting("engineBranch")  # a user's mention renames nothing (#1699)
     if not (named or in_olivercode(folder)):
         return ""
-    number, steps = cmd_handoff.claim_thread("OliverCode", session)
+    number, steps = claim_thread("OliverCode", session)
     if not steps:
         return ""
     return f"This is a new OliverCode chat, thread {number}. Make these calls before the turn's work:\n" + "\n".join(steps)
@@ -236,8 +286,7 @@ def handed_back(data: dict) -> list[tuple[Path, dict]]:
     new = [(marker, item) for marker, item in marked if not marker.exists()]
     if not new or in_olivercode(str(data.get("cwd") or "")):
         return new[:STOPS_PER_PROMPT]
-    from lib import cmd_handoff  # a numbered OliverCode chat counts wherever it runs
-    numbered = cmd_handoff.stored(cmd_handoff.THREAD_SESSIONS).get("sessions", {}).get(session, {})
+    numbered = stored(THREAD_SESSIONS).get("sessions", {}).get(session, {})
     return new[:STOPS_PER_PROMPT] if "OliverCode" in numbered else []
 
 

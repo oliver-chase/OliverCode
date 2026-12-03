@@ -62,7 +62,7 @@ COMMAND_SETS = (
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "status · status digest · owner · handoff"),
+    ("Keep track of work", "status · status digest · owner"),
     ("Releases and documentation", "version-cut · docs-check · commit-check · guide"),
 )
 WHEN_TO_USE = (

@@ -105,7 +105,7 @@ python3 scripts/olivercode health
 | Run and land work | `olivercode dispatch`, `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Version and docs | `olivercode version-cut`, `olivercode docs-check` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
-| Owner and decisions | `olivercode owner`, `olivercode handoff` |
+| Owner and decisions | `olivercode owner` |
 | Fleet and policy | `olivercode discover`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 

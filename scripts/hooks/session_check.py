@@ -129,11 +129,11 @@ def run_report() -> tuple[str, list[str]]:
         return "", []
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from lib import cmd_handoff, cmd_status  # both before the claim, so a failed import leaves the report unshown
+        from lib import cmd_status  # before the claim, so a failed import leaves the report unshown
         text = cmd_status.claim_report()
         if not text:
             return "", []
-        return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. {cmd_handoff.SHOW_FILE}"]
+        return text, [f"A heads down run ended, and its report is saved at {cmd_status.report_path()}. A saved file is no message to the user, so read it, put what it reports in your reply and send the file with your file-send tool if you have one."]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: run report", exc)
         return "", []
