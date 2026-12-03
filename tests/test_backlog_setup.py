@@ -264,10 +264,12 @@ class TestNewRepo(SetupCase):
     def test_dry_run_prints_the_plan_and_changes_nothing(self):
         self.assertEqual(0, self.run_setup(apply=False))
         self.assertEqual({}, self.fake.projects)
+        self.assertEqual([], self.fake.issues)
         self.assertEqual([], self.fake.writes)
         self.assertFalse((self.repo / "docs" / "backlog-config.json").exists())
         self.assertFalse((self.repo / ".githooks" / "commit-msg").exists())
         self.assertIn("widgets", self.text)
+        self.assertIn("create the error epic 'Epic: Errors and repairs' in acme/widgets", self.text)
         self.assertIn("--apply", self.text)
 
     def test_apply_builds_everything_and_the_baseline_passes(self):
@@ -296,6 +298,7 @@ class TestNewRepo(SetupCase):
         self.assertIn("Nothing to change", self.text)
         self.assertEqual(writes, len(self.fake.writes))
         self.assertEqual(1, len(self.fake.projects))
+        self.assertEqual(1, len(self.fake.issues))
         after = {p.relative_to(self.repo): p.read_bytes() for p in self.repo.rglob("*") if p.is_file() and ".git/" not in str(p)}
         self.assertEqual(before, after)
         self.assertEqual(0, self.run_setup(apply=False))
@@ -632,21 +635,6 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(0, self.run_setup())
         self.assertNotEqual(7, self.config()["errorEpic"])
         self.assertEqual(1, len(self.fake.issues))
-
-    def test_a_second_run_creates_nothing_and_leaves_the_config_unchanged(self):
-        self.run_setup()
-        path = self.repo / "docs" / "backlog-config.json"
-        before = path.read_bytes()
-        self.assertEqual(0, self.run_setup())
-        self.assertEqual(1, len(self.fake.issues))
-        self.assertEqual(before, path.read_bytes())
-
-    def test_a_dry_run_says_what_it_would_do_and_writes_nothing(self):
-        self.assertEqual(0, self.run_setup(apply=False))
-        self.assertIn("create the error epic 'Epic: Errors and repairs' in acme/widgets", self.text)
-        self.assertEqual([], self.fake.issues)
-        self.assertEqual([], self.fake.writes)
-        self.assertFalse((self.repo / "docs" / "backlog-config.json").exists())
 
     def test_a_dry_run_with_an_existing_epic_names_its_number(self):
         number = self.add_issue(self.TITLE)
