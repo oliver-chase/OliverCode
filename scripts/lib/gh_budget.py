@@ -26,6 +26,7 @@ import time
 import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import SimpleNamespace
 
 try:
     from lib import failure_log
@@ -81,9 +82,9 @@ def _state() -> dict:
 RESOURCES = ("rest", "graphql")
 
 
-def _until(resource: str, state: dict | None = None) -> float:
-    """The epoch time one resource is held until, 0 when it is free. "" asks about both, and a record with no
-    resource (written before the two were tracked apart) holds both."""
+def blocked_until(resource: str = "", state: dict | None = None) -> float:
+    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free. A record
+    with no resource (written before the two were tracked apart) holds both."""
     state = _state() if state is None else state
     names = RESOURCES if resource in ("", None) else (resource,)
     times = [float(state.get(n, 0)) for n in names] + [float(state.get("until", 0))]
@@ -91,9 +92,13 @@ def _until(resource: str, state: dict | None = None) -> float:
     return until if until > time.time() else 0.0
 
 
-def blocked_until(resource: str = "") -> float:
-    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free."""
-    return _until(resource)
+def _guard():
+    """The gh_guard module. The drain and the replay job load this module without the hooks on the path."""
+    hooks = str(Path(__file__).resolve().parents[1] / "hooks")
+    if hooks not in sys.path:
+        sys.path.append(hooks)
+    from gh_guard import _step_writes, spends_points
+    return SimpleNamespace(_step_writes=_step_writes, spends_points=spends_points)
 
 
 def _fetch_rates() -> dict:
@@ -112,11 +117,7 @@ def limit_resources(command: str, output: str) -> tuple[str, ...]:
         return RESOURCES
     if "graphql" in low:
         return ("graphql",)
-    try:
-        from gh_guard import spends_points
-    except ImportError:  # loaded outside the hook, where the guard is not on the path
-        return ("graphql",)
-    return ("graphql",) if spends_points(command) else ("rest",)
+    return ("graphql",) if _guard().spends_points(command) else ("rest",)
 
 
 def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str, ...] = RESOURCES, fetch=None) -> float:
@@ -135,7 +136,7 @@ def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str,
         rate = rates.get(name) or {}
         reset = rate.get("reset", 0)
         until = reset if rate.get("remaining", 1) == 0 and reset > now else now + seconds
-        state[name] = max(until, _until(name, state))
+        state[name] = max(until, blocked_until(name, state))
         held = max(held, state[name])
     state.pop("until", None)
     state.update({"seen": now, "by": who})
@@ -253,11 +254,7 @@ def _run_gh(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
 
 def sends_a_write(argv: list[str]) -> bool:
     """True when a gh command changes GitHub, by the rule the guard counts a session's writes with."""
-    hooks = str(Path(__file__).resolve().parents[1] / "hooks")
-    if hooks not in sys.path:  # the drain and the replay job load this module without the hooks on the path
-        sys.path.append(hooks)
-    from gh_guard import _step_writes
-    return _step_writes(argv, " ".join(argv))
+    return _guard()._step_writes(argv, " ".join(argv))
 
 
 def replay(run=None) -> str:
@@ -470,8 +467,7 @@ def points_refusal(fetch=None, now: float | None = None) -> str:
 
 COST_LOG = "gh-cost.jsonl"
 COST_KEEP = 86400
-GRAPHQL_HOURLY = 5000
-REST_HOURLY = 5000
+HOURLY_LIMIT = 5000
 
 
 def _read_rows(now: float, window: int) -> list[dict]:
@@ -519,11 +515,7 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
 
 
 def _spends_graphql(command: str) -> bool:
-    try:
-        from gh_guard import spends_points
-    except ImportError:  # loaded outside the hook, where the guard is not on the path: charge the drop as before
-        return True
-    return spends_points(command)
+    return _guard().spends_points(command)
 
 
 def note_after(key: str, session: str, command: str, fetch=None, now: float | None = None) -> None:
@@ -576,7 +568,7 @@ def share_refusal(session: str, now: float | None = None, fetch=None) -> str:
     sessions = {r["session"] for r in rows} | {session}
     if len(sessions) < 2:
         return ""
-    share = (saved.get("limit", GRAPHQL_HOURLY) - floor) // len(sessions)
+    share = (saved.get("limit", HOURLY_LIMIT) - floor) // len(sessions)
     mine = sum(r["points"] for r in rows if r["session"] == session)
     if mine <= share:
         return ""
@@ -591,7 +583,7 @@ def report(now: float | None = None, fetch=None) -> str:
     left = points_reading(fetch, now, fresh=True)
     if "remaining" in left:
         when = time.strftime("%H:%M", time.localtime(left["reset"])) if left.get("reset") else "an unknown time"
-        head = f"GitHub has {left['remaining']:,} of its {left.get('limit', GRAPHQL_HOURLY):,} GraphQL points left, and the hour resets at about {when}."
+        head = f"GitHub has {left['remaining']:,} of its {left.get('limit', HOURLY_LIMIT):,} GraphQL points left, and the hour resets at about {when}."
     else:
         head = "GitHub's GraphQL points could not be read just now."
     rows = _read_rows(now, 3600)
@@ -602,8 +594,8 @@ def report(now: float | None = None, fetch=None) -> str:
     out = [head,
            "Estimates below cover only the gh calls this machine's hooks saw, not drains, builders or other agents' calls.",
            f"{len(rows)} gh calls were costed in the last hour.",
-           f"GraphQL: {graphql} of the {left.get('limit', GRAPHQL_HOURLY):,} hourly points, shared by gh project, gh issue and gh api graphql",
-           f"REST: {rest} of the {REST_HOURLY:,} hourly requests, used by gh api repos/..."]
+           f"GraphQL: {graphql} of the {left.get('limit', HOURLY_LIMIT):,} hourly points, shared by gh project, gh issue and gh api graphql",
+           f"REST: {rest} of the {HOURLY_LIMIT:,} hourly requests, used by gh api repos/..."]
     for title, key in (("By session", "session"), ("By command", "cmd")):
         totals: dict[str, list[int]] = {}
         for r in rows:
