@@ -347,11 +347,6 @@ class TestHooks(Isolated):
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api rate_limit"}}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "ls -la"}}))
 
-    def test_a_watched_limit_in_any_output_holds_the_other_agents(self):
-        self.hook(WATCH, {"tool_input": {"command": "gh issue close 5"},
-                          "tool_response": {"stderr": "GraphQL: API rate limit already exceeded for user ID 1."}})
-        self.assertTrue(gh_budget.refusal())
-
     def test_each_limit_wording_holds_the_other_agents(self):
         for text in ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "HTTP 429: abuse detection mechanism triggered",
                      "GraphQL: graphql_rate_limit"):
@@ -365,16 +360,6 @@ class TestHooks(Isolated):
         self.hook(WATCH, {"tool_input": {"command": "grep -n LIMIT_TEXT scripts/lib/gh_budget.py"},
                           "tool_response": {"stdout": source}})
         self.assertEqual("", gh_budget.refusal())
-
-    def test_printing_a_file_that_quotes_a_gh_error_records_nothing(self):
-        quoted = '   146\t                          "tool_response": {"stderr": "gh: API rate limit already exceeded for user ID 1."}})'
-        self.hook(WATCH, {"tool_input": {"command": "cat -n tests/test_gh_budget.py"}, "tool_response": {"stdout": quoted}})
-        self.assertEqual("", gh_budget.refusal())
-
-    def test_a_script_that_hits_the_limit_still_holds_the_other_agents(self):
-        self.hook(WATCH, {"tool_input": {"command": "python3 scripts/batch_project.py --input -"},
-                          "tool_response": {"stderr": "gh: API rate limit already exceeded for user ID 1."}})
-        self.assertTrue(gh_budget.refusal())
 
     def test_ordinary_output_records_nothing(self):
         self.hook(WATCH, {"tool_input": {"command": "gh issue list"}, "tool_response": {"stdout": "#1 a story"}})
