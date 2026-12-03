@@ -10,6 +10,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -331,6 +332,18 @@ class TestSessionCheck(RepoCase):
         text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("never run", text)
         self.assertIn("config core.hooksPath .githooks", text)
+
+    def test_names_old_uncommitted_work_in_a_main_checkout(self):
+        old = self.repo / "old.txt"
+        old.write_text("x")
+        os.utime(old, (time.time() - 12 * 86400,) * 2)
+        (self.repo / "fresh.txt").write_text("x")
+        text = " ".join(session.notes(self.repo, self.claude))
+        self.assertIn("2 uncommitted file(s), the oldest edit 12 days old", text)
+        self.assertIn("commit -m WIP", text)
+        self.assertIn("clean -fd", text)
+        old.unlink()  # every changed file is now fresh
+        self.assertNotIn("uncommitted", " ".join(session.notes(self.repo, self.claude)))
 
     def test_names_a_repo_with_no_gates(self):
         self.assertIn("no commit gates", " ".join(session.notes(self.repo, self.claude)))
