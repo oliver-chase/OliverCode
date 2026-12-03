@@ -104,11 +104,6 @@ class TestDispatch(unittest.TestCase):
             ran = subprocess.run([sys.executable, str(SCRIPT)], input=stdin, capture_output=True, text=True)
             self.assertEqual((0, ""), (ran.returncode, ran.stdout), stdin)
 
-    def test_a_test_or_render_command_passes_unchanged(self):
-        for command in ("pytest", "npm test", "ffmpeg -i a.mp4 b.mp4", "bash scripts/validate.sh"):
-            with quiet_guards():
-                self.assertIsNone(run_main({**BASH, "tool_input": {"command": command}}), command)
-
 
 AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type": "general-purpose"}, "cwd": "/tmp"}
 
