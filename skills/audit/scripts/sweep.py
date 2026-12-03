@@ -155,7 +155,7 @@ def main(argv):
             show(kind, where, detail)
         if rows:
             print("Fix: delete it, merge it into the test it repeats, give the test an assertion, or add 'Accepted: KIND WHERE - reason' to docs/AUDIT-ACCEPTED.md")
-            print(f"audit sweep: {len(rows)} rows in {time.time() - start:.1f}s")
+        print(f"audit sweep: {len(rows)} rows in {time.time() - start:.1f}s")
         return 1 if rows else 0
     repo = argv[1] if len(argv) > 1 else "."
     rows = sweep(repo)
