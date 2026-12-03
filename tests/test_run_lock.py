@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_handoff, cmd_headsdown, cmd_status, run_lock  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_status, run_lock  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
@@ -446,7 +446,6 @@ class TestHeadsDownReport(HeadsDownCase):
         shown, told = session.run_report()
         self.assertEqual(text, shown)
         self.assertIn(str(path), told[0])
-        self.assertTrue(told[0].endswith(cmd_handoff.SHOW_FILE), told[0])
         self.assertEqual(text, session.payload(told, [], shown)["systemMessage"])
         self.assertNotIn(text, session.payload(told, [], shown)["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(("", []), session.run_report())

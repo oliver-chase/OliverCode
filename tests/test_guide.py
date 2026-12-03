@@ -404,7 +404,7 @@ class TestEveryFeatureCanBeLearned(LocalFile):
                                ("install", "--show-allow"), ("owner", "add done --answer --session --tab --after --check --decision"),
                                ("backlog-setup", "--apply --commit --story"), ("board", "fit --title --config"),
                                ("drain", "--stop --hours --parallel --goal"), ("wip", "save --session --to"), ("discover", "--root"),
-                               ("handoff", "write check"), ("guide", "tour skills design")):
+                               ("guide", "tour skills design")):
             self.assertEqual(set(), set(names.split()) - accepted[command], command)
         self.assertIn("heads down", skill_modes(self.SKILLS))
         self.assertIn("ask:", hook_prefixes(self.HOOKS))

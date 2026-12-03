@@ -1653,8 +1653,8 @@ class TestRunReport(unittest.TestCase):  # #1662
             self.assertEqual([], cmd_status.maintenance_changes(self.START, self.START + 3600))
             (home / "maintenance.log").write_text(
                 "OliverCode maintain 2026-11-22T06:30:00Z (fixing)\n  [FIXED] links: old\n"
-                "OliverCode maintain 2026-11-22T10:30:00Z (fixing)\n  [FIXED] handoff: chat ended\n  [REPORTED] handoff: chat kept\n  [NOT FIXED] state: a lock\n")
-            self.assertEqual(["handoff: chat ended"], cmd_status.maintenance_changes(self.START, self.START + 3600))
+                "OliverCode maintain 2026-11-22T10:30:00Z (fixing)\n  [FIXED] tidy: removed a worktree\n  [REPORTED] tidy: a worktree kept\n  [NOT FIXED] state: a lock\n")
+            self.assertEqual(["tidy: removed a worktree"], cmd_status.maintenance_changes(self.START, self.START + 3600))
 
     def test_it_is_narrow_and_holds_no_secret_or_email_address(self):
         address = "someone" + chr(64) + "example.com"

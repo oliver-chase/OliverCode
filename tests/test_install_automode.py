@@ -1,4 +1,4 @@
-"""Install writes the handoff autoMode rules for the owner's terminal run, prints them for an agent run (#708)."""
+"""Install writes the autoMode rules for the owner's terminal run, prints them for an agent run (#708)."""
 
 import contextlib
 import io
