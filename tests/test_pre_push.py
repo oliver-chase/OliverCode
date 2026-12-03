@@ -42,7 +42,7 @@ class PrePush(unittest.TestCase):
         for args in (("add", "a.txt"), ("commit", "-q", "-m", "a.txt"),
                      ("remote", "add", "origin", str(remote)), ("push", "-q", "origin", "main")):
             subprocess.run(["git", *args], cwd=work, env=cls.env, check=True, capture_output=True)
-        # Gate 3 needs a launcher; this one reports a passing validation, since these tests cover Gates 0 to 3.
+        # Gate 5 needs a launcher; this one reports a passing validation, since these tests cover Gates 0 to 5.
         launcher = cls._template / "olivercode"
         launcher.write_text("#!/bin/sh\nexit 0\n")
         launcher.chmod(0o755)
