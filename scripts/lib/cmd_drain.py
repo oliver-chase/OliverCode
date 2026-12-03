@@ -52,6 +52,15 @@ def notify(text: str) -> None:
         pass
 
 
+AUDIT_SCRIPTS = OC_ROOT / "skills" / "audit" / "scripts"
+UNREAD = re.compile(r"^Unread:\s*(.*)$", re.I | re.M)  # the last line of a reader's reply: `Unread: none` or the files it did not finish
+
+
+def is_audit(issue: dict) -> bool:
+    """An audit story: its title starts with Audit and it names the audit skill (#2004)."""
+    return (issue.get("title") or "").lower().startswith("audit") and "audit skill" in (issue.get("body") or "").lower()
+
+
 NO_AREA = "it names no Files area"
 PARKED = re.compile(r"shares [^\n]* in its Files area|Size \w+ is too large for one builder", re.I)
 RETURNED = "Back to Ready:"
@@ -519,6 +528,60 @@ class Io:
             if body.startswith(HELD):
                 finding = body.partition(FINDING)[2]
         return finding
+
+    def read_waves(self, worktree: Path, size: int = 3000, timeout: int = 900) -> tuple[list[str], list[str]]:
+        """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start (#2004). The pending files split with
+        audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows. Each returned batch is marked in the ledger
+        minus the files its reader named unread, and a batch whose reader failed, or load_guard refused, stays pending.
+        shortcut: a refused load stops the waves instead of waiting five minutes, a later drain reads the rest."""
+        def tool(script: str, *args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True)
+        batches, cur = [], []
+        for line in tool("audit_ledger.py", str(worktree), "--batches", str(size)).stdout.splitlines():
+            if line.startswith("# batch"):
+                cur = []
+                batches.append(cur)
+            elif cur is not None and line and not line.startswith("batches:"):
+                cur.append(line)
+        guide = AUDIT_SCRIPTS.parent / "references"
+
+        def read(files: list[str]) -> tuple[str, list[str]]:
+            prompt = (f"You are auditing one slice of this repo, line by line. Make no edits. Your files: {', '.join(files)}. Read every line of every file in full. "
+                      f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it. "
+                      "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
+            try:
+                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=timeout, session=f"audit-{worktree.name}", model="sonnet")
+            except (model.ModelError, OSError, subprocess.SubprocessError):
+                return "", files
+            text = (reply.get("text") or "").strip()
+            found = UNREAD.findall(text)
+            if reply.get("code", 0) or not text or not found:
+                return text, files
+            named = [f.strip() for f in found[-1].split(",") if f.strip() and f.strip().lower() != "none"]
+            return text, [f for f in files if f in named]
+
+        texts, unread = [], []
+        while batches:
+            guard = tool("load_guard.py")
+            readers = int(m.group(1)) if guard.returncode == 0 and (m := re.search(r"readers: (\d+)", guard.stdout)) else 0
+            if not readers:
+                unread += [f for b in batches for f in b]
+                break
+            wave, batches = batches[:readers], batches[readers:]
+            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                results = list(pool.map(read, wave))
+            for files, (text, left) in zip(wave, results):
+                texts.append(text)
+                unread += left
+                done = [f for f in files if f not in left]
+                if done:
+                    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as listing:
+                        listing.write("\n".join(done))
+                    try:
+                        tool("audit_ledger.py", str(worktree), "--mark", listing.name)
+                    finally:
+                        os.unlink(listing.name)
+        return texts, unread
 
     def build(self, issue: dict, worktree: Path, note: str) -> dict:
         """One headless builder session on the story: the brief holds the code the story names and the comments of the repo's own people, and the
@@ -1036,6 +1099,13 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
     except RuntimeError as exc:
         io.comment(n, f"Drain blocked: the worktree was not created: {exc}")
         return False, 0
+    if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found (#2004)
+        texts, unread = io.read_waves(worktree)
+        note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:6000]
+        note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
+        if unread:
+            io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
+            note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
     fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from (#1957)
     tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout (#1515), and one fix round after a refusal (#1957)
     while tries < 2:
