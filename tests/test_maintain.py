@@ -133,8 +133,7 @@ class TestMemory(Base):
             self.assertEqual([], maintain.check_memory((before, "", 0), []))
 
     def test_a_fixing_run_reads_the_pressure_before_its_steps_and_a_check_only_run_does_not(self):
-        others = [n for n in dir(maintain) if n.startswith("check_") and n != "check_memory"]  # check_memory reads the pressure the steps left
-        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}), mock.patch.object(maintain.placement, "config"):
+        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_memory",))), mock.patch.object(maintain.placement, "config"):  # check_memory reads the pressure the steps left
             self.levels = [2, 1, 1]
             texts = [p.text for p in maintain.run(True, health=False)]
             self.assertEqual(1, len(texts))
@@ -166,10 +165,8 @@ class TestPullRequests(Base):
 
     def daily(self, fix=False):
         """A daily run on this machine's config, with every other check returning nothing, then its report."""
-        others = [n for n in dir(maintain) if n.startswith("check_") and n != "check_pull_requests"]
         with contextlib.ExitStack() as patches:
-            for name in others:
-                patches.enter_context(mock.patch.object(maintain, name, return_value=[]))
+            patches.enter_context(mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_pull_requests",))))
             for target, name, value in ((maintain.placement, "config", self.cfg), (maintain.repo_repair, "check", []),
                                         (health_checks, "memory_pressure", None)):
                 patches.enter_context(mock.patch.object(target, name, return_value=value))
@@ -486,7 +483,6 @@ class TestDailyRow(unittest.TestCase):
         self.home = temp_dir(self)
         settings = self.home / "local.json"
         settings.write_text('{"engineBranch": "staging"}')
-        others = [n for n in dir(maintain) if n.startswith("check_") and n not in ("check_health", "check_suite")]  # these two run for real: the row holds their results
         record = maintain.suite_record(1, SUITE_FAIL)
 
         def health():
@@ -494,7 +490,7 @@ class TestDailyRow(unittest.TestCase):
             return 1
 
         for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
-                      mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}),
+                      mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_health", "check_suite"))),  # these two run for real: the row holds their results
                       mock.patch.object(maintain.placement, "config"),
                       mock.patch.object(health_checks, "_sysctl_text", lambda: ""),
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
@@ -609,8 +605,7 @@ class TestRepoRepair(RepoRepairCase):
         before, gone = self.head(self.mine), temp_dir(self) / "gone"
         self.gaps.return_value = self.GAP
         settings = temp_dir(self) / "local.json"
-        others = [n for n in dir(maintain) if n.startswith("check_") and n not in ("check_repos", "check_worktrees")]
-        with mock.patch.multiple(maintain, **{name: mock.Mock(return_value=[]) for name in others}), \
+        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_repos", "check_worktrees"))), \
                 mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
                 mock.patch.object(health_checks, "memory_pressure", return_value=None), \
                 mock.patch.object(intake, "bugs") as bugs, \
