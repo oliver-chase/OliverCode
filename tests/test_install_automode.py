@@ -79,7 +79,7 @@ class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
                 mock.patch.object(cmd_install, "_schedule_jobs"), \
-                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.dict("os.environ", env or {}), contextlib.redirect_stdout(out):
+                mock.patch.object(cmd_install, "_launcher"), mock.patch.dict("os.environ", env or {}), contextlib.redirect_stdout(out):
             cmd_install.command_install(REPO_ROOT)
         return out.getvalue()
 
@@ -115,7 +115,7 @@ class TestInstallCommand(unittest.TestCase):
                 mock.patch.object(cmd_install, "_claude_dir", return_value=claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=owner), \
                 mock.patch.object(cmd_install, "_schedule_jobs"), \
-                mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_launcher"), \
                 mock.patch.object(cmd_install, "board_step"), \
                 contextlib.redirect_stdout(out):
             cmd_install.command_install(REPO_ROOT)
@@ -133,7 +133,7 @@ class TestInstallCommand(unittest.TestCase):
                 mock.patch.object(cmd_install, "_claude_dir", return_value=self.home / ".claude"), \
                 mock.patch.object(cmd_install, "_trash_dir", return_value=self.home / "Trash"), \
                 mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
-                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]), \
+                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()):
             cmd_install.command_uninstall(REPO_ROOT)
         self.assertEqual(["SendMessage"], json.loads((self.home / ".claude" / "settings.json").read_text())["permissions"]["allow"])

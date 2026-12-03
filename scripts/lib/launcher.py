@@ -87,7 +87,7 @@ def _points_at_olivercode(path: Path) -> bool:
 def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
     """Link ~/.local/bin/olivercode to this checkout and add the PATH block where ~/.local/bin is not on the PATH.
     Returns the status lines to print. A link to another checkout, or a dead one, is replaced, so a moved checkout
-    leaves no stale path. A file or link that is not an olivercode launcher is backed up like the shim."""
+    leaves no stale path. A file or link that is not an olivercode launcher is backed up the same way as any file install replaces."""
     path, target = launcher_path(), launcher_target(oc_root)
     out: list[str] = []
     if path.is_symlink() and Path(os.readlink(path)) == target:

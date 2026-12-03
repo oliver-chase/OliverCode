@@ -25,7 +25,7 @@ from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo
 from lib.cli import COMMANDS, first_sentence
 from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                                low_window, low_window_note, role_line)
-from lib import queue_shim as _queue_shim
+from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
 from lib.skill_links import broken_links as _broken_links
@@ -76,7 +76,7 @@ OWNER_STEPS = """Steps only you can take, which install cannot do for you (skip 
 
 
 def closing_lines(oc_root: Path) -> str:
-    """Install's last lines on every install: the status steps from `olivercode guide status` and a pointer to the adoption skill (#1059)."""
+    """Install's last lines on every install: the status steps from `olivercode guide status` and a pointer to the adoption skill."""
     steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps(oc_root))
     return f"""Follow a run from a terminal (`olivercode guide status` prints these steps again)
 {steps}
@@ -138,7 +138,7 @@ def _read_record(claude_dir: Path) -> dict | None:
 
 
 # shortcut: only these files and definitions count as install code, with the hook registrations in claude_settings; add one when install sets up something from it
-SETUP_FILES = ("scripts/lib/cmd_install.py", "scripts/lib/claude_settings.py", "scripts/lib/queue_shim.py", "scripts/lib/launchd.py")
+SETUP_FILES = ("scripts/lib/cmd_install.py", "scripts/lib/claude_settings.py", "scripts/lib/launcher.py", "scripts/lib/launchd.py")
 # Files that change for other reasons too, so only the definitions install writes from count: the compaction window and the scheduled jobs.
 SETUP_DEFINITIONS = {"scripts/lib/health_checks.py": ("AUTO_COMPACT_KEY", "AUTO_COMPACT_WINDOW"),
                      "scripts/lib/maintain.py": ("LABEL", "job_python", "plist"),
@@ -153,7 +153,7 @@ def _definitions(path: Path, names: tuple[str, ...]) -> str:
 
 
 def setup_stamp(oc_root: Path) -> str:
-    """A digest of what install sets up from this checkout: SETUP_FILES, SETUP_DEFINITIONS and the names of the shipped skills (#1824)."""
+    """A digest of what install sets up from this checkout: SETUP_FILES, SETUP_DEFINITIONS and the names of the shipped skills."""
     digest = hashlib.sha256()
     for path in (oc_root / name for name in SETUP_FILES):
         digest.update(hashlib.sha256(path.read_bytes() if path.is_file() else b"").digest())
@@ -164,7 +164,7 @@ def setup_stamp(oc_root: Path) -> str:
 
 
 def install_is_behind(claude_dir: Path, oc_root: Path) -> bool:
-    """True when an install record exists and its stamp is not this checkout's, as after a record from a release that wrote none (#1824)."""
+    """True when an install record exists and its stamp is not this checkout's, as after a record from a release that wrote none."""
     record = _load_record(claude_dir)
     return record is not None and record.get("stamp") != setup_stamp(oc_root)
 
@@ -173,7 +173,7 @@ WALKTHROUGH = "Ask Claude for a walkthrough of these, or run `olivercode guide t
 
 
 def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
-    """Each command, skill and mode this checkout ships, by kind: name -> the one line `olivercode guide tour` gives it (#1825)."""
+    """Each command, skill and mode this checkout ships, by kind: name -> the one line `olivercode guide tour` gives it."""
     commands: dict[str, str] = {}
     for cmd, desc in COMMANDS:
         commands.setdefault(cmd.split()[1], first_sentence(desc))
@@ -249,7 +249,7 @@ def _unused(path: Path, sep: str) -> Path:
 
 
 class Job(NamedTuple):
-    """A job install schedules, with the words install, health and the session start check say about it (#1597)."""
+    """A job install schedules, with the words install, health and the session start check say about it."""
     name: str
     module: object  # holds LABEL and schedule()
     command: str  # `olivercode <command> --schedule` loads it
@@ -276,8 +276,8 @@ def install_jobs() -> tuple[Job, ...]:
 
 
 def _schedule_jobs() -> None:
-    """Load each job of install_jobs (#704, #1395) and list it with when it runs and what it changes. Jobs load only on a Mac and only
-    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand (#1597)."""
+    """Load each job of install_jobs and list it with when it runs and what it changes. Jobs load only on a Mac and only
+    for the real home folder, so a test or a relocated HOME never loads one. Off macOS it lists what to run by hand."""
     if not launchd.supported():
         print("  [JOB] No job was scheduled, because scheduling uses launchd, which only macOS has. Run these by hand:")
         for job in install_jobs():
@@ -369,8 +369,8 @@ def _boot_out(folder: Path, labels, run) -> list[str]:
 
 def remove_jobs(oc_root: Path, home: Path | None = None, run=subprocess.run, stale_only: bool = False) -> list[str]:
     """Boot out and delete every com.olivercode.* launchd job this checkout can create, and any other com.olivercode.* plist
-    whose command runs this checkout's scripts/olivercode (a job from a newer or older version). Returns the labels it removed (#1272).
-    With stale_only, a job this code defines stays and only the others go, which is what install does (#1284).
+    whose command runs this checkout's scripts/olivercode (a job from a newer or older version). Returns the labels it removed.
+    With stale_only, a job this code defines stays and only the others go, which is what install does.
     Cron and systemd entries are never written by this code, so there is nothing to remove off macOS."""
     if not launchd.supported():
         return []
@@ -398,7 +398,8 @@ def _install_automode(settings_path: Path) -> bool:
     block = _claude_settings.automode_block()
     if not owner_terminal():
         try:
-            current = json.loads(settings_path.read_text()) if settings_path.is_file() and settings_path.read_text().strip() else {}
+            text = settings_path.read_text() if settings_path.is_file() else ""
+            current = json.loads(text) if text.strip() else {}
         except (OSError, ValueError):
             current = {}
         if _claude_settings.automode_missing(current):
@@ -440,7 +441,7 @@ def _allow_added() -> list[str]:
 
 def _record_install(memory: bool, allow: list[str]) -> None:
     """Record what install set, so uninstall takes out only that. A rule the owner already had is never in `allow`. Say so when it set
-    autoMemoryEnabled false, and how to turn it back on (#1686)."""
+    autoMemoryEnabled false, and how to turn it back on."""
     prev = _install_record()
     old = prev.get("allow") or []
     rules = [*old, *(a for a in allow if a not in old)]
@@ -448,12 +449,12 @@ def _record_install(memory: bool, allow: list[str]) -> None:
         return
     (failure_log.home() / AUTO_MEMORY_RECORD).write_text(json.dumps({"added": memory or prev.get("added") is True, "allow": rules}) + "\n")
     if memory:
-        print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory, not auto memory. "
+        print("  [SET] autoMemoryEnabled false in ~/.claude/settings.json: sessions read this checkout's memory. "
               'To turn auto memory back on, set "autoMemoryEnabled": true there.')
 
 
 def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
-    """True when install may set autoMemoryEnabled false (#1686): this checkout keeps the memory sessions read, and the settings name no
+    """True when install may set autoMemoryEnabled false: this checkout keeps the memory sessions read, and the settings name no
     value for it. Auto memory already written under ~/.claude/projects holds the setting back, and install says how many folders hold it."""
     if not _claude_settings.keeps_memory(oc_root):
         return False
@@ -474,7 +475,7 @@ def _auto_memory_plan(oc_root: Path, claude_dir: Path) -> bool:
 
 def _set_auto_compact(settings_path: Path) -> None:
     """Set the auto-compact window when nothing sets one or turns auto-compaction off, or move the window install set earlier, and record
-    it so uninstall takes out only that. Any other choice stays and is named; a lower window also names its fix (#1749, #1758, #1816)."""
+    it so uninstall takes out only that. Any other choice stays and is named; a lower window also names its fix."""
     recorded = auto_compact_record().get("window")
     choices = compaction_choices(settings_path.parent)
     if choices and choices != [f"{AUTO_COMPACT_KEY} {recorded}"]:
@@ -494,7 +495,7 @@ def _set_auto_compact(settings_path: Path) -> None:
 
 
 def _remove_auto_compact(settings_path: Path) -> None:
-    """Take out the auto-compact window install recorded. A value changed since stays (#1749)."""
+    """Take out the auto-compact window install recorded. A value changed since stays."""
     window = auto_compact_record().get("window")
     if window is None:
         return
@@ -518,7 +519,7 @@ def _prior_checkout(oc_root: Path, claude_dir: Path) -> Path | None:
 
 
 def _inherit_local_config(oc_root: Path, claude_dir: Path) -> None:
-    """A checkout with no olivercode.local.json copies the one from the checkout ~/.claude/CLAUDE.md links to, when that is another checkout (#1282).
+    """A checkout with no olivercode.local.json copies the one from the checkout ~/.claude/CLAUDE.md links to, when that is another checkout.
     Runs before the links move and before anything reads the config. An existing file is never overwritten."""
     dest = local_path()
     prior = _prior_checkout(oc_root, claude_dir)
@@ -535,8 +536,8 @@ MEMORY_FOLDERS = (".claude-optimization/memory", "state")
 
 
 def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
-    """A checkout with no memory or state folder links to the one in the checkout ~/.claude/CLAUDE.md links to (#1554), else to the
-    main checkout of the same repo (#1575), since sessions read $OC/.claude-optimization/memory and $OC/state. One copy is kept: nothing
+    """A checkout with no memory or state folder links to the one in the checkout ~/.claude/CLAUDE.md links to, else to the
+    main checkout of the same repo, since sessions read $OC/.claude-optimization/memory and $OC/state. One copy is kept: nothing
     is copied, and a folder the checkout already holds stays as it is. A first install in the main checkout links nothing."""
     sources = [s for s in (_prior_checkout(oc_root, claude_dir), placement.main_checkout(oc_root)) if s is not None]
     for name in MEMORY_FOLDERS:
@@ -550,7 +551,7 @@ def _inherit_memory(oc_root: Path, claude_dir: Path) -> None:
 
 
 def _checkout_of(root: Path, name: str) -> Path | None:
-    """The main checkout under repoRoot whose GitHub origin is the repo `name`: where a repoPaths entry points once its folder has moved (#1295)."""
+    """The main checkout under repoRoot whose GitHub origin is the repo `name`: where a repoPaths entry points once its folder has moved."""
     for path in sorted(placement.checkouts(root)):
         slug = repo_state.origin(path)
         if slug and slug.split("/")[1].lower() == name.lower() and not placement.is_worktree(path):
@@ -559,8 +560,8 @@ def _checkout_of(root: Path, name: str) -> Path | None:
 
 
 def _converge_local_config() -> list[str]:
-    """Bring olivercode.local.json in line with this version (#1295). A key the version does not read is removed, a repoPaths
-    entry whose folder is gone points at the checkout of that repo under repoRoot or is kept with a warning (#1873: an unmounted
+    """Bring olivercode.local.json in line with this version. A key the version does not read is removed, a repoPaths
+    entry whose folder is gone points at the checkout of that repo under repoRoot or is kept with a warning (an unmounted
     drive must not drop a repo), and a list names each repo once.
     The file is copied to the backups folder before the first change. Returns one line per change and warning, or none."""
     path = local_path()
@@ -614,7 +615,7 @@ def _converge_local_config() -> list[str]:
 
 def board_config(path: Path) -> dict | None:
     """The repo's own board config, or None. A config that is absent, still the example's, or names another owner's repo counts as
-    absent, so backlog-setup writes this repo's own (#1013). A repo with no origin remote has nothing to compare, so its config stands."""
+    absent, so backlog-setup writes this repo's own. A repo with no origin remote has nothing to compare, so its config stands."""
     from lib import backlog_setup
     config = backlog_setup.load_config(backlog_setup.config_path(path))
     slug = backlog_setup.origin_owner_name(path)
@@ -624,8 +625,8 @@ def board_config(path: Path) -> dict | None:
 
 
 def board_step(repos: list[tuple[str, Path]]) -> str:
-    """Install's board step (#994). With gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose
-    backlog config is absent, still the example's or another owner's (#1013), names that config in the repo's CLAUDE.md and prints the board
+    """Install's board step. With gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose
+    backlog config is absent, still the example's or another owner's, names that config in the repo's CLAUDE.md and prints the board
     URL. A repo with its own valid config is left alone. Returns the line that stopped the step before any board, or "" when it ran."""
     from lib import backlog_setup, board_api
     from lib.cmd_fleet import command_backlog_setup
@@ -653,7 +654,7 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
             clean = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--", "CLAUDE.md"], capture_output=True, text=True).stdout.strip() == ""
             claude.write_text(claude.read_text(encoding="utf-8", errors="ignore") + f"\nBacklog config: `{rel}` names this repo's board.\n", encoding="utf-8")
             if clean:  # commit the line by explicit path so it does not sit as a stray change (#1035)
-                subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "Name the backlog config in CLAUDE.md (#1035)", "--", "CLAUDE.md"], capture_output=True)
+                subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "Name the backlog config in CLAUDE.md", "--", "CLAUDE.md"], capture_output=True)
         if config is None:
             print(f"{name}: the board was not confirmed. Run `olivercode backlog-setup {path}` to see why")
         else:
@@ -679,7 +680,7 @@ def command_install(oc_root: Path) -> int:
     the links it wrote in ~/.claude/.olivercode-install.json so uninstall need not guess.
 
     Every exit writes one `install` row to the run log with the exit code and, on a failure, a fixed word for the step: the one
-    that raised or stopped install, else the first that failed while install went on (#1731).
+    that raised or stopped install, else the first that failed while install went on.
     """
     at, failed = ["live-copy"], []  # the step in progress, and each step that failed while install went on
     code = None  # stays None when a step raises
@@ -738,7 +739,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     moved_links = _dangling_from_install(claude_dir, oc_root)
 
     def _link(target: Path, source: Path, keep_own: bool = False) -> str:
-        """Point target at source. Returns a one-word status. With keep_own, a file or link the user put there stays as it is (#719)."""
+        """Point target at source. Returns a one-word status. With keep_own, a file or link the user put there stays as it is."""
         if keep_own and (target.exists() or target.is_symlink()) and not (target.is_symlink() and (_is_managed_rule(target) or target.resolve() == source.resolve())):
             return "kept"
         if target.is_symlink():
@@ -805,7 +806,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
 
     at[0] = "launcher"
     try:
-        for line in _queue_shim.install_launcher(oc_root, backups):
+        for line in _launcher.install_launcher(oc_root, backups):
             print(line)
     except OSError as exc:
         print(f"  [FAIL] `olivercode` could not be put on the PATH ({exc}); run `olivercode install` again once it is fixed")
@@ -822,11 +823,15 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
         result = _claude_settings.install(settings_path, auto_memory=memory)
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
         _record_install(memory, [a for a in lacking if a not in _claude_settings.missing_allow(settings_path)])
-        _set_auto_compact(settings_path)
     except ValueError as exc:  # invalid JSON, or a shape the merge would have to guess at
         print(f"  [FAIL] ~/.claude/settings.json could not be merged ({exc}); left as it is, hooks not installed")
         failed.append("settings")
     else:
+        try:
+            _set_auto_compact(settings_path)
+        except ValueError as exc:  # its own message: the hooks are already in
+            print(f"  [FAIL] auto-compact window not set in ~/.claude/settings.json ({exc})")
+            failed.append("settings")
         at[0] = "automode"
         if _install_automode(claude_dir / "settings.json"):
             failed.append("automode")
@@ -947,7 +952,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
 
     `core.hooksPath` is unset in this checkout, each private repo and each adopted repo where it names `.githooks`,
     the value sync-hooks set; a value the owner set elsewhere stays. The home folder (run log,
-    owner queue, decision ledger) goes last, to the Trash, so it can still be restored.
+    owner queue, decision ledger) goes last, to the Trash on a Mac, so it can still be restored.
     """
     claude_dir = _claude_dir()
     skills_dir = claude_dir / "skills"
@@ -1013,7 +1018,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     if not jobs:
         print("  [ABSENT] launchd jobs")
 
-    for line in _queue_shim.uninstall_launcher(oc_root):
+    for line in _launcher.uninstall_launcher(oc_root):
         print(line)
 
     named = [("OliverCode", oc_root), *private_repos().items()]
@@ -1024,7 +1029,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
         print(line)
 
     leftovers = [b for name in RULE_LINKS for b in _backups(claude_dir / name)]
-    leftovers += _backups(_queue_shim.launcher_path())
+    leftovers += _backups(_launcher.launcher_path())
     if skills_dir.is_dir():
         leftovers += sorted(b for b in skills_dir.iterdir() if BACKUP_SUFFIX in b.name)
     (claude_dir / INSTALL_RECORD).unlink(missing_ok=True)
@@ -1041,10 +1046,12 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     print(f"Uninstall finished: {len(jobs)} scheduled job(s) removed.")
     home = failure_log.home_path()
     broken_home = False
-    if home.is_symlink() or home.exists():
+    if (home.is_symlink() or home.exists()) and sys.platform != "darwin":
+        print(f"  [KEPT] OliverCode home {home} is left in place: uninstall moves it to the Trash on a Mac only")
+    elif home.is_symlink() or home.exists():
         try:
             trashed = _trash(home)
-            print(f"OliverCode home moved to the Trash: {trashed}")
+            print(f"OliverCode home moved to the Trash: {trashed}. Finder hides dotfiles there, so press Cmd+Shift+. in the Trash to see it")
         except OSError as exc:
             print(f"  [FAIL] {home} could not be moved to the Trash ({exc}); left as it is")
             broken_home = True

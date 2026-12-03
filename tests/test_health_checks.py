@@ -936,6 +936,18 @@ class TestGhVersion(unittest.TestCase):
         self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.60.0 (x)"))))
         self.assertIsNone(cli.gh_problem(mock.Mock(side_effect=FileNotFoundError)))
 
+    def test_a_warning_is_named_a_warning_and_a_skipped_check_is_named_as_missing_context(self):
+        from lib import cmd_health
+        tally = cmd_health._HealthTally()
+        with contextlib.redirect_stdout(io.StringIO()):
+            tally.ok("one")
+            tally.warn("no policy")
+        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above); nothing failed", tally.summary())
+        tally.add(0, 0, 2)
+        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
+        tally.add(0, 1, 0)
+        self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 1 warning"))
+
 
 class TempFolder(HealthBase):
     """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings
 from lib.cmd_guide import SETTING_LINES
-from lib import queue_shim as _queue_shim
+from lib import launcher as _launcher
 from lib.health_checks import (
     _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_standards, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
     _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder, _check_temp_folder,
@@ -46,12 +45,13 @@ class _HealthTally:
     WARN does not fail the run: a standalone clone missing local-only context
     (control plane, private repos) must still exit 0 (see docs/SETUP.md).
 
-    WARN is counted apart from OK, so the summary claims only the checks that verified
-    something, and a skipped check never reads as a pass.
+    WARN and a skipped check are counted apart from OK, so the summary claims only the checks that verified
+    something, names each warning as a warning, and a skipped check never reads as a pass.
     """
 
     def __init__(self) -> None:
         self.passed = 0
+        self.warned = 0
         self.skipped = 0
         self.failed = 0
 
@@ -61,7 +61,7 @@ class _HealthTally:
 
     def warn(self, msg: str) -> None:
         print(f"  [WARN] {msg}")
-        self.skipped += 1
+        self.warned += 1
 
     def fail(self, msg: str) -> None:
         print(f"  [FAIL] {msg}")
@@ -74,12 +74,13 @@ class _HealthTally:
 
     def summary(self) -> str:
         """One line that never overstates what was checked."""
-        if self.failed:
-            return (f"UNHEALTHY — {self.failed} failed, {self.passed} passed"
-                    + (f", {self.skipped} skipped" if self.skipped else ""))
+        notes = ([f"{self.warned} warning{'s' if self.warned != 1 else ''} (see WARN above)"] if self.warned else [])
         if self.skipped:
-            return (f"HEALTHY — {self.passed} checks passed, {self.skipped} skipped for "
-                    f"missing context (see WARN above); nothing failed")
+            notes.append(f"{self.skipped} skipped for missing context")
+        if self.failed:
+            return f"UNHEALTHY — {self.failed} failed, {self.passed} passed" + "".join(f", {note}" for note in notes)
+        if notes:
+            return f"HEALTHY — {self.passed} checks passed, {', '.join(notes)}; nothing failed"
         return f"HEALTHY — {self.passed} checks passed"
 
 
@@ -122,7 +123,7 @@ def command_health() -> int:
             t.fail(f"~/.claude/settings.json permissions.allow lacks {', '.join(no_allow)} — run `olivercode install`")
         else:
             t.ok("permissions.allow holds the tools a session needs")
-        gap = _queue_shim.launcher_problem(OC_ROOT)
+        gap = _launcher.launcher_problem(OC_ROOT)
         if gap:
             t.fail(gap)
         else:
@@ -131,8 +132,6 @@ def command_health() -> int:
     t.add(*_check_auto_compact(_claude_dir()))
     t.add(*_check_chat_start(_claude_dir()))
     t.add(*_check_scheduled_jobs())
-    otel = bool(os.environ.get("CLAUDE_CODE_ENABLE_TELEMETRY")) and any(k.startswith("OTEL_") for k in os.environ)
-    print("  [INFO] Claude Code telemetry export is " + ("configured in this environment" if otel else "not configured in this environment"))
 
     print("\nCheckouts and queues:")
     from lib import maintain
