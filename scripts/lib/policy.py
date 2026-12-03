@@ -114,9 +114,20 @@ def unwrap(words: list[str]) -> tuple[list[str], list[str]]:
     return env, words
 
 
-def _segments(command: str):
+def _normalize(command: str) -> str:
+    """The line with each heredoc body cut to its first line and the FD redirections dropped."""
     command = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
-    return lex(FD_FILE.sub(r"\1", FD_COPY.sub("", command)))
+    return FD_FILE.sub(r"\1", FD_COPY.sub("", command))
+
+
+def _segments(command: str):
+    return lex(_normalize(command))
+
+
+def _c_script(rest: list[str]) -> str | None:
+    """The command string after -c, alone or in a flag cluster such as -lc or -ic, in a shell's words."""
+    idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
+    return rest[idx + 1] if idx is not None and idx + 1 < len(rest) else None
 
 
 def lex(command: str):
@@ -198,19 +209,16 @@ def _commands_with_env(command: str, depth: int = 0, download: bool = False):
         if name == "eval":
             yield from _commands_with_env(" ".join(rest), depth + 1, download)
         elif name in SHELLS:
-            # -c alone or in a flag cluster such as -lc or -ic: the next word is the command string.
-            idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
-            if idx is not None and idx + 1 < len(rest):
-                yield from _commands_with_env(rest[idx + 1], depth + 1, download)
+            script = _c_script(rest)
+            if script is not None:
+                yield from _commands_with_env(script, depth + 1, download)
 
 
 def _view(command: str) -> str:
     """The command line as its parsed words, operators kept. A quoted word that holds a space or an operator has them
     replaced by a placeholder, so text inside a commit message or an echo cannot match a pattern that reads the structure
     of the line, while an option such as `-c "core.hooksPath=x"` reads the same quoted or not."""
-    command = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
-    command = FD_FILE.sub(r"\1", FD_COPY.sub("", command))
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=OPERATOR_CHARS)
+    lexer = shlex.shlex(_normalize(command), posix=True, punctuation_chars=OPERATOR_CHARS)
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     out = []
     for token in lexer:
@@ -230,9 +238,9 @@ def _pattern_views(command: str, depth: int = 0) -> list[str]:
                 if name == "eval":
                     views += _pattern_views(" ".join(rest), depth + 1)
                 elif name in SHELLS:
-                    idx = next((i for i, w in enumerate(rest) if w[:1] == "-" and w[1:2] != "-" and "c" in w[1:]), None)
-                    if idx is not None and idx + 1 < len(rest):
-                        views += _pattern_views(rest[idx + 1], depth + 1)
+                    script = _c_script(rest)
+                    if script is not None:
+                        views += _pattern_views(script, depth + 1)
             for body in _shell_heredoc_bodies(command):
                 views += _pattern_views(body, depth + 1)
         return views
@@ -348,12 +356,6 @@ def _force_push(rest: list[str]) -> bool:
 def _skips_hooks(rest: list[str]) -> bool:
     """--no-verify, or --no-verify=..., among the push flags (a refspec never starts with a dash)."""
     return any(w == "--no-verify" or w.startswith("--no-verify=") for w in rest)
-
-
-def _branch_override(env: list[str]) -> bool:
-    """ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`. The text inside an
-    echo or a commit message, and the prefix of another command in the line, does not lift the branch gate."""
-    return "ALLOW_BRANCH_PUSH=1" in env
 
 
 def command_dir(command: str) -> tuple[str, str]:
@@ -646,7 +648,9 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:
                 return Decision("deny", "git push --delete", f"A push that deletes {gone[0]} destroys the default branch on the remote, so the policy denies it. See docs/RULES.md, Execution.")
-        if name == "git" and sub == "push" and not _branch_override(env):
+        # ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`, lifts the
+        # branch gate. The text inside an echo or a commit message, and the prefix of another command, does not.
+        if name == "git" and sub == "push" and "ALLOW_BRANCH_PUSH=1" not in env:
             stray = [b for b in _pushed_branches(rest, repo) if b not in (default, "main", "master")]
             if stray:
                 return Decision("deny", "git push branch", BRANCH_PUSH_MESSAGE.format(branch=stray[0], default=default))
