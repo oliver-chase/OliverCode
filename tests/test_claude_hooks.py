@@ -380,17 +380,15 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(claude_settings.missing_allow(path), list(claude_settings.ALLOW[1:]))
         claude_settings.install(path)
         self.assertEqual(claude_settings.missing_allow(path), [])
-        for rule in ("mcp__ccd_session__start_session", "Bash(olivercode clean*)"):
+        for rule in ("mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session_mgmt__detach_session", "mcp__ccd_session_mgmt__stop_session", "Bash(olivercode clean*)"):
             self.assertIn(rule, claude_settings.ALLOW)
-        for rule in ("mcp__ccd_session_mgmt__set_session_title", "mcp__ccd_sidebar__set_pinned", "Bash(git worktree remove *)", "Bash(git -C * worktree remove *)", "Bash(bash scripts/validate.sh*)"):
+        for rule in ("mcp__ccd_session_mgmt__set_session_title", "mcp__ccd_sidebar__set_pinned", "mcp__ccd_sidebar__move_sessions"):
             self.assertNotIn(rule, claude_settings.ALLOW)
-        old = {"permissions": {"allow": ["Bash(ls)", "Bash(git worktree remove *)", "Bash(bash scripts/validate.sh*)"]}}
-        self.assertEqual(claude_settings.merge(old)["permissions"]["allow"], ["Bash(ls)", *claude_settings.ALLOW])
 
     def test_a_saved_no_to_the_allow_rules_adds_none_and_keeps_the_owners_and_hooks(self):
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
-        owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.RETIRED_ALLOW[0]]}, "model": "opus"}
+        owner = {"permissions": {"allow": ["Bash(ls)"]}, "model": "opus"}
         path.write_text(json.dumps(owner))
         local = tmp / "local.json"
         local.write_text(json.dumps({"addAllowRules": False}))

@@ -41,8 +41,8 @@ TIMEOUT_S = 10
 # auto memory Claude Code would write is redundant and its instructions cost tokens. Install sets it false (#1686).
 AUTO_MEMORY = "autoMemoryEnabled"
 MEMORY_DIR = ".claude-optimization/memory"
-# Tools a session needs without a permission prompt: session control, the sidebar, worktree cleanup and the repo's
-# own validation. Install adds the ones the owner lacks to permissions.allow beside the owner's entries, records them, and
+# Tools a session needs without a permission prompt: session control, worktree cleanup and the repo's own validation.
+# Install adds the ones the owner lacks to permissions.allow beside the owner's entries, records them, and
 # uninstall takes out only those (#1859); health reports any missing.
 ALLOW = (
     "mcp__ccd_session__start_session",
@@ -50,15 +50,10 @@ ALLOW = (
     "mcp__ccd_session_mgmt__stop_session",
     "mcp__ccd_session_mgmt__send_message",
     "mcp__ccd_session_mgmt__detach_session",
-    "mcp__ccd_sidebar__move_sessions",
     "SendMessage",
     "Bash(olivercode clean*)",
     "Bash(git worktree prune*)",
 )
-
-# Entries an older install wrote that a later one no longer pre-approves: `worktree remove *` matches --force, and
-# `validate.sh*` runs whatever script the repo in front of the session ships. Install takes them back out.
-RETIRED_ALLOW = ("Bash(git worktree remove *)", "Bash(git -C * worktree remove *)", "Bash(bash scripts/validate.sh*)")
 
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
@@ -67,7 +62,6 @@ ALLOW_WHY = {
     "mcp__ccd_session_mgmt__stop_session": "stop a builder session that was started for a story",
     "mcp__ccd_session_mgmt__send_message": "send a message to another session",
     "mcp__ccd_session_mgmt__detach_session": "detach a session from its window",
-    "mcp__ccd_sidebar__move_sessions": "move sessions between sidebar groups",
     "SendMessage": "continue a subagent that already ran",
     "Bash(olivercode clean*)": "remove the merged, clean worktrees, and keep any that hold unlanded work",
     "Bash(git worktree prune*)": "clear the records of worktrees already deleted",
@@ -204,7 +198,7 @@ def _write(settings_path: Path, settings: dict) -> None:
 
 def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True, auto_memory: bool = False) -> dict:
     """Return settings with OliverCode's hooks current and every other key and hook unchanged.
-    `allow_rules` False adds no ALLOW entry (the owner's no, #1704); retired entries still go.
+    `allow_rules` False adds no ALLOW entry (the owner's no, #1704).
     `auto_memory` adds AUTO_MEMORY false when the checkout keeps its memory and the settings name no value for it (#1686).
     Raises ValueError for a settings shape it cannot merge into."""
     _check_shape(settings)
@@ -222,7 +216,6 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
     if not isinstance(perms, dict) or not isinstance(perms.get("allow", []), list):
         raise ValueError('"permissions.allow" is not a list')
     allow = perms.setdefault("allow", [])
-    allow[:] = [a for a in allow if a not in RETIRED_ALLOW]
     if allow_rules:
         allow.extend(a for a in ALLOW if a not in allow)
     if auto_memory and keeps_memory(hooks_dir.parent.parent):
