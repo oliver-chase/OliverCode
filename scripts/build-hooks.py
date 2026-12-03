@@ -23,7 +23,7 @@ FAILURE_LOG = OC_ROOT / "core" / "hooks" / "failure-log.sh"
 # The secret patterns live once and fill both the commit gate and the push hook.
 SECRET_PATTERNS = OC_ROOT / "core" / "hooks" / "secret-patterns.sh"
 PRE_PUSH = OC_ROOT / "core" / "hooks" / "pre-push.sh"
-PRE_PUSH_TARGETS = ("core/templates/project/pre-push",)
+PRE_PUSH_TARGET = "core/templates/project/pre-push"
 # The commit-msg hook is a hook of its own, because git shows a commit message only to
 # commit-msg and never to pre-commit. Every variant gets the same one.
 COMMIT_MSG_HEADER = """#!/usr/bin/env bash
@@ -35,7 +35,7 @@ set -euo pipefail
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 """
-COMMIT_MSG_TARGETS = ("core/templates/project/commit-msg",)
+COMMIT_MSG_TARGET = "core/templates/project/commit-msg"
 COMMIT_MSG_HEADER += FAILURE_LOG.read_text(encoding="utf-8") + 'GATE_NAME="Commit message"\n'
 
 TITLES = {
@@ -94,9 +94,8 @@ def main() -> int:
     pre_push = PRE_PUSH.read_text(encoding="utf-8").replace(
         "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8"))
     builds = {rel: build(spec) for rel, spec in VARIANTS.items()}
-    builds.update({rel: pre_push for rel in PRE_PUSH_TARGETS})
-    commit_msg = COMMIT_MSG_HEADER + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
-    builds.update({rel: commit_msg for rel in COMMIT_MSG_TARGETS})
+    builds[PRE_PUSH_TARGET] = pre_push
+    builds[COMMIT_MSG_TARGET] = COMMIT_MSG_HEADER + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
     for rel, text in builds.items():
         path = OC_ROOT / rel
         if path.is_file() and path.read_text(encoding="utf-8") == text and os.access(path, os.X_OK):
