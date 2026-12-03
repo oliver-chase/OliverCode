@@ -1,7 +1,7 @@
 """Reads a Project board and a repo's issues through GitHub's REST API, which spends the core budget and leaves the
 shared GraphQL budget (`scripts/lib/gh_budget.py`) alone. The results are shaped like the `gh` GraphQL commands'
-output, so `check_board_hygiene.py` reads either. Every reader returns None when REST cannot read the target, and the
-caller then falls back to the GraphQL command.
+output, so `check_board_hygiene.py` reads either. Every reader returns None when REST cannot read the target. A board read has no
+GraphQL fallback (#1310), and only the issue list falls back to the GraphQL command.
 """
 
 from __future__ import annotations

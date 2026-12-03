@@ -125,7 +125,7 @@ class BatchProject(unittest.TestCase):
         err = io.StringIO()
         self.assertEqual(2, bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=err, out=io.StringIO()))
         self.assertEqual(1, len(err.getvalue().strip().splitlines()))
-        self.assertIn("the Area field is gone", err.getvalue())
+        self.assertIn("area='fleet-wide' is not in the config", err.getvalue())
         self.assertFalse((Path(self.tmp.name) / "gh-project-queue.json").exists())
 
     def test_unknown_config_value_refuses_before_queueing(self):

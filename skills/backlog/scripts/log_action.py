@@ -32,7 +32,6 @@ CLAIM_HOURS = 2
 OWN_PEOPLE = ("OWNER", "MEMBER", "COLLABORATOR")
 HASH = re.compile(r"^[0-9a-f]{7,40}$")
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
-COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
 
 
 _guard_write_used = False  # True once this run has left out the one write the guard counted for its command
