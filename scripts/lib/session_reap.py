@@ -1,19 +1,18 @@
 """Reads what the desktop app and the process table say about a chat, for the commands that name one (#1613).
 
-`newest_record` gives a chat's newest app record and raises Keep when none can be read. `track_agents` keeps the background agents a transcript still runs,
+`track_agents` keeps the background agents a transcript still runs,
 which the helper guard counts. `table`, `commands` and `tree` list the live processes and what runs under a process, and `work` says which process does real
 work, for the health and storage reports.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 from pathlib import Path
 
-from lib import schedules, usage_sessions
+from lib import usage_sessions
 
 INLINE = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # a shell's or Python's command given as text
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
@@ -21,32 +20,6 @@ VALIDATORS = {"validate.sh", "run-tests.sh", "validate_gates.py", "smoke_runner.
 RUNNERS = {"unittest", "pytest", "py.test", "jest", "jest.js", "vitest", "vitest.mjs", "mocha", "playwright", "rspec", "phpunit", "ctest", "tox", "xcodebuild"}
 PACKAGE_TOOLS = {"npm", "npm-cli.js", "pnpm", "pnpm.cjs", "yarn", "yarn.js"}
 CHECK_NAMES = re.compile(r"(test|validate|check)(:.*)?")
-
-
-class Keep(Exception):
-    """Raised when a chat's app record cannot be read, so the commands that name the chat print why."""
-
-
-def app_record(app: str) -> list[dict]:
-    """The desktop app's records whose sessionId is `app`."""
-    found = []
-    for path in schedules.sessions_dir().glob("*/*/local_*.json"):
-        if path.stem != app:
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise Keep(f"its app record cannot be read: {exc}") from exc
-        if isinstance(data, dict) and data.get("sessionId") == app:
-            found.append(data)
-    if not found:
-        raise Keep("its app record cannot be read: none names it")
-    return found
-
-
-def newest_record(app: str) -> dict:
-    """The newest of the desktop app's records for the chat `app`. Raises Keep when none can be read."""
-    return max(app_record(app), key=lambda r: r.get("lastActivityAt") or 0)
 
 
 def _when(value) -> float | None:
