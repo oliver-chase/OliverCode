@@ -30,6 +30,7 @@ USAGE = "Usage: olivercode dispatch N [--from SID] [--dry-run] | olivercode disp
 HEADLESS_RULES = """Builder rules:
 - Commit on the branch only, by explicit path, and reference the story as (#{n}) in every message
 - Commit and stop. The runner validates the commit, lands it with `olivercode land`, logs the story and closes it, so you never validate, land, log or close
+- Your report needs a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name. The runner's validation does not replace them, and the reviewer rejects a report without them
 - Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
 - When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run

@@ -147,7 +147,7 @@ class FakeIo:
         out = script.pop(0) if script else {"done": True, "reason": "ok", "tokens": self.tokens}
         with self.lock:
             self.active.discard(n)
-        return {"tokens": self.tokens, **out}
+        return {"tokens": self.tokens, "summary": "Run output: ok", **out}
 
     def commits(self, wt): return getattr(self, "commit_count", 1)
     def stack(self, items):
@@ -406,7 +406,7 @@ class DrainCase(unittest.TestCase):
         refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."
         for queued in (True, False):  # the landing queue's refusal and the builder loop's own landing
             with self.subTest(queued=queued):
-                io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a"}]})
+                io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a\nRun output: ok"}]})
                 io.land_refusals = [refusal]
                 notes, build = [], io.build
                 io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
@@ -416,6 +416,14 @@ class DrainCase(unittest.TestCase):
                     cmd_drain.work_story(io, issue(1), state())
                 self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{refusal}"], notes)
                 self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
+
+    def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
+        io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})
+        notes, build = [], io.build
+        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        self.run_drain(io)
+        self.assertEqual(["", cmd_drain.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
+        self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
 
     def test_one_committed_story_lands_with_no_stack(self):  # #1317
         io = FakeIo([issue(1)], cap=1)
@@ -1710,7 +1718,7 @@ class TestRealIo(unittest.TestCase):
                 (wt / "rest.py").write_text("y = 2\n")
                 git(wt, "add", "rest.py")
                 git(wt, "commit", "-qm", "Finish the thing (#7)")
-            return {"done": True, "tokens": 1, "summary": "The story is not finished."}
+            return {"done": True, "tokens": 1, "summary": "The story is not finished.\nRun output: ok"}
 
         def land(worktree, n):
             self.assertTrue(cmd_drain.cmd_land.squash(worktree, str(n), mock.Mock()))
@@ -1856,7 +1864,7 @@ class TestRealIo(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "{}", "")
 
         self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
-        self.io.build = lambda *a: {"done": True, "tokens": 1}
+        self.io.build = lambda *a: {"done": True, "tokens": 1, "summary": "Run output: ok"}
         self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda n: False
         self.io.land = lambda wt, n: (False, "RESULT validate-failed")
         with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(cmd_drain, "notify"), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
