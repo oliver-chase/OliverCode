@@ -53,7 +53,7 @@ class SharedState(StateCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_WRITES_PER_HOUR": "lots"}):
             self.assertEqual(7, gh_budget._env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 7))
 
-    def test_two_noted_limits_keep_the_longer_hold(self):
+    def test_two_noted_limits_written_at_once_both_stay(self):
         together(lambda: gh_budget.note_limit(seconds=100, resources=("rest",), fetch=lambda: {}),
                  lambda: gh_budget.note_limit(seconds=900, resources=("graphql",), fetch=lambda: {}))
         self.assertTrue(gh_budget.blocked_until("rest") and gh_budget.blocked_until("graphql"))

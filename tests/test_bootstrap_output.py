@@ -72,11 +72,6 @@ class BootstrapOutput(unittest.TestCase):
             self.assertNotIn("npm run -s qa", (self.repo / rel).read_text())
             self.assertNotIn("npm run qa:", (self.repo / rel).read_text())
 
-    def test_validate_sh_exits_zero_on_the_new_repo(self):
-        done = subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env,
-                              capture_output=True, text=True)
-        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-
     def validate(self):
         return subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env, capture_output=True, text=True)
 

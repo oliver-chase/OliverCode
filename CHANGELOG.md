@@ -1,8 +1,8 @@
 # Changelog
 
-Each section is one release, cut by `olivercode version-cut` from the rules in `docs/VERSIONING.md`.
+Each section is one day of activity, cut by `olivercode version-cut` from the rules in `docs/VERSIONING.md`.
 
-## 2.0.0 - 2026-11-22
+## 2.0.0 - 2026-11-23
 
 This release covers 15 to 23 November. One entry per capability describes what it does now.
 

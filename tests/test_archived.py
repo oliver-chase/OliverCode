@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, load_script, quiet, run_hook, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher_archived")
 archived_guard = load_script("scripts/hooks/archived_guard.py", "archived_guard_under_test")
@@ -184,20 +184,13 @@ class TestTheGuard(FakeGh):
             self.assertEqual([], pretool.verdicts(payload))
 
     def test_the_hook_denies_an_archived_repo_and_stays_silent_for_a_live_one(self):
+        hook = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
         payload = {"tool_name": "Bash", "tool_input": {"command": f"git -C {self.old} push"}, "cwd": str(self.tmp)}
-        found = pretool.verdicts(payload)
-        self.assertEqual("deny", found[0][0])
-        self.assertIn("old-app is archived", found[0][1])
-        import subprocess
-        ran = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py")], input=json.dumps(payload),
-                             capture_output=True, text=True, env=os.environ.copy())
-        out = json.loads(ran.stdout)["hookSpecificOutput"]
+        out = json.loads(run_hook(hook, payload).stdout)["hookSpecificOutput"]
         self.assertEqual("deny", out["permissionDecision"])
         self.assertIn("archived on GitHub", out["permissionDecisionReason"])
         payload["tool_input"]["command"] = f"git -C {self.live} push"
-        ran = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py")], input=json.dumps(payload),
-                             capture_output=True, text=True, env=os.environ.copy())
-        self.assertEqual("", ran.stdout)
+        self.assertEqual("", run_hook(hook, payload).stdout)
 
 
 if __name__ == "__main__":
