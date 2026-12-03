@@ -1,6 +1,6 @@
 """What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
-`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, and
+`prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, bar the dated backups past the owner's keep rule (#2002), and
 `clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`. maintain.check_state calls all three. A drain
 calls `clear_leftovers`, which clears no tool cache.
 """
@@ -15,10 +15,14 @@ import sys
 import time
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, maintain, placement, run_scope, session_reap
+from lib import failure_log, gitfiles, local_config, maintain, placement, policy, run_scope, session_reap
 
 LEFT_STEP = "run leftovers"
 CACHE_STEP = "tool cache"
+BACKUP_STEP = "backups"  # the owner question about dated backups past the keep rule; its kind is maintain-backups (#2002)
+BACKUP_ACTION = "keep-newest-3-and-7-days"  # the standing action: the newest KEEP_NEWEST dated backups and any under KEEP_SECONDS stay
+KEEP_NEWEST = 3
+KEEP_SECONDS = 7 * 86400
 LOG_SECONDS = 14 * 86400  # a land log is unchanged this long before it is removed
 BASE_SECONDS = 3 * 86400  # and a base worktree this long
 LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")  # land-REPO-STORY.log, and landSTORY.log. Lock files stay: removing one lets two lands of a story run
@@ -126,8 +130,32 @@ def _report(text: str) -> maintain.Problem:
     return maintain.Problem(maintain.STORAGE_STEP, text)
 
 
-def sizes(repo_root: Path) -> list[maintain.Problem]:
-    """One reported line with the size of each large folder that exists. It removes nothing."""
+def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
+    """The dated backups in `hub` past the keep rule: all but the newest KEEP_NEWEST, and unchanged for KEEP_SECONDS. With the owner's standing rule
+    for maintain-backups they are removed as old logs are, and without one they are one owner question naming each with its size (#2002)."""
+    if not os.path.lexists(hub):
+        return []
+    try:
+        entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime, reverse=True)
+    except OSError as exc:
+        return [_report(f"dated backups: {hub} cannot be listed: {exc}")]
+    old = [p for p in entries[KEEP_NEWEST:] if maintain.unchanged_since(p, time.time() - KEEP_SECONDS)]
+    if not old:
+        return []
+    rule = policy.standing(local_config.OC_ROOT, "maintain-backups")
+    if rule and rule["action"] == BACKUP_ACTION:
+        names = {p.name for p in old}
+        return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain._remove_temp, BACKUP_STEP,
+                              lambda paths: f" ({readable(_size(paths))})")
+    listing = ", ".join(f"{p.name} {readable(measure(p))}" for p in old)
+    return [maintain.Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than 7 days, "
+                             f"{readable(_size(old))} in all: {listing}. Recommended: `olivercode owner done maintain-backups --always {BACKUP_ACTION}`, "
+                             f"which keeps the newest {KEEP_NEWEST} and any under 7 days and removes the rest")]
+
+
+def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
+    """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups the owner's standing rule
+    names with `fix` (#2002)."""
     home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
     caches = [home / ".npm", tool_cache("pip"), tool_cache("brew"), home / "Library" / "pnpm" / "store", home / ".cargo" / "registry",
               home / ".gradle" / "caches", home / "go" / "pkg" / "mod"]
@@ -148,6 +176,7 @@ def sizes(repo_root: Path) -> list[maintain.Problem]:
     if compiled or denied:
         total = None if denied else _size(compiled)
         found.append(_report(f"Python cache folders: {len(compiled)} under {repo_root} hold {readable(total)}"))
+    found += _retention(fix, failure_log.home() / "backups")
     return found
 
 

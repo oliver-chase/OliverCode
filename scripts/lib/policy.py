@@ -85,7 +85,7 @@ def load(root: Path) -> dict | None:
     return data if isinstance(data, dict) else DEFAULT
 
 
-STANDING_ACTIONS = ("discard-after-snapshot",)
+STANDING_ACTIONS = ("discard-after-snapshot", "keep-newest-3-and-7-days")
 
 
 def standing(root: Path, kind: str) -> dict | None:

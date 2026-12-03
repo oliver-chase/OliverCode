@@ -59,7 +59,7 @@ UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
-         "placement", "docs", "hooks")
+         "placement", "docs", "hooks", "backups")
 MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
 GONE_REASON = "the daily job no longer reports it"
@@ -740,7 +740,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found += [*sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE]), *sweep_bare_run_folders(fix, [run_scope.BASE])]
         from lib import storage  # here, because storage imports this module
         cfg = placement.config()
-        found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root)]  # sizes last, after what was cleared
+        found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last, after what was cleared
     return found
 
 
