@@ -51,15 +51,15 @@ class TestMainCheckout(Base):
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[]):
             self.assertEqual("", main_checkout.reason(edit))
 
-    def test_a_git_ignored_file_under_claude_optimization_is_not_refused(self):
-        """#846: the hook handover writes under .claude-optimization/memory/state, which git ignores and which holds no landed work."""
+    def test_a_git_ignored_state_file_is_not_refused(self):
+        """#846: a file under .claude-optimization/memory/state is git ignored and holds no landed work, so it is not refused."""
         work = self.repo()
         (work / ".gitignore").write_text(".claude-optimization/memory/\n")
         git(work, "add", "."); git(work, "commit", "-q", "-m", "ignore")
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[work.resolve()]):
             def refused(name):
                 return main_checkout.reason({"tool_name": "Write", "tool_input": {"file_path": str(work / name)}, "cwd": str(work)})
-            self.assertEqual("", refused(".claude-optimization/memory/state/builder-handover-1.md"))
+            self.assertEqual("", refused(".claude-optimization/memory/state/current_state.md"))
             self.assertIn("git worktree add", refused(".claude-optimization/tracked.md"))
             self.assertIn("git worktree add", refused("a.txt"))
 

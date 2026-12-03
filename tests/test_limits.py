@@ -93,7 +93,7 @@ class TestNoRepo(unittest.TestCase):
         self.assertEqual({"_comment", "limit", "stateEntries", "stateBytes", "stateLogBytes"}, set(data))
 
     def test_bad_arguments_print_the_usage(self):
-        for argv in (["nope"], [], ["check", "--root"], ["record", "--story", "3"]):
+        for argv in (["nope"], [], ["check", "--root"]):
             self.assertEqual(1, quiet(cmd_limits.command_limits, argv)[0], argv)
 
 

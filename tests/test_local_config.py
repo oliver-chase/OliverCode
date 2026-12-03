@@ -114,13 +114,13 @@ class ConvergeLocalConfig(unittest.TestCase):
         return path
 
     def test_a_key_the_version_no_longer_reads_is_removed_once_backed_up_and_named(self):
-        self.write({"pushRepos": ["old"], "maxBuilders": 3, "repoRoot": str(self.fleet)})
+        self.write({"retiredKey": ["old"], "maxBuilders": 3, "repoRoot": str(self.fleet)})
         lines = cmd_install._converge_local_config()
         self.assertEqual(self.read(), {"maxBuilders": 3, "repoRoot": str(self.fleet)})
-        self.assertTrue(any(line.startswith("[REMOVED] pushRepos") for line in lines), lines)
+        self.assertTrue(any(line.startswith("[REMOVED] retiredKey") for line in lines), lines)
         backups = list((self.home / "backups").iterdir())
         self.assertEqual(len(backups), 1)
-        self.assertEqual(json.loads(backups[0].read_text())["pushRepos"], ["old"])
+        self.assertEqual(json.loads(backups[0].read_text())["retiredKey"], ["old"])
 
     def test_a_value_the_user_chose_is_kept(self):
         self.write({"maxBuilders": 3, "repoRoot": str(self.fleet)})
@@ -145,7 +145,7 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.assertTrue(any(line.startswith("[DEDUPED] otherDeviceRepos") for line in lines), lines)
 
     def test_a_second_run_changes_nothing_and_writes_no_backup(self):
-        self.write({"pushRepos": [], "repoRoot": str(self.fleet)})
+        self.write({"retiredKey": [], "repoRoot": str(self.fleet)})
         cmd_install._converge_local_config()
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(len(list((self.home / "backups").iterdir())), 1)
