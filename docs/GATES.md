@@ -42,7 +42,7 @@ Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook
 
 `sync-hooks` deploys the hooks to every repo in `privateRepos` in `olivercode.local.json` and every adopted repo, a checkout under `repoRoot` that holds `QUALITY_BASELINE.md`, and sets their `core.hooksPath`. A repo in `privateRepos` gets `core/templates/project/pre-commit-private`. An adopted repo outside that list gets the variant its GitHub visibility names, and the public one when `gh` cannot read it. It writes nothing in a repo with its own hooks path, one `otherDeviceRepos` or `otherDeviceOwners` names or one GitHub archived, and names each as skipped. It does not touch OliverCode's own hook, which `install`, `bootstrap` and `validate.sh` build. `install` sets `core.hooksPath` in the OliverCode checkout when it is unset.
 
-The private variant drops the PII gate because a private repo holds personal data by design. `build-hooks.py` generates OliverCode's own hook and the two templates and never a variant repo's hook.
+The private variant drops the PII gate because a private repo holds personal data by design. `build-hooks.py` generates the four templates; OliverCode's own hooks link to them, and it never builds a variant repo's hook.
 
 A gate reads its config (`docs/PII-GATE.json`, `docs/IDENTIFIER-GATE.json`) from HEAD, so a commit that edits the config does not exempt itself. Bootstrap writes the public variant, which runs the PII gate, when it cannot read a repo's visibility.
 
