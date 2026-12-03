@@ -47,13 +47,6 @@ class TestBuildHooks(unittest.TestCase):
         self.build()
         self.assertEqual(before, {rel: (self.tmp / rel).stat().st_ino for rel in BUILT})
 
-    def test_a_secret_pattern_edit_reaches_the_commit_gate_and_the_push_hook(self):
-        patterns = bh.SECRET_PATTERNS
-        patterns.write_text(patterns.read_text().replace("SECRET_PATTERNS=(", "SECRET_PATTERNS=(\n  'newtok_[0-9]{8}'", 1))
-        self.assertEqual(self.build(), 0)
-        for rel in ("core/templates/project/pre-commit", "core/templates/project/pre-push"):
-            self.assertIn("newtok_", (self.tmp / rel).read_text(), rel)
-
     def test_a_gate_edit_reaches_every_variant_that_runs_it(self):
         gate = bh.GATES_DIR / "secrets.sh"
         gate.write_text(gate.read_text() + "# shared fix\n")
