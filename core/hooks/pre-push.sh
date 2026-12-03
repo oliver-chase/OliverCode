@@ -137,23 +137,7 @@ echo "[pre-push] Gate 4/5: no unpublished commit of a public repo carries your p
 if ! grep -qF 'Pre-commit hook: public repos' "$HOOK_DIR/pre-commit" 2>/dev/null; then
   echo "  Gate 4 not needed (no public pre-commit hook beside this one)."
 else
-  # personal_rows and my_rows read tab-separated lines that start with an address and a name. the other hook holds the
-  # same two functions, and its safe pattern is SAFE_EMAIL in the audit's portability.py.
-  # personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
-  # PUBLIC entry, an address or an @domain, covers it.
-  personal_rows() {
-    PUBLIC="$1" SAFE='noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com' awk -F'\t' '
-      BEGIN { n = split(tolower(ENVIRON["PUBLIC"]), entry, "\n"); for (i = 1; i <= n; i++) published[entry[i]] = 1 }
-      { address = tolower($1); domain = address; sub(/^.*@/, "@", domain) }
-      domain ~ /^@.*\./ && address !~ ENVIRON["SAFE"] && !(address in published) && !(domain in published)'
-  }
-  # my_rows keeps each line whose address is user.email or whose name is user.name. Git trims punctuation from the
-  # ends of a name it records, so both names are compared without it.
-  my_rows() {
-    MAIL="$(git config user.email || true)" NAME="$(git config user.name || true)" awk -F'\t' '
-      function bare(s) { gsub(/^[ .,:;"\047\\]+|[ .,:;"\047\\]+$/, "", s); return tolower(s) }
-      tolower($1) == tolower(ENVIRON["MAIL"]) || (bare($2) != "" && bare($2) == bare(ENVIRON["NAME"]))'
-  }
+{{PII_ROWS}}
   # The publicAddresses list as HEAD holds it, read as the pre-commit hook's gate_list reads it.
   PUBLIC_ADDRESSES="$(git show HEAD:docs/PII-GATE.json 2>/dev/null | tr '\n' ' ' \
     | sed -n 's/.*"publicAddresses"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \

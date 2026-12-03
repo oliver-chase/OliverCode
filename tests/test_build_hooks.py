@@ -24,7 +24,7 @@ class TestBuildHooks(unittest.TestCase):
         (self.tmp / "core" / "templates" / "project").mkdir(parents=True)
         self.enterContext(unittest.mock.patch.multiple(
             bh, OC_ROOT=self.tmp, GATES_DIR=hooks / "gates", HEADER=hooks / "header.sh",
-            SECRET_PATTERNS=hooks / "secret-patterns.sh", PRE_PUSH=hooks / "pre-push.sh"))
+            SECRET_PATTERNS=hooks / "secret-patterns.sh", PII_ROWS=hooks / "pii-rows.sh", PRE_PUSH=hooks / "pre-push.sh"))
 
     def build(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -53,6 +53,11 @@ class TestBuildHooks(unittest.TestCase):
         self.assertEqual(self.build(), 0)
         for rel in bh.VARIANTS:
             self.assertIn("# shared fix", (self.tmp / rel).read_text())
+
+    def test_a_build_that_cannot_read_pii_rows_fails(self):
+        bh.PII_ROWS.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.build()
 
     def test_the_built_hooks_are_untracked(self):
         ran = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", *BUILT], capture_output=True, text=True)
@@ -83,7 +88,15 @@ class TestSharedFunctionsDoNotDrift(unittest.TestCase):
     """secret-patterns.sh (secret_filter and SECRET_PATTERNS) lives once in core/hooks/ (#606), so every built hook holds it verbatim."""
 
     def test_each_built_hook_holds_the_shared_source_it_is_built_from(self):
-        text = (REPO_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text()
-        for rel in (*bh.VARIANTS, bh.PRE_PUSH_TARGET):
-            with self.subTest(rel):
-                self.assertIn(text, (REPO_ROOT / rel).read_text())
+        for source, targets in (("secret-patterns.sh", (*bh.VARIANTS, bh.PRE_PUSH_TARGET)),
+                                ("pii-rows.sh", ("core/templates/project/pre-commit", bh.PRE_PUSH_TARGET))):
+            text = (REPO_ROOT / "core" / "hooks" / source).read_text()
+            for rel in targets:
+                with self.subTest(source=source, rel=rel):
+                    self.assertEqual((REPO_ROOT / rel).read_text().count(text), 1)
+
+    def test_the_hook_sources_hold_no_second_copy_of_the_pii_rows(self):
+        for rel in ("gates/pii.sh", "pre-push.sh"):
+            text = (REPO_ROOT / "core" / "hooks" / rel).read_text()
+            self.assertNotIn("personal_rows()", text, rel)
+            self.assertNotIn("my_rows()", text, rel)
