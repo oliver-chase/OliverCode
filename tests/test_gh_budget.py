@@ -12,8 +12,10 @@ from unittest import mock
 
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import gh_budget  # noqa: E402
+from lib import cmd_ghreplay  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -393,8 +395,6 @@ class TestHooks(Isolated):
         self.assertIn("The drain has made 1 GitHub writes", self.hook(GUARD, close)["permissionDecisionReason"])
         self.hook_env["OLIVERCODE_HEADLESS"] = ""
         self.assertIsNone(self.hook(GUARD, close))
-
-
 
 
 class TestOnlyARealRefusalHolds(Isolated):
@@ -838,7 +838,6 @@ class TestReplay(Isolated):
         self.assertEqual(2, row["attempts"])
 
     def test_a_write_that_fails_three_times_moves_to_the_owner_queue(self):
-        sys.path.insert(0, str(REPO_ROOT / "scripts"))
         self.queue(5)
         bad = subprocess.CompletedProcess([], 1, "", "could not close")
         for _ in range(3):
@@ -942,8 +941,6 @@ class TestResourceHold(Isolated):
         self.assertIn("wrote: gh issue close 783", report)
         self.assertIn("wrote", (self.home / "gh-queue-report.txt").read_text())
         self.assertEqual("", gh_budget.replay(run=lambda a, c: done))
-        sys.path.insert(0, str(REPO_ROOT / "scripts"))
-        from lib import cmd_ghreplay
         self.assertEqual("", cmd_ghreplay.run(), "an idle job run prints nothing")
         with mock.patch.object(cmd_ghreplay.batch_project, "replay", side_effect=OSError("gh not found")), \
                 mock.patch.object(cmd_ghreplay.gh_budget, "replay", return_value="wrote: gh issue close 9"):
@@ -955,6 +952,4 @@ class TestResourceHold(Isolated):
             gh_budget.enqueue(["rm", "-rf", "x"])
 
     def test_the_launchd_job_runs_the_replay(self):
-        sys.path.insert(0, str(REPO_ROOT / "scripts"))
-        from lib import cmd_ghreplay
         self.assertEqual(["gh-limit", "replay"], cmd_ghreplay.plist()["ProgramArguments"][-2:])

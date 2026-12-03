@@ -1,4 +1,4 @@
-"""Size and Priority, the filing fit check, the repeated-blocker report, the intake write counts, slow validation, own-repo-only intake, slowdowns and bug intake. Bug intake and slowdowns file a story (#1275)."""
+"""Size and Priority, the filing fit check, the repeated-blocker report, the intake write counts, slow validation, own-repo-only intake, slowdowns and bug intake, which file a story (#1275)."""
 
 import io
 import json
@@ -92,14 +92,11 @@ class TestFit(unittest.TestCase):
                              intake.files_area("Files area: `.env.example`, [.github/workflows/ci.yml], (.env).\n"))
         with self.subTest("a backticked path with spaces is one entry"):
             self.assertEqual(["Operations Vault/01 - Skills/scripts/validate.sh", "README.md"],
-                             intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+                             area := intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
+            self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
+            self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
         with self.subTest("a line without backticks reads as before"):
             self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
-
-    def test_the_land_gate_counts_a_spaced_file_as_inside_the_area(self):  # #1748
-        area = intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`\n")
-        self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
-        self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
 
     def test_a_dot_file_on_origin_main_is_not_printed_as_missing(self):  # #1680
         _, _, clone = _origin_and_clone(self, [".env.example"])
