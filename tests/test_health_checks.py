@@ -15,10 +15,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import git, load_script, scratch_repo, quiet, temp_dir
+from _support import REPO_ROOT, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
+from lib import backlog_setup, failure_log, gh_budget, health_topology, local_config, run_scope  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -482,21 +482,13 @@ class LongRunningClaude(unittest.TestCase):
         self.assertEqual(result, (1, 0, 0))
         self.assertIn("[OK] no Claude process of yours has run for a day", out)
 
-    def test_a_process_list_that_fails_warns_once_and_adds_no_failure(self):
-        def broken():
-            raise subprocess.CalledProcessError(1, "ps")
-        result, out = quiet(health._check_long_claude, broken, "kiana")
-        self.assertEqual(result, (0, 0, 1))
-        self.assertEqual(out.count("[WARN]"), 1)
-        self.assertNotIn("[FAIL]", out)
-
-    def test_a_missing_ps_warns_once_and_adds_no_failure(self):
-        def missing():
-            raise FileNotFoundError("ps")
-        result, out = quiet(health._check_long_claude, missing, "kiana")
-        self.assertEqual(result, (0, 0, 1))
-        self.assertEqual(out.count("[WARN]"), 1)
-        self.assertNotIn("[FAIL]", out)
+    def test_a_process_list_that_fails_or_is_missing_warns_once_and_adds_no_failure(self):
+        for error in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError("ps")):
+            with self.subTest(error=error):
+                result, out = quiet(health._check_long_claude, mock.Mock(side_effect=error), "kiana")
+                self.assertEqual(result, (0, 0, 1))
+                self.assertEqual(out.count("[WARN]"), 1)
+                self.assertNotIn("[FAIL]", out)
 
 
 def _failing():
@@ -1000,3 +992,81 @@ class SpentWorktrees(unittest.TestCase):
         self.assertIn("maintain --fix", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class TestFailureLog(Base):
+    def test_a_log_past_twice_its_kept_size_keeps_only_its_newest_lines(self):
+        path = failure_log.log_path()
+        path.write_text("".join(f"{i:040d}\n" for i in range(2 * failure_log.KEEP_LINES)))  # 41-byte lines, the floor's 40 bytes a line
+        failure_log.record("Secrets", "BLOCKED", "r")
+        lines = path.read_text().splitlines()
+        self.assertEqual(failure_log.KEEP_LINES, len(lines))
+        self.assertIn("Secrets", lines[-1])
+
+
+class TestMemoryAndVersion(Base):
+    def make(self, text):
+        root = temp_dir(self)
+        (root / ".claude-optimization" / "memory").mkdir(parents=True)
+        (root / ".claude-optimization" / "memory" / "MEMORY.md").write_text(text)
+        return root
+
+    def test_memory_over_budget_fails_and_names_the_largest_file(self):
+        root = self.make("word " * 50)
+        out = quiet(health._check_memory, root, 10)
+        self.assertEqual(out[0][1], 1)
+        self.assertIn("MEMORY.md (50)", out[1])
+
+    def test_a_stale_path_is_listed_and_nothing_is_deleted(self):
+        root = self.make("See `" + "scripts/" + "gone.py` for details.")
+        (root / "scripts").mkdir()
+        (root / "scripts" / "here.py").write_text("")
+        result, text = quiet(health._check_memory, root)
+        self.assertIn("scripts/gone.py", text)
+        self.assertEqual(result[2], 1)
+        self.assertTrue((root / ".claude-optimization" / "memory" / "MEMORY.md").exists())
+
+    def test_a_checkout_behind_upstream_prints_the_count_and_the_log(self):
+        up = temp_dir(self)
+        scratch_repo(up, branch="main")
+        (up / "a.txt").write_text("a")
+        git(up, "add", "."); git(up, "commit", "-q", "-m", "first")
+        fork = temp_dir(self)
+        subprocess.run(["git", "clone", "-q", str(up), str(fork)], check=True)
+        git(fork, "remote", "rename", "origin", "upstream")
+        (up / "x.txt").write_text("x")
+        git(up, "add", "."); git(up, "commit", "-q", "-m", "Closed #99")
+        git(fork, "fetch", "-q", "upstream")
+        result, text = quiet(health._check_commits_behind, fork)
+        self.assertIn("1 commit(s) behind upstream/main", text)
+        self.assertIn("Closed #99", text)
+        self.assertEqual(result, (0, 0, 1))
+
+    def test_a_level_checkout_is_ok_and_one_with_no_remote_checks_nothing(self):
+        fork = temp_dir(self)
+        scratch_repo(fork)
+        result, text = quiet(health._check_commits_behind, fork)
+        self.assertEqual(result, (0, 0, 0))
+        self.assertIn("not counted", text)
+
+
+class TestVoiceOverride(Base):
+    def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):
+            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
+        mine = self.home / "mine.md"
+        mine.write_text("my voice")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(mine)}):
+            self.assertEqual(local_config.voice_file(), mine)
+
+    def test_a_missing_owner_file_falls_back_to_the_shipped_voice(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(self.home / "none.md")}):
+            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
