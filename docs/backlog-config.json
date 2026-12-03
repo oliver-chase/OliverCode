@@ -3,6 +3,7 @@
   "repoOwner": "oliver-chase",
   "repoName": "OliverCode",
   "errorEpic": 1246,
+  "validationBudgetSeconds": 300,
   "projectOwner": "oliver-chase",
   "projectNumber": 15,
   "projectId": "PVT_kwHOCyeGV84BoY_x",
