@@ -273,8 +273,7 @@ class NewThread(unittest.TestCase):
 
 
 class LongThread(unittest.TestCase):
-    """#1319, #1673, #1682: a chat is told to hand off at 200,000 tokens of context, again at each 50,000 more, and on each typed prompt past
-    250,000 until another chat reads its handoff. A headless builder gets nothing."""
+    """A long chat is carried by compaction alone: no prompt asks it for a handoff."""
 
     def setUp(self):
         self.tmp = temp_dir(self)
@@ -303,76 +302,11 @@ class LongThread(unittest.TestCase):
         self.assertNotIn("decision", out)
         return out.get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    def handoff(self, verb, session):
-        argv = [verb, "OliverCode"]
-        if verb == "write":
-            draft = self.tmp / "draft.md"
-            draft.write_text("Next steps: read the board.", encoding="utf-8")
-            argv.append(str(draft))
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
-            self.assertEqual(0, quiet(cmd_handoff.command_handoff, argv)[0])
-
-    def test_a_chat_under_200_000_tokens_gets_no_line(self):
-        self.size(199_999)
-        self.assertEqual("", self.added())
-        self.assertFalse((self.tmp / "marks").exists())
-
-    def test_under_250_000_the_line_comes_again_only_after_50_000_more_tokens(self):
-        self.size(160_000)
-        self.added()
-        self.size(210_000)
-        self.assertIn("past 200,000", self.added())
-        self.size(249_999)
-        self.assertEqual("", self.added())
-        (self.tmp / "marks" / "long-thread-s1").write_text("190000", encoding="utf-8")  # a mark from the old limit holds nothing back
-        self.assertIn("past 200,000", self.added())
-
-    def settings(self, window, recorded=183_000):
-        """A temporary HOME whose settings hold `window`, with install's record of `recorded`, or no record when None."""
-        os.environ["HOME"] = str(self.tmp)  # restored with the patch
-        (self.tmp / ".claude").mkdir(exist_ok=True)
-        (self.tmp / ".claude" / "settings.json").write_text(json.dumps({} if window is None else {"autoCompactWindow": window}), encoding="utf-8")
-        record = self.tmp / health_checks.AUTO_COMPACT_RECORD
-        record.unlink(missing_ok=True)
-        if recorded:
-            record.write_text(json.dumps({"window": recorded, "at": 0}), encoding="utf-8")
-
-    def held(self, session="s1"):
-        return hint.held_note({"session_id": session, "transcript_path": str(self.transcript)})
-
-    def test_while_settings_hold_the_window_install_recorded_each_size_comes_100_000_later(self):  # #1757
-        self.settings(183_000)
-        for size in (200_000, 250_000, 299_999):
+    def test_a_chat_past_200_000_tokens_gets_no_handoff_line_and_a_headless_builder_nothing(self):
+        for size in (210_000, 260_000, 400_000):
             self.size(size)
-            self.assertEqual(("", ""), (self.added(), self.held()), size)
-        self.size(300_000)
-        self.assertIn("context is 300,000 tokens, past 300,000", self.added())
-        self.size(349_999)
-        self.assertEqual(("", ""), (self.added(), self.held()))
-        self.size(350_000)
-        self.assertIn("context is 350,000 tokens, past 350,000", self.held())
-        for _ in range(2):
-            out = self.added()
-            self.assertIn("context is 350,000 tokens, past 350,000", out)
-            self.assertIn("the handoff is not written yet", out)
-        self.handoff("write", "s1")
-        self.assertIn("past 350,000, and the next chat has not started", self.added())
-
-    def test_with_no_recorded_window_or_another_value_the_sizes_stay(self):  # #1757
-        for number, (window, recorded) in enumerate(((None, None), (183_000, None), (400_000, 183_000), (None, 183_000))):
-            self.settings(window, recorded)
-            session = f"s{number}"
-            self.size(200_000)
-            self.assertIn("past 200,000", self.added(session=session), (window, recorded))
-            self.size(250_000)
-            self.assertIn("past 250,000", self.added(session=session), (window, recorded))
-            self.assertIn("past 250,000", self.held(session), (window, recorded))
-
-    def test_a_headless_builder_gets_nothing(self):
-        for size in (210_000, 400_000):
-            self.size(size)
-            self.assertEqual("", self.run_hook(headless=True))
-        self.assertEqual(["build-sessions"], os.listdir(self.tmp / "marks"))  # no long-thread mark, only its id as a build's
+            self.assertEqual("", self.added(), size)
+            self.assertEqual("", self.run_hook(headless=True), size)
 
     def test_an_unreadable_transcript_counts_as_short(self):
         self.assertEqual(0, hint.context_tokens(self.tmp / "absent.jsonl"))
@@ -497,14 +431,12 @@ class HandedBack(unittest.TestCase):
         cmd_owner.close(self.hand_back(9)["id"])
         self.assertEqual("", self.added())
 
-    def test_two_long_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
+    def test_two_chats_and_two_shown_stories_add_only_the_marks_folder_and_health_passes(self):  # #1726
         self.hand_back(7)
         self.hand_back(8)
-        (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 210_000}}}) + "\n", encoding="utf-8")
         before = set(os.listdir(self.tmp))
-        first, second = self.added(session="s1"), self.added(session="s2")
-        for out in (first, second):
-            self.assertIn("past 200,000", out)
+        first = self.added(session="s1")
+        self.added(session="s2")
         self.assertIn(self.line(7), first)
         self.assertIn(self.line(8), first)
         self.assertEqual({"marks"}, set(os.listdir(self.tmp)) - before)
