@@ -192,6 +192,17 @@ def file_issue(led, session, fid, issue):
     return fid
 
 
+def _cell(text):
+    """One table cell: pipes escaped and the text on one line."""
+    return " ".join(str(text).replace("|", "\\|").split())
+
+
+def _unproven_row(f):
+    """The Findings row of an unproven finding: its blocker where the priority goes, and no issue."""
+    return (f"| {f['lens'].capitalize()} | Unproven, no priority | {f['id']} | {_cell(', '.join(f['where']))} | "
+            f"{_cell(f['defect'])} | Blocker: {_cell(f['verdict']['blocker'])} | | |")
+
+
 def report(led, session):
     """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
     _owner(led, session)
@@ -207,13 +218,9 @@ def report(led, session):
     order = sorted((f for f in led["findings"] if f["verdict"]["status"] == "confirmed"), key=lambda f: (f["priority"], int(f["id"][1:])))
     lines = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
     for f in order:
-        cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {f['lens'].capitalize()} | {f['priority']} | {f['id']} | {cell(', '.join(f['where']))} | "
-                     f"{cell(f['defect'])} | {cell(f['evidence'])} | {cell(f['fix'])} | #{f['issue']} |")
-    for f in unproven:
-        cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {f['lens'].capitalize()} | Unproven, no priority | {f['id']} | {cell(', '.join(f['where']))} | "
-                     f"{cell(f['defect'])} | Blocker: {cell(f['verdict']['blocker'])} | | |")
+        lines.append(f"| {f['lens'].capitalize()} | {f['priority']} | {f['id']} | {_cell(', '.join(f['where']))} | "
+                     f"{_cell(f['defect'])} | {_cell(f['evidence'])} | {_cell(f['fix'])} | #{f['issue']} |")
+    lines += [_unproven_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
     lines += [f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |" for lens in LENSES if lens not in seen]
     return "\n".join(lines)
@@ -391,11 +398,6 @@ def verdicts(led, session, source, claims):
     return counts, remembered
 
 
-def _cell(text):
-    """One table cell: pipes escaped and the text on one line."""
-    return " ".join(str(text).replace("|", "\\|").split())
-
-
 def report_full(led, session, prose, target):
     """The whole report. The Findings, Added to the board and Coverage tables come from the ledger and each issue's live state;
     every other section is the owner's prose, word for word, and each lens opens with its sentence before its table."""
@@ -426,9 +428,7 @@ def report_full(led, session, prose, target):
                 rows.append(f"| {lens.capitalize()} | {min(f['priority'] for f in mine)} | {', '.join(f['id'] for f in mine)} | "
                             f"{cell(', '.join(dict.fromkeys(w for f in mine for w in f['where'])))} | {cell('; '.join(f['defect'] for f in mine))} | "
                             f"{cell('; '.join(f['evidence'] for f in mine))} | {cell('; '.join(f['fix'] for f in mine))} | #{issue} |")
-        for f in (f for f in unproven if f["lens"] == lens):
-            rows.append(f"| {lens.capitalize()} | Unproven, no priority | {f['id']} | {cell(', '.join(f['where']))} | "
-                        f"{cell(f['defect'])} | Blocker: {cell(f['verdict']['blocker'])} | | |")
+        rows += [_unproven_row(f) for f in unproven if f["lens"] == lens]
         if len(rows) == 2:
             rows.append(f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |")
         findings_lines += rows

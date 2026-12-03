@@ -145,7 +145,7 @@ class MergeKeepsText(Base):
 class OneReport(Base):
     def test_report_is_one_priority_order_that_passes_the_report_check(self):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
-        findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak"))
+        findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak | a\nb"))
         for c in self.led["chunks"]:
             findings.done(self.led, c)
         findings.cross(self.led, "lead")
@@ -160,6 +160,7 @@ class OneReport(Base):
         self.assertIn("| P0 | F2 |", rows[0])
         self.assertIn("| P2 | F1 |", rows[1])
         self.assertNotIn("skills", table)
+        self.assertIn("| leak \\| a b |", table)
         body = "\n".join(l.strip("| ").split("|")[0] for l in rows)
         for rx in check_report.LENSES.values():
             self.assertRegex(body, "(?i)" + rx)
@@ -291,10 +292,11 @@ class Pipeline(Base):
 
     def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
+        self.led["findings"][0]["defect"] = "a | b\nc"
         for n, f in zip((900, 901), self.led["findings"]):
             findings.file_issue(self.led, "lead", f["id"], n)
         findings.save(self.path, self.led)
-        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
+        prose ={k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
         prose["read and unknown"] = "Unknown: nothing; every file was read."
         partial = dict(prose)
         del partial["goal"], partial["accuracy"]
@@ -309,6 +311,7 @@ class Pipeline(Base):
         with mock.patch.object(findings, "run", fake_run([], issues)):
             code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
+        self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
 
 
