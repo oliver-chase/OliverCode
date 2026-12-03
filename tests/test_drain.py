@@ -98,6 +98,7 @@ class FakeIo:
     def claim(self, n, size=""): pass
     def beat(self, building): self.beats = getattr(self, "beats", []) + [list(building)]
     def worktree(self, n): return Path(f"/wt/{n}")
+    def read_waves(self, wt): return [], []
     repo = Path("/repo")
     def pending(self, n): return False
     no_validation = False
@@ -813,6 +814,35 @@ class DrainCase(unittest.TestCase):
                 self.assertIn(said, " ".join(body for _, body in io.comments))
                 if closed:
                     self.assertEqual(((report, "met"), []), (io.close_args, io.comments))
+
+    def test_an_audit_story_runs_its_reader_waves_and_marks_only_the_files_a_reader_finished(self):  # #2004
+        audit = issue(1, "Read with the audit skill.", title="Audit the repo")
+        self.assertEqual([True, False], [cmd_drain.is_audit(audit), cmd_drain.is_audit(issue(2, "audit skill"))])
+        io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
+        io.read_waves = lambda wt: (["finding"], ["b.py"])
+        notes, build = [], io.build
+        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        self.run_drain(io)
+        self.assertIn("finding", notes[0])
+        self.assertIn("b.py", notes[0])
+        self.assertIn("docs/AUDITED.txt", notes[0])
+        self.assertIn("b.py", " ".join(body for _, body in io.comments))
+        marked, ran = [], []
+
+        def tool(argv, **kw):
+            name, rest = Path(argv[1]).name, argv[2:]
+            if name == "audit_ledger.py" and "--batches" in rest:
+                out = "# batch 1: 2 files, 4 lines\na.py\nb.py\n# batch 2: 1 files, 2 lines\nc.py\nbatches: 2"
+            elif name == "audit_ledger.py":
+                marked.append(Path(rest[-1]).read_text().split())
+                out = ""
+            else:
+                out = "readers: 1"
+            return mock.Mock(returncode=0, stdout=out)
+        replies = iter([{"code": 0, "text": "ok\nUnread: b.py"}, {"code": 1, "text": ""}])
+        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(cmd_drain.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
+            texts, unread = cmd_drain.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
+        self.assertEqual(([["a.py"]], ["b.py", "c.py"], 2), (marked, unread, len(ran)))
 
     def test_a_failed_reader_stops_the_story_with_its_cause_and_is_never_read_back_as_a_finding(self):  # #1489
         cause = "claude exited 1 in attempt 2, stop reason max_turns."
