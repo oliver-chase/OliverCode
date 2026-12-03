@@ -23,7 +23,7 @@ from pathlib import Path
 
 from lib import local_config
 
-OC_ROOT = Path(__file__).resolve().parent.parent.parent  # the checkout this file ships in
+OC_ROOT = local_config.OC_ROOT  # the checkout this file ships in
 
 HOOKS_DIR = Path(__file__).resolve().parent.parent / "hooks"
 # (event, matcher or None, script). Stop and UserPromptSubmit take no matcher.
