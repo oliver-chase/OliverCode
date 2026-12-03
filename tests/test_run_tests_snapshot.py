@@ -47,7 +47,7 @@ class RunTestsSnapshot(unittest.TestCase):
 
 
 class RunTestsSeparateProcesses(unittest.TestCase):
-    """Two modules named test_sweep (tests/ and skills/audit/scripts/) run green because each module has its own process (#770)."""
+    """Two modules with the same file name in different folders run green because each module has its own process (#770)."""
 
     def test_same_named_modules_both_run(self):
         repo = scratch_repo(temp_dir(self) / "repo")

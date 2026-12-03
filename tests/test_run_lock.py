@@ -495,7 +495,6 @@ class TestKeepAwake(HeadsDownCase):
         self.assertEqual(0, code)
         self.assertTrue(record["awake"])
         self.assertEqual(["-i", "-s", "-w", str(record["pid"])], caffeinate.args())
-        self.assertIn("-w", caffeinate.args())
         self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
         self.assertIn("Sleep is prevented while it runs.", out)
 

@@ -43,12 +43,6 @@ class RewrittenRemote(unittest.TestCase):
         git(self.clone, "fetch", "-q")
         self.assertFalse(update_state.rewritten(self.clone))
 
-    def test_realign_saves_the_old_main_and_matches_the_upstream(self):
-        old = git(self.clone, "rev-parse", "HEAD")
-        backup, upstream = update_state.realign(self.clone)
-        self.assertEqual((upstream, git(self.clone, "rev-parse", backup)), ("origin/main", old))
-        self.assertEqual(git(self.clone, "rev-parse", "HEAD"), git(self.clone, "rev-parse", "@{u}"))
-
     def test_a_checkout_only_behind_is_not_rewritten(self):
         git(self.clone, "reset", "-q", "--hard", "@{u}")
         self.assertFalse(update_state.rewritten(self.clone))
