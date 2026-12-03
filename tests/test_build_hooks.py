@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, load_script, temp_dir  # noqa: E402
 
 bh = load_script("scripts/build-hooks.py", "build_hooks")
-BUILT = (*bh.VARIANTS, *bh.PRE_PUSH_TARGETS, *bh.COMMIT_MSG_TARGETS)
+BUILT = (*bh.VARIANTS, bh.PRE_PUSH_TARGET, bh.COMMIT_MSG_TARGET)
 
 
 class TestBuildHooks(unittest.TestCase):
@@ -80,12 +80,10 @@ class TestAdoptedRepoHooksCarryNoOliverCodeText(unittest.TestCase):
 
 
 class TestSharedFunctionsDoNotDrift(unittest.TestCase):
-    """secret_filter, and SECRET_PATTERNS live once in core/hooks/ (#606), so every built hook holds that text verbatim."""
+    """secret-patterns.sh (secret_filter and SECRET_PATTERNS) lives once in core/hooks/ (#606), so every built hook holds it verbatim."""
 
     def test_each_built_hook_holds_the_shared_source_it_is_built_from(self):
-        shared = {"secret-patterns.sh": (*bh.VARIANTS, *bh.PRE_PUSH_TARGETS)}
-        for name, hooks in shared.items():
-            text = (REPO_ROOT / "core" / "hooks" / name).read_text()
-            for rel in hooks:
-                with self.subTest(f"{name} in {rel}"):
-                    self.assertIn(text, (REPO_ROOT / rel).read_text())
+        text = (REPO_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text()
+        for rel in (*bh.VARIANTS, bh.PRE_PUSH_TARGET):
+            with self.subTest(rel):
+                self.assertIn(text, (REPO_ROOT / rel).read_text())

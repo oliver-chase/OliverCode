@@ -68,9 +68,9 @@ class BootstrapOutput(unittest.TestCase):
         # No code owner file is written, and no template names an npm script.
         self.assertFalse((self.repo / ".github" / "CODEOWNERS").exists())
         self.assertNotIn("<Repo>", (self.repo / "CLAUDE.md").read_text())
-        for rel in ("docs/repo-structure-contract.md",):
-            self.assertNotIn("npm run -s qa", (self.repo / rel).read_text())
-            self.assertNotIn("npm run qa:", (self.repo / rel).read_text())
+        contract = (self.repo / "docs" / "repo-structure-contract.md").read_text()
+        self.assertNotIn("npm run -s qa", contract)
+        self.assertNotIn("npm run qa:", contract)
 
     def validate(self):
         return subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env, capture_output=True, text=True)
@@ -124,8 +124,7 @@ class BootstrapOutput(unittest.TestCase):
 
     def test_the_bootstrapped_repo_gets_the_pre_push_gate(self):
         manifest = json.loads((REPO_ROOT / "shared" / "project-bootstrap-manifest.json").read_text())
-        targets = [e["target"] for e in manifest["templatedFiles"] if e["target"] == ".githooks/pre-push"]
-        self.assertEqual([".githooks/pre-push"], targets)
+        self.assertIn(".githooks/pre-push", [e["target"] for e in manifest["templatedFiles"]])
         hook = self.repo / ".githooks" / "pre-push"
         template = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
         self.assertEqual(template.read_bytes(), hook.read_bytes())
