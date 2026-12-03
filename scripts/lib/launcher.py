@@ -120,7 +120,7 @@ def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
     return out
 
 
-def uninstall_launcher(oc_root: Path) -> list[str]:
+def uninstall_launcher() -> list[str]:
     """Remove the launcher link when it is an olivercode link (this checkout's, or a moved one's), and the PATH blocks."""
     path, out = launcher_path(), []
     if _points_at_olivercode(path):

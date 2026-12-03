@@ -193,13 +193,13 @@ def refreshes(tasks_dir: Path | None = None, agents_dir: Path | None = None, hom
     return out
 
 
-def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None, retired=None,
+def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None,
           prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> list[Finding]:
     """Findings for every scheduled task and launchd job. `runs` is a dict of task to Run lists, a callable returning one, or None to read the app's files."""
     home = home or Path.home()
     tasks_dir = tasks_dir or home / ".claude" / "scheduled-tasks"
     agents_dir = agents_dir or launchd.agents_dir(home)
-    retired = tuple(retired if retired is not None else retired_names())
+    retired = retired_names()
     prefixes = tuple(prefixes if prefixes is not None else label_prefixes())
     if repo_root is None:
         from lib import placement
@@ -255,10 +255,3 @@ def summary(tasks_dir: Path | None = None, agents_dir: Path | None = None, home:
     """How many tasks and jobs `check` reads, for the OK line."""
     home = home or Path.home()
     return len(jobs(tasks_dir or home / ".claude" / "scheduled-tasks", agents_dir or launchd.agents_dir(home), home, label_prefixes()))
-
-
-if __name__ == "__main__":
-    for f in check():
-        print(f"[{f.level}] {f.task}: {f.text}")
-    for job, spends in refreshes():
-        print(f"[REFRESH] {job}: {'starts a Claude session' if spends else 'no model call'}")

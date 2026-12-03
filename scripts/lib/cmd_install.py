@@ -356,7 +356,7 @@ def owner_terminal() -> bool:
 
 
 def _install_automode(settings_path: Path) -> bool:
-    """Write the handoff autoMode rules for the owner, or print them for the owner to add. Returns True on a failure."""
+    """Write the autoMode rules a builder start needs, or print them for the owner to add. Returns True on a failure."""
     block = _claude_settings.automode_block()
     if not owner_terminal():
         try:
@@ -365,7 +365,7 @@ def _install_automode(settings_path: Path) -> bool:
         except (OSError, ValueError):
             current = {}
         if _claude_settings.automode_missing(current):
-            print("  [OWNER] autoMode rules for session handoffs not written, since only you running install in a terminal writes them.")
+            print("  [OWNER] the autoMode rules a builder start needs are not written, since only you running install in a terminal writes them.")
             print("          Run `olivercode install` yourself, or add this at the top level of ~/.claude/settings.json:")
             print("\n".join("          " + line for line in block.splitlines()))
         else:
@@ -389,16 +389,6 @@ def _install_record() -> dict:
         return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text())
     except (OSError, ValueError, AttributeError):
         return {}
-
-
-def _auto_memory_added() -> bool:
-    """True when the install record says install set autoMemoryEnabled false."""
-    return _install_record().get("added") is True
-
-
-def _allow_added() -> list[str]:
-    """The ALLOW rules install added, so uninstall leaves the ones the owner had before (#1859)."""
-    return list(_install_record().get("allow") or [])
 
 
 def _record_install(memory: bool, allow: list[str]) -> None:
@@ -968,7 +958,9 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     broken_settings = False
     _remove_auto_compact(claude_dir / "settings.json")  # first, so a file left with nothing but hooks is still deleted
     try:
-        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_auto_memory_added(), allow=_allow_added())
+        # The ALLOW rules install added (#1859) and whether it set autoMemoryEnabled (#1686): uninstall takes out only those.
+        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_install_record().get("added") is True,
+                                         allow=list(_install_record().get("allow") or []))
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
     except ValueError as exc:
         print(f"  [FAIL] ~/.claude/settings.json could not be read ({exc}); left as it is, hooks not removed")
@@ -978,7 +970,7 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     if not jobs:
         print("  [ABSENT] launchd jobs")
 
-    for line in _launcher.uninstall_launcher(oc_root):
+    for line in _launcher.uninstall_launcher():
         print(line)
 
     named = [("OliverCode", oc_root), *private_repos().items()]

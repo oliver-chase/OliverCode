@@ -20,11 +20,6 @@ from lib.local_config import skills_root as _skills_root
 from lib import repo_state as _repo_state
 
 
-def _placement_root() -> Path:
-    from lib import placement
-    return placement.config().root
-
-
 def spent_worktree_lines() -> list[str]:
     """One line per worktree that is clean with its commits on main, with the command that removes it (#712)."""
     from lib import placement
@@ -85,9 +80,7 @@ class _HealthTally:
 
 
 def command_health() -> int:
-    """Run health checks on this machine's setup: Claude Code hooks, control plane, skill links, remotes.
-
-    """
+    """Run health checks on this machine's setup: Claude Code hooks, control plane, skill links, remotes."""
     print("OliverCode Health Check")
     print("=" * 40)
     print(f"  [INFO] {role_line()}")
@@ -134,16 +127,12 @@ def command_health() -> int:
     t.add(*_check_scheduled_jobs())
 
     print("\nCheckouts and queues:")
-    from lib import maintain
-    behind, state = maintain.main_checkout_lag(OC_ROOT)
-    if behind:
-        t.warn(f"this checkout is {behind} commit(s) behind origin/main and {state}. `olivercode maintain --fix` fast-forwards a clean one")
     from lib import main_checkout
     for repo in [OC_ROOT, *_private_repos().values()]:
         for line in main_checkout.drift(repo):
             t.warn(line)
 
-    # 3. Placement drift (spec: docs/RULES.md "Skill placement").
+    # Placement drift (spec: docs/RULES.md "Skill placement").
     # Everything here reads OUTSIDE OC_ROOT (private repos), so it
     # must degrade to WARN, never FAIL, when that context isn't present — a standalone
     # clone with no private repos around it is still a valid, healthy checkout.
@@ -176,7 +165,7 @@ def command_health() -> int:
     within, text = context_budget.report()  # a session in ~/Desktop/Claude: no repo CLAUDE.md is loaded (#1495)
     t.ok(text.splitlines()[0]) if within else t.fail(text.splitlines()[0])
 
-    # 5. Topology. The gates cover what goes INTO a commit; these cover whether the
+    # Topology. The gates cover what goes INTO a commit; these cover whether the
     # pieces are still wired together and recoverable. See health_checks.py for the
     # failure classes.
     print("\nMemory and commits behind:")
@@ -196,7 +185,7 @@ def command_health() -> int:
     # Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py).
     print("\nSchedules:")
     from lib import schedules
-    found = schedules.check(repo_root=_placement_root())
+    found = schedules.check()
     for f in found:
         (t.fail if f.level == "FAIL" else t.warn)(f"{f.task}: {f.text}")
     if not found:
