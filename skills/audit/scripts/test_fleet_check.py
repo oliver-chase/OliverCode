@@ -187,8 +187,6 @@ class Board(unittest.TestCase):
 
 class BoardDriftEdges(unittest.TestCase):
     def test_a_config_missing_its_owner_reports_instead_of_crashing(self):
-        import json, tempfile
-        from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "docs").mkdir()
             (Path(tmp) / "docs" / "backlog-config.json").write_text(json.dumps({"repoName": "x"}))

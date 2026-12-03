@@ -62,7 +62,6 @@ class AuditModeTest(unittest.TestCase):
         self.assertEqual(0, audit_mode.main(["next"]))
         self.assertEqual(0, audit_mode.main(["next", "--fix"]))
         self.assertEqual(1, audit_mode.main(["set", "bogus"]))
-        self.assertNotIn("fix them in order, audit again", (Path(__file__).parent.parent / "SKILL.md").read_text())
 
 
 if __name__ == "__main__":

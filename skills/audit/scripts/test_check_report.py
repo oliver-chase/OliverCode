@@ -1,6 +1,9 @@
+import io
 import re
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_report
 
@@ -103,8 +106,6 @@ class ReportCheckTest(unittest.TestCase):
         self.assertTrue(any("#23" in p for p in problems(GOOD.replace("| The audit found waste |", "|  |"))))
 
     def test_a_report_delivered_as_a_file_fails_and_stdin_passes(self):
-        import io, sys
-        from unittest import mock
         self.assertEqual(1, check_report.main(["check_report.py", "report.md"]))
         for report in (GOOD, HEADED):
             with mock.patch.object(sys, "stdin", io.StringIO(report)):
@@ -115,8 +116,6 @@ class ReportCheckTest(unittest.TestCase):
         self.assertFalse(any(o.startswith("812") for o in order))
 
     def test_a_small_route_needs_only_a_findings_list(self):
-        import io, sys
-        from unittest import mock
         for route in ("plan", "docs", "changes"):
             with mock.patch.object(sys, "stdin", io.StringIO("- plan.md:4 step 2 names a missing file. Fix: add it\n")):
                 self.assertEqual(0, check_report.main(["check_report.py", "-", "--route", route]))
