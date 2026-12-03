@@ -3505,7 +3505,7 @@ class CurrentBase(unittest.TestCase):
         self.conflicts()
         self.assertEqual("story/7", git(self.wt, "branch", "--show-current").stdout.strip())
         self.assertEqual("rebase-conflict", self.land()[0])
-        _, note = quiet(cmd_drain.cmd_land.resume_worktree, self.repo, self.wt, "7")[0]
+        _, note = quiet(cmd_drain.cmd_land.resume_worktree, self.repo, self.wt, "7", "origin/main")[0]
         self.assertIn("git merge origin/main", note)
 
     def test_a_rebase_that_fails_between_branches_that_merge_clean_is_validated(self):  # #1715

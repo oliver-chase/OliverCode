@@ -1,8 +1,8 @@
 """Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main (#608).
 
-It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), adds that number to a lone commit that names no story (#1819), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes HEAD:main and retries up to four times when main moves. After a push it fast-forwards the main
+It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), adds that number to a lone commit that names no story (#1819), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses. Land never edits docs/LIMITS.json: the size ceiling only warns (#879).
+with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819) and an assertion moved into an existing test file the commit edits (#1951); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484). A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses (#1955).
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566), unless the section starts with `Nothing` (#1796).
@@ -186,11 +186,10 @@ MERGE_NOTE = "Merge the landing branch in with `git merge {base}`, resolve the c
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
 
 
-def resume_worktree(repo: Path, wt: Path, n: str, base: str = "") -> tuple[list[str], str]:
+def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str], str]:
     """Make story/N's worktree for a builder (#877). A fresh story gets a new branch from base. When the branch or worktree already exists
     (an earlier session stopped), the branch is reused: the worktree is attached when missing, commits and uncommitted changes stay, and the
     branch is rebased onto base when that is clean. Returns (problems, note for the builder's brief), the note empty for a fresh story."""
-    base = base or f"origin/{agent_loop.default_branch(repo)}"
     first = add_worktree(repo, wt, n, base)
     if not first or "already" not in first[0]:
         return first, ""
