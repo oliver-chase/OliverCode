@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cli, cmd_drain, cmd_handoff, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
 
 
 ONE_TEST = "def test_one():\n    assert 1\n"
@@ -909,13 +909,11 @@ class DrainCase(unittest.TestCase):
             steps = [(i["story"], i["step"]) for i in cmd_owner.items()]
         self.assertEqual([(7, "Story #7 waits on you: its builder's rounds changed nothing.")], steps)
 
-    def test_a_drain_writes_no_handoff_and_stops_for_no_token_total(self):
+    def test_a_drain_stops_for_no_token_total(self):
         io = FakeIo([issue(n) for n in range(1, 6)], cap=1, tokens=1_000_000)
         code, out, st = self.run_drain(io)
         self.assertEqual((0, io.closed), (code, [1, 2, 3, 4, 5]))
         self.assertIn("Drain done: 5 stories closed", out)
-        self.assertNotIn("andoff", out)
-        self.assertFalse(any(hasattr(cmd_drain, name) for name in ("HANDOFF_TOKENS", "write_handoff", "read_handoff", "handoff_path")))
 
     def test_a_landed_story_closes_through_the_script_with_no_builder_session(self):
         io = FakeIo([issue(1)])
@@ -2438,19 +2436,11 @@ class HeadsDown(unittest.TestCase):
         self.assertEqual(0, self.command(self.repos[0])[0])
         self.assertEqual(2, len(self.spawned))
 
-    def test_the_help_calls_it_heads_down_and_the_handoff_accepts_its_lines(self):
+    def test_the_help_calls_it_heads_down(self):
         row, text = next(entry for entry in cli.COMMANDS if entry[0].startswith("olivercode drain "))
         self.assertIn("--hours", row)
         self.assertIn("heads down", text)
         self.assertIn("heads down", cmd_drain.USAGE)
-        a, b, _ = self.repos
-        lines = f'`olivercode drain {a} {b} --hours 6 --cap 50 --goal "clear the P1s"`.\n```\nolivercode drain {a} --hours 2\nolivercode drain --stop\n```'
-        self.assertEqual([], cmd_handoff.command_errors(lines))
-        self.assertEqual([], cmd_handoff.drain_repos(lines))  # the run follows its own drains, so the next thread gets no watch line
-        self.assertEqual([b], cmd_handoff.drain_repos(f"{lines}\n`olivercode drain {b}`"))
-        errors = cmd_handoff.command_errors(f"`olivercode drain {a} {b}`\n`olivercode drain {a} no-such-repo --hours 2`")
-        self.assertEqual(2, len(errors), errors)
-        self.assertIn("names no-such-repo", errors[1])
 
 
 class SettleIo(FakeIo):
