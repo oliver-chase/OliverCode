@@ -500,18 +500,13 @@ class TestKeepAwake(HeadsDownCase):
         self.assertEqual((1, []), (len(io.runs), io.drains))  # only the run's own process; the hold is caffeinate, which no model call uses
         self.assertIn("Sleep is prevented while it runs.", out)
 
-    def test_the_hold_stays_while_the_run_waits_and_is_taken_once(self):
-        def still(io):
+    def test_an_ended_run_gives_its_held_time_and_its_hold_is_tied_to_the_run_process(self):
+        def still(io):  # the hold stays while the run waits, and is taken once
             self.assertEqual([os.getpid()], io.holds)
             self.assertTrue(cmd_headsdown.read()["awake"])
             return True
 
-        io = FakeDrains(ticks=[still, still])
-        self.run_it(io)
-        self.assertEqual([os.getpid()], io.holds)
-
-    def test_an_ended_run_gives_its_held_time_and_its_hold_is_tied_to_the_run_process(self):
-        io = FakeDrains({"a": [(1, 0)]})
+        io = FakeDrains({"a": [(1, 0)]}, ticks=[still, still])
         record = self.run_it(io, repos=self.repos[:1])
         self.assertEqual(round(record["ended"] - record["start"]), record["held_seconds"])
         self.assertEqual([record["pid"]], io.holds)

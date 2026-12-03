@@ -19,7 +19,7 @@ from _support import REPO_ROOT, git, git_env, load_script, reply, scheduled_runs
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_owner, cmd_status, intake, local_config  # noqa: E402
 
-NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York, so "landed today" holds for the fixture's landings (#1486)
+NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -98,16 +98,15 @@ class TestStatus(unittest.TestCase):
         self.assertIn("2.0 stories landed per day", text)
         self.assertIn("reaches zero on 2026-12-06", text)
 
-    def test_a_flat_count_says_the_date_is_not_reachable(self):
-        rows = [issue("2026-11-20", "2026-11-21")] * 7
+    def test_a_flat_or_rising_count_says_the_date_is_not_reachable(self):
+        rows = [issue("2026-11-20", "2026-11-21")] * 7  # closed == opened
         code, text = self.status(5, rows)
         self.assertEqual(0, code)
         self.assertIn("1.0 stories landed per day", text)
         self.assertIn("not reachable at this rate", text)
-
-    def test_a_rising_count_says_the_date_is_not_reachable(self):
-        _, text = self.status(5, [issue("2026-11-20")] * 3)
-        self.assertIn("not reachable at this rate", text)
+        with self.subTest("closed < opened"):
+            _, text = self.status(5, [issue("2026-11-20")] * 3)
+            self.assertIn("not reachable at this rate", text)
 
     def test_issues_outside_the_window_are_not_counted(self):
         _, text = self.status(5, [issue("2026-10-01", "2026-10-02")])
@@ -411,20 +410,17 @@ class TestDigest(unittest.TestCase):
     def test_the_run_log_skips_lines_that_are_not_objects(self):
         log = Path(self.tmp.name) / "run-log.jsonl"
         log.write_text('{"story": "#1", "round": 1}\n\nnot json\n[1, 2]\n', encoding="utf-8")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}):
-            self.assertEqual([{"story": "#1", "round": 1}], cmd_status.run_log())
+        self.assertEqual([{"story": "#1", "round": 1}], cmd_status.run_log())
 
     def test_a_run_log_row_carries_the_time_it_was_written(self):
         """#987: each row says when it was written, so the status line can tell a stalled builder from a slow one."""
         from lib import agent_loop
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}):
-            agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
-            row = cmd_status.run_log()[-1]
+        agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
+        row = cmd_status.run_log()[-1]
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
     def test_a_missing_run_log_reads_as_empty(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}):
-            self.assertEqual([], cmd_status.run_log())
+        self.assertEqual([], cmd_status.run_log())
 
 
 class TestFinishedStoriesRaiseNoStallWarning(unittest.TestCase):  # #1664
@@ -874,15 +870,13 @@ class TestUsageReport(unittest.TestCase):
         self.blocks(("2026-11-01T00:00:00Z", "oldest", "PII"), *before, *now)
         text = self.report()[1]
         current, previous = text.split("Current period")[1].split("Previous period")[:2]
-        previous = previous.split("Versions,")[0]
+        previous = previous.split("Releases,")[0]
         for part, count, gates in ((current, 3, "PII 3, Secrets 1"), (previous, 1, "PII 1")):
             self.assertEqual(1, part.count("Other folders"))
             self.assertIn(f"  Other folders, {count}:\n    Commit gate blocks by gate: {gates}.", part)
         for name in ("elsewhere", "oldest", "scratch-one", "hidden-two", "widgets-base-notes"):
             self.assertNotIn(name, text)
 
-    def test_each_commit_the_rows_name_prints_the_same_figures(self):
-        self.full()
     def test_all_sessions_count_each_message_once_beside_the_runner_and_print_no_text_or_name(self):
         self.full()
         self.transcript("old", ("a", "2026-11-01T00:00:00Z", 999))
