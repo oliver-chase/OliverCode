@@ -73,7 +73,7 @@ class TestResumeWorktree(unittest.TestCase):
         self.wt = self.root / "_worktrees" / "app-5"
 
     def test_a_fresh_story_gets_a_new_branch_and_no_resume_note(self):
-        self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5"))
+        self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main"))
         self.assertEqual("story/5", git(self.wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
 
     def test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work(self):
@@ -84,7 +84,7 @@ class TestResumeWorktree(unittest.TestCase):
         (self.wt / "wip.txt").write_text("unsaved\n")
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "main moves")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
         self.assertIn("git status", note)
         self.assertIn("git log", note)
@@ -99,7 +99,7 @@ class TestResumeWorktree(unittest.TestCase):
         git(self.wt, "add", "done.txt")
         git(self.wt, "commit", "-q", "-m", "Partial (#5)")
         git(self.repo, "worktree", "remove", "--force", str(self.wt))
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
         self.assertIn("git status", note)
         self.assertTrue((self.wt / "done.txt").exists())
@@ -115,7 +115,7 @@ class TestResumeWorktree(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "Theirs")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         before = git(self.wt, "rev-parse", "HEAD").stdout
-        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5")
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
         self.assertIn("conflicts with origin/main", note)
         self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
