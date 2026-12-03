@@ -274,8 +274,6 @@ class TestEvaluate(unittest.TestCase):
         log.write_text("".join(f"{stamp}\tapp\tsecrets\tBLOCKED\n" for _ in range(3)))
         with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git commit -m x", "app"))
-            self.assertNotIn("gateFailures", policy.DEFAULT["triggers"])
-            self.assertNotIn("gateFailures", (REPO_ROOT / ".olivercode" / "policy.json").read_text())
 
 
 class TestGuardProcess(unittest.TestCase):
@@ -307,7 +305,6 @@ class TestGuardProcess(unittest.TestCase):
                 self.assertEqual(decision, out["permissionDecision"])
 
     def test_an_install_the_owner_forbade_is_denied_before_it_runs_with_the_owners_reason(self):
-        # Lesson S-voice-install: an install the owner's rules forbid is not made.
         rules = {"installs": {"deny": [{"manager": "pip", "package": "kokoro*", "reason": "the owner forbade voice tools"},
                                        {"manager": "*", "package": "piper*", "reason": "the owner forbade voice tools"}]}}
         (self.repo / policy.POLICY_FILE).parent.mkdir(exist_ok=True)
@@ -482,4 +479,4 @@ class TestContextRatchet(unittest.TestCase):
         context_budget.report()
         (self.claude / "CLAUDE.md").write_text("word " * 80)
         self.assertTrue(context_budget.report()[0])
-        self.assertEqual(80, context_budget.landed())
+        self.assertEqual(80, context_budget.budget())

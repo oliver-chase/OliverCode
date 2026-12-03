@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
 
 from lib import failure_log
@@ -91,6 +90,3 @@ def report() -> tuple[bool, str]:
     if limit is None or total < limit:
         _record(total)
     return True, f"A session loads {total} words, within the recorded {total if limit is None or total < limit else limit}.\n" + "\n".join(lines)
-
-
-landed = budget  # the recorded total
