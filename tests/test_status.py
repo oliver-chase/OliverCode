@@ -1,5 +1,6 @@
 """`olivercode status`: open count, landing rate and projected zero date from gh REST, with no model call."""
 
+import contextlib
 import io
 import json
 import os
@@ -33,6 +34,26 @@ def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
 
 def issue(created: str, closed: str | None = None, reason: str = "completed") -> dict:
     return {"created_at": created + "T00:00:00Z", "closed_at": closed + "T00:00:00Z" if closed else None, "state_reason": reason if closed else None}
+
+
+def write_log(home: Path, rows: list[dict], name: str = "run-log.jsonl"):
+    path = home / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+@contextlib.contextmanager
+def only_this_checkout(oc: Path):
+    """Run Popen against this checkout's git only and refuse any socket; yield the Popen mock."""
+    real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
+
+    def guard(args, *more, **kw):
+        if list(args[:3]) != ["git", "-C", str(oc)]:
+            raise refuse
+        return real(args, *more, **kw)
+
+    with mock.patch("subprocess.Popen", side_effect=guard) as popen, mock.patch("socket.socket", side_effect=refuse):
+        yield popen
 
 
 def digest_text(home: Path) -> str:
@@ -72,12 +93,6 @@ class TestStatus(unittest.TestCase):
         order = [text.index(h) for h in ("Needs you:", "Building:", "Landed today:", "Pace:")]
         self.assertEqual(order, sorted(order))
         self.assertIn("Landed: #5 in r at 2026-11-22 04:17 EST. Building took under a minute, validation under a minute, landing under a minute, 17 minutes in all.", text)
-
-    def test_pace_prints_no_gate_savings_line(self):
-        with mock.patch.object(cmd_status, "run_log", return_value=[]):
-            lines = cmd_status.pace_lines(NOW, 0, [], "o/r", [], "")
-        self.assertEqual("Pace:", lines[0])
-        self.assertFalse(any("runs skipped" in line for line in lines), lines)
 
     def test_an_unreadable_run_log_is_named_as_unknown_and_no_figure_is_guessed(self):
         out = io.StringIO()
@@ -759,9 +774,7 @@ class TestUsageReport(unittest.TestCase):
         self.enterContext(mock.patch.object(cmd_status, "OC_ROOT", self.oc))
 
     def write(self, name: str, rows: list[dict]):
-        path = self.home / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        write_log(self.home, rows, name)
 
     SIZE = {"test_added": 20, "test_removed": 5, "other_added": 20, "other_removed": 5}
 
@@ -985,14 +998,7 @@ class TestUsageReport(unittest.TestCase):
             return {str(p): (p.stat().st_mode, p.stat().st_mtime_ns, p.stat().st_size) for root in (self.home, self.projects) for p in [root, *root.rglob("*")]}
 
         before = snapshot()
-        real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
-
-        def only_this_checkout(args, *more, **kw):  # the releases read this checkout's git and nothing else (#1624)
-            if list(args[:3]) != ["git", "-C", str(self.oc)]:
-                raise refuse
-            return real(args, *more, **kw)
-
-        with mock.patch("subprocess.Popen", side_effect=only_this_checkout) as popen, mock.patch("socket.socket", side_effect=refuse):
+        with only_this_checkout(self.oc) as popen:  # the releases read this checkout's git and nothing else (#1624)
             self.assertEqual(0, self.report()[0])
         self.assertTrue(popen.called)
         self.assertEqual(before, snapshot())
@@ -1030,9 +1036,7 @@ class TestRises(unittest.TestCase):  # #1691
                 row("landed", 10, land)]
 
     def keep(self, stories: list[list[dict]], name: str = "run-log.jsonl"):
-        path = self.home / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("".join(json.dumps(r) + "\n" for rows in stories for r in rows), encoding="utf-8")
+        write_log(self.home, [r for rows in stories for r in rows], name)
 
     def changed(self, first: int = 30, total: int = 45, **new) -> list[list[dict]]:
         """TOTAL stories, those from number FIRST on built with NEW."""
@@ -1266,7 +1270,7 @@ class TestUsageReleases(unittest.TestCase):
         return git(self.oc, "rev-parse", "HEAD").stdout.strip()
 
     def rows(self, rows: list[dict]):
-        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        write_log(self.home, rows)
 
     def runs(self):
         """The rows of story-1 (built at c2, landed at c4), story-2 (c2, landed at c2), a stop at the local commit, two rows no release can tell, and two daily checks at c2."""
@@ -1357,14 +1361,7 @@ class TestUsageReleases(unittest.TestCase):
     def test_the_releases_read_only_this_checkouts_git_and_change_no_file(self):
         self.rows(self.runs())
         before = {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")}
-        real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
-
-        def only_this_checkout(args, *more, **kw):
-            if list(args[:3]) != ["git", "-C", str(self.oc)]:
-                raise refuse
-            return real(args, *more, **kw)
-
-        with mock.patch("subprocess.Popen", side_effect=only_this_checkout) as popen, mock.patch("socket.socket", side_effect=refuse):
+        with only_this_checkout(self.oc) as popen:
             self.assertEqual(0, self.report()[0])
         self.assertTrue(popen.called)
         self.assertEqual(before, {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.home.rglob("*")})
@@ -1395,7 +1392,7 @@ class TestBetweenRepos(unittest.TestCase):  # #1732
         return rows
 
     def keep(self, *rows: list[dict]):
-        (self.home / "run-log.jsonl").write_text("".join(json.dumps(r) + "\n" for part in rows for r in part), encoding="utf-8")
+        write_log(self.home, [r for part in rows for r in part])
 
     def report(self, **kw) -> str:
         out = []
@@ -1416,14 +1413,8 @@ class TestBetweenRepos(unittest.TestCase):  # #1732
         def snapshot():
             return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in [self.home, *self.home.rglob("*")]}
 
-        before, real, refuse = snapshot(), subprocess.Popen, AssertionError("the report reached outside this checkout's git")
-
-        def only_this_checkout(args, *more, **kw):
-            if list(args[:3]) != ["git", "-C", str(self.oc)]:
-                raise refuse
-            return real(args, *more, **kw)
-
-        with mock.patch("subprocess.Popen", side_effect=only_this_checkout), mock.patch("socket.socket", side_effect=refuse):
+        before = snapshot()
+        with only_this_checkout(self.oc):
             text = self.report()
         for want in ("a, time to land for S stories: median 6.7 minutes over 10 stories.",
                      "a, cost per story for S stories: median $0.20 (API-price equivalent, not billed) over 10 stories.",

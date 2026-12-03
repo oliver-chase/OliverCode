@@ -445,11 +445,6 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertFalse([c for c in commands if "/old/place/" in c])
         self.assertEqual(claude_settings.merge(moved, Path("/new/place/scripts/hooks")), moved)
 
-    def test_the_removed_learning_hooks_are_not_written(self):
-        """#1275: lesson_capture, owner_decision_capture and error_paste are gone."""
-        removed = ("lesson_capture.py", "owner_decision_capture.py", "error_paste.py")
-        self.assertFalse([s for _, _, s in claude_settings.MANAGED if s in removed])
-
     def test_a_settings_shape_the_merge_would_guess_at_is_refused_and_left_alone(self):
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
@@ -593,9 +588,8 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual("already", claude_settings.install(path, hooks_dir))
         commands = [h["command"] for groups in json.loads(path.read_text())["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertEqual(sorted(claude_settings._command(n, hooks_dir) for _, _, n in claude_settings.MANAGED), sorted(commands))
-
-    def test_the_denial_watch_hook_is_not_written(self):
-        self.assertNotIn("denial_watch.py", [n for _, _, n in claude_settings.MANAGED])
+        removed = {"lesson_capture.py", "owner_decision_capture.py", "error_paste.py", "denial_watch.py"}  # #1275
+        self.assertFalse(removed & {n for _, _, n in claude_settings.MANAGED})
 
     def test_a_missing_script_exits_0_silently_and_a_present_one_runs_as_before(self):
         root = temp_dir(self, "olivercode-failopen-", resolve=True)
