@@ -13,7 +13,7 @@ from unittest import mock
 for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
-from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, run_scope, session_reap, storage  # noqa: E402
+from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, policy, run_scope, session_reap, storage  # noqa: E402
 
 DAY = 86400
 GB = 1024 ** 3
@@ -225,6 +225,37 @@ class Sizes(Case):
         self.assertEqual([], cmd_owner.items())
         self.assertTrue(all(f.exists() for f in files))
 
+    def aged(self, name, days):
+        """A dated backup folder with a file in it, last changed `days` ago. Its mtime orders the folders; its age is in self.ages."""
+        folder = self.home / "backups" / name
+        inner = self.file(folder / "copy.json", "x" * 1024)
+        for path in (inner, folder):
+            os.utime(path, (time.time() - days * DAY,) * 2)
+        self.ages[name] = days
+        return folder
+
+    def test_dated_backups_past_the_keep_rule_are_one_question_until_the_owner_sets_the_rule_then_removed(self):
+        self.ages = {}
+        self.patch(mock.patch.object(maintain, "unchanged_since", side_effect=lambda path, cutoff: self.ages[path.name] > 7))  # ctime is now, so the age is stubbed
+        new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 4)]  # the newest 3 stay, and d is under 7 days
+        old = [self.aged("e", 10), self.aged("f", 30)]
+        with mock.patch.object(local_config, "OC_ROOT", self.tmp / "oc"):  # no rule yet
+            [question] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
+            self.assertEqual((False, False), (question.fixable, question.fixed))
+            self.assertIn("2 dated backup(s) in", question.text)
+            self.assertIn("e 1.0 KB, f 1.0 KB", question.text)
+            self.assertIn("maintain-backups --always keep-newest-3-and-7-days", question.text)
+            self.assertTrue(all(p.exists() for p in (*new, *old)))
+            policy.add_standing(self.tmp / "oc", "maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
+            [check] = [p for p in storage.sizes(self.repos) if p.step == storage.BACKUP_STEP]
+            self.assertEqual((True, False, "2 old backup(s) (2.0 KB): e, f"), (check.fixable, check.fixed, check.text))
+            self.assertTrue(all(p.exists() for p in (*new, *old)))
+            [gone] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
+        self.assertEqual((True, "2 old backup(s) removed: e, f"), (gone.fixed, gone.text))
+        self.assertIn(storage.BACKUP_STEP, maintain.STEPS)  # so the owner question closes once the folders are gone
+        self.assertTrue(all(p.exists() for p in new))
+        self.assertFalse(any(p.exists() for p in old))
+
     def test_nothing_that_exists_means_no_line(self):
         self.home.rmdir()
         self.assertEqual([], storage.sizes(self.repos))
@@ -371,7 +402,7 @@ class DailyRun(Case):
             maintain.check_state(True, limits=limits)
         prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees")
         clear.assert_called_once_with(True)
-        sizes.assert_called_once_with(self.tmp)
+        sizes.assert_called_once_with(self.tmp, True)
 
 
 if __name__ == "__main__":
