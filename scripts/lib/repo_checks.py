@@ -137,6 +137,8 @@ def legacy(dir_: str) -> int:
     if files is None:
         print(f"  [SKIP] {dir_} is not a git repository")
         return 0
+    # The scan's own marker list and the tests that quote it are not code that serves a replaced version.
+    files = [f for f in files if f != "scripts/lib/repo_checks.py" and not f.startswith("tests/")]
     found = []
     for rel in files:
         try:
