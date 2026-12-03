@@ -1,4 +1,4 @@
-"""Install asks nothing and makes no fleet repo (#993, #1282), and it closes the owner items the removed fleet-sync queued (#1286)."""
+"""Install asks nothing and makes no fleet repo (#993, #1282)."""
 
 import io
 import json
@@ -12,7 +12,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, load_script, quiet, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import claude_settings, cmd_install, cmd_owner, health_checks  # noqa: E402
+from lib import claude_settings, cmd_install, health_checks  # noqa: E402
 
 
 class BoardStep(unittest.TestCase):
@@ -72,21 +72,6 @@ class BoardStep(unittest.TestCase):
         with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup") as setup:
             quiet(cmd_install.board_step, [("widget", repo)])
         setup.assert_not_called()
-
-
-class RetiredFleetSync(unittest.TestCase):
-    """Install closes the owner items the removed fleet-sync command queued and leaves every other item open (#1286)."""
-
-    def test_only_the_open_fleet_sync_items_are_closed_with_the_reason(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            mine = cmd_owner.add("fleet-sync", "alpha is behind", command="git pull", error="diverged")
-            other = cmd_owner.add("conform", "beta needs you", command="x", error="y")
-            self.assertEqual([mine["id"]], quiet(cmd_install.close_fleet_sync_items)[0])
-            by_id = {i["id"]: i for i in cmd_owner.items()}
-            self.assertEqual(("done", "open"), (by_id[mine["id"]]["status"], by_id[other["id"]]["status"]))
-            self.assertIn("fleet-sync was removed", by_id[mine["id"]]["reason"])
-            self.assertEqual([], quiet(cmd_install.close_fleet_sync_items)[0])
 
 
 class WhoBuilds(unittest.TestCase):
@@ -675,7 +660,7 @@ class InstallLeavesARow(unittest.TestCase):
         self.assertTrue(cmd_install.install_is_behind(self.claude, REPO_ROOT))
 
     def test_a_step_that_raises_is_named_without_its_error_text(self):
-        with mock.patch.object(cmd_install, "close_fleet_sync_items", side_effect=RuntimeError("secret path")), self.assertRaises(RuntimeError):
+        with mock.patch.object(cmd_install, "_retire_removed_jobs", side_effect=RuntimeError("secret path")), self.assertRaises(RuntimeError):
             self.install()
         self.assertEqual((1, "jobs"), (self.row()["code"], self.row()["step"]))
         self.assertNotIn("secret", (self.home / "run-log.jsonl").read_text())
