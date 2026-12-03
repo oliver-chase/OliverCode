@@ -9,7 +9,8 @@ could not make, or prepared to its final screen: the signed-in browser tab where
 remain, what happens after submit and how to check the result (#635). A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more (#1659).
 Daily maintenance closes its own lines once it no longer reports them (#1723).
-`summary` prints the open steps and what changed in the last seven days, with no model call. Standard library only.
+`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once (#2009).
+Standard library only.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" (--command "CMD" --error "ERROR" | --decision)
   olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
   olivercode owner list
-  olivercode owner done ID [--answer "TEXT"] [--always ACTION]
+  olivercode owner done ID|KIND [--answer "TEXT"] [--always ACTION]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
 
@@ -162,6 +163,11 @@ def queue_denied(session: str, key: str, step: str, command: str, error: str, re
     return add(session, step, command, error, extra={"key": key, "resolve": resolve}, key=key)
 
 
+def kind(item: dict) -> str:
+    """The label before the first colon, e.g. "maintain branches:" is maintain-branches. The owner names a kind in `done KIND` and in standing rules (#2008, #2009)."""
+    return str(item.get("step", "")).split(":")[0].replace(" ", "-")
+
+
 def _show(item: dict) -> str:
     if item.get("tab"):
         return (f"  #{item['id']} {item['step']} (prepared at {item['tab']}: you enter the secret and submit, then the agent {item['after']}"
@@ -183,7 +189,15 @@ def summary() -> str:
     added = [i for i in every if i.get("created") and datetime.fromisoformat(i["created"]) >= cutoff]
     done = [i for i in every if i["status"] == "done" and i.get("closed", "") >= cutoff.isoformat(timespec="seconds")]
     head = f"Owner queue: {len(open_items)} open, {len(added)} added and {len(done)} done in the last seven days."
-    return "\n".join([head, *(_show(i) for i in open_items)]) if open_items else head + " Nothing waits on you."
+    if not open_items:
+        return head + " Nothing waits on you."
+    groups: dict[str, list[dict]] = {}
+    for i in open_items:
+        groups.setdefault(kind(i), []).append(i)
+    # shortcut: a kind is the label before the first colon, so each story question is its own kind, when to upgrade: a queue field that names the kind.
+    blocks = [f"{k}: {len(v)} open. One answer closes them all: olivercode owner done {k} --answer \"WORD\"\n" + "\n".join(_show(i) for i in v)
+              for k, v in groups.items()]
+    return "\n".join([head, *blocks])
 
 
 def command_owner(argv: list[str]) -> int:
@@ -211,30 +225,34 @@ def command_owner(argv: list[str]) -> int:
         open_items = [i for i in items() if i["status"] == "open"]
         print("\n".join(_show(i) for i in open_items) if open_items else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and (parsed := _flags(rest, {"--answer", "--always"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
-        number, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
+    if sub == "done" and (parsed := _flags(rest, {"--answer", "--always"})) and len(parsed[1]) == 1:
+        target, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
         if "--answer" in parsed[0] and (not answer or holds_secret(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1
-        found = next((i for i in items() if i["id"] == int(number) and i["status"] == "open"), None)
+        if target.isdigit():
+            found = [i for i in items() if i["id"] == int(target) and i["status"] == "open"]
+        else:  # a kind closes every open step of it with the one answer (#2009)
+            found = [i for i in items() if i["status"] == "open" and kind(i) == target]
         if not found:
-            print(f"No open owner step #{number}.")
+            print(f"No open owner step #{target}." if target.isdigit() else f"No open owner step of kind {target}.")
             return 1
         if always := parsed[0].get("--always"):  # the answer becomes a standing rule for the kind, e.g. "maintain branches:" is maintain-branches (#2008)
             from lib import policy
             from lib.local_config import OC_ROOT
             try:
-                policy.add_standing(OC_ROOT, str(found["step"]).split(":")[0].replace(" ", "-"), always, _now().date().isoformat())
+                policy.add_standing(OC_ROOT, kind(found[0]), always, _now().date().isoformat())
             except ValueError as exc:
                 print(f"Refused: {exc}. Nothing was written.")
                 return 1
-        close(found["id"], answer=answer or always or "")
-        print(f"Closed owner step #{found['id']}")
-        if found.get("tab"):
-            print(resume_steps(found))
-        if answer:
-            from lib import settle_stopped  # it imports this module
-            settle_stopped.judge_answer({**found, "answer": answer})
+        for item in found:
+            close(item["id"], answer=answer or always or "")
+            print(f"Closed owner step #{item['id']}")
+            if item.get("tab"):
+                print(resume_steps(item))
+            if answer:
+                from lib import settle_stopped  # it imports this module
+                settle_stopped.judge_answer({**item, "answer": answer})
         return 0
     if sub == "summary" and not rest:
         print(summary())

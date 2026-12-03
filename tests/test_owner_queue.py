@@ -44,6 +44,15 @@ class TestOwnerQueue(unittest.TestCase):
             first = cmd_owner.queue_denied("s1", "k", "Allow it", "ls", "denied", {})
             self.assertIsNone(cmd_owner.queue_denied("s1", "k", "Allow it", "ls", "denied", {}))
             self.assertEqual(1, sum(i.get("key") == "k" for i in cmd_owner.items()))
+            for n in range(3):  # three lines of one kind are one block, and one answer closes all of them (#2009)
+                quiet(cmd_owner.command_owner, ["add", "--session", "s3", "--step", f"maintain branches: branch {n} is behind", "--decision"])
+            self.assertIn("maintain-branches: 3 open. One answer closes them all: olivercode owner done maintain-branches", cmd_owner.summary())
+            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
+            self.assertEqual(["Backlog"] * 3, [i["answer"] for i in cmd_owner.items() if i.get("step", "").startswith("maintain branches:")])
+            self.assertEqual(1, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
+            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "1"])[0])
+            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", str(first["id"])])[0])
+            self.assertEqual("Owner queue: 0 open, 6 added and 6 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line
 
     def test_queueing_and_answering_a_step_prints_no_title_or_pin_call(self):  # #1781
         home = temp_dir(self)
