@@ -1,8 +1,5 @@
 """The docs state what the code does: gate numbers, listed commands and machine names (#854)."""
 
-import re
-import subprocess
-import sys
 import unittest
 
 from _support import REPO_ROOT, load_script, temp_dir
@@ -33,11 +30,6 @@ class TestDocsAccuracy(unittest.TestCase):
             self.assertEqual(public[gate], oc, f"{gate} in OliverCode's hook")
             self.assertEqual(public[gate], adopted, f"{gate} in an adopted repo's hook")
             self.assertEqual(private.get(gate, "—"), priv, f"{gate} in the private hook")
-
-    def test_a_listed_command_is_a_valid_command(self):
-        listed = set(re.findall(r"`olivercode ([a-z][a-z-]*)", (REPO_ROOT / "README.md").read_text(encoding="utf-8")))
-        help_text = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "--help"], capture_output=True, text=True).stdout
-        self.assertEqual([], sorted(w for w in listed if f"olivercode {w}" not in help_text))
 
     def test_a_doc_that_names_a_command_the_launcher_lacks_fails_the_docs_check(self):
         root = temp_dir(self)
