@@ -10,6 +10,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from lib import gitfiles
+
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024
 
 
@@ -38,7 +40,7 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
     passed = failed = skipped = 0
 
     def _origin(path: Path) -> str:
-        return subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        return gitfiles.out(path, "remote", "get-url", "origin").strip()
 
     def _probe(args):
         path, url = args
@@ -102,8 +104,7 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
     for name, path in repos:
         if not (path / ".git").exists():
             continue
-        r = subprocess.run(["git", "-C", str(path), "ls-files", "-z"],
-                           capture_output=True, text=True)
+        r = gitfiles.run(path, "-c", "core.quotepath=false", "ls-files", "-z")  # run, not tracked_files: a failed ls-files is a WARN row
         if r.returncode != 0:
             print(f"  [WARN] {name}: git ls-files failed, so file sizes were not checked")
             skipped += 1

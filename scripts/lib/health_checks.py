@@ -299,6 +299,14 @@ def auto_compact_record() -> dict:
         return {}
 
 
+def user_settings(claude_dir: Path) -> dict:
+    """The user's settings.json, or {} when it cannot be read or parsed."""
+    try:
+        return _claude_settings._read(claude_dir / "settings.json")
+    except (OSError, ValueError):
+        return {}
+
+
 def compaction_choices(claude_dir: Path) -> list[str]:
     """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
     the managed settings and the environment. Raises OSError or ValueError for user settings that cannot be read."""
@@ -327,8 +335,8 @@ def compaction_choices(claude_dir: Path) -> list[str]:
 def low_window(claude_dir: Path) -> int | None:
     """The window the user's settings set when it is under AUTO_COMPACT_WINDOW and nothing else sets a window or turns auto-compaction
     off, else None. Health and install both use it (#1816)."""
+    value = user_settings(claude_dir).get(AUTO_COMPACT_KEY)
     try:
-        value = _claude_settings._read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
         choices = compaction_choices(claude_dir)
     except (OSError, ValueError):
         return None
@@ -429,10 +437,7 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
 
 def _compact_point(claude_dir: Path) -> int | None:
     """The auto-compact window the user's settings set, else the one install set, in tokens; None when neither is set."""
-    try:
-        value = _claude_settings._read(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
-    except (OSError, ValueError):
-        value = None
+    value = user_settings(claude_dir).get(AUTO_COMPACT_KEY)
     if isinstance(value, int) and value > 0:
         return value
     return auto_compact_record().get("window")
@@ -569,7 +574,6 @@ GATE_SOURCES = (".githooks", "core/hooks", "scripts/build-hooks.py", "core/templ
 
 def stale_hook(path: Path, base: str = "origin/main") -> str:
     """Why a worktree's commit hooks predate `base`, or "" when they are current or the worktree has no gates (#902)."""
-    from lib import repo_gates
     if not repo_gates.has_gates(path):
         return ""
     fork = subprocess.run(["git", "-C", str(path), "merge-base", "HEAD", base], capture_output=True, text=True)
@@ -612,9 +616,6 @@ def _check_worktree_hooks() -> tuple[int, int, int]:
     return 0, 0, len(stale)
 
 
-MEMORY_WORDS = 5000
-
-
 def _check_memory_link(oc_root: Path) -> tuple[int, int, int]:
     """A checkout with no memory or state folder, while the main checkout of its repo has one, names the gap and the command that links it (#1575)."""
     from lib import placement
@@ -628,13 +629,11 @@ def _check_memory_link(oc_root: Path) -> tuple[int, int, int]:
     return 0, 0, 1
 
 
-def _check_memory(oc_root: Path, budget: int = MEMORY_WORDS) -> tuple[int, int, int]:
+def _check_memory(oc_root: Path) -> tuple[int, int, int]:
     """The memory files stay within 5,000 words, and an entry that names a gone path is stale.
 
     Stale entries are listed and never deleted: the owner decides what to drop.
     """
-    import re
-
     folder = oc_root / ".claude-optimization" / "memory"
     files = sorted(folder.glob("*.md")) if folder.is_dir() else []
     if not files:
@@ -643,13 +642,13 @@ def _check_memory(oc_root: Path, budget: int = MEMORY_WORDS) -> tuple[int, int, 
     passed = failed = skipped = 0
     words = {f.name: len(f.read_text(encoding="utf-8").split()) for f in files}
     total = sum(words.values())
-    if budget and total > budget:
+    if total > 5000:
         failed += 1
         largest = ", ".join(f"{n} ({w})" for n, w in sorted(words.items(), key=lambda x: -x[1])[:3])
-        print(f"  [FAIL] memory holds {total} words, over the {budget} budget by {total - budget}. Largest: {largest}")
+        print(f"  [FAIL] memory holds {total} words, over the 5000 budget by {total - 5000}. Largest: {largest}")
     else:
         passed += 1
-        print(f"  [OK] memory holds {total} words" + f" of {budget}")
+        print(f"  [OK] memory holds {total} words of 5000")
     stale = []
     for f in files:
         for ref in sorted(set(re.findall(r"`([~\w./-]+/[\w./-]+|[\w-]+\.(?:md|py|sh|json))`", f.read_text(encoding="utf-8")))):
@@ -705,11 +704,6 @@ def suite_record_path() -> Path:
     return failure_log.home() / "clean-clone-suite.json"
 
 
-def _head_commit(root: Path) -> str:
-    done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
-    return done.stdout.strip() if done.returncode == 0 else ""
-
-
 def _check_clean_clone_suite(record: Path | None = None, now: float | None = None, head: str | None = None) -> tuple[int, int, int]:
     """The clean-clone suite must have passed on a commit within two days (#977). A failed record names its failing modules, and a
     stale one means the daily job has not run. A machine with no record yet is skipped, since the job has not run there. A record
@@ -730,7 +724,7 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
         print(f"  [FAIL] {path} does not parse; run `olivercode maintain --fix` to rewrite it")
         return 0, 1, 0
     commit = data.get("commit") or "unknown"
-    here = _head_commit(OC_ROOT) if head is None else head
+    here = gitfiles.out(OC_ROOT, "rev-parse", "HEAD").strip() if head is None else head
     if here and commit != "unknown" and commit != here:
         print(f"  [INFO] the saved clean-clone result is for commit {commit[:8]} and this checkout is at {here[:8]}, so it is not counted; the daily job records a new one")
         return 0, 0, 1
@@ -1112,7 +1106,7 @@ def _gh_auth_status() -> subprocess.CompletedProcess:
 
 
 def _check_gh_version(problem=gh_problem) -> tuple[int, int, int]:
-    """The `gh` a shell finds must meet MIN_GH, because four commands page the REST API with `--paginate --slurp`."""
+    """The `gh` a shell finds must meet MIN_GH, because the commands that read issues and comments page the REST API with `--paginate --slurp`."""
     print("\nGitHub CLI version:")
     old = problem()
     if old:
@@ -1481,7 +1475,6 @@ def _check_launcher(oc_root: Path, launcher: Path | None = None) -> tuple[int, i
             return 1, 0, 0
         print(f"  [FAIL] {launcher} points at {target}, which does not exist. Repair it with: {repair}")
         return 0, 1, 0
-    import re
     text = launcher.read_text(errors="ignore")
     dead = [p for p in re.findall(r"\"(/[^\"$]+)\"|'(/[^'$]+)'|(?:=|exec \S+ )(/[^\s\"'$]+)", text)
             for p in p if p and not Path(p).exists()]
