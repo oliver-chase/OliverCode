@@ -5,7 +5,7 @@
 # `uninstall` there. It never touches the real ~/.claude: every command runs with HOME set to
 # a folder under the sandbox, and the script stops if that folder is anywhere else.
 #
-# Cases: S1 a brand-new machine, S2 an existing ~/.claude, S5 discover, S6 bootstrap, S8 the full backout, S8b backout after
+# Cases (S3, S4 and S7 were removed with the fleet registry in #1286): S1 a brand-new machine, S2 an existing ~/.claude, S5 discover, S6 bootstrap, S8 the full backout, S8b backout after
 # the checkout moved, S9 idempotency, S10 update, S11 the probe in a no-commit repo, S12 zero-config basics, S13 a fork's first commit.
 # The unset clears every variable that points the code at a home or config, so this machine's settings never reach a case.
 # Every claim is a sentence in README.md or docs/SETUP.md, so a failure means the code or that sentence is wrong.
