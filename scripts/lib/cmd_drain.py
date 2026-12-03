@@ -79,6 +79,7 @@ REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the s
                 "scenario on its own line and say why. " + agent_loop.VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe builder's report:\n{tail}")
 WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: restore each removed assertion in the file and test named, or add the "
             "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round (#1957)
+NO_RUN_OUTPUT = "Your report has no line starting `Run output:`. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
@@ -1106,6 +1107,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
             note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
     fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from (#1957)
+    asked = False
     tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout (#1515), and one fix round after a refusal (#1957)
     while tries < 2:
         restart, tries = tries, tries + 1
@@ -1167,6 +1169,13 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             io.comment(n, f"Drain blocked: {out['reason']}")
             return False, tokens
         if out["done"]:
+            if not re.search(r"^\s*Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on (#2025)
+                if not asked:
+                    asked, tries, note = True, restart, NO_RUN_OUTPUT
+                    continue
+                io.saved.add(n)
+                io.comment(n, f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}")
+                return False, tokens
             if queue is not None and io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it (#1317)
                 queue(issue, worktree)
                 return None, tokens

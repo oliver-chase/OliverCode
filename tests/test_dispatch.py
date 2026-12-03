@@ -60,7 +60,7 @@ class RunIo:
     def build(self, issue, wt, note):
         self.steps.append("build")
         self.issue = issue
-        return self.builds.pop(0) if self.builds else {"done": True, "reason": "ok", "rounds": 1, "tokens": 5, "summary": ""}
+        return self.builds.pop(0) if self.builds else {"done": True, "reason": "ok", "rounds": 1, "tokens": 5, "summary": "Run output: ok"}
     def landed(self, n): return n in self.on_main
     def pending(self, n): return False
     def commits(self, wt): return 1
@@ -358,7 +358,7 @@ class TestOneBuilderPerStory(DispatchCase):
 
 class TestDispatchRun(DispatchCase):
     def test_a_builder_that_never_finishes_comments_the_blocker_returns_the_story_to_ready_and_releases(self):
-        dead = [{"done": False, "reason": "no", "rounds": 3, "tokens": 9, "summary": ""} for _ in range(2)]
+        dead = [{"done": False, "reason": "no", "rounds": 3, "tokens": 9, "summary": "Run output: ok"} for _ in range(2)]
         code, out, io = self.run_dispatch(io=RunIo(builds=dead))
         self.assertEqual((1, ["claim"] + ["build"] * 2 + ["comment", "open:", "release"]), (code, io.steps))
         self.assertIn("stayed open", out)

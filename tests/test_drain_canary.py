@@ -115,7 +115,7 @@ class CanaryIo(cmd_drain.Io):
             (worktree / "tests" / "test_a.py").write_text(TEST.replace("{skip}", '    @unittest.s' + 'kip("later")\\n' if MODE == "skip" else ""))
             subprocess.run(["git", "-C", str(worktree), "add", "a.py", "tests/test_a.py"], check=True)
             subprocess.run(["git", "-C", str(worktree), "commit", "-q", "-m", "Add a.py and its test (#@STORY@)"], check=True)
-        return {"done": True, "reason": "ok", "tokens": 0}
+        return {"done": True, "reason": "ok", "tokens": 0, "summary": "Run output: ok"}
 
 
 sys.exit(cmd_drain.command_drain([REPO, "--foreground"], io_factory=CanaryIo))  # foreground, or the drain detaches and the canary times nothing (#1276)
