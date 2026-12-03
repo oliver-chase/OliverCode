@@ -1,4 +1,4 @@
-"""The memory guard warns on a write to memory that names no skill, check or story, and never blocks."""
+"""The memory guard refuses a write that puts a rule into memory, and lets any other memory write through."""
 
 import contextlib
 import io
