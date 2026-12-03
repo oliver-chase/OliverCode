@@ -1,4 +1,4 @@
-"""Tests for .githooks/pre-commit — the only mechanically-enforced layer.
+"""Tests for .githooks/pre-commit.
 
 Each gate gets a case that MUST block and a case that MUST pass. The hook reads
 staged files from git, so every test copies a template repo that already holds the hook,

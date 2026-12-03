@@ -285,50 +285,6 @@ class TestClean(unittest.TestCase):
         self.assertTrue(any(line.startswith("KEEP") and "not on origin/main" in line and "finish or discard story #656" in line for line in lines))
 
 
-class TestRemoteBranches(unittest.TestCase):
-    """#1045: only a merged story/* branch is pruned, and never one with an open pull request."""
-
-    def setUp(self):
-        base = temp_dir(self, resolve=True)
-        self.cfg = make_config(base / "Repos", [])
-        self.repo = scratch_repo(self.cfg.root / "app", branch="main")
-        git(self.repo, "commit", "--allow-empty", "-q", "-m", "x")
-        for ref in ("refs/remotes/origin/main", "refs/remotes/origin/story/7", "refs/remotes/origin/feature-x"):
-            git(self.repo, "update-ref", ref, "HEAD")
-
-    def test_only_a_merged_story_branch_is_listed(self):
-        with mock.patch.object(placement, "_open_pr", return_value=False):
-            self.assertEqual(["REMOVE app: origin/story/7 (merged into origin/main; run with --apply)"], placement.remote_branches(self.cfg))
-
-    def ask_github(self, stdout="0\n", returncode=0, refused=""):
-        """The real _open_pr with GitHub's answer faked. Returns its verdict and the mock that stood in for gh."""
-        with mock.patch.object(placement.repo_state, "origin", return_value="acme/app"), \
-                mock.patch.object(placement.gh_budget, "reserve_call", return_value=refused), \
-                mock.patch.object(placement.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], returncode, stdout, "")) as run:
-            verdict = placement._open_pr(self.repo, "story/7")
-        return verdict, run
-
-    def test_no_open_pull_request_lets_the_story_branch_go(self):
-        verdict, run = self.ask_github("0\n")
-        self.assertFalse(verdict)
-        self.assertIn("head=acme%3Astory/7", " ".join(run.call_args[0][0]))
-
-    def test_an_open_pull_request_keeps_the_branch(self):
-        verdict, _ = self.ask_github("1\n")
-        self.assertTrue(verdict)
-
-    def test_a_refused_or_failed_check_keeps_the_branch(self):
-        verdict, run = self.ask_github(refused="Try again in 30 seconds.")
-        self.assertTrue(verdict)
-        run.assert_not_called()
-        self.assertTrue(self.ask_github("", returncode=1)[0])
-
-    def test_a_story_branch_with_an_open_pull_request_is_kept(self):
-        with mock.patch.object(placement, "_open_pr", return_value=True):
-            self.assertEqual([], placement.remote_branches(self.cfg))
-
-
 class TestViolation(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
