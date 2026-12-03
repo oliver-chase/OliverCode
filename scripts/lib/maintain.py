@@ -44,7 +44,7 @@ from pathlib import Path
 
 from lib.cli import MIN_PYTHON, newer_python
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
-from lib import local_config
+from lib import local_config, policy
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
 
@@ -180,6 +180,15 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
+        rule = policy.standing(OC_ROOT, "maintain-branches")
+        if stale and fix and rule and rule["action"] == "discard-after-snapshot":
+            for name in sorted(stale):  # a recoverable ref first, then the branch (#2008)
+                tip = gitfiles.run(repo, "rev-parse", name, timeout=60).stdout.strip()
+                if gitfiles.run(repo, "update-ref", f"refs/olivercode/snapshots/{name}", tip, timeout=60).returncode == 0 \
+                        and gitfiles.run(repo, "branch", "-D", name, timeout=60).returncode == 0:
+                    agent_loop.append_run_log({"check": "standing-rule", "at": failure_log.stamp(), "repo": repo.name, "branch": name,
+                                               "rule": f"{rule['kind']} {rule['action']} {rule['date']}"})
+                    stale.remove(name)
         if stale:
             found.append(Problem("branches", f"{repo.name}: {len(stale)} unmerged branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree: {', '.join(sorted(stale)[:4])}"))
     return found

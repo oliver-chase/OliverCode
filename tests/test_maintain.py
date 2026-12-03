@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
 
 
 class TestRetiredJobs(Base):
@@ -308,6 +308,20 @@ class TestBranches(Base):
         self.assertIn("old", found[0].text)
         self.assertFalse(found[0].fixable)
         self.assertIn("old", git(repo, "branch", "--format=%(refname:short)").stdout.split())
+
+    def test_a_standing_rule_discards_an_old_unmerged_branch_after_a_snapshot_and_logs_it(self):
+        repo = self.make()
+        git(repo, "branch", "-d", "done")
+        tip = git(repo, "rev-parse", "old").stdout.strip()
+        old = time.time() + 25 * 3600
+        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log") as log:
+            policy.add_standing(self.root / "oc", "maintain-placement", "discard-after-snapshot", "2026-12-03")
+            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # no rule for this kind of branch yet
+            policy.add_standing(self.root / "oc", "maintain-branches", "discard-after-snapshot", "2026-12-03")
+            self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
+        self.assertEqual(["main"], git(repo, "branch", "--format=%(refname:short)").stdout.split())
+        self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/old").stdout.strip())
+        self.assertEqual(("old", "maintain-branches discard-after-snapshot 2026-12-03"), (log.call_args[0][0]["branch"], log.call_args[0][0]["rule"]))
 
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()

@@ -85,6 +85,27 @@ def load(root: Path) -> dict | None:
     return data if isinstance(data, dict) else DEFAULT
 
 
+STANDING_ACTIONS = ("discard-after-snapshot",)
+
+
+def standing(root: Path, kind: str) -> dict | None:
+    """The owner's standing rule for a kind of queue line ({"kind", "action", "date"}), or None (#2008)."""
+    rules = (load(root) or {}).get("standing")
+    return next((r for r in rules if isinstance(r, dict) and r.get("kind") == kind), None) if isinstance(rules, list) else None
+
+
+def add_standing(root: Path, kind: str, action: str, date: str) -> None:
+    """Write the rule into the standing section of the repo's policy file, replacing an earlier rule of the kind.
+    Ending a rule is editing that section by hand."""
+    if action not in STANDING_ACTIONS:
+        raise ValueError(f"a standing action is one of {', '.join(STANDING_ACTIONS)}")
+    path = root / POLICY_FILE
+    data = load(root) or dict(DEFAULT)
+    data["standing"] = [r for r in data.get("standing", []) if r.get("kind") != kind] + [{"kind": kind, "action": action, "date": date}]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def write_default(root: Path) -> Path:
     path = root / POLICY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
