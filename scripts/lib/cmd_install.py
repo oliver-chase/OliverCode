@@ -97,7 +97,6 @@ def _managed_links(oc_root: Path) -> dict[str, Path]:
 
 def override_dir() -> Path:
     """This device's skill overrides, `~/.olivercode/skills`, outside every checkout."""
-    from lib import failure_log  # the home folder is shared with the other local state
     return failure_log.home() / "skills"
 
 

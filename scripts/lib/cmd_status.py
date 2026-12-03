@@ -1018,7 +1018,6 @@ def figure_series(rows: list[dict]) -> list[dict]:
     """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
     runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
     compared with those before) and "needed" (the fewest a comparison takes)} (#1691, #1695)."""
-    from lib import intake  # local import: bug intake calls this module (#1695)
     rows = [r for r in rows if _epoch(r.get("at"))]
     tagged = tag_repos(rows)
     stories = [s for s in usage_stories(tagged) if s["whole"] and not s["chat"]]

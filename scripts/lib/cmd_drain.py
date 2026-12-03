@@ -23,7 +23,6 @@ from pathlib import Path
 
 from lib import agent_loop, backlog_setup, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated, rank
-from lib.cmd_land import command_land
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib.placement import config as placement_config
