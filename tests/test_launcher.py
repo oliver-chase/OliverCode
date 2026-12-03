@@ -9,7 +9,7 @@ from unittest import mock
 from _support import REPO_ROOT, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_install, cmd_health, queue_shim  # noqa: E402
+from lib import cmd_install, cmd_health, launcher  # noqa: E402
 
 
 class HomeCase(unittest.TestCase):
@@ -40,16 +40,16 @@ class TestInstall(HomeCase):
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
             for f in files:
                 f.write_bytes(raw)
-            out = "\n".join(queue_shim.install_launcher(REPO_ROOT, []))
+            out = "\n".join(launcher.install_launcher(REPO_ROOT, []))
             for f in files:
                 self.assertEqual(raw, f.read_bytes())
                 self.assertIn(f"[SKIPPED] {f.name}", out)
             for f in files:
                 f.unlink()
             files[0].write_text("export A=1\n", encoding="utf-8")
-            queue_shim.install_launcher(REPO_ROOT, [])
+            launcher.install_launcher(REPO_ROOT, [])
         text = files[0].read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("export A=1\n") and queue_shim.BLOCK_START in text)
+        self.assertTrue(text.startswith("export A=1\n") and launcher.BLOCK_START in text)
 
 
 class TestHealth(HomeCase):
@@ -58,7 +58,7 @@ class TestHealth(HomeCase):
         with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"):
             out = quiet(cmd_health.command_health)[1]
         self.assertNotIn("validate-queue", out)
-        self.assertIsNone(queue_shim.launcher_problem(REPO_ROOT))
+        self.assertIsNone(launcher.launcher_problem(REPO_ROOT))
 
 
 if __name__ == "__main__":

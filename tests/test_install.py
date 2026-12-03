@@ -159,7 +159,7 @@ class InstallAsksNothing(unittest.TestCase):
     def install(self, terminal: bool = True) -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=terminal), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
                 mock.patch.object(cmd_install, "board_step") as self.board, mock.patch.object(cmd_install, "_inherit_memory"), \
                 mock.patch("builtins.input", side_effect=AssertionError("install read input")), \
                 mock.patch("sys.stdin", io.StringIO("")):
@@ -368,7 +368,7 @@ class AutoMemoryOff(unittest.TestCase):
     def install(self, keeps: bool) -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=True), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
                 mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
                 mock.patch.object(cmd_install, "_inherit_local_config"), \
                 mock.patch.object(claude_settings, "keeps_memory", return_value=keeps), \
@@ -445,7 +445,7 @@ class AutoCompactWindow(unittest.TestCase):
     def install(self) -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
                 mock.patch.object(cmd_install, "board_step"), mock.patch.object(cmd_install, "_inherit_memory"), \
                 mock.patch.object(cmd_install, "_inherit_local_config"), \
                 mock.patch.object(claude_settings, "keeps_memory", return_value=False):
@@ -549,7 +549,7 @@ class AutoCompactWindow(unittest.TestCase):
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "_trash_dir", return_value=self.claude.parent / "Trash"), \
                 mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
-                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
+                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
             _, out = quiet(cmd_install.command_uninstall, REPO_ROOT)
         self.assertIn("[REMOVED] autoCompactWindow 283000", out)
         self.assertFalse(self.settings.exists())
@@ -586,10 +586,11 @@ class UninstallLeavesNothing(unittest.TestCase):
     def hooks_path(self, repo) -> str:
         return subprocess.run(["git", "-C", str(repo), "config", "--get", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
 
-    def uninstall(self) -> str:
+    def uninstall(self, platform="darwin") -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "_trash_dir", return_value=self.trash), \
-                mock.patch.object(cmd_install, "_queue_shim"), mock.patch.object(cmd_install, "_claude_settings"), \
+                mock.patch.object(cmd_install.sys, "platform", platform), \
+                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "_claude_settings"), \
                 mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
             _, out = quiet(cmd_install.command_uninstall, self.oc)
         return out
@@ -613,7 +614,14 @@ class UninstallLeavesNothing(unittest.TestCase):
         out = self.uninstall()
         self.assertFalse(self.home.exists())
         self.assertEqual("ran\n", (self.trash / "oc-home" / "run.log").read_text())
-        self.assertEqual(f"OliverCode home moved to the Trash: {self.trash / 'oc-home'}", out.splitlines()[-1])
+        self.assertTrue(out.splitlines()[-1].startswith(f"OliverCode home moved to the Trash: {self.trash / 'oc-home'}. Finder hides dotfiles"))
+        self.assertIn("Cmd+Shift+.", out.splitlines()[-1])
+
+    def test_off_a_mac_the_home_stays_and_no_trash_folder_is_made(self):
+        out = self.uninstall(platform="linux")
+        self.assertTrue(self.home.is_dir())
+        self.assertFalse(self.trash.exists())
+        self.assertIn(f"[KEPT] OliverCode home {self.home} is left in place", out)
 
     def test_a_home_already_in_the_trash_is_kept_and_the_new_one_gets_a_number(self):
         (self.trash / "oc-home").mkdir(parents=True)
@@ -658,7 +666,7 @@ class InstallLeavesARow(unittest.TestCase):
     def install(self) -> tuple[int, str]:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
                 mock.patch.object(cmd_install, "owner_terminal", return_value=False), \
-                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_queue_shim"), \
+                mock.patch.object(cmd_install, "_schedule_jobs"), mock.patch.object(cmd_install, "_launcher"), \
                 mock.patch.object(cmd_install, "_inherit_memory"), mock.patch.object(claude_settings, "keeps_memory", return_value=False):
             return quiet(cmd_install.command_install, REPO_ROOT)
 
