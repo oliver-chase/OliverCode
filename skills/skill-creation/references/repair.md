@@ -15,7 +15,7 @@ python3 "$OC/skills/audit/scripts/portability.py" --skills <folder>
 python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 ```
 
-`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs. The checker covers the mechanical part of rules 1, 2, 3, 5, 6, 8, 12, 13, 16 and 17, and it reports each cache folder. Record the count of rows per rule. This is the before number.
+`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs. The checker covers the mechanical part of the rules `check_skill_structure.py --baseline` prints, and it reports each cache folder. Record the count of rows per rule. This is the before number.
 
 ## 3. Read the judgment rules
 

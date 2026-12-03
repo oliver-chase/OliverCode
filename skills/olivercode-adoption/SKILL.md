@@ -27,7 +27,7 @@ OC="$(dirname "$(readlink ~/.claude/CLAUDE.md 2>/dev/null)" 2>/dev/null)"
 
 The OliverCode checkout stays as it was cloned: edit no file in it, commit nothing in it, and file no story on it. Its rehearsal and validation (`bash "$OC/scripts/qa/rehearse-install.sh"`, `bash "$OC/scripts/validate.sh"`) are maintainer-only, so do not run them for the user.
 
-After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store `auditMode` with `python3 "$OC/skills/audit/scripts/audit_mode.py" set full|gated`. Store any other by editing its key in `$OC/olivercode.local.json` in the form `docs/SETUP.md` ("Folder structure") gives, and keep every other key.
+After install, point the user to "How work runs" in README.md and do not restate it. Then give the tour: run `olivercode guide tour` and show it one group at a time: commands, skills, scheduled jobs, gates, guards and settings. It marks each setting saved or default and prints no value. Offer the settings the user may want on, and change a setting only after the user's yes for that setting, one yes per setting. Store `auditMode` with `python3 "$OC/skills/audit/scripts/audit_mode.py" set full|gated`. Store any other by editing its key in `$OC/olivercode.local.json` in the form `docs/REFERENCE.md` ("Folder structure") gives, and keep every other key.
 
 ## The two decisions only a human can make
 

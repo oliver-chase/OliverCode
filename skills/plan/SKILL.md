@@ -19,7 +19,7 @@ description: "Use when the user says 'make a plan', 'write this up as a plan fir
 
 ## Claims discipline
 
-A claim across N named items is checked against all N, or the plan says how many were checked. The rule is in `audit/references/plan.md`.
+A claim across N named items is checked against all N, or the plan says how many were checked.
 
 ## Plan file location
 
