@@ -11,10 +11,9 @@ import json
 import os
 import re
 import subprocess
-from datetime import datetime
 from pathlib import Path
 
-from lib import schedules
+from lib import schedules, usage_sessions
 
 INLINE = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # a shell's or Python's command given as text
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
@@ -52,7 +51,7 @@ def newest_record(app: str) -> dict:
 
 def _when(value) -> float | None:
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return usage_sessions.iso_epoch(value)
     except (AttributeError, ValueError):
         return None
 

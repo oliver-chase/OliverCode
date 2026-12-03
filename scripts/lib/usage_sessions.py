@@ -57,13 +57,18 @@ def messages(path: Path):
                 yield found
 
 
+def iso_epoch(text: str) -> float:
+    """The epoch seconds of an ISO time whose "Z" means UTC. Raises ValueError, TypeError or AttributeError when TEXT is not one."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
 def _reply_in(line: str) -> tuple | None:
     """What `messages` gives for one transcript line, or None for any other line."""
     if '"usage"' not in line:  # most lines hold none, and parsing them all would take most of a report's time
         return None
     try:
         row = json.loads(line)
-        at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+        at = iso_epoch(row["timestamp"])
         message = row["message"]
         found = row.get("type") == "assistant" and isinstance(message["usage"], dict)
         return (at, message, str(row.get("cwd") or "")) if found else None
@@ -119,10 +124,15 @@ def summaries(path: Path) -> list[float]:
         for line in fh:
             if '"compact_boundary"' in line:
                 try:
-                    times.append(datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00")).timestamp())
+                    times.append(iso_epoch(json.loads(line)["timestamp"]))
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
     return times
+
+
+def _window_of(windows: list[tuple[float, float]], at: float) -> int | None:
+    """The index of the (start, end) window holding AT, start included and end not, or None."""
+    return next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
 
 
 def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, logged: set | frozenset = frozenset()) -> tuple[list[dict], list[dict], float | None, int]:
@@ -140,7 +150,7 @@ def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, l
         try:
             for at, message, _ in messages(path):
                 earliest[0] = min(earliest[0], at)
-                i = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                i = _window_of(windows, at)
                 if i is None or (message.get("id") and message["id"] in seen):
                     continue
                 seen.add(message.get("id"))
@@ -151,7 +161,7 @@ def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, l
                     if dollars is not None:
                         chat["priced"], chat["dollars"] = chat["priced"] + 1, chat["dollars"] + dollars
             for at in () if builder else summaries(path):
-                i = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                i = _window_of(windows, at)
                 if i is not None:
                     chats[i]["summaries"] += 1
         except OSError as err:
@@ -185,7 +195,7 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
                 if not first and owner[mid] != path:  # a copy another transcript already counted
                     continue
                 owner[mid] = path
-                at_window = next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
+                at_window = _window_of(windows, at)
                 gap = at - last[0] if last and last[1] == at_window and 0 <= at - last[0] <= IDLE_SECONDS else 0
                 last = at, at_window
                 if at_window is None:
