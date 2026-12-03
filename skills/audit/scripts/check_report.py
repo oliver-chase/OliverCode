@@ -24,6 +24,8 @@ LENSES = {
     "functionality gaps": r"gap",
     "portability and sharing": r"portab|sharing|shareable",
     "test necessity": r"test necessity",
+    "leftovers": r"leftover|old version",
+    "script candidates": r"script candidate",
 }
 ISSUE = re.compile(r"#\d+")
 SEPARATOR = re.compile(r"^\|?[\s:|-]+\|[\s:|-]*$")

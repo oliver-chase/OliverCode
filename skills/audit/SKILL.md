@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files every fix with a priority, and fixes them only when asked to audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable' or 'pressure test this plan'."
+description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files every fix with a priority, and fixes them only when asked to audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable', 'pressure test this plan', 'find leftovers', 'what's outdated' or 'remove old versions'."
 ---
 
 # Audit
@@ -11,7 +11,7 @@ An audit tells the owner what a target is meant to be, what it is today and what
 
 Send this first, in one turn, exactly as written, with no other line. A request that names its target (a repo, skill, skills or docs folder, commit range or plan file) skips it and audits that target.
 
-> I read every line of what you point me at, check it against ten lenses, the design lens and test necessity (autonomy and user flow, self-containment, accuracy, one home per concept, over-engineering and unused parts, cost in use, voice, documentation coverage, functionality gaps, portability and sharing), verify each finding, and file every one in your backlog with a priority. On a whole repo I stop there, and you run the backlog yourself. Say "audit and fix" and I fix them too.
+> I read every line of what you point me at, check it against twelve lenses, the design lens and test necessity (autonomy and user flow, self-containment, accuracy, one home per concept, over-engineering and unused parts, cost in use, voice, documentation coverage, functionality gaps, portability and sharing, old versions, script candidates), verify each finding, and file every one in your backlog with a priority. On a whole repo I stop there, and you run the backlog yourself. Say "audit and fix" and I fix them too.
 >
 > You can answer in any of these ways:
 > 1. Say "audit this" inside a repo, and I will audit the whole repo.
@@ -31,9 +31,10 @@ Load the file of the route the request names. A request that fits two routes run
 | The docs, a README, or "are these accurate" | Docs | `references/docs.md` |
 | This session's work, a commit range, "QA this" | Changes | `references/changes.md` |
 | A plan file, or a plan about to run | Plan | `references/plan.md` |
+| "Find leftovers", "what's outdated" or "remove old versions" | Leftovers: old versions and script candidates | `references/leftovers.md` |
 | "Security audit" | Security: proven boundary crossings only | `references/security.md` |
 
-The whole-target, skills, docs and changes routes also load `references/lenses.md`; the plan and security routes do not. A target with a user interface also loads `references/frontend-ux.md`.
+The whole-target, skills, docs, changes and leftovers routes also load `references/lenses.md`, and the whole-target route also loads `references/leftovers.md`. The plan and security routes load neither. A target with a user interface also loads `references/frontend-ux.md`.
 
 ## The procedure
 
@@ -69,7 +70,7 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 1. **What it is.** What the target is meant to be and for whom, in one or two sentences, and its sharing verdict (portable, portable after fixes, or personal) with the reason
 2. **Goal.** The result this audit aims at, with a size goal in lines
 3. **Size today.** The per-folder file and line counts from `references/system.md`, the verdict on whether it is the right size and the test runtime from `python3 scripts/fleet_check.py --time <target>`, which runs the repo's own validation once and waits when `load_guard.py` says the machine is busy. No other step runs the tests. State what loads in every session and what loads on use
-4. **Findings.** One table per lens (the ten in `references/lenses.md`, the design lens and test necessity) with `file:line`, the evidence, the smallest fix and the issue that holds it. Each lens opens with one or two plain sentences before its table, saying what its findings mean for the owner and what to do next; `check_report.py` fails a lens with none
+4. **Findings.** One table per lens (the twelve in `references/lenses.md`, the design lens and test necessity) with `file:line`, the evidence, the smallest fix and the issue that holds it. Each lens opens with one or two plain sentences before its table, saying what its findings mean for the owner and what to do next; `check_report.py` fails a lens with none
 5. **Cuts and simplifications.** A table of every deletion, merge and tool swap: what goes, lines removed, feature kept, issue, and the total against today's size. Estimates are labeled
 6. **Outcomes.** What the target is after the fixes, before and after in files, lines, skills and bytes, whether a new user reaches a result by talking, and whether the fixes reach the goal. When they only trim, name the structural move that would reach it
 7. **Added to the board.** The epic and every story with number, title, priority, size, status and a Why column holding the finding in one sentence, then the open items that work against the goal for the owner to keep, defer or close
