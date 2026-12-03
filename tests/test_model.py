@@ -29,7 +29,7 @@ class TestRunCli(unittest.TestCase):
             out = model.run_cli("task", str(self.home), session="s1", **kw)
         return run, out
 
-    def test_the_reply_session_and_tokens_come_back_and_enter_the_trace(self):
+    def test_the_reply_session_and_tokens_come_back_in_the_result(self):
         _, out = self.call()
         self.assertEqual(("ok", "abc", 57, 0), (out["text"], out["session_id"], out["tokens"], out["code"]))
 
@@ -100,14 +100,14 @@ class TestRunCli(unittest.TestCase):
                 model.run_cli("task", str(self.home), resume="abc")
         self.assertEqual("abc", caught.exception.session_id)
 
-    def test_a_project_only_run_takes_the_project_sources_and_only_olivercodes_hooks(self):
+    def test_a_project_settings_run_takes_the_project_sources_and_only_olivercodes_hooks(self):
         settings = {"model": "x", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
             {"type": "command", "command": 'python3 "/oc/scripts/hooks/pretool_guard.py"'},
             {"type": "command", "command": "my-own-notifier"}]}]}}
         path = self.home / "settings.json"
         path.write_text(json.dumps(settings))
-        with mock.patch.object(model, "user_settings", return_value=path):
-            run, out = self.call(project_only=True)
+        with mock.patch.object(model, "user_settings", return_value=path), mock.patch.dict(os.environ, {"OLIVERCODE_PROJECT_SETTINGS": "1"}):
+            run, out = self.call()
         argv = run.call_args_list[0][0][0]
         self.assertEqual("project,local", argv[argv.index("--setting-sources") + 1])
         hooks = json.loads(argv[argv.index("--settings") + 1])["hooks"]
@@ -121,18 +121,18 @@ class TestRunCli(unittest.TestCase):
         cases = [(True, {}, False), (True, {"autoMemoryEnabled": False}, False), (True, {"autoMemoryEnabled": True}, None), (False, {}, None)]
         for keeps, owner, expected in cases:
             path.write_text(json.dumps({**owner, "hooks": {"Stop": [{"hooks": [hook]}]}}))
-            with mock.patch.object(model, "user_settings", return_value=path), mock.patch.object(model.claude_settings, "keeps_memory", return_value=keeps):
-                run, _ = self.call(project_only=True)
+            with mock.patch.object(model, "user_settings", return_value=path), mock.patch.object(model.claude_settings, "keeps_memory", return_value=keeps), mock.patch.dict(os.environ, {"OLIVERCODE_PROJECT_SETTINGS": "1"}):
+                run, _ = self.call()
             passed = json.loads(run.call_args_list[0][0][0][run.call_args_list[0][0][0].index("--settings") + 1])
             self.assertEqual(expected, passed.get("autoMemoryEnabled"), (keeps, owner))
             self.assertIn("hooks", passed)
 
-    def test_a_project_only_run_refuses_to_start_when_no_olivercode_hook_is_installed(self):
+    def test_a_project_settings_run_refuses_to_start_when_no_olivercode_hook_is_installed(self):
         path = self.home / "settings.json"
         path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}))
-        with mock.patch.object(model, "user_settings", return_value=path), mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run") as run:
+        with mock.patch.object(model, "user_settings", return_value=path), mock.patch("shutil.which", return_value="/bin/claude"), mock.patch.object(model.run_scope, "run") as run, mock.patch.dict(os.environ, {"OLIVERCODE_PROJECT_SETTINGS": "1"}):
             with self.assertRaisesRegex(model.ModelError, "install"):
-                model.run_cli("task", str(self.home), project_only=True)
+                model.run_cli("task", str(self.home))
         run.assert_not_called()
 
     def test_the_project_setup_is_the_default_and_the_env_switch_set_to_0_opts_back_in_and_every_call_marks_itself_headless(self):

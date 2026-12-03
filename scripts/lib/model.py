@@ -64,21 +64,19 @@ def project_settings() -> str:
 
 
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
-            system: str = "", model: str = "", resume: str = "", project_only: bool | None = None) -> dict:
+            system: str = "", model: str = "", resume: str = "") -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings'}. `resume` continues an earlier Claude Code session.
     `stop` is the CLI's own stop reason: its `terminal_reason` ('max_turns' when the turn cap ended the session), else its result subtype, and '' when it gave none (#877).
     `stderr` is the last STDERR_TAIL characters of what the CLI wrote to stderr.
-    `project_only` runs the session with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out (#911). None reads PROJECT_ENV, which is project-only unless it is "0" (#1016), and
-    `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
+    The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016); `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
     if not available():
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
-    if project_only is None:
-        project_only = os.environ.get(PROJECT_ENV) != "0"
+    project = os.environ.get(PROJECT_ENV) != "0"
     argv = ["claude", "-p", prompt, "--output-format", "json", "--max-turns", str(max_turns)]
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
-    if project_only:
+    if project:
         argv += ["--setting-sources", "project,local", "--settings", project_settings()]
     if allowed_tools:
         argv += ["--tools", allowed_tools, "--allowedTools", allowed_tools]  # --tools loads only these; --allowedTools alone approves them and still loads every built-in (#1546)
@@ -100,7 +98,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
         raise ModelTimeout(f"claude -p ran past {timeout} seconds and was stopped.", known) from exc
     out = {"code": ran.returncode, "text": ran.stdout, "tokens": 0, "session_id": "", "stop": "", "stderr": (ran.stderr or "").strip()[-STDERR_TAIL:],
            "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": None,
-           "settings": "project" if project_only else "current"}
+           "settings": "project" if project else "current"}
     try:
         data = json.loads(ran.stdout)
         out["text"] = str(data.get("result") or "")

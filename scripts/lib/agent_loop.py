@@ -1,6 +1,6 @@
 """OliverCode's own agent loop: Claude Code headless does the work, OliverCode owns the rounds around it.
 
-The builder session runs `claude -p` on the task and exits at its commit. The runner then runs the repo's own validation directly, outside any session. A pass ends the loop. A failure starts one short fix session whose brief is the story, the diff and the last 60 lines of the gate (#888). Each later failure that differs from the last round's earns another. The loop
+The builder session runs `claude -p` on the task and exits at its commit. The runner then runs the repo's own validation directly, outside any session. A pass goes to the commit gate, which runs before the reader. A failure starts one short fix session whose brief is the story, the diff and the last 60 lines of the gate (#888). Each later failure that differs from the last round's earns another. The loop
 stops when validation passes, when a builder ends with no commit and no changed file, when two rounds in a row change nothing in the worktree or fail validation the same way, when the fresh reader returns findings a second time, when the story's spend reaches BACKSTOP, when `claude` exits with an error or when
 the caller's gate refuses the commit ahead of the reader, and a stopped loop leaves the working tree as it is. The model's tools run under the installed pretool guards, and the repo's commit gates run on every commit it makes.
 """
@@ -690,10 +690,6 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
     `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories, which are still read when their commits
     change a risky path (#1760).
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader (#1551)."""
-    return _loop(task, cwd, session, max_turns, model_name, run, check, say, why, review_mode, repo, gate)
-
-
-def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", review_mode="full", repo="", gate=None) -> dict:
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
     model_name = model_name or os.environ.get("OLIVERCODE_MODEL") or DEFAULT_MODEL
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
@@ -751,7 +747,7 @@ def _loop(task, cwd, session, max_turns, model_name, run, check, say, why="", re
         if not checked:
             return {"done": False, "reason": f"The model finished, but nothing checked the result. {NO_VALIDATION}", "fatal": True,
                     "rounds": n, "tokens": tokens, "summary": summary}
-        if validation_command(cwd) is None and not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate (#877)
+        if not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate (#877)
             return {"done": True, "reason": "The story landed during the round, so its worktree is gone and validation is skipped.",
                     "rounds": n, "tokens": tokens, "summary": summary}
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
