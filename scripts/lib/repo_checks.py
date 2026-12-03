@@ -3,6 +3,7 @@
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
     repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
+    repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
 Both print what validate.sh printed when it forked wc, head, grep and python3 once per file, and exit 1 on a failure. The
 checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
@@ -24,6 +25,16 @@ TS_LINE_LIMIT = 400
 ARCHIVE = re.compile(r"(^|/)(archive|archived|old|legacy)/", re.I)
 HISTORICAL = re.compile(r"^\**\s*(status:\s*)?(HISTORICAL|DEPRECATED|SUPERSEDED|ARCHIVED)\b", re.I)
 TEXT_SUFFIXES = frozenset({".md", ".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".json", ".yml", ".yaml", ".txt", ".plist"})
+CODE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".ts", ".tsx")
+# One label per kind of replaced version; a line is listed once, under the first label that matches.
+LEGACY_MARKERS = (
+    ("old format", re.compile(r"\blegacy\b|\b(older|old|previous|pre-v\d+)\s+(format|schema|layout|record|entry|entries|file|config|version)s?\b", re.I)),
+    ("removed command", re.compile(r"\b(command|subcommand|flag|option)s?\b.{0,40}\b(removed|retired)\b|\b(removed|retired)\b.{0,40}\b(command|subcommand|flag|option)s?\b", re.I)),
+    ("deprecated name", re.compile(r"\bdeprecat\w*|\balias(es)? for\b", re.I)),
+    ("fallback", re.compile(r"\bfall ?back\b.{0,60}\b(older|old|legacy|without|missing|absent)\b", re.I)),
+    ("previous behavior", re.compile(r"\bbackward[- ]compat\w*|\bkept for\b|\bfor compat\w*|\b(old|previous) behaviou?r\b", re.I)),
+)
+REPLACED_BY = re.compile(r"#\d+")  # a story or commit number the line cites as its replacement
 
 
 def tracked(dir_: str, *patterns: str) -> list[str] | None:
@@ -119,9 +130,33 @@ def quality(dir_: str) -> int:
     return 0
 
 
+def legacy(dir_: str) -> int:
+    """Read-only: list each code line that serves a replaced version, then the count. Exit 1 when any is listed."""
+    print("=== legacy scan: code that serves a replaced version ===")
+    files = tracked(dir_, *(f"*{s}" for s in CODE_SUFFIXES))
+    if files is None:
+        print(f"  [SKIP] {dir_} is not a git repository")
+        return 0
+    found = []
+    for rel in files:
+        try:
+            lines = (Path(dir_) / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for number, text in enumerate(lines, 1):
+            label = next((name for name, pattern in LEGACY_MARKERS if pattern.search(text)), None)
+            if label:
+                ref = REPLACED_BY.search(text)
+                found.append(f"  [LEGACY] {rel}:{number} ({label}) replaced by {ref.group() if ref else 'none cited'}: {text.strip()[:160]}")
+    for line in found:
+        print(line)
+    print(f"=== legacy scan: {len(found)} place(s) ===")
+    return 1 if found else 0
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[0] in ("bloat", "quality"):
-        return {"bloat": bloat, "quality": quality}[argv[0]](argv[1])
+    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy"):
+        return {"bloat": bloat, "quality": quality, "legacy": legacy}[argv[0]](argv[1])
     print(__doc__.strip())
     return 2
 
