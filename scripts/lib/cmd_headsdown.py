@@ -38,6 +38,7 @@ CAP = 100.0  # US dollars at API prices, unless the start names another figure
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
 MOST_TRIES = 6  # such tries before the run gives the limit up
+HOLDS = 3  # times a repo with buildable stories left is held and drained again before it is called done (#2027)
 EMPTY_PASSES = 2  # drains in a row that land nothing before a repo is done (#1952)
 LIMIT, HOLD = "usage limit", "GitHub hold"  # the causes of a wait in the record
 NO_END = "9999-01-01T00:00:00+00:00"  # the end-time file of a run with no number of hours, so the cap and `stop` have a file to write now to
@@ -287,6 +288,15 @@ def start_drain(io, repo: dict, flags: tuple = ()):
     return started[0]
 
 
+def buildable(io, repo: dict) -> list[int]:
+    """The numbers of the repo's open stories a drain may start now, or [] when the board cannot be read."""
+    try:
+        stories, _ = io.open_stories(repo)
+    except Exception:  # noqa: BLE001 -- an unreadable board never holds a repo
+        return []
+    return [s["number"] for s in stories or [] if not s.get("held") and not s.get("blocked_by")]
+
+
 def done(repo: dict, why: str) -> None:
     repo["state"], repo["why"] = "done", why
     print(f"{repo['slug']} is done: {why}.")
@@ -400,7 +410,14 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif not limited and not landed and not run_lock.active(repo["slug"], io.now()):  # an empty drain (#1952)
         repo["empty"] = repo.get("empty", 0) + 1
         if repo["empty"] >= EMPTY_PASSES:
-            done(repo, NO_PROGRESS)
+            left = buildable(io, repo)
+            if left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
+                repo["holds"] = repo.get("holds", 0) + 1
+                repo["empty"] = 0
+                repo["waited"].append(f"{NO_PROGRESS} with {len(left)} buildable stories left ({', '.join('#' + str(n) for n in left[:5])})")
+                print(f"{repo['slug']} is held, not done: {len(left)} buildable stories remain, so its drain goes again.")
+            else:
+                done(repo, NO_PROGRESS)
         elif again := left_stopped(repo, drain):
             io.relaunch(repo, again)
             repo.setdefault("relaunched", []).extend(again)
