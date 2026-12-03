@@ -4,6 +4,7 @@ records the answers (#1659)."""
 import contextlib
 import functools
 import io
+import json
 import os
 import sys
 import time
@@ -191,6 +192,17 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
             _, closed = self.run_cmd("done", "1")
             self.assertNotIn("Resume:", closed)
+            root = temp_dir(self)  # --always writes the answer as a standing rule of the line's kind (#2008)
+            with mock.patch("lib.local_config.OC_ROOT", root):
+                self.run_cmd("add", "--session", "s1", "--step", "maintain branches: 2 old", "--decision")
+                code, out = self.run_cmd("done", "2", "--always", "delete-everything")
+                self.assertEqual((1, "open"), (code, cmd_owner.open_items()[0]["status"]))
+                self.assertIn("Refused", out)
+                self.assertFalse((root / ".olivercode" / "policy.json").exists())
+                self.assertEqual(0, self.run_cmd("done", "2", "--always", "discard-after-snapshot")[0])
+            rules = json.loads((root / ".olivercode" / "policy.json").read_text())["standing"]
+            self.assertEqual([{"kind": "maintain-branches", "action": "discard-after-snapshot", "date": rules[0]["date"]}], rules)
+            self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
 
 
 def ask(n=7, slug="o/a", **extra):

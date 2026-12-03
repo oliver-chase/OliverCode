@@ -26,7 +26,7 @@ USAGE = """Usage:
   olivercode owner add --session SID --step "TEXT" (--command "CMD" --error "ERROR" | --decision)
   olivercode owner add --session SID --step "TEXT" --tab URL --after "WHAT HAPPENS AFTER SUBMIT" [--check "HOW TO VERIFY"]
   olivercode owner list
-  olivercode owner done ID [--answer "TEXT"]
+  olivercode owner done ID [--answer "TEXT"] [--always ACTION]
   olivercode owner summary"""
 WEEK = timedelta(days=7)
 
@@ -211,7 +211,7 @@ def command_owner(argv: list[str]) -> int:
         open_items = [i for i in items() if i["status"] == "open"]
         print("\n".join(_show(i) for i in open_items) if open_items else "Nothing waits on the owner.")
         return 0
-    if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
+    if sub == "done" and (parsed := _flags(rest, {"--answer", "--always"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
         number, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
         if "--answer" in parsed[0] and (not answer or holds_secret(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
@@ -220,7 +220,15 @@ def command_owner(argv: list[str]) -> int:
         if not found:
             print(f"No open owner step #{number}.")
             return 1
-        close(found["id"], answer=answer)
+        if always := parsed[0].get("--always"):  # the answer becomes a standing rule for the kind, e.g. "maintain branches:" is maintain-branches (#2008)
+            from lib import policy
+            from lib.local_config import OC_ROOT
+            try:
+                policy.add_standing(OC_ROOT, str(found["step"]).split(":")[0].replace(" ", "-"), always, _now().date().isoformat())
+            except ValueError as exc:
+                print(f"Refused: {exc}. Nothing was written.")
+                return 1
+        close(found["id"], answer=answer or always or "")
         print(f"Closed owner step #{found['id']}")
         if found.get("tab"):
             print(resume_steps(found))
