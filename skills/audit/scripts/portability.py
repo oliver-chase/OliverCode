@@ -41,7 +41,7 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, read, scan_root, tracked
+from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, quoted, read, scan_root, tracked
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
@@ -343,10 +343,6 @@ def staged_scan(repo, paths):
                 if (kind, where) not in kept:
                     rows.append((kind, f"{where}:{line}" if line else where, fix))
     return rows, opted
-
-
-def quoted(path):
-    return f'"{path}"' if any(c.isspace() for c in path) else path
 
 
 def main(argv):

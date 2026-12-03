@@ -24,14 +24,14 @@ import sys
 import time
 from pathlib import Path
 
-from _fleet import accepted, git, is_test, read, tracked as git_tracked
+from _fleet import accepted, git, is_test, quoted, read, tracked as git_tracked
 
 CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
 WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 # Module-level dunders, entry points and the unittest hooks are called by the runtime, never by name. Only top-level defs are scanned.
-RUNTIME = {"main", "setUp", "tearDown", "setUpClass", "tearDownClass"}
+RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
 READS = {"scripts/version_cut.py", "docs/repo-structure-contract.md"}
 LIMIT = 400
@@ -135,7 +135,6 @@ def sweep(repo):
             n = text[rel].count("\n")
             if n > LIMIT:
                 rows.append(("oversized", f"{rel}:1", f"{n} lines"))
-        if Path(rel).suffix in CODE and not is_test(rel):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
@@ -143,8 +142,7 @@ def sweep(repo):
 
 
 def show(kind, where, detail):
-    shown = '"' + where + '"' if any(c.isspace() for c in where) else where
-    print(f"{kind:11} {shown}  {detail}")
+    print(f"{kind:11} {quoted(where)}  {detail}")
 
 
 def main(argv):

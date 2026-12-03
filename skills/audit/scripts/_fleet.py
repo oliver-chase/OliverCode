@@ -56,7 +56,7 @@ def save_local(values):
 
 
 def archived_state(repo):
-    """"archived" or "deleted" when GitHub says the repo is, else None. It runs OliverCode's scripts/lib/repo_state.py
+    """"archived" when GitHub says the repo is, else None. It runs OliverCode's scripts/lib/repo_state.py
     as a program when this skill sits in a checkout of it; a copy elsewhere has no lookup and skips nothing."""
     script = Path(__file__).resolve().parents[3] / "scripts" / "lib" / "repo_state.py"
     if not script.is_file():
@@ -66,7 +66,7 @@ def archived_state(repo):
     except (OSError, subprocess.SubprocessError):
         return None
     state = done.stdout.strip().splitlines()[-1:] or [""]
-    return state[0] if done.returncode == 0 and state[0] in ("archived", "deleted") else None
+    return state[0] if done.returncode == 0 and state[0] == "archived" else None
 
 
 def validation_command(repo):
@@ -87,6 +87,11 @@ def read(repo, rel):
         return (Path(repo) / rel).read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return ""
+
+
+def quoted(path):
+    """The path in double quotes when it holds a space, so a printed row reads as one field."""
+    return f'"{path}"' if any(c.isspace() for c in path) else path
 
 
 def accepted(repo):
