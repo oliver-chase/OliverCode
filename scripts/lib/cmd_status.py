@@ -20,6 +20,7 @@ log, with no model call. `window_split` splits a window's time, tokens and API-p
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -1720,7 +1721,8 @@ def report_path() -> Path:
     return gh_budget.home() / "headsdown" / "report.md"
 
 
-def _secret_shapes() -> list[re.Pattern]:
+@functools.cache
+def secret_shapes() -> list[re.Pattern]:
     """The commit gate's secret patterns, read from the file it is built from, in Python's spelling."""
     text = (OC_ROOT / "core" / "hooks" / "secret-patterns.sh").read_text(encoding="utf-8")
     block = text.partition("SECRET_PATTERNS=(\n")[2].partition("\n)\n")[0]
@@ -1732,10 +1734,10 @@ def _safe(value, limit: int | None = 160) -> str:
     secret. Both are checked before the cut, so no part of one slips through (#1662)."""
     flat = " ".join(str(value or "").split())
     try:
-        shapes = _secret_shapes()
+        shapes = secret_shapes()
     except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes (#1863)
         return "(left out, since the secret patterns could not be read)"
-    if cmd_owner._SECRET.search(flat) or any(shape.search(flat) for shape in shapes):
+    if cmd_owner.holds_secret(flat) or any(shape.search(flat) for shape in shapes):
         return "(left out, since it looks like it holds a secret)"
     return _text(EMAIL.sub("(email left out)", flat), limit)
 

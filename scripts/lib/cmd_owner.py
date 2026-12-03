@@ -83,20 +83,14 @@ def _luhn(number: str) -> bool:
     return (sum(odd) + sum(even)) % 10 == 0
 
 
-class _SecretCheck:
-    """`_SECRET.search(text)`: a keyword value, or a digit run that passes the Luhn check, so a 13-digit epoch is no card."""
-
-    @staticmethod
-    def search(text: str):
-        return _KEYWORD.search(text) or next((m for m in _DIGITS.finditer(text) if _luhn(m.group())), None)
-
-
-_SECRET = _SecretCheck()
+def _secret(text: str):
+    """A keyword value, or a digit run that passes the Luhn check, so a 13-digit epoch is no card."""
+    return _KEYWORD.search(text) or next((m for m in _DIGITS.finditer(text) if _luhn(m.group())), None)
 
 
 def holds_secret(text: str) -> bool:
     """True when `add` refuses the text as a password, card number, key or code."""
-    return bool(_SECRET.search(text))
+    return bool(_secret(text))
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
@@ -219,7 +213,7 @@ def command_owner(argv: list[str]) -> int:
         return 0
     if sub == "done" and (parsed := _flags(rest, {"--answer"})) and len(parsed[1]) == 1 and parsed[1][0].isdigit():
         number, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
-        if "--answer" in parsed[0] and (not answer or _SECRET.search(answer)):
+        if "--answer" in parsed[0] and (not answer or holds_secret(answer)):
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1
         found = next((i for i in items() if i["id"] == int(number) and i["status"] == "open"), None)
