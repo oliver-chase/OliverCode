@@ -7,6 +7,7 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - the repo ships commit gates but git is not pointed at them (commits will be refused
   by commit_guard until it is fixed, so the session learns the fix up front)
 - the repo is a git repo with no commit gates of its own
+- a main checkout holds uncommitted changes whose oldest edit is over two days old (#2005)
 - a link that loads OliverCode's rules into ~/.claude is broken
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
@@ -51,6 +52,7 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
     try:
         root = repo_gates.repo_root(cwd)
         if root:
+            out += old_changes(root)
             if repo_gates.has_gates(root):
                 problem = repo_gates.gate_problem(root)
                 if problem:
@@ -62,6 +64,21 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: commit gate check", exc)
     return out
+
+
+def old_changes(root: Path) -> list[str]:
+    """One line when a main checkout (not a worktree) holds changed files and the oldest edit is over two days old (#2005).
+    A deleted file has no edit time, so it is not counted."""
+    if not (root / ".git").is_dir():
+        return []
+    paths = gitfiles.changed_paths(root)
+    times = [(root / p).stat().st_mtime for p in paths if (root / p).exists()]
+    days = int((time.time() - min(times)) // 86400) if times else 0
+    if days < 2:
+        return []
+    return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
+            f"Land them with `git -C {root} add -A && git -C {root} commit -m WIP` on a story branch, "
+            f"or discard them with `git -C {root} reset --hard && git -C {root} clean -fd`."]
 
 
 def failed_open(what: str, exc: Exception) -> None:
