@@ -356,13 +356,13 @@ class AutoMemoryOff(unittest.TestCase):
         self.assertIs(False, self.settings_now()[claude_settings.AUTO_MEMORY])
         self.assertIn("[SET] autoMemoryEnabled false in ~/.claude/settings.json", out)
         self.assertIn('"autoMemoryEnabled": true', out)
-        self.assertTrue(cmd_install._auto_memory_added())
+        self.assertTrue(cmd_install._install_record().get("added") is True)
 
     def test_a_clone_with_no_memory_folder_gets_no_setting_and_no_line(self):
         out = self.install(keeps=False)
         self.assertNotIn(claude_settings.AUTO_MEMORY, self.settings_now())
         self.assertNotIn("autoMemoryEnabled", out)
-        self.assertFalse(cmd_install._auto_memory_added())
+        self.assertFalse(cmd_install._install_record().get("added") is True)
 
     def test_a_value_the_owner_set_stays_and_install_says_so(self):
         for value in (True, False):
@@ -370,7 +370,7 @@ class AutoMemoryOff(unittest.TestCase):
             out = self.install(keeps=True)
             self.assertIs(value, self.settings_now()[claude_settings.AUTO_MEMORY])
             self.assertIn(f"[KEPT] autoMemoryEnabled in ~/.claude/settings.json is {json.dumps(value)}", out)
-            self.assertFalse(cmd_install._auto_memory_added())
+            self.assertFalse(cmd_install._install_record().get("added") is True)
 
     def test_auto_memory_already_written_holds_the_setting_back_and_install_counts_the_folders(self):
         (self.projects / "a" / "memory").mkdir(parents=True)
@@ -381,20 +381,21 @@ class AutoMemoryOff(unittest.TestCase):
         out = self.install(keeps=True)
         self.assertNotIn(claude_settings.AUTO_MEMORY, self.settings_now())
         self.assertIn("[HELD] autoMemoryEnabled not set in ~/.claude/settings.json: 2 folder(s) under ~/.claude/projects", out)
-        self.assertFalse(cmd_install._auto_memory_added())
+        self.assertFalse(cmd_install._install_record().get("added") is True)
 
     def test_an_old_record_without_allow_reads_as_no_rules(self):
         self.install(keeps=True)
         record = cmd_install._install_record()
         record.pop("allow", None)
         with mock.patch.object(cmd_install, "_install_record", return_value=record):
-            self.assertEqual([], cmd_install._allow_added())
+            self.assertEqual([], list(cmd_install._install_record().get("allow") or []))
 
     def test_uninstall_takes_out_only_the_setting_install_added(self):
         kept = {"model": "opus", "autoCompactWindow": 400000}  # a window already set, so install adds none (#1749)
         self.settings.write_text(json.dumps(kept))
         self.install(keeps=True)
-        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._auto_memory_added(), allow=cmd_install._allow_added()))
+        self.assertEqual("removed", claude_settings.remove(self.settings, auto_memory=cmd_install._install_record().get("added") is True,
+                                                           allow=list(cmd_install._install_record().get("allow") or [])))
         self.assertEqual(kept, self.settings_now())
 
 
