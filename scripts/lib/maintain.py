@@ -313,6 +313,22 @@ def check_docs(cfg: placement.Config) -> list[Problem]:
     return [Problem("docs", f"{repo.name}: {line}") for repo in _repos(cfg) for line in hygiene.stale_docs(repo)]
 
 
+MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to upgrade: a last-asked stamp
+
+
+def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
+    """On the monthly day of a --fix run, one owner question per repo that names its blank CSV columns, unread files and replaced v1 twins with a
+    recommendation each. Nothing is removed (#2006)."""
+    now = now or datetime.now()
+    if not fix or now.day != MONTHLY_DAY:
+        return []
+    found = []
+    for repo in _repos(cfg):
+        if lines := hygiene.dead_weight(repo, now.timestamp()):
+            found.append(Problem("dead weight", f"{repo.name}: keep, archive or delete? " + "; ".join(lines), fixable=False))
+    return found
+
+
 def main_checkout_lag(root: Path, fetch: bool = False, branch: str = "main") -> tuple[int, str]:
     """(commits the checkout trails origin/main by, its state): 'clean' when it is on main with no edits and no local commits, so
     a fast-forward is safe, else 'edited', 'diverged' or 'off main'. Fetches first when asked."""
@@ -877,7 +893,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
     problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(check_repos(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_worktree_hooks(cfg)]
+                *check_git_sync(cfg, fix), *(check_repos(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}

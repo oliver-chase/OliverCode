@@ -1,6 +1,6 @@
 """Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot.
 
-Three checks, all pure Python so they run the same on any machine:
+Four checks, all pure Python so they run the same on any machine:
 
 - sync-conflict copies: a sync tool or Finder leaves "name 2.ext" beside "name.ext" when two writers collide.
   A byte-identical copy is deleted, a differing copy older than its original moves to `<repoRoot>/_archive/stray-copies`,
@@ -8,10 +8,13 @@ Three checks, all pure Python so they run the same on any machine:
 - git data inside a synced folder: `.git` moves to `.git.nosync` (sync services skip that suffix) and a symlink keeps
   git working, so a sync tool can never evict, duplicate or half-sync the object store.
 - docs that trail the code: a tracked document that names a file which changed long after the document did.
+- dead weight: a CSV column blank in every row, a file nothing names and nobody edited for 60 days, a v1 file beside its v2 (#2006).
+  `dead_weight` lists each with a recommendation and removes nothing.
 """
 
 from __future__ import annotations
 
+import csv
 import filecmp
 import os
 import re
@@ -25,6 +28,9 @@ from lib import gitfiles
 COPY_NAME = re.compile(r"^(?P<stem>.+?) (?P<n>\d+)(?P<ext>\.[^./ ]+)?$")
 STALE_DAYS = 60
 MAX_STALE_PER_REPO = 5
+MIN_ROWS = 20  # a CSV column blank in every one of at least this many rows is dead weight
+MAX_READ = 2_000_000  # shortcut: a file over 2 MB is neither scanned for readers nor read as CSV, when to upgrade: a repo that keeps its data in such files
+VERSIONED = re.compile(r"^(?P<stem>.+?)[-_.]?v(?P<n>\d+)(?P<ext>\.[^./]+)?$")
 BACKTICK = re.compile(r"`([^`\s]+)`")
 
 
@@ -230,3 +236,44 @@ def stale_docs(repo: Path, days: int = STALE_DAYS) -> list[str]:
         if gap > days:
             out.append(f"{doc} names {newest_path}, which changed {gap} days after it")
     return out[:MAX_STALE_PER_REPO]
+
+
+def _blank_columns(path: Path) -> list[str]:
+    """The header names of the columns blank in every row of a CSV with at least MIN_ROWS rows."""
+    with path.open(newline="", errors="ignore") as handle:
+        rows = list(csv.reader(handle))
+    if len(rows) <= MIN_ROWS:
+        return []
+    head, body = rows[0], rows[1:]
+    return [name or f"column {i + 1}" for i, name in enumerate(head) if all(not (row[i].strip() if i < len(row) else "") for row in body)]
+
+
+def dead_weight(repo: Path, now: float, days: int = STALE_DAYS) -> list[str]:
+    """One `item: why, recommendation` line per blank CSV column, unread untouched file and replaced v1 twin. A file with a reader or an edit
+    under `days` old is not listed. Nothing is removed."""
+    times = last_changed(repo)
+    tracked = [p for p in times if (repo / p).is_file() and not evicted(repo / p)]
+    out = []
+    for rel in sorted(p for p in tracked if p.endswith(".csv") and (repo / p).stat().st_size <= MAX_READ):
+        if blank := _blank_columns(repo / rel):
+            out.append(f"{rel}: column(s) {', '.join(blank)} blank in every row, recommend delete the column(s) and keep the rest")
+    names = {}
+    for rel in tracked:
+        if m := VERSIONED.match(Path(rel).name):
+            names.setdefault((str(Path(rel).parent), m["stem"], m["ext"] or ""), {})[int(m["n"])] = rel
+    for versions in names.values():
+        for n in sorted(versions)[:-1]:
+            out.append(f"{versions[n]}: replaced by {versions[max(versions)]}, recommend delete (git keeps its history) or archive")
+    text = {}
+    for rel in tracked:
+        if (repo / rel).stat().st_size <= MAX_READ:
+            text[rel] = (repo / rel).read_bytes()
+    for rel in sorted(tracked):
+        name = Path(rel).name
+        if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
+            continue
+        if now - max(times[rel], (repo / rel).stat().st_mtime) < days * 86400:
+            continue
+        if not any(name.encode() in body for other, body in text.items() if other != rel):
+            out.append(f"{rel}: no reader and no edit for {days} days, recommend archive")
+    return out
