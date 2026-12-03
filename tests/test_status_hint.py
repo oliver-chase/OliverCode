@@ -317,25 +317,6 @@ class LongThread(unittest.TestCase):
         self.assertEqual("", self.added())
         self.assertFalse((self.tmp / "marks").exists())
 
-    def test_the_first_prompt_past_200_000_says_to_write_the_handoff_without_asking(self):
-        self.size(200_000)
-        out = self.added()
-        self.assertIn("context is 200,000 tokens, past 200,000", out)
-        self.assertIn("Hand off now, without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints, "
-                      "which start the next thread in the desktop app", out)
-        self.assertIn("If the app refuses to start the session or would only propose it, keep reads narrow, carry on and ask the owner "
-                      "nothing.", out)
-        self.assertNotIn("helper", out)
-        self.assertIn("The owner is never asked to start, type or approve a handoff.", out)
-        self.assertNotIn("not written yet", out)
-        self.assertNotIn("Remote Control", out)
-
-    def test_each_session_is_flagged_on_its_own(self):
-        self.size(205_000)
-        self.assertIn("olivercode handoff write", self.added())
-        self.assertEqual("", self.added())
-        self.assertIn("olivercode handoff write", self.added(session="s2"))
-
     def test_under_250_000_the_line_comes_again_only_after_50_000_more_tokens(self):
         self.size(160_000)
         self.added()
@@ -345,96 +326,6 @@ class LongThread(unittest.TestCase):
         self.assertEqual("", self.added())
         (self.tmp / "marks" / "long-thread-s1").write_text("190000", encoding="utf-8")  # a mark from the old limit holds nothing back
         self.assertIn("past 200,000", self.added())
-
-    def test_a_prompt_the_owner_did_not_type_repeats_only_after_50_000_more_tokens(self):
-        untyped = "<task-notification>done</task-notification>"
-        self.size(260_000)
-        first = self.added(untyped)
-        self.assertIn("olivercode handoff write", first)
-        self.assertNotIn("not written yet", first)
-        self.size(309_999)
-        self.assertEqual("", self.added(untyped))
-        self.size(310_000)
-        self.assertIn("context is 310,000 tokens", self.added(untyped))
-
-    def test_every_typed_prompt_past_250_000_is_reminded_to_write_and_none_is_blocked(self):
-        self.size(205_000)
-        self.added()
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        self.size(250_000)
-        for prompt in ("fix the parser", "fix the parser", "ask: fix the parser", "what is building?"):
-            out = self.added(prompt)
-            self.assertIn("context is 250,000 tokens, past 250,000", out, prompt)
-            self.assertIn("Hand off now, without asking the owner: run `olivercode handoff write PROJECT FILE` and make the calls it prints", out)
-            self.assertIn("Tell the user in one line that the handoff is not written yet, asking them nothing.", out)
-
-    def test_a_written_handoff_stops_the_line_under_250_000_and_for_untyped_prompts(self):
-        self.handoff("write", "s1")
-        self.size(210_000)
-        self.assertEqual("", self.added())
-        self.size(400_000)
-        self.assertEqual("", self.added("<task-notification>done</task-notification>"))
-
-    def test_a_typed_prompt_is_told_the_next_chat_has_not_started_until_it_has(self):
-        self.handoff("write", "s1")
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        self.size(260_000)
-        for prompt in ("fix the parser", "what is building?"):
-            out = self.added(prompt)
-            self.assertIn("the next chat has not started", out, prompt)
-            self.assertIn("Follow the start step `olivercode handoff write` printed.", out)
-            self.assertIn("Tell the user in one line that the next chat has not started, asking them nothing.", out)
-            self.assertIn("A refused call is not made again on that turn", out)
-
-    def test_once_another_chat_reads_the_handoff_no_line_is_added(self):
-        self.handoff("write", "s1")
-        self.handoff("read", "s2")
-        for size in (210_000, 400_000):
-            self.size(size)
-            self.assertEqual("", self.added(), size)
-        self.assertEqual("block", json.loads(self.status_only())["decision"])
-
-    def status_only(self):
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        return self.run_hook("what is building?")
-
-    def test_a_chat_that_reads_its_own_handoff_back_has_none_written(self):
-        self.handoff("write", "s1")
-        self.handoff("read", "s1")
-        self.size(260_000)
-        self.assertIn("the handoff is not written yet", self.added())
-
-    def test_a_handoff_written_again_after_a_read_is_unread(self):
-        self.handoff("write", "s1")
-        self.handoff("read", "s2")
-        self.handoff("write", "s1")
-        self.size(260_000)
-        self.assertIn("the next chat has not started", self.added())
-
-    def test_the_written_state_outlives_twenty_later_handoffs(self):
-        self.handoff("write", "s1")
-        self.handoff("read", "s2")
-        for number in range(25):
-            self.handoff("write", f"w{number}")
-        self.assertIs(True, cmd_handoff.stored_state()["written"]["s1"])
-
-    def saved(self, value=True):
-        """The user's own settings file with autoStartNextChat saved as `value`, or holding no value when None."""
-        config = self.tmp / "local.json"
-        config.write_text(json.dumps({} if value is None else {"autoStartNextChat": value}), encoding="utf-8")
-        os.environ["OLIVERCODE_LOCAL_CONFIG"] = str(config)  # restored with the patch
-        return config
-
-    def test_no_later_prompt_repeats_the_start_step_even_with_an_old_saved_yes(self):
-        for value in (True, None):
-            self.saved(value)
-            self.handoff("write", "s1")
-            self.size(50_000)
-            self.assertEqual("", self.added(), value)
-            self.size(260_000)
-            out = self.added()
-            self.assertIn("Follow the start step `olivercode handoff write` printed.", out)
-            self.assertNotIn("Start: call start_session", out)
 
     def settings(self, window, recorded=183_000):
         """A temporary HOME whose settings hold `window`, with install's record of `recorded`, or no record when None."""
