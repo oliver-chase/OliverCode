@@ -338,8 +338,7 @@ class TestPersonalAddresses(PersonalAddressCases):
     def test_the_hooks_share_the_audits_safe_address_pattern(self):
         audit = (REPO_ROOT / "skills/audit/scripts/portability.py").read_text()
         safe = re.search(r'SAFE_EMAIL = re\.compile\(r"([^"]+)"', audit).group(1)
-        for source in ("core/hooks/gates/pii.sh", "core/hooks/pre-push.sh"):
-            self.assertIn(f"SAFE='{safe}'", (REPO_ROOT / source).read_text(), source)
+        self.assertIn(f"SAFE='{safe}'", (REPO_ROOT / "core/hooks/pii-rows.sh").read_text())
 
 
 class TestPersonalAddressPrivateHook(PersonalAddressCases):

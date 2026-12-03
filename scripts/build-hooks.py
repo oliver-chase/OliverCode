@@ -22,6 +22,8 @@ HEADER = OC_ROOT / "core" / "hooks" / "header.sh"
 FAILURE_LOG = OC_ROOT / "core" / "hooks" / "failure-log.sh"
 # The secret patterns live once and fill both the commit gate and the push hook.
 SECRET_PATTERNS = OC_ROOT / "core" / "hooks" / "secret-patterns.sh"
+# personal_rows and my_rows live once too, for the same two hooks.
+PII_ROWS = OC_ROOT / "core" / "hooks" / "pii-rows.sh"
 PRE_PUSH = OC_ROOT / "core" / "hooks" / "pre-push.sh"
 PRE_PUSH_TARGET = "core/templates/project/pre-push"
 # The commit-msg hook is a hook of its own, because git shows a commit message only to
@@ -83,7 +85,8 @@ def build(spec: dict) -> str:
             parts.append(banner(f"Gate {number}: {TITLES[gate]}"))
             parts.append(f'GATE_NAME="{TITLES[gate]}"\n')
             body = body.replace("{{N}}", str(number)).replace("{{TOTAL}}", str(total))
-        body = body.replace("{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8"))
+        body = body.replace("{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")) \
+                   .replace("{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
         parts.append(body + "\n")
     parts.append(banner("All gates passed"))
     parts.append('echo "[pre-commit] All gates passed."\nexit 0\n')
@@ -92,7 +95,8 @@ def build(spec: dict) -> str:
 
 def main() -> int:
     pre_push = PRE_PUSH.read_text(encoding="utf-8").replace(
-        "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8"))
+        "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")).replace(
+        "{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
     builds = {rel: build(spec) for rel, spec in VARIANTS.items()}
     builds[PRE_PUSH_TARGET] = pre_push
     builds[COMMIT_MSG_TARGET] = COMMIT_MSG_HEADER + (GATES_DIR / "commit-msg.sh").read_text(encoding="utf-8")
