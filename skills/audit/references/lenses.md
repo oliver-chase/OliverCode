@@ -1,12 +1,13 @@
-# The ten lenses
+# The twelve lenses
 
-Every route applies all ten. State each lens's result, including "checked, nothing found" with what was checked.
+Every route applies all twelve, except the leftovers route, which applies lenses 11 and 12 (`leftovers.md`). State each lens's result, including "checked, nothing found" with what was checked.
 
 ## 1. Autonomy and user flow
 
 A person who has never seen the target gets from download to a first result by talking, without knowing a command, a subcommand or a config key.
 
 - Walk the real first run on a clean checkout: copy it into a temp folder with a fresh `HOME`, then follow only what the README and the entry skill say
+- Walk it as three people: a new solo user, a forked user and a user updating from an older version. For each, list every documented feature that person cannot reach by talking, with the step where they stop
 - The entry point asks where the person is and skips what does not apply
 - Walk each missing prerequisite step by step: what it is, why, what it costs, and the clicks or command the agent runs
 - A step that tells the person to run a command, edit a file or set a key is a finding, and so is a dead end where one step's output has no next step
@@ -100,3 +101,17 @@ Decide first whether the target should be shareable, from what it is, and record
 - Run `python3 skills/audit/scripts/portability.py <target>`. It lists tracked secret files, home paths, owner identities in the tree, personal emails and secret-shaped values in the history, and a missing license, README or `.gitignore` entry, then what stops each skill working for someone else, with the fix. `--skills` checks a skill folder or a folder of skills alone
 - Commits: every author and committer address is a noreply or project address. History that holds a secret or owner data gets an owner-decision story, since removing it rewrites shared history (`git filter-repo`), and the credential is revoked first. Keep any file that names a personal address out of the tree
 - Settings: a private repo meant to be shared names the steps to publish it, and a public repo has a license and a security contact
+
+## 11. Leftovers: old versions
+
+Code, config, docs and tests that still serve a replaced version. The scan and the six kinds are in `leftovers.md`.
+
+- Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal
+- A fallback for a record a user may still hold, or a mode a live caller still selects, is dropped and the report names what kept it
+
+## 12. Script candidates
+
+A step where the same fixed input always gets the same checkable answer is a script candidate.
+
+- Each candidate names its `file:line`, the step, and the check that would prove it: the command that gives the same answer for every input
+- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opener under this lens gives the kept and dropped counts, and a dropped candidate is never filed

@@ -16,6 +16,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 3. Measure what loads: the `CLAUDE.md` chain and its imports, and each skill's description and body
 4. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
 5. A reader judges the sweep rows and does not search for them again
+6. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
 
 ## The reviewer brief
 
@@ -25,7 +26,7 @@ Give each reader this brief, one reader per batch from `audit_ledger.py --batche
 >
 > The target is meant to be: `<one sentence>`. Your slice is this batch: `<the batch's files>`. Read every line of every file in full, and name any file you did not finish.
 >
-> Apply the ten lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Read `<path to VOICE.md>` first.
+> Apply the twelve lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Use step 3 of `<path to leftovers.md>` for the old-version kinds. Read `<path to VOICE.md>` first.
 >
 > Report only defects with evidence, of every kind: bugs, over-engineering, inefficiency, dead code, optimization, missing, stale or wrong documentation, and functionality gaps. Return a ranked list, each with an id (R1, R2 and so on), the lens, `file:line`, the defect in one sentence, the command or code that proves it and the smallest fix. Then add a second list headed "Simplify": every file, function, export, flag, config key, test or gate in your slice that could be deleted, merged, shrunk or replaced by a standard tool with the same behavior, each with the lines it removes and the evidence of use. Name any file over 400 lines and say whether it should split. Then list the files you read that are clean, and your totals of files and lines read. Keep it under 1,500 words. The lead re-checks your claims, so cite the exact line and command. Read only: do not run tests, scratch repos or mutations. For a suspected bug or a test that cannot fail, cite the file and line and the one command the lead should run.
 

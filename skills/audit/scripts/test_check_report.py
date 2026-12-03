@@ -24,6 +24,8 @@ Functionality gaps: nothing found, so no story is needed for this lens.
 Portability and sharing: a personal email sits in history. Next: remove it, in #30.
 Test necessity: three tests duplicate one another. Next: cut the duplicates in #24.
 Design: nothing found, so no fix is needed for this lens.
+Leftovers: nothing found, so no fix is needed for this lens.
+Script candidates: nothing found, so no fix is needed for this lens.
 | Lens | Finding | Issue |
 |---|---|---|
 | Autonomy and user flow | cards need a mouse | #26 |
@@ -38,6 +40,8 @@ Design: nothing found, so no fix is needed for this lens.
 | Functionality gaps | Checked, nothing found | |
 | Portability and sharing | personal email in history | #30 |
 | Test necessity | three duplicates | #24 |
+| Leftovers | Checked, nothing found | |
+| Script candidates | Checked, nothing found | |
 ## 5. Cuts and simplifications
 | Cut | Lines | Issue |
 |---|---|---|
