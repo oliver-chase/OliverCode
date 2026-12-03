@@ -29,10 +29,10 @@ from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field
 
 ITEM_LIMIT = 2000
 
-# Every baseline lane except the finished one holds open work (shared/kanban-baseline.json).
-REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in {"complete", "done"}}
 # The finished column's config key. Every other column, such as Todo or In review, holds open work.
 FINISHED_STATUS_KEYS = {"complete", "done"}
+# Every baseline lane except the finished one holds open work (shared/kanban-baseline.json).
+REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in FINISHED_STATUS_KEYS}
 
 
 def run_gh(args):
@@ -44,7 +44,7 @@ def run_gh(args):
 
 
 def run_gh_soft(args):
-    """A gh command's stdout, or None when it failed, so a REST read can fall back to the GraphQL command."""
+    """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback (#1310)."""
     result = subprocess.run(["gh"] + args, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
 
