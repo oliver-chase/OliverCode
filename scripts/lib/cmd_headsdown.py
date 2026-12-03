@@ -150,9 +150,8 @@ class Io:
         return True
 
 
-def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: str = "", release: str = "", io=None) -> int:
-    """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. `release` is a release
-    the owner allowed, which the record only notes. A start while a run is in progress is refused and names it.
+def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: str = "", io=None) -> int:
+    """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. A start while a run is in progress is refused and names it.
     An accepted start closes the open unmet-goal lines of earlier runs."""
     io = io or Io()
     if not repos or (hours is not None and not hours > 0) or not cap > 0:
@@ -178,7 +177,7 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
-        record = {"beat": now, "start": now, "until": until, "ended": None, "why": "", "goal": goal, "release": release,
+        record = {"beat": now, "start": now, "until": until, "ended": None, "why": "", "goal": goal,
                   "cap": cap, "spent": 0.0, "partial": False, "cap_reached": False, "limit": None, "waits": [], "repos": list(scope.values())}
         log = failure_log.home() / "logs"
         log.mkdir(mode=0o700, exist_ok=True)
