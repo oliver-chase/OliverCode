@@ -7,9 +7,8 @@ git reads no machine config (tests/_support.py).
 import unittest
 
 from _fleet_case import ScratchHome
-from _support import REPO_ROOT, git, load_script, scratch_repo, quiet
+from _support import git, load_script, scratch_repo, quiet
 
-TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_health
 
