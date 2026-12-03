@@ -89,9 +89,11 @@ def check(boards: list[tuple[str, str]]) -> None:
     from log_action import own_people  # noqa: PLC0415
     ok = allowed()
     for slug in ([s for _, s in boards] if ok else []):
+        held = cmd_owner.items()
         for it in recent(slug):
             who, ref = (it.get("user") or {}).get("login") or "unknown", f"{slug}#{it['number']}"
-            if who.lower() in ok or own_people(it) or any(f"outsider {ref} " in i["step"] for i in cmd_owner.items()):
+            if who.lower() in ok or own_people(it) or any(f"outsider {ref} " in i["step"] for i in held):
                 continue
             # An outsider writes the title, so the queue, which sessions read, holds only the reference, the author and the link.
-            cmd_owner.add("maintain", f"outsider {ref} ({'pull request' if 'pull_request' in it else 'issue'}, {it.get('state')}) by {who}: {it.get('html_url')}")
+            if line := cmd_owner.add("maintain", f"outsider {ref} ({'pull request' if 'pull_request' in it else 'issue'}, {it.get('state')}) by {who}: {it.get('html_url')}"):
+                held.append(line)
