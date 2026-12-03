@@ -136,9 +136,6 @@ def mark_gone(item_id: int) -> None:
     _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
 
 
-# The removed fleet-sync job wrote this step, so its open items describe nothing the machine still does (#1246).
-REMOVED_BRING = re.compile(r"Bring .+ level with origin: ")
-REMOVED_REASON = "the job that wrote it was removed"
 # A repeat gate block is reported by maintain and never queued for the owner, since no owner decision settles it (#1569).
 REPORT_ONLY_STEPS = ("maintain blocker:",)
 REPORT_ONLY_REASON = "a repeat gate block stays in the maintenance report (#1569)"
@@ -149,8 +146,6 @@ def _retire_reason(item: dict) -> str:
     step = str(item.get("step", ""))
     if step.startswith(REPORT_ONLY_STEPS):
         return REPORT_ONLY_REASON
-    if REMOVED_BRING.match(step):
-        return REMOVED_REASON
     return ""
 
 
@@ -160,7 +155,7 @@ def open_items() -> list[dict]:
 
 
 def retire_removed() -> int:
-    """Close each open item that no longer belongs in the queue, once, with the reason it was closed. Returns how many it closed (#1246, #1569)."""
+    """Close each open item that no longer belongs in the queue, once, with the reason it was closed. Returns how many it closed (#1569)."""
     gone = [(i, _retire_reason(i)) for i in items() if i["status"] == "open" and _retire_reason(i)]
     for item, reason in gone:
         close(item["id"], reason)

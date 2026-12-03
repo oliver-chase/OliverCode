@@ -747,7 +747,7 @@ def open_lines(opened: list[dict]) -> list[str]:
 def waiting_lines() -> list[str]:
     """The owner-queue steps that are open, one line each."""
     try:
-        cmd_owner.retire_removed()  # a removed job's items close once, here, and are never listed again (#1246)
+        cmd_owner.retire_removed()  # a repeat gate block's old lines close once, here, and are never listed again (#1569)
         found = cmd_owner.open_items()
     except (OSError, ValueError, KeyError):
         return []

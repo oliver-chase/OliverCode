@@ -1,5 +1,5 @@
 """Promote rehearses the update a main user runs before it moves main, and tags main's old head first (#1389). That update
-finishes cleanly, removes what the release dropped and names what it no longer syncs (#1595)."""
+finishes cleanly and names what it no longer syncs (#1595)."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from unittest import mock
 
 from _support import REPO_ROOT, git, quiet, temp_dir
 import test_land
-from lib import cmd_fleet, cmd_install
+from lib import cmd_fleet
 
 setUpModule = test_land.setUpModule  # unittest runs setUpModule only for the module that defines the class, so this file borrows test_land's template
 
@@ -71,55 +71,6 @@ class TestOldUpdateFinishes(SandboxHome):
         ran = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "conform"], capture_output=True, text=True)
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertNotIn("is not a valid command", ran.stdout)
-
-
-class TestRemovedShim(SandboxHome):
-    def shim(self, script):
-        path = self.home / ".local" / "bin" / "validate-queue"
-        path.parent.mkdir(parents=True)
-        path.write_text(f'#!/bin/sh\nexec python3 {script} "$@"\n')
-        return path
-
-    def test_the_leftover_shim_goes_and_no_removed_command_is_named(self):
-        shim = self.shim(self.home / "gone" / "validate_queue.py")
-        out = quiet(cmd_install._remove_old_shim)[1]
-        self.assertFalse(shim.exists())
-        self.assertNotIn("olivercode", out)
-        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
-
-    def test_the_file_the_shim_replaced_comes_back(self):
-        shim = self.shim(self.home / "gone" / "validate_queue.py")
-        shim.with_name("validate-queue.pre-olivercode").write_text("mine\n")
-        quiet(cmd_install._remove_old_shim)
-        self.assertEqual("mine\n", shim.read_text())
-
-    def test_a_dead_shim_set_aside_earlier_is_removed_and_never_restored(self):
-        shim = self.shim(self.home / "gone" / "validate_queue.py")
-        dead = shim.with_name("validate-queue.pre-olivercode")
-        dead.write_text(shim.read_text().replace("/gone/", "/moved/"))
-        out = quiet(cmd_install._remove_old_shim)[1]
-        self.assertEqual([], list(shim.parent.iterdir()))
-        self.assertNotIn("is back", out)
-        self.assertNotIn("olivercode", out)
-        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
-
-    def test_the_users_file_comes_back_from_behind_a_newer_dead_shim(self):
-        shim = self.shim(self.home / "gone" / "validate_queue.py")
-        shim.with_name("validate-queue.pre-olivercode").write_text("mine\n")
-        shim.with_name("validate-queue.pre-olivercode.2").write_text(shim.read_text().replace("/gone/", "/moved/"))
-        quiet(cmd_install._remove_old_shim)
-        self.assertEqual("mine\n", shim.read_text())
-        self.assertEqual([shim], list(shim.parent.iterdir()))
-
-    def test_a_shim_that_still_runs_and_a_file_of_the_users_stay(self):
-        script = self.home / "validate_queue.py"
-        script.write_text("")
-        shim = self.shim(script)
-        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
-        self.assertTrue(shim.exists())
-        shim.write_text("#!/bin/sh\necho mine\n")
-        self.assertEqual("", quiet(cmd_install._remove_old_shim)[1])
-        self.assertTrue(shim.exists())
 
 
 class TestFleetRegistryRepos(SandboxHome):

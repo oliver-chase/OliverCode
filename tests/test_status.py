@@ -154,15 +154,14 @@ class TestStatus(unittest.TestCase):
 
 
 class TestWaitingLines(unittest.TestCase):
-    def test_waiting_lists_the_daily_jobs_open_lines_and_closes_a_removed_jobs_once(self):
+    def test_waiting_lists_every_open_line_and_closes_nothing_but_a_repeat_gate_block(self):
         home = temp_dir(self)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
             cmd_owner.add("maintain", "maintain health: docs failed")
             cmd_owner.add("fleet-sync", "Bring my-repo level with origin: 2 uncommitted file(s)", "git status --porcelain", "dirty")
             cmd_owner.add("s1", "Sign in to the mail host", "gh auth login", "refused")
-            listed = ["- #1 maintain health: docs failed", "- #3 Sign in to the mail host"]
+            listed = ["- #1 maintain health: docs failed", "- #2 Bring my-repo level with origin: 2 uncommitted file(s)", "- #3 Sign in to the mail host"]
             self.assertEqual(listed, cmd_status.waiting_lines())
-            self.assertEqual(["the job that wrote it was removed"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
             self.assertEqual(0, cmd_owner.retire_removed())
             self.assertEqual(listed, cmd_status.waiting_lines())
 

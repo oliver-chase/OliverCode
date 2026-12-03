@@ -61,23 +61,6 @@ class TestOwnerQueue(unittest.TestCase):
         self.assertNotIn("set_pinned", out)
 
 
-class TestRemovedJobItems(unittest.TestCase):
-    def test_items_no_code_writes_close_once_with_the_reason_and_the_daily_jobs_lines_stay_open(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            kept = [f"maintain {step}: still there" for step in ("health", "tidy", "branches", "suite", "queues")] + ["Pick a price"]
-            for step in kept:
-                cmd_owner.add("maintain", step)
-            cmd_owner.add("fleet-sync", "Bring my-repo level with origin: 2 uncommitted file(s)", "git status --porcelain", "dirty")
-            self.assertEqual(kept, [i["step"] for i in cmd_owner.open_items()])
-            self.assertEqual(1, cmd_owner.retire_removed())
-            self.assertEqual(0, cmd_owner.retire_removed())
-            closed = [i for i in cmd_owner.items() if i["status"] == "done"]
-            self.assertEqual(1, len(closed))
-            self.assertEqual({"the job that wrote it was removed"}, {i["reason"] for i in closed})
-            self.assertEqual(kept, [i["step"] for i in cmd_owner.open_items()])
-
-
 class TestRepeatBlockerItems(unittest.TestCase):
     def test_old_blocker_lines_close_once_with_the_reason_and_no_other_step_is_touched(self):
         """#1569: the open "maintain blocker:" lines from before the fix are retired, and listed no more."""
