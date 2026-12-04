@@ -47,6 +47,8 @@ def _write(target: Path, rec: dict) -> None:
 
 def pid_alive(pid: int) -> bool:
     try:
+        if int(pid or 0) <= 0:  # no pid, or 0/negative: os.kill would signal a process group, not a run (#2053)
+            return False
         os.kill(int(pid), 0)
     except ProcessLookupError:
         return False

@@ -76,6 +76,14 @@ class TestRunLock(LockCase):
         self.assertEqual(({}, 222), (held, taken["pid"]))
         self.assertIn("has not reported for 31 minutes", why)
 
+    def test_a_record_with_no_pid_reads_as_dead_and_a_live_pid_refuses(self):  # #2053, real pid_alive
+        run_lock._write(run_lock.path("o/r"), {"who": "corrupt", "beat": NOW})
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, page="/h/status.md", pid=222)
+        self.assertEqual(({}, "corrupt"), (held, taken["who"]))
+        run_lock._write(run_lock.path("o/r"), {"pid": os.getpid(), "who": "live", "beat": NOW})
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, page="/h/status.md", pid=222)
+        self.assertEqual((os.getpid(), {}), (held["pid"], taken))
+
     def test_a_beat_keeps_the_lock_live_and_a_displaced_holder_cannot_rewrite_it(self):
         self.acquire("drain r", 111)
         run_lock.beat("o/r", 111, NOW + 25 * 60)
