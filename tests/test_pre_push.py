@@ -253,6 +253,15 @@ class PrePush(unittest.TestCase):
                 self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
                 result = self.push("main")
                 self.assertEqual(result.returncode, 0, result.output)
+        with self.subTest("the list at the pushed sha, not HEAD"):
+            self.setUp()
+            self.public_repo()
+            (self.work / "docs").mkdir()
+            self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": [MINE]}) + "\n")
+            self.made_by("COMMITTER", "Pat Example", MINE, "commit", "-q", "--allow-empty", "-m", "work")
+            self.commit("docs/PII-GATE.json", json.dumps({"publicAddresses": []}) + "\n")  # HEAD drops the entry
+            result = self.push("HEAD~1:refs/heads/main")
+            self.assertEqual(result.returncode, 0, result.output)
 
     def test_a_private_repo_pushes_a_personal_address(self):
         self.public_repo("pre-commit-private")
