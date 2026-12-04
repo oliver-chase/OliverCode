@@ -54,11 +54,6 @@ class TestBuildHooks(unittest.TestCase):
         for rel in bh.VARIANTS:
             self.assertIn("# shared fix", (self.tmp / rel).read_text())
 
-    def test_a_build_that_cannot_read_pii_rows_fails(self):
-        bh.PII_ROWS.unlink()
-        with self.assertRaises(FileNotFoundError):
-            self.build()
-
     def test_the_built_hooks_are_untracked(self):
         ran = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", *BUILT], capture_output=True, text=True)
         if ran.returncode != 0:

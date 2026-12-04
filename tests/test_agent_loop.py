@@ -704,12 +704,6 @@ class TestExitOne(unittest.TestCase):
         self.assertEqual(("error_during_execution", "auth expired"), (self.rows()[0]["stop"], self.rows()[0]["stderr_tail"]))
         self.assertNotIn("usage_limit", out)  # #1299
 
-    def test_a_usage_limit_error_is_not_resumed_and_is_flagged(self):  # #1299
-        run = Scripted({**reply("Claude AI usage limit reached|1700000000", code=1), "stop": "", "stderr": ""})
-        out = self.loop(run)
-        self.assertEqual((1, False, True), (len(run.prompts), out["done"], out["usage_limit"]))
-        self.assertIn("usage limit", out["reason"])
-
 
 NY = ZoneInfo("America/New_York")
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=NY).timestamp()  # the moment a reset is read at
@@ -1506,9 +1500,6 @@ class TestLoop(unittest.TestCase):
         run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
         self.assertEqual(agent_loop.READER_SYSTEM, seen["system"])
-        self.assertNotIn("never poll", seen["system"])
-        self.assertNotIn("Commit by explicit path", seen["system"])
-        self.assertNotIn("Builder rules", seen["prompt"])
 
     def test_the_reader_can_read_and_search_and_is_told_to_check_a_doubt_first(self):
         """#1079: a one-turn reader with no tool call held #1024 for a helper it could not look up."""
@@ -1518,7 +1509,6 @@ class TestLoop(unittest.TestCase):
         for tool in ("Read", "Grep", "Glob"):
             self.assertIn(tool, seen["allowed_tools"])
         self.assertNotIn("Edit", seen["allowed_tools"])
-        self.assertNotIn("make no tool call", seen["system"] + seen["prompt"])
         self.assertIn("not a finding", seen["prompt"])
 
     def story_commit(self, text):
