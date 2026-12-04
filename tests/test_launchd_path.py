@@ -45,7 +45,7 @@ class TestSchedulingOffMac(unittest.TestCase):
         self.assertFalse([c for c in run.call_args_list if c.args and c.args[0][0] == "launchctl"])
         return code, "\n".join(out)
 
-    def test_every_schedule_prints_the_cron_line_and_exits_one_without_launchctl(self):
+    def test_gh_replay_off_mac_prints_the_cron_line_and_exits_one_without_launchctl(self):
         code, out = self.run_schedule(cmd_ghreplay)
         self.assertEqual(1, code)
         self.assertIn("*/10 * * * * ", out)

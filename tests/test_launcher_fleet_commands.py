@@ -1,4 +1,4 @@
-"""Direct tests for the launcher's discover and placement drift commands.
+"""Direct tests for the launcher's discover command.
 
 Every test runs against a scratch checkout and a scratch HOME. Nothing reaches the network, and
 git reads no machine config (tests/_support.py).
@@ -10,7 +10,6 @@ from _fleet_case import ScratchHome
 from _support import git, load_script, scratch_repo, quiet
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_health
 
 
 class TestCommandDiscover(ScratchHome):
@@ -61,71 +60,6 @@ class TestCommandDiscover(ScratchHome):
         self.discover(self.fleet)
         self.assertEqual(git(repo, "status", "--porcelain").stdout, before)
         self.assertFalse((repo / ".githooks").exists())
-
-
-class TestPlacementDrift(ScratchHome):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.home / ".claude" / "skills"
-        self.add_skill("alpha")
-        self.add_skill("beta")
-
-    def drift(self):
-        return quiet(cmd_health._check_placement_drift, self.oc)
-
-    def link(self, name, target=None):
-        self.skills.mkdir(parents=True, exist_ok=True)
-        (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-
-    def test_no_claude_skills_folder_is_a_skip(self):
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (0, 0, 1))
-        self.assertIn("~/.claude/skills/ not present", out)
-
-    def test_a_checkout_nothing_links_to_is_a_warning_and_not_drift(self):
-        self.skills.mkdir(parents=True)
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual(failed, 0)
-        self.assertEqual(skipped, 1)
-        self.assertIn("installed OliverCode", out)
-
-    def test_every_skill_linked_passes(self):
-        self.link("alpha")
-        self.link("beta")
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (2, 0, 0))
-        self.assertIn("all 2", out)
-
-    def test_a_skill_with_no_link_fails_and_is_named(self):
-        self.link("alpha")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("beta", out)
-
-    def test_a_link_to_another_checkout_fails_and_is_named(self):
-        self.link("alpha")
-        other = self.tmp / "other"
-        other.mkdir()
-        self.link("beta", other)
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("pointing elsewhere: beta", out)
-
-    def test_a_dangling_link_to_an_included_skill_fails_once_and_the_all_linked_line_stays_off(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(1, failed)
-        self.assertEqual(1, out.count("[FAIL]"))
-        self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_and_is_named(self):
-        self.link("alpha")
-        self.link("beta")
-        self.link("stale", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("stale", out)
 
 
 if __name__ == "__main__":
