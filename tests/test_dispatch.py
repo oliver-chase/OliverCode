@@ -158,12 +158,40 @@ class TestDispatch(DispatchCase):
         self.assertEqual(1, code)
         self.assertIn("held", out)
 
+    def test_a_plan_whose_config_cannot_be_read_says_why(self):
+        with mock.patch.object(cmd_dispatch.local_config, "backlog_config", return_value={}):
+            code, out = quiet(cmd_dispatch.command_dispatch, ["--plan"], repo=Path("/nowhere"))
+        self.assertEqual(1, code)
+        self.assertIn("the plan was not built", out)
+
     def test_a_dispatch_outside_a_git_repo_refuses(self):
         """#1881"""
-        with mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):
-            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, io=RunIo())
+        for argv in (["77"], ["--plan"]):
+            with self.subTest(argv=argv), mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):
+                code, out = quiet(cmd_dispatch.command_dispatch, argv, runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, io=RunIo())
+                self.assertEqual(1, code)
+                self.assertIn("not inside a git repo", out)
+
+    def test_bad_arguments_and_a_repo_without_a_backlog_config_refuse_before_any_read(self):
+        rows = ((["abc"], self.repo, "Usage: olivercode dispatch"), (["0"], self.repo, "Usage: olivercode dispatch"),
+                (["77", "--nope"], self.repo, "Usage: olivercode dispatch"), (["77"], self.root, "has no readable docs/backlog-config.json"))
+        for argv, repo, msg in rows:
+            with self.subTest(argv=argv):
+                io = RunIo()
+                code, out = quiet(cmd_dispatch.command_dispatch, argv, runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, repo=repo, io=io)
+                self.assertEqual((1, []), (code, io.steps))
+                self.assertIn(msg, out)
+
+    def test_a_github_hold_refuses_the_story_read(self):
+        with mock.patch.object(cmd_dispatch.gh_budget, "refusal", return_value="held"):
+            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], busy=FREE, clock=lambda: NOW, repo=self.repo, io=RunIo())
         self.assertEqual(1, code)
-        self.assertIn("not inside a git repo", out)
+        self.assertIn("story #77 was not read: held", out)
+
+    def test_a_story_with_no_files_area_is_refused(self):
+        code, out, io = self.run_dispatch(story={**STORY, "body": "Do it."})
+        self.assertEqual((code, io.steps), (1, []))
+        self.assertIn("names no files area", out)
 
     def test_dry_run_claims_and_builds_nothing(self):
         code, out, io = self.run_dispatch(argv=("77", "--dry-run"))
@@ -176,9 +204,10 @@ class TestDispatch(DispatchCase):
         with mock.patch.object(cmd_dispatch.local_config, "max_builders", return_value=4):
             code, _out, io = self.run_dispatch(busy=lambda slug: 3)
             self.assertEqual((code, "build" in io.steps), (0, True))
-            code, out, io = self.run_dispatch(busy=lambda slug: 4)
-        self.assertEqual((code, io.steps), (1, []))
-        self.assertIn("limit of 4", out)
+            for argv in (("77",), ("77", "--dry-run")):
+                code, out, io = self.run_dispatch(busy=lambda slug: 4, argv=argv)
+                self.assertEqual((code, io.steps), (1, []), argv)
+                self.assertIn("limit of 4", out)
 
     def test_it_refuses_a_story_whose_files_area_names_a_folder(self):
         """#1077: dispatch names the folder to replace with files."""
@@ -199,6 +228,23 @@ class TestDispatch(DispatchCase):
         code, out, io = self.run_dispatch(story={**STORY, "state": "CLOSED"})
         self.assertEqual((code, io.steps), (1, []))
         self.assertIn("closed", out)
+
+    def test_a_story_that_cannot_be_read_is_refused_and_builds_nothing(self):
+        issue = lambda a: len(a) == 2 and "/issues/" in a[1]
+        comments = lambda a: a[1].endswith("/comments")
+        rows = (
+            (issue, subprocess.CompletedProcess([], 1, "", "HTTP 502"), "story #77 was not read: HTTP 502"),
+            (issue, subprocess.CompletedProcess([], 0, "not json", ""), "story #77 was not read: GitHub sent an unreadable reply"),
+            (issue, subprocess.CompletedProcess([], 0, json.dumps({**STORY, "pull_request": {}}), ""), "story #77 was not read: it is a pull request"),
+            (comments, subprocess.CompletedProcess([], 0, "not json", ""), "story #77 was not read: GitHub sent unreadable comments"),
+        )
+        for i, (match, reply, msg) in enumerate(rows):
+            with self.subTest(row=i):
+                base, io = runner_for(STORY, []), RunIo()
+                runner = lambda args, match=match, reply=reply, base=base: reply if match(args) else base(args)
+                code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner, busy=FREE, clock=lambda: NOW, repo=self.repo, io=io)
+                self.assertEqual((1, []), (code, io.steps))
+                self.assertIn(msg, out)
 
 
 class TestOwnPeopleOnly(DispatchCase):

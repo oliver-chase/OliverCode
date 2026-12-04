@@ -58,6 +58,20 @@ class TestLeakScan(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(leak_scan.main([str(self.repo), "--release"]), 2)  # a trailing --release names no destination: usage, not IndexError
 
+    def test_a_release_into_a_folder_that_holds_files_writes_nothing(self):
+        dest = temp_dir(self) / "out"
+        dest.mkdir()
+        (dest / "keep.txt").write_text("x")
+        with self.assertRaises(SystemExit):
+            leak_scan.release(self.repo, dest)
+        self.assertEqual(["keep.txt"], [p.name for p in dest.iterdir()])
+
+    def test_a_release_that_still_holds_an_identifier_exits_1_and_names_the_file(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = leak_scan.main([str(self.repo), "--release", str(temp_dir(self) / "out")])
+        self.assertEqual(1, code)
+        self.assertIn("notes.md", out.getvalue())
+
     def test_this_repo_has_no_hit_in_a_tracked_file(self):
         if not leak_scan.identifiers(REPO_ROOT):
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
