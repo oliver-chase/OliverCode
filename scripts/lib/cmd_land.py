@@ -1138,6 +1138,35 @@ def _ci_refusal(slug: str, sha: str) -> str:
     return "" if runs else f"Refused: CI has no check on {sha[:8]}, so nothing was promoted."
 
 
+def _unread(wt: Path) -> int:
+    """How many files the audit ledger has not marked since they changed (#2089). An unreadable ledger counts every file as unread."""
+    try:
+        out = subprocess.run([sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "audit_ledger.py"), str(wt), "--pending"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+    m = re.search(r"^pending: (\d+) of", out, re.M)
+    return int(m.group(1)) if m else 1
+
+
+def _size_goal(slug: str) -> int | None:
+    """The line limit in an open epic's `Size goal: at most N lines`, else None (#2089)."""
+    out = _gh(f"repos/{slug}/issues?labels=epic&state=open&per_page=100", "--jq", ".[].body // empty") if slug else None
+    m = re.search(r"Size goal:\s*at most ([\d,]+) lines", out or "")
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def _size_refusal(wt: Path, slug: str) -> str:
+    """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures (#2089)."""
+    if unread := _unread(wt):
+        return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
+    names = gitfiles.run(wt, "ls-files", "-z").stdout.split("\0")
+    lines = sum((wt / n).read_bytes().count(b"\n") for n in names if n and (wt / n).is_file())
+    goal = _size_goal(slug)
+    if goal is not None and lines > goal:
+        return f"Refused: the tracked files hold {lines} lines, over the epic's goal of {goal}, so nothing was promoted."
+    return f"No file is unread since it changed, and the tracked files hold {lines} lines" + (f", within the epic's goal of {goal}." if goal is not None else ".")
+
+
 def promote(repo: Path, say=print) -> int:
     """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within intake.VALIDATION_BUDGET seconds (#1822), so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again (#1305). Everything that can refuse runs before the push, so a
@@ -1173,6 +1202,10 @@ def promote(repo: Path, say=print) -> int:
                 say("Refused: a worktree for the promotion could not be made.")
                 return 1
             link_venv(repo, wt)
+            audited = _size_refusal(wt, slug)
+            say(audited)
+            if audited.startswith("Refused"):
+                return 1
             rehearsed, said = _rehearse_upgrade(repo, wt, head)
             if not rehearsed:
                 say(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
