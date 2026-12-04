@@ -305,9 +305,19 @@ class CloseGateDimension(unittest.TestCase):
                 self.assertEqual(gaps, len(found))
                 self.assertTrue(all("closed without complete_story.py" in f for f in found))
 
-    def test_a_duplicate_closed_as_not_planned_is_not_flagged(self):
-        comments = {60: [{"body": "Duplicate of #70. Findings folded into #70."}]}
-        self.assertEqual([], bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments, {60: "not_planned"})))
+    def test_a_not_planned_close_is_flagged_only_when_its_last_own_comment_names_no_reason(self):  # #2043
+        cases = (
+            ("a replacement story", [self.own("Duplicate of #70. Findings folded into #70.")], 0),
+            ("a finding", [self.own("Not planned: the finding is a known limit.")], 0),
+            ("no reason", [self.own("Closing.")], 1),
+            ("a reason only in an earlier comment", [self.own("Duplicate of #70."), self.own("Closing.")], 1),
+            ("a reason only from a stranger", [self.own("Closing."), self.own("Duplicate of #70.", "CONTRIBUTOR")], 1),
+        )
+        for label, comments, gaps in cases:
+            with self.subTest(label):
+                found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner({60: comments}, {60: "not_planned"}))
+                self.assertEqual(gaps, len(found))
+                self.assertTrue(all("closed as not planned with no reason" in f for f in found))
 
     def test_a_completed_close_without_the_mark_is_still_flagged(self):
         comments = {60: [{"body": "Closing."}]}
