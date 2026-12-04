@@ -380,8 +380,8 @@ class TestUninstall(HomeCase):
         kept = self._plist(cmd_ghreplay.LABEL, self.root)
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
         ran = mock.Mock()
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=True):
-            gone, _ = quiet(cmd_install.remove_jobs, self.root, self.tmp, ran, stale_only=True)
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            gone, _ = quiet(cmd_install.remove_jobs, self.root, ran, stale_only=True)
         self.assertEqual(["com.olivercode.dropped-job"], gone)
         self.assertEqual((False, True, True), (stale.exists(), kept.exists(), other.exists()))
         self.assertEqual(["gui/%d/com.olivercode.dropped-job" % os.getuid()], [c.args[0][2] for c in ran.call_args_list])

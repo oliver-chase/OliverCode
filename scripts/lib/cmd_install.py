@@ -328,14 +328,14 @@ def _boot_out(folder: Path, labels, run) -> list[str]:
     return gone
 
 
-def remove_jobs(oc_root: Path, home: Path | None = None, run=subprocess.run, stale_only: bool = False) -> list[str]:
+def remove_jobs(oc_root: Path, run=subprocess.run, stale_only: bool = False) -> list[str]:
     """Boot out and delete every com.olivercode.* launchd job this checkout can create, and any other com.olivercode.* plist
     whose command runs this checkout's scripts/olivercode (a job from a newer or older version). Returns the labels it removed.
     With stale_only, a job this code defines stays and only the others go, which is what install does.
     Cron and systemd entries are never written by this code, so there is nothing to remove off macOS."""
     if not launchd.supported():
         return []
-    folder = launchd.agents_dir(home)
+    folder = launchd.agents_dir()
     defined = _defined_labels()
     labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
     return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)], run)
