@@ -50,10 +50,11 @@ class ParallelGates(unittest.TestCase):
             self.assertIn(word, out)
 
     def test_gates_overlap_in_time(self):
-        began = time.monotonic()
-        code, _, _ = run([(f"g{i}", "sleep 1") for i in range(4)], timeout=20)
+        """Each gate waits until all four have started, so the run passes only if they run at once. No clock bound: a busy machine cannot fail it."""
+        seen = temp_dir(self)
+        wait = f'until [ "$(ls "{seen}" | wc -l)" -ge 4 ]; do sleep 0.05; done'
+        code, _, _ = run([(f"g{i}", f'touch "{seen}/g{i}"; {wait}') for i in range(4)], timeout=20)
         self.assertEqual(0, code)
-        self.assertLess(time.monotonic() - began, 3.0)
 
     def test_a_stalled_gate_is_stopped_once_named_and_never_started_again(self):
         """#1072: a gate past the budget fails the run with exit 124 and its name, and no retry starts it a second time."""
