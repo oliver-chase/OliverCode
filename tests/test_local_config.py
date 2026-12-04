@@ -42,9 +42,11 @@ class LocalConfig(unittest.TestCase):
                 self.assertEqual(4, local_config.max_builders(), bad)
 
     def test_the_example_sets_no_key_that_changes_a_default_and_still_loads(self):
-        """#1872: copied as the local file, the example leaves outsiders, audit mode and builder count at their defaults."""
+        """#1872, #2076: the example names every key the code reads, and copied as the local file it leaves outsiders, audit mode and builder count at their defaults."""
         example = json.loads((Path(__file__).resolve().parent.parent / "olivercode.local.example.json").read_text())
-        self.assertFalse({"allowedAuthors", "auditMode", "maxBuilders"} & example.keys())
+        self.assertEqual(set(example) - {"_comment"}, set(local_config.DEFAULTS))
+        kept = ("allowedAuthors", "auditMode", "maxBuilders")
+        self.assertEqual({k: example[k] for k in kept}, {k: local_config.DEFAULTS[k] for k in kept})
         self.write(example)
         self.assertEqual(local_config.load_local(), example)
 
@@ -74,7 +76,10 @@ class LocalConfig(unittest.TestCase):
     def test_the_owner_zone_shows_its_daylight_abbreviation(self):
         """#1386: local_time formats in the owner's timeZone, with the abbreviation that zone has at that time."""
         self.write({"timeZone": "America/Los_Angeles"})
-        self.assertEqual("05:00 PDT", local_config.local_time(datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)))
+        with mock.patch.object(local_config, "load_local", wraps=local_config.load_local) as read:
+            shown = [local_config.local_time(datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)) for _ in range(3)]
+        self.assertEqual(["05:00 PDT"] * 3, shown)
+        self.assertEqual(1, read.call_count)  # #2076: a loop of local_time calls reads the local file once
 
     def test_no_time_zone_set_or_an_unknown_zone_shows_this_computers_zone(self):
         """No timeZone, and a zone the database does not hold, both fall back to this computer's zone (#1386, #1904)."""
