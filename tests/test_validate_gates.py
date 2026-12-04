@@ -122,12 +122,9 @@ class ParallelGates(unittest.TestCase):
         self.assertIn("stalled gate 'later'", out)
 
     def test_the_gate_cap_defaults_to_the_core_count(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": ""}), mock.patch("os.cpu_count", return_value=8):
-            self.assertEqual(8, validate_gates.default_max_gates())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": "0.5"}):
-            self.assertEqual(1, validate_gates.default_max_gates())  # a cap under one still runs one gate
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": "3"}):
-            self.assertEqual(3, validate_gates.default_max_gates())
+        for env, want in (("", 8), ("0.5", 1), ("3", 3)):  # a cap under one still runs one gate
+            with self.subTest(env=env), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env}), mock.patch("os.cpu_count", return_value=8):
+                self.assertEqual(want, validate_gates.default_max_gates())
 
     def test_validate_sh_lists_each_gate_once_and_runs_one_by_name(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")

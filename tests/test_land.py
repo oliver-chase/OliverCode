@@ -740,6 +740,66 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
         self.assertEqual(["Add b (#9)"], git(self.wt, "log", "--format=%s", "origin/staging..HEAD").stdout.splitlines())
 
 
+class TestResumeWorktree(unittest.TestCase):
+    """#877: a story whose first headless session stopped is restarted on the same branch."""
+
+    def setUp(self):
+        self.root = temp_dir(self, resolve=True) / "Repos"
+        self.repo = scratch_repo(self.root / "app", branch="main")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "start")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.wt = self.root / "_worktrees" / "app-5"
+
+    def test_a_fresh_story_gets_a_new_branch_and_no_resume_note(self):
+        self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main"))
+        self.assertEqual("story/5", git(self.wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+
+    def test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work(self):
+        cmd_land.add_worktree(self.repo, self.wt, "5")
+        (self.wt / "done.txt").write_text("partial\n")
+        git(self.wt, "add", "done.txt")
+        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
+        (self.wt / "wip.txt").write_text("unsaved\n")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "main moves")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        self.assertEqual([], problems)
+        self.assertIn("git status", note)
+        self.assertIn("git log", note)
+        self.assertIn("rebased onto origin/main", note)
+        self.assertTrue((self.wt / "wip.txt").exists())
+        self.assertIn("Partial (#5)", git(self.wt, "log", "--format=%s").stdout)
+        self.assertIn("main moves", git(self.wt, "log", "--format=%s").stdout)
+
+    def test_an_existing_branch_without_its_worktree_is_attached_with_its_commits(self):
+        cmd_land.add_worktree(self.repo, self.wt, "5")
+        (self.wt / "done.txt").write_text("partial\n")
+        git(self.wt, "add", "done.txt")
+        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
+        git(self.repo, "worktree", "remove", "--force", str(self.wt))
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        self.assertEqual([], problems)
+        self.assertIn("git status", note)
+        self.assertTrue((self.wt / "done.txt").exists())
+        self.assertEqual(".githooks", git(self.wt, "config", "--get", "core.hooksPath").stdout.strip())
+
+    def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
+        cmd_land.add_worktree(self.repo, self.wt, "5")
+        (self.wt / "f.txt").write_text("mine\n")
+        git(self.wt, "add", "f.txt")
+        git(self.wt, "commit", "-q", "-m", "Mine (#5)")
+        (self.repo / "f.txt").write_text("theirs\n")
+        git(self.repo, "add", "f.txt")
+        git(self.repo, "commit", "-q", "-m", "Theirs")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        before = git(self.wt, "rev-parse", "HEAD").stdout
+        problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        self.assertEqual([], problems)
+        self.assertIn("conflicts with origin/main", note)
+        self.assertEqual(before, git(self.wt, "rev-parse", "HEAD").stdout)
+        self.assertEqual("", git(self.wt, "status", "--porcelain").stdout.strip())
+
+
 class TestWorktreeRunsTheReposHooks(unittest.TestCase):
     """A prepared worktree runs the hooks folder its repo names, and .githooks when it names none (#1576)."""
 
