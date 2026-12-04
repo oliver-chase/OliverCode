@@ -7,6 +7,7 @@ or fail because of the machine and not the code.
 """
 
 import atexit
+import contextlib
 import importlib.util
 import json
 import os
@@ -15,9 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ISOLATION = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -211,3 +214,60 @@ def run_install(claude, owner=False, **extra_patches):
 def clean_compact_env():
     """The environment without the variables that set or turn off Claude Code's auto-compaction."""
     return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
+
+
+NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York
+
+
+def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
+    return {"story": story, "repo": repo, "stage": name, "at": f"2026-11-22T{hhmm}:00Z", "seconds": seconds}
+
+
+def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
+    repo = slug.rsplit("/", 1)[-1]
+    return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
+
+
+def issue(created: str, closed: str | None = None, reason: str = "completed") -> dict:
+    return {"created_at": created + "T00:00:00Z", "closed_at": closed + "T00:00:00Z" if closed else None, "state_reason": reason if closed else None}
+
+
+def write_log(home: Path, rows: list[dict], name: str = "run-log.jsonl"):
+    path = home / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+@contextlib.contextmanager
+def only_this_checkout(oc: Path):
+    """Run Popen against this checkout's git only and refuse any socket; yield the Popen mock."""
+    real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
+
+    def guard(args, *more, **kw):
+        if list(args[:3]) != ["git", "-C", str(oc)]:
+            raise refuse
+        return real(args, *more, **kw)
+
+    with mock.patch("subprocess.Popen", side_effect=guard) as popen, mock.patch("socket.socket", side_effect=refuse):
+        yield popen
+
+
+def digest_text(home: Path) -> str:
+    """The digest cmd_status writes under `home`, for one repo with one open story and nothing else."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import cmd_status
+
+    target = home / "digest.md"
+    cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, runs=lambda: [],
+                      target=target, opened=lambda slug: [], waiting=lambda: [])
+    return target.read_text(encoding="utf-8")
+
+
+class HomeCase(unittest.TestCase):
+    """A test with its own OLIVERCODE_HOME and no headless flag."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patcher.start()
+        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch when the test ends
+        self.addCleanup(patcher.stop)
