@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT, git, git_env, scratch_repo
+from _support import REPO_ROOT, git_env, scratch_repo
+
+# What `validate.sh --gate refs` reads: the script, and the reference check with the git helper it imports.
+GATE_FILES = ("scripts/validate.sh", "scripts/lib/__init__.py", "scripts/lib/gitfiles.py", "scripts/lib/reference_check.py")
 
 
 class QuotedCheckout(unittest.TestCase):
@@ -15,13 +18,10 @@ class QuotedCheckout(unittest.TestCase):
         cls.base = Path(tempfile.mkdtemp(prefix="olivercode-quote-"))
         cls.addClassCleanup(shutil.rmtree, cls.base, ignore_errors=True)
         cls.repo = scratch_repo(cls.base / "it's here")
-        tracked = git(REPO_ROOT, "ls-files", "-z").stdout.split("\0")
-        for rel in filter(None, tracked):
-            src = REPO_ROOT / rel
-            if src.is_file() or src.is_symlink():
-                dest = cls.repo / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest, follow_symlinks=False)
+        for rel in GATE_FILES:
+            dest = cls.repo / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / rel, dest)
 
     def run_script(self, *args):
         return subprocess.run(["bash", *args], cwd=self.repo, capture_output=True, text=True, env=git_env())
