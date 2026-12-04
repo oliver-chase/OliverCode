@@ -686,6 +686,16 @@ class DrainCase(unittest.TestCase):
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
             self.assertEqual(1, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
             self.assertEqual(3, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
+            io = cmd_drain.Io(Path("/nonexistent"), "o/r")  # #2091: a load hold names the busiest processes once and reaches the run report after ten minutes
+            ps = mock.Mock(stdout=f"{os.getpid()} 1 5.0 /bin/builder\n9 1 190.0 /Apps/Chrome\n8 1 40.0 /usr/mds\n7 1 3.0 /bin/x\n")
+            with mock.patch.object(cmd_drain.os, "getloadavg", return_value=(99.0, 0, 0)), mock.patch.object(cmd_drain.subprocess, "run", return_value=ps), \
+                    mock.patch.object(cmd_drain.time, "monotonic", side_effect=[1000.0, 1000.0, 1000.0, 1000.0 + cmd_drain.HOLD_REPORT]), \
+                    contextlib.redirect_stdout(io_out := __import__("io").StringIO()):
+                self.assertEqual(1, io.capacity(1))
+                io.capacity(1)
+            self.assertIn("Chrome 190%, mds 40%, builder 5%; OliverCode's own processes are among them", io_out.getvalue())
+            self.assertEqual(1, io_out.getvalue().count("Holding"))
+            self.assertIn("held for load for 10 minutes", io.hold_told)
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
             self.assertEqual([0, 0], [cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
         seen = []
@@ -1188,7 +1198,8 @@ class DrainCase(unittest.TestCase):
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
-    capacity, parallel = cmd_drain.Io.capacity, None
+    capacity, note_load_hold, parallel = cmd_drain.Io.capacity, cmd_drain.Io.note_load_hold, None
+    hold_since, hold_cause, hold_told = None, "", ""
 
     def __init__(self, issues):
         super().__init__(issues)

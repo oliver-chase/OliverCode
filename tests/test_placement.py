@@ -54,6 +54,7 @@ class TestWorktreeHooks(unittest.TestCase):
         wt = self.cfg.worktrees / "app-2"
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual([], cmd_land.add_worktree(self.repo, wt, "2"))
+        self.assertTrue((wt.parent / ".metadata_never_index").exists())  # #2091: Spotlight skips the folder
         self.assertEqual(".githooks", git(wt, "config", "--get", "core.hooksPath").stdout.strip())
         self.assertEqual("", repo_gates.gate_problem(wt))
 

@@ -203,7 +203,13 @@ class TestValidationTurns(unittest.TestCase):
         with self.clock(pause), mock.patch.object(agent_loop.run_scope, "run", side_effect=lambda *a, **k: ran.append(1) or run(*a, **k)):
             _, said = quiet(agent_loop.validate_code, self.repo)
         self.assertEqual(([0, 0, 0], [1]), (pauses, ran))
-        self.assertEqual("Validation is waiting: every validation turn on this computer is held.\n", said)
+        self.assertTrue(said.startswith("Validation is waiting: every validation turn on this computer is held."))
+        self.assertEqual(1, said.count("\n"))
+        with mock.patch.object(agent_loop.os, "getloadavg", return_value=(99.0, 0, 0)), mock.patch.object(agent_loop, "busiest", return_value="Chrome 190%; OliverCode's own processes are not among them"):  # #2091
+            release = self.hold()
+            with self.clock(release):
+                _, said = quiet(agent_loop.validate_code, self.repo)
+        self.assertIn("The load is above the core count. Busiest: Chrome 190%; OliverCode's own processes are not among them.", said)
 
     def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
         with mock.patch.object(agent_loop, "turns", return_value=2):

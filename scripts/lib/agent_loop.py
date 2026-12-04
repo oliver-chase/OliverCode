@@ -143,6 +143,22 @@ def turns() -> int:
     return max(1, min((os.cpu_count() or 1) // 8, gb // 8, 4))
 
 
+def busiest() -> str:
+    """The three processes using the most CPU with their percentages, and whether this run's own processes are among them, or "" when ps cannot be read."""
+    ran = subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True)
+    rows = [r.split(None, 3) for r in ran.stdout.splitlines() if len(r.split(None, 3)) == 4]
+    parent = {int(r[0]): int(r[1]) for r in rows}
+    def ours(pid):
+        while pid > 1 and pid != os.getpid():
+            pid = parent.get(pid, 0)
+        return pid == os.getpid()
+    top = sorted(rows, key=lambda r: -float(r[2]))[:3]
+    if not top:
+        return ""
+    names = ", ".join(f"{Path(r[3]).name} {float(r[2]):.0f}%" for r in top)
+    return f"{names}; " + ("OliverCode's own processes are among them" if any(ours(int(r[0])) for r in top) else "OliverCode's own processes are not among them")
+
+
 @contextlib.contextmanager
 def turn(say=print):
     """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs (#1714). Yields (the seconds it waited,
@@ -156,7 +172,8 @@ def turn(say=print):
             while not (held := next(filter(None, (smoke_runner.lock_slot(folder / f"turn-{n}") for n in range(turns()))), None)):
                 if began is None:
                     began = time.monotonic()
-                    say("Validation is waiting: every validation turn on this computer is held.", flush=True)
+                    load = f" The load is above the core count. Busiest: {busiest()}." if os.getloadavg()[0] > (os.cpu_count() or 1) else ""  # #2091
+                    say(f"Validation is waiting: every validation turn on this computer is held.{load}", flush=True)
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass

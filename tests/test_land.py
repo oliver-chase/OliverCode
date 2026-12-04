@@ -603,7 +603,7 @@ class TestLandWaitsForATurn(Base):
             self.assertTrue(cmd_land._validates(self.wt, log, lambda line, **_: said.append(line)))
             log.seek(0)
             text = log.read()
-        self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], said)
+        self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], [line.split(" The load")[0] for line in said])
         self.assertEqual(1, text.count("is waiting"))
         [row] = validation_rows()
         self.assertEqual(100, row["waited"])
