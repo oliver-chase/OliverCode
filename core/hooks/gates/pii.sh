@@ -72,31 +72,33 @@ PII_SEARCH=(-e '/(Users|home)/(example|someone|me|x)([/"'\'' ]|$)')
 for pattern in "${PII_PATTERNS[@]}"; do PII_SEARCH+=(-e "$pattern"); done
 PII_CANDIDATES="$(search_snapshot -E "${PII_SEARCH[@]}")"
 
-for pattern in "${PII_PATTERNS[@]}"; do
-  if [ -n "$PII_CANDIDATES" ]; then
-    while IFS= read -r file; do
-      case "$file" in
-        *.env.example|.gitignore|docs/PII-GATE.json|.githooks/*) continue ;;
-      esac
-      matches_glob "$file" "$PII_EXEMPT" && continue
-      case "$PII_HELD" in *$'\n'"$file"$'\n'*) continue ;; esac
-      # Strip known non-PII strings before matching. `git@github.com` is the SSH form npm
-      # writes into package-lock.json for a git dependency, a protocol user on a public host,
-      # so a lockfile with a git dependency stays committable.
-      #
-      # The strip works on the match, so anything else on the same line is still scanned.
-      # Its class is positive and bounded to owner/repo, which is all a GitHub remote is,
-      # so a separator after the repo name ends the strip. The `#<sha>` fragment is left in
-      # place, since a tag name after it could hide an address. The left boundary stops a
-      # longer word such as `notgit@github.com` from anchoring the exemption.
-      if hits=$(staged_content "$file" 2>/dev/null | sed -E 's#(^|[^A-Za-z0-9._%+-])git\+ssh://git@github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g; s#(^|[^A-Za-z0-9._%+-])git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g' | strip_fixture_placeholders "$file" | grep -nE -e "$pattern"); then
+if [ -n "$PII_CANDIDATES" ]; then
+  while IFS= read -r file; do
+    case "$file" in
+      *.env.example|.gitignore|docs/PII-GATE.json|.githooks/*) continue ;;
+    esac
+    matches_glob "$file" "$PII_EXEMPT" && continue
+    case "$PII_HELD" in *$'\n'"$file"$'\n'*) continue ;; esac
+    # Strip known non-PII strings before matching. `git@github.com` is the SSH form npm
+    # writes into package-lock.json for a git dependency, a protocol user on a public host,
+    # so a lockfile with a git dependency stays committable.
+    #
+    # The strip works on the match, so anything else on the same line is still scanned.
+    # Its class is positive and bounded to owner/repo, which is all a GitHub remote is,
+    # so a separator after the repo name ends the strip. The `#<sha>` fragment is left in
+    # place, since a tag name after it could hide an address. The left boundary stops a
+    # longer word such as `notgit@github.com` from anchoring the exemption.
+    # The file is read once, and each pattern searches that text.
+    content="$(staged_content "$file" 2>/dev/null | sed -E 's#(^|[^A-Za-z0-9._%+-])git\+ssh://git@github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g; s#(^|[^A-Za-z0-9._%+-])git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\1#g' | strip_fixture_placeholders "$file" || true)"
+    for pattern in "${PII_PATTERNS[@]}"; do
+      if hits=$(printf '%s\n' "$content" | grep -nE -e "$pattern"); then
         printf '%s\n' "$hits" | cut -d: -f1 | sed "s|^|  $file:|"   # the line number only: the line holds the address
         echo "  BLOCKED: $file contains PII matching pattern: $pattern"
         VIOLATIONS=$((VIOLATIONS + 1))
       fi
-    done <<< "$PII_CANDIDATES"
-  fi
-done
+    done
+  done <<< "$PII_CANDIDATES"
+fi
 
 if [ $VIOLATIONS -gt 0 ]; then
   echo ""

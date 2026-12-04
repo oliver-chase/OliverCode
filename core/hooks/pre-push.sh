@@ -30,6 +30,17 @@ PUSH_INPUT="$(cat)"
 VIOLATIONS=0
 
 {{SECRET_PATTERNS}}
+{{GATE_LIST}}
+# push_range LOCAL_SHA REMOTE_SHA sets RANGE to the commits the push adds.
+push_range() {
+  if [ "$2" != "$ZERO_SHA" ] && git cat-file -e "$2^{commit}" 2>/dev/null; then
+    RANGE=("$2..$1")
+  else
+    # A new ref, or a remote commit this clone lacks: every commit this remote's
+    # tracking refs lack. A push to a bare URL matches none, so it is the whole history.
+    RANGE=("$1" --not --remotes="$REMOTE")
+  fi
+}
 DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
 echo "[pre-push] Gate 0/5: only the default branch is pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
@@ -79,13 +90,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # --cc shows the lines a merge commit itself adds, which plain -p leaves out. --no-color, --no-ext-diff and --text keep
   # a color.ui, diff driver or -diff setting from changing the text the patterns read.
   LOG=(git log -p --cc --no-color --no-ext-diff --text --format=)
-  if [ "$remote_sha" != "$ZERO_SHA" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    RANGE=("$remote_sha..$local_sha")
-  else
-    # A new ref, or a remote commit this clone lacks: scan every commit this remote's
-    # tracking refs lack. A push to a bare URL matches none, so it scans the whole history.
-    RANGE=("$local_sha" --not --remotes="$REMOTE")
-  fi
+  push_range "$local_sha" "$remote_sha"
   if ! PATCHES="$("${LOG[@]}" "${RANGE[@]}" -- 2>/dev/null)"; then
     echo "  BLOCKED: git log could not read the commits of $remote_ref (${RANGE[*]})."
     VIOLATIONS=$((VIOLATIONS + 1))
@@ -117,11 +122,8 @@ echo "[pre-push] Gate 3/5: no commit whose subject starts with WIP..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$ZERO_SHA" ] && continue
-  if [ "$remote_sha" != "$ZERO_SHA" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    SUBJECTS="$(git log --format='%h %s' "$remote_sha..$local_sha" -- 2>/dev/null || true)"
-  else
-    SUBJECTS="$(git log --format='%h %s' "$local_sha" --not --remotes="$REMOTE" -- 2>/dev/null || true)"
-  fi
+  push_range "$local_sha" "$remote_sha"
+  SUBJECTS="$(git log --format='%h %s' "${RANGE[@]}" -- 2>/dev/null || true)"
   HIT="$(printf '%s\n' "$SUBJECTS" | grep -E '^[0-9a-f]+ [Ww][Ii][Pp]([^A-Za-z0-9]|$)' || true)"
   if [ -n "$HIT" ]; then
     printf '%s\n' "$HIT" | sed -n '1,3p' | sed 's/^/  BLOCKED: WIP commit /'
@@ -138,14 +140,12 @@ if ! grep -qF 'Pre-commit hook: public repos' "$HOOK_DIR/pre-commit" 2>/dev/null
   echo "  Gate 4 not needed (no public pre-commit hook beside this one)."
 else
 {{PII_ROWS}}
-  # The publicAddresses list as each pushed commit holds it, read as the pre-commit hook's gate_list reads it.
+  # The publicAddresses list as each pushed commit holds it.
   PUBLIC_ADDRESSES="$(while read -r local_ref local_sha remote_ref remote_sha; do
       [ -z "$local_ref" ] && continue
       [ "$local_sha" = "$ZERO_SHA" ] && continue
-      git show "$local_sha:docs/PII-GATE.json" 2>/dev/null
-    done <<< "$PUSH_INPUT" | tr '\n' ' ' \
-    | sed -n 's/.*"publicAddresses"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
-    | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)"
+      gate_list docs/PII-GATE.json publicAddresses "$local_sha"
+    done <<< "$PUSH_INPUT")"
   # Every remote's tracking refs count, because a commit any remote holds is already published.
   HITS="$(while read -r local_ref local_sha remote_ref remote_sha; do
       [ -z "$local_ref" ] && continue

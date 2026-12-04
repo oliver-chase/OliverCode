@@ -100,3 +100,5 @@ class TestSharedFunctionsDoNotDrift(unittest.TestCase):
             text = (REPO_ROOT / "core" / "hooks" / rel).read_text()
             self.assertNotIn("personal_rows()", text, rel)
             self.assertNotIn("my_rows()", text, rel)
+        self.assertNotIn("gate_list()", (REPO_ROOT / "core" / "hooks" / "pre-push.sh").read_text())
+        self.assertEqual((REPO_ROOT / bh.PRE_PUSH_TARGET).read_text().count("gate_list()"), 1)

@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -94,7 +95,9 @@ def build(spec: dict) -> str:
 
 
 def main() -> int:
-    pre_push = PRE_PUSH.read_text(encoding="utf-8").replace(
+    # The push hook reads a config with the header's gate_list, so it takes that function from the header.
+    gate_list = re.search(r"^# gate_list .*?^}\n", HEADER.read_text(encoding="utf-8"), re.S | re.M).group(0)
+    pre_push = PRE_PUSH.read_text(encoding="utf-8").replace("{{GATE_LIST}}\n", gate_list).replace(
         "{{SECRET_PATTERNS}}", SECRET_PATTERNS.read_text(encoding="utf-8")).replace(
         "{{PII_ROWS}}", PII_ROWS.read_text(encoding="utf-8"))
     builds = {rel: build(spec) for rel, spec in VARIANTS.items()}
