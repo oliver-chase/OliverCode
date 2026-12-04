@@ -33,7 +33,7 @@ class LocalConfig(unittest.TestCase):
         """#1055: half the cores or the memory in GB less 4, whichever is smaller, and never below 1."""
         for cores, mem_gb, want in ((8, 8, 4), (16, 32, 8), (2, 4, 1)):
             with mock.patch.object(local_config.os, "cpu_count", return_value=cores), \
-                    mock.patch.object(local_config.os, "sysconf", side_effect=lambda name, mem_gb=mem_gb: 2**30 if name == "SC_PAGE_SIZE" else mem_gb):
+                    mock.patch.object(local_config.os, "sysconf", side_effect=lambda name: 2**30 if name == "SC_PAGE_SIZE" else mem_gb):
                 self.assertEqual(want, local_config.default_builders())
         with mock.patch.object(local_config, "default_builders", return_value=4):
             self.write({"maxBuilders": 6})

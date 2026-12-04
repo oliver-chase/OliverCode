@@ -5,7 +5,6 @@ import io
 import json
 import os
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, load_script, run_install, temp_dir
@@ -69,9 +68,9 @@ class TestAutoModeSettings(unittest.TestCase):
 
 class TestAutoModeNamesTheCheckout(unittest.TestCase):
     def test_the_rules_name_the_checkout(self):
-        rules = cs.automode_rules(Path("/work/OC"))
+        rules = cs.automode_rules()
         text = " ".join(r for group in rules.values() for r in group)
-        self.assertIn("/work/OC", text)
+        self.assertIn(str(cs.OC_ROOT), text)
 
 
 class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
