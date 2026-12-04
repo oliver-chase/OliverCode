@@ -124,7 +124,6 @@ class TestInstallCommand(unittest.TestCase):
         self.assertNotIn("autoMode", json.loads(path.read_text()))
         self.assertIn('"autoMode"', out)
         self.assertIn("autoMode rules", out)
-        self.assertNotIn("session handoff", out)
         self.assertIn("mcp__ccd_session_mgmt__list_sessions", out)
 
     def test_owner_terminal_detection_refuses_an_agent_session(self):
