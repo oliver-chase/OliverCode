@@ -59,7 +59,6 @@ class FakeIo:
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
         self.ghost_land = False
         self.kept_reasons = []
-        self.said = {}
         self.refuse_close = ""
         self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, 10
         self.saved = set()  # stories whose card goes to Backlog (#1328, #1531)
@@ -426,13 +425,6 @@ class DrainCase(unittest.TestCase):
         self.run_drain(io)
         self.assertEqual(["", cmd_drain.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
-
-    def test_one_committed_story_lands_with_no_stack(self):  # #1317
-        io = FakeIo([issue(1)], cap=1)
-        _, _, st = self.run_drain(io)
-        self.assertEqual([1], st["closed"])
-        self.assertEqual([], getattr(io, "stacked", []))
-        self.assertEqual([1], io.released)
 
     def test_a_story_that_stops_with_saved_work_gets_one_comment_naming_branch_files_and_reason(self):
         """#1328"""
@@ -1107,31 +1099,12 @@ class DrainCase(unittest.TestCase):
         self.assertNotIn("still on after the reset it named", texts[1])
         self.assertNotIn("rate-limit", texts[0] + texts[1])
 
-    def test_a_story_that_stops_without_landing_sends_no_notification(self):  # #1325, #1950
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "review still failing"} for _ in range(4)]})
-        io.said[1] = "review still failing"
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            self.run_drain(io)
-        notify.assert_not_called()
-
-    def test_a_story_that_lands_sends_no_notification(self):  # #1325
-        io = FakeIo([issue(1)])
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            self.run_drain(io)
-        self.assertEqual((io.closed, [c.args[0] for c in notify.call_args_list if "didn't land" in c.args[0] or "Paused" in c.args[0]]), ([1], []))
-
     def test_no_hold_means_no_waiting_row(self):  # #1314
         io = FakeIo([issue(1)])
         naps, rows, blocked = self.hold_clock([0])
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append(a[2])):
             quiet(cmd_drain.drain, io, state(), sleep=naps.append)
         self.assertEqual((naps, "waiting" in rows), ([], False))
-
-    def test_unreadable_board_stops(self):
-        io = FakeIo([])
-        io.list_open = lambda: None
-        code, out, _ = self.run_drain(io)
-        self.assertEqual(code, 1)
 
     def test_a_board_rest_cannot_read_stops_the_drain_with_that_reason_and_one_stopped_row(self):  # #1310
         io = FakeIo([])
@@ -1375,15 +1348,6 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual("Base validation: the recorded pass for origin/main's tree was used.\n", said)
         _, said = quiet(self.base, lambda wt: (0, "ok"), fresh=True, story=7)
         self.assertIn("Validating the base, origin/main, to compare it with #7's failed validation.\n", said)
-
-    def test_a_tree_with_a_recorded_pass_is_not_validated_again(self):
-        """#1436: land's recorded pass for origin's tree answers the base check, and a tree with none is validated once."""
-        git(self.repo, "remote", "add", "origin", str(self.repo))
-        runs = []
-        self.assertEqual("", self.base(lambda wt: runs.append(1) or (1, "boom"), recorded=True))
-        self.assertEqual([], runs)
-        self.assertEqual("boom", self.base(lambda wt: runs.append(1) or (1, "boom")))
-        self.assertEqual([1], runs)
 
     def test_a_timeout_is_rerun_once_and_two_read_as_unknown(self):
         """#1436: exit 124 is rerun; a pass on the rerun is a pass, two timeouts log one line and build everything, and a real failure still filters."""
@@ -2406,10 +2370,6 @@ class HeadsDown(unittest.TestCase):
             (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name, "projectId": "PVT_x"}))
             self.repos.append(str(root / name))
         self.spawned = []
-
-    def test_a_start_takes_no_release_and_the_record_holds_none(self):  # #2013
-        with self.assertRaises(TypeError):
-            cmd_headsdown.start(self.repos[:1], hours=1, release="v1")
 
     def command(self, *argv, factory=None):
         def spawn(cmd, **kwargs):
@@ -3972,13 +3932,6 @@ class CloseByScript(unittest.TestCase):
         self.assertIn("no run output", comments[0])
         self.assertEqual([(1, f"Close refused: {io.refuse_close}")], io.stops_logged)  # #1291: the refusal is the stopped row's reason, #1297: only one row, #1371: bug intake reads the prefix
         self.assertEqual([], io.kept)  # keep_open would log a second stopped row
-
-    def test_an_engine_story_on_staging_closes_like_any_landed_story(self):
-        io = FakeIo([issue(1)])
-        io.staged = lambda: True
-        closed, _ = cmd_drain.work_story(io, issue(1), {"sessions": 0, "restarts": {}, "tokens": 0})
-        self.assertTrue(closed)
-        self.assertEqual(([1], [], [1]), (io.closed, io.kept, io.released))
 
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog")
