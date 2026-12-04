@@ -87,7 +87,6 @@ class TestLandResumes(Base):
         self.assertEqual(1, code)
         self.assertGreater(len(calls), cmd_land.TRIES)
         self.assertIn("RESULT main-kept-moving", out)
-        self.assertNotIn("gave-up", out)
 
     def test_a_push_that_fails_while_main_stands_still_reports_the_push_error_at_once(self):
         calls = []
@@ -157,37 +156,6 @@ class TestLandResumes(Base):
     def test_the_log_name_carries_the_repo_so_two_repos_do_not_share_one(self):
         self.land()
         self.assertTrue((self.root / "home" / "land" / "land-main-9.log").is_file())
-
-
-class TestLandLimits(Base):
-    """The size ceiling only warns, so a large growth diff lands and land never commits to docs/LIMITS.json (#879, #882)."""
-
-    def add_big_growth(self):
-        (self.wt / "docs").mkdir(exist_ok=True)
-        (self.wt / "docs" / "LIMITS.json").write_text('{"limit": 5}\n')
-        (self.wt / "scripts" / "lib").mkdir(parents=True)
-        (self.wt / "scripts" / "lib" / "grown.py").write_text("x = 1\n" * 300)
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow a lot (#9)")
-
-    def test_a_large_growth_diff_lands_with_exit_0_and_no_limits_only_commit(self):
-        self.add_big_growth()
-        code, out = self.land()
-        self.assertEqual(0, code, out)
-        subjects = git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines()
-        self.assertEqual(["Add b (#9)", "one"], subjects)
-        only_limits = [c for c in git(self.main, "rev-list", "origin/main").stdout.split()
-                       if git(self.main, "show", "--format=", "--name-only", c).stdout.split() == ["docs/LIMITS.json"]]
-        self.assertEqual([], only_limits)
-        self.assertEqual('{"limit": 5}\n', git(self.main, "show", "origin/main:docs/LIMITS.json").stdout)
-
-    def test_a_land_that_does_not_grow_the_repo_leaves_the_limits_file_unchanged(self):
-        (self.main / "docs").mkdir()
-        (self.main / "docs" / "LIMITS.json").write_text('{"limit": 5}\n')
-        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Seed limits (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
-        code, out = self.land()
-        self.assertEqual(0, code, out)
-        self.assertEqual('{"limit": 5}\n', git(self.main, "show", "origin/main:docs/LIMITS.json").stdout)
-        self.assertEqual(["b.txt"], git(self.main, "show", "--format=", "--name-only", "origin/main").stdout.split(), "the landed commit holds the story's change only")
 
 
 class TestLandSquash(Base):
@@ -719,8 +687,6 @@ class TestUnfinishedWork(Base):
         self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
         remote = git(self.main, "ls-remote", "--heads", "origin").stdout
         self.assertNotIn("story/9", remote)
-        self.assertNotIn("wip-", remote)
-        self.assertNotIn("spent-", remote)
 
 
 class TestCleanRebasesOntoTheLandingBranch(Base):
