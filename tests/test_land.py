@@ -18,8 +18,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-session_check = load_script("scripts/hooks/session_check.py", "session_check_land")
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, maintain, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -830,29 +829,6 @@ class TestWorktreeRunsTheReposHooks(unittest.TestCase):
         git(self.wt, "reset", "-q", "--hard", "main")
         self.assertFalse((self.wt / ".githooks").exists())
         self.assertEqual(("hooks", "ran .githooks"), self.prepared(add=False))
-
-
-class TestSessionStart(Base):
-    def push_commit(self):
-        with open(os.devnull, "w") as log:
-            cmd_land.land(self.wt, "9", log)
-        git(self.main, "fetch", "-q", "origin")
-
-    def test_a_clean_lagging_checkout_is_left_alone_at_session_start(self):
-        self.push_commit()
-        before = git(self.main, "rev-parse", "HEAD").stdout
-        with mock.patch.object(cmd_land.local_config, "OC_ROOT", self.main), mock.patch.object(maintain, "fast_forward") as ff:
-            session_check.checkout_notes()
-        ff.assert_not_called()
-        self.assertEqual(before, git(self.main, "rev-parse", "HEAD").stdout)
-
-    def test_an_edited_checkout_stays_as_it_is_and_is_named_at_session_start(self):
-        self.push_commit()
-        (self.main / "a.txt").write_text("edit")
-        with mock.patch.object(cmd_land.local_config, "OC_ROOT", self.main):
-            notes = session_check.checkout_notes()
-        self.assertIn("trails origin/main by 1", notes[0])  # a merged fix that cannot reach the checkout is named (#823)
-        self.assertEqual("edit", (self.main / "a.txt").read_text())
 
 
 # Built from pieces so this file never holds the literal the check looks for: the check reads this file's own added lines (#1073).

@@ -19,7 +19,7 @@ from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import claude_settings  # noqa: E402
-from lib import cmd_install, placement  # noqa: E402
+from lib import cmd_install, local_config, maintain, placement  # noqa: E402
 
 guard = load_script("scripts/hooks/commit_guard.py")
 session = load_script("scripts/hooks/session_check.py")
@@ -323,6 +323,32 @@ class TestSessionCheck(RepoCase):
         super().setUp()
         self.claude = self.tmp / "claude"
         self.claude.mkdir()
+
+    def lagging_checkout(self):
+        """self.repo is main, one commit behind origin/main, as a landing leaves a checkout (#823)."""
+        git(self.repo, "branch", "-M", "main")
+        git(self.repo, "remote", "add", "origin", str(scratch_repo(self.tmp / "origin.git", bare=True, branch="main")))
+        for name in ("a", "b"):
+            (self.repo / f"{name}.txt").write_text(name)
+            git(self.repo, "add", "."); git(self.repo, "commit", "-qm", name)
+            git(self.repo, "push", "-q", "origin", "main")
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+
+    def test_a_clean_lagging_checkout_is_left_alone_at_session_start(self):
+        self.lagging_checkout()
+        before = git(self.repo, "rev-parse", "HEAD").stdout
+        with mock.patch.object(local_config, "OC_ROOT", self.repo), mock.patch.object(maintain, "fast_forward") as ff:
+            session.checkout_notes()
+        ff.assert_not_called()
+        self.assertEqual(before, git(self.repo, "rev-parse", "HEAD").stdout)
+
+    def test_an_edited_checkout_stays_as_it_is_and_is_named_at_session_start(self):
+        self.lagging_checkout()
+        (self.repo / "a.txt").write_text("edit")
+        with mock.patch.object(local_config, "OC_ROOT", self.repo):
+            notes = session.checkout_notes()
+        self.assertIn("trails origin/main by 1", notes[0])  # a merged fix that cannot reach the checkout is named (#823)
+        self.assertEqual("edit", (self.repo / "a.txt").read_text())
 
     def test_names_gates_that_git_skips(self):
         self.gates(point_git_at_them=False)
