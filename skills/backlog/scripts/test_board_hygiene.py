@@ -73,6 +73,7 @@ class Drift(unittest.TestCase):
     def test_closed_issue_on_open_status_and_open_issue_off_board_are_flagged(self):
         problems = bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], CONFIG)
         self.assertEqual(3, len(problems))
+        self.assertEqual(3, len(bh.check_status_drift([item(1, "In Progress"), item(2, "Complete")], dict(CONFIG, repoOwner=CONFIG["repoOwner"].upper(), repoName=CONFIG["repoName"].upper()))), "case does not hide the repo")
 
     def test_matching_state_is_clean(self):
         items = [item(1, "Complete"), item(2, "Backlog"), item(3, "Ready")]
@@ -292,7 +293,10 @@ class CloseGateDimension(unittest.TestCase):
 
     def test_an_issue_closed_without_the_mark_is_flagged_with_its_number_and_fix(self):
         items = [item(60, "Complete"), item(61, "Complete")]
-        found = bh.check_close_gate(items, self.CFG, runner=self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]}))
+        run = self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]})
+        seen = []
+        found = bh.check_close_gate(items, self.CFG, runner=lambda a: seen.append(a) or run(a))
+        self.assertEqual(4, len(seen), "two REST calls per finished item")
         self.assertEqual(1, len(found))
         self.assertIn("#60", found[0])
         self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
@@ -469,6 +473,13 @@ class BudgetAndCache(unittest.TestCase):
             bh.load_items(self.CFG)
             bh.load_items(self.CFG, use_cache=False)
             self.assertEqual(fetch.call_count, 2)
+
+    def test_a_status_read_checks_the_budget_first(self):
+        with mock.patch.object(bh, "run_gh") as gh, \
+                mock.patch.object(bh.gh_budget, "points_refusal", return_value="GitHub has 100 GraphQL points left."):
+            with self.assertRaises(SystemExit):
+                bh.live_status_names({"fields": {"status": {"id": "F"}}})
+            gh.assert_not_called()
 
     def test_a_low_budget_stops_the_sweep_and_says_it_did_not_run(self):
         with mock.patch.object(bh, "fetch_items") as fetch, \
