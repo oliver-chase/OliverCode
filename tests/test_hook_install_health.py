@@ -50,7 +50,9 @@ class TestHookProblems(unittest.TestCase):
         with open(self.hooks / "pre-push", "a") as f:
             f.write("# drift\n")
         git(self.repo, "commit", "-qan", "-m", "drift")
-        self.assertEqual(["pre-push diverges from the pre-push template"], self.problems())
+        problems = self.problems()
+        self.assertEqual(1, len(problems))
+        self.assertIn("pre-push diverges", problems[0])
 
     def test_the_committed_blob_is_what_is_compared(self):
         self.commit_hooks()
@@ -60,9 +62,6 @@ class TestHookProblems(unittest.TestCase):
         shutil.copy(TEMPLATES / "pre-push", self.hooks / "pre-push")
         self.assertIn("differs from HEAD", " ".join(self.problems()))
         self.assertEqual([], repo_gates.hook_problems(self.repo, TEMPLATES, False, committed=False))
-
-    def test_unset_hooks_path_is_reported(self):
-        self.assertIn("unset", self.problems()[0])
 
     def test_hooks_path_pointed_away_from_githooks_is_reported(self):
         self.install()

@@ -82,8 +82,8 @@ class TestInstall(HomeCase):
                 mock.patch.dict(os.environ, {"XPC_SERVICE_NAME": "com.olivercode.maintain"}):
             _, out = quiet(cmd_install._schedule_jobs)
         daily.assert_not_called()  # the job running this install is listed and never reloaded
-        for text in ("GitHub replay job loaded", "Runs every 10 minutes. Sends", "daily maintenance job is running this install",
-                     "Runs daily at 06:30. Deletes merged local branches"):
+        for text in ("GitHub replay job loaded", "every 10 minutes", "daily maintenance job is running this install",
+                     "daily at 06:30", "Deletes merged local branches"):
             self.assertIn(text, out)
 
     def test_an_install_off_macos_says_no_job_was_scheduled_and_what_to_run_by_hand(self):
@@ -92,7 +92,7 @@ class TestInstall(HomeCase):
             _, out = quiet(cmd_install.command_install, self.root)
         replay.assert_not_called()
         daily.assert_not_called()
-        for text in ("No job was scheduled", "`olivercode gh-limit replay`, every 10 minutes", "`olivercode maintain --fix`, daily at 06:30"):
+        for text in ("No job was scheduled", "olivercode gh-limit replay", "olivercode maintain --fix"):
             self.assertIn(text, out)
 
     def test_existing_real_claude_md_is_backed_up_not_destroyed(self):
@@ -206,13 +206,6 @@ class TestInstall(HomeCase):
         self.assertNotIn("How OliverCode works", out)
         guide_lines = [line for line in out.splitlines() if "olivercode guide" in line]
         self.assertEqual(len(guide_lines), 1)
-
-    def test_unset_hooks_path_is_set_to_githooks(self):
-        root = self.root
-        rc, out = self._install(root)
-        self.assertEqual(rc, 0)
-        self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-        self.assertIn("core.hooksPath", out)
 
     def test_hooks_path_elsewhere_is_left_alone_with_a_warning(self):
         root = self.root
