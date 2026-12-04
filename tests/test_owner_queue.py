@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
 from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
-import test_run_lock  # noqa: E402  its fake heads down run
+import test_headsdown  # noqa: E402  its fake heads down run
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_headsdown, cmd_owner, cmd_status, maintain, settle_stopped  # noqa: E402
@@ -221,15 +221,15 @@ def ask(n=7, slug="o/a", **extra):
 
 
 def answer(item, text="Yes, allow it."):
-    return test_run_lock.quiet(cmd_owner.command_owner, ["done", str(item["id"]), "--answer", text])
+    return test_headsdown.quiet(cmd_owner.command_owner, ["done", str(item["id"]), "--answer", text])
 
 
-class TestHeadsDownPhrase(test_run_lock.HeadsDownCase):
+class TestHeadsDownPhrase(test_headsdown.HeadsDownCase):
     def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
         for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0), (["--cap", "5"], None, 5.0), (["--cap", "5", "--hours", "2"], 2, 5.0)):
             cmd_headsdown.record_path().unlink(missing_ok=True)
-            io_ = test_run_lock.FakeDrains()
-            self.assertEqual(0, test_run_lock.quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
+            io_ = test_headsdown.FakeDrains()
+            self.assertEqual(0, test_headsdown.quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
             record = cmd_headsdown.read()
             self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
             self.assertEqual(["-m", "lib.cmd_headsdown"], io_.runs[0][0][-2:])
@@ -237,7 +237,7 @@ class TestHeadsDownPhrase(test_run_lock.HeadsDownCase):
     def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
         for argv in (["stop"], ["start", self.repos[0], "--hours", "0"], ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
                      ["follow", self.repos[0]], ["follow", "--after", "x"], ["follow", "--hours", "1"]):
-            code, out = test_run_lock.quiet(cmd_headsdown.main, argv, test_run_lock.FakeDrains())
+            code, out = test_headsdown.quiet(cmd_headsdown.main, argv, test_headsdown.FakeDrains())
             self.assertEqual((2, True), (code, "Usage:" in out), argv)
         self.assertEqual({}, cmd_headsdown.read())
 
@@ -259,13 +259,13 @@ class Following(cmd_headsdown.Io):
         self.ticks.pop(0)(self)
 
 
-class TestFollow(test_run_lock.HeadsDownCase):
+class TestFollow(test_headsdown.HeadsDownCase):
     def setUp(self):
         super().setUp()
-        self.start(test_run_lock.FakeDrains())
+        self.start(test_headsdown.FakeDrains())
 
     def follow(self, io_, after=0):
-        return test_run_lock.quiet(cmd_headsdown.follow, after, io_)[1]
+        return test_headsdown.quiet(cmd_headsdown.follow, after, io_)[1]
 
     def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
         def others(io_):
@@ -303,11 +303,11 @@ class TestFollow(test_run_lock.HeadsDownCase):
         io_ = Following()
         io_.gone = True
         self.assertIn("stopped without ending: its process", self.follow(io_))
-        code, out = test_run_lock.quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
+        code, out = test_headsdown.quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
         self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
 
 
-class TestOwnerAnswer(test_run_lock.HeadsDownCase):
+class TestOwnerAnswer(test_headsdown.HeadsDownCase):
     def test_the_line_closes_with_the_answer_and_a_secret_is_refused(self):  # #1659
         item = cmd_owner.add("s1", "Pick a price")
         for bad in ("password: hunter2", " "):
@@ -323,7 +323,7 @@ class TestOwnerAnswer(test_run_lock.HeadsDownCase):
             io_.back = {"a": [7]}
             return False
 
-        class Judging(test_run_lock.FakeDrains):
+        class Judging(test_headsdown.FakeDrains):
             def settle(self, record, repo, may_review):
                 return self.back.pop(repo["name"], []) if settle_stopped.answers(repo, record["start"]) else []
 
@@ -338,7 +338,7 @@ class TestOwnerAnswer(test_run_lock.HeadsDownCase):
     def test_an_answer_given_during_the_runs_last_pass_is_judged_before_it_ends(self):  # #1659
         said, judged = [], []
 
-        class Judging(test_run_lock.FakeDrains):
+        class Judging(test_headsdown.FakeDrains):
             def settle(self, record, repo, may_review):
                 found = settle_stopped.answers(repo, record["start"]).values()
                 if repo["name"] == "b" and not cmd_owner.items():
@@ -358,7 +358,7 @@ class TestOwnerAnswer(test_run_lock.HeadsDownCase):
         self.assertTrue(record["answers_closed"])
 
     def test_owner_done_judges_for_a_run_closed_to_answers_and_never_for_one_at_its_cap(self):  # #1659
-        self.start(test_run_lock.FakeDrains())
+        self.start(test_headsdown.FakeDrains())
         for state, judges, part in (({"cap_reached": True}, 0, "spending cap is reached"), ({"cap_reached": True, "answers_closed": True}, 0, "spending cap"),
                                     ({"answers_closed": True}, 1, "was not judged")):
             cmd_headsdown.write({**cmd_headsdown.read(), "cap_reached": False, "pid": os.getpid(), "beat": time.time(), **state})
@@ -369,7 +369,7 @@ class TestOwnerAnswer(test_run_lock.HeadsDownCase):
 
     def test_an_ending_run_still_judges_an_answer_but_never_past_its_cap(self):
         record = {"why": cmd_headsdown.TIME_REACHED, "cap_reached": False, "cap": 1.0, "spent": 0.0, "until": None, "repos": [], "start": 0, "beat": 0}
-        io_ = test_run_lock.FakeDrains()
+        io_ = test_headsdown.FakeDrains()
         self.assertEqual((False, True), tuple(cmd_headsdown.may_review(io_, record, set(), "", answered) for answered in (False, True)))
         self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "usage limit", True))
         record["cap_reached"] = True
