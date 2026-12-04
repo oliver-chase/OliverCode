@@ -42,6 +42,11 @@ class TestOpenIssues(unittest.TestCase):
         found = sorted([issue(1, body="Priority: P1. Size: XS."), issue(2, body="Priority: P0"), issue(3, body="x" * 10)], key=open_issues.rank)
         self.assertEqual([1, 2, 3], [i["number"] for i in found])
 
+    def test_a_failed_or_unreadable_read_returns_none(self):
+        for name, reply in (("gh exits 1", mock.Mock(returncode=1, stdout='[[{"number":1}]]')), ("unreadable reply", mock.Mock(returncode=0, stdout="not json"))):
+            with self.subTest(name), mock.patch.object(open_issues.gh_budget, "refusal", return_value=""), mock.patch.object(open_issues.subprocess, "run", return_value=reply):
+                self.assertIsNone(open_issues.fetch("o/a"))
+
     def test_fetch_skips_pull_requests_and_honours_a_hold(self):
         out = '[[{"number":1,"title":"a"},{"number":2,"pull_request":{}}]]'
         with mock.patch.object(open_issues.gh_budget, "refusal", return_value=""), mock.patch.object(open_issues.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)):

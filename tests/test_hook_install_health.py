@@ -69,6 +69,11 @@ class TestHookProblems(unittest.TestCase):
         git(self.repo, "config", "core.hooksPath", ".git/hooks")
         self.assertIn("never run", self.problems()[0])
 
+    def test_an_absolute_hooks_path_is_reported_even_when_it_names_githooks(self):
+        self.install()
+        git(self.repo, "config", "core.hooksPath", str(self.hooks))
+        self.assertIn("is the absolute path", self.problems()[0])
+
     def test_missing_directory_is_reported(self):
         git(self.repo, "config", "core.hooksPath", ".githooks")
         self.assertIn("does not exist", self.problems()[0])

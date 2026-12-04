@@ -61,6 +61,7 @@ class TestDispatch(unittest.TestCase):
             ({"memory_guard__reason": "Rules belong in a skill."}, memory, "deny", "Rules belong in a skill."),
             ({"policy_guard__decide": (ask, "repo"), "commit_guard__reason": "Commit without --no-verify."}, BASH, "deny", None),
             ({"policy_guard__decide": (ask, "repo")}, BASH, "ask", "A push needs the owner."),
+            ({"reset_guard__reason": "Refused: reset."}, {**BASH, "tool_input": {"command": "git reset --hard"}}, "deny", "Refused: reset."),
         )
         for i, (opinions, payload, decision, reason) in enumerate(rows):
             with self.subTest(row=i), quiet_guards(**opinions), mock.patch.object(pretool.policy, "log_block"):
