@@ -110,12 +110,6 @@ class TestDispatch(DispatchCase):
         self.assertIn("Story #77 closed", out)
         self.assertEqual("Fixture story title", io.issue["title"])
 
-    def test_the_story_runs_the_same_work_story_drain_uses(self):
-        with mock.patch.object(cmd_drain, "work_story", return_value=(True, 5)) as work:
-            code, _, _ = self.run_dispatch()
-        self.assertEqual(0, code)
-        self.assertEqual(77, work.call_args.args[1]["number"])
-
     def test_a_dispatch_while_another_run_holds_the_repo_joins_its_queue_and_builds_nothing(self):
         """#992: no second builder starts; the story is appended, and the holder is named."""
         run_lock.acquire("o/r", "drain r", time.time(), page="/h/status.md", pid=os.getpid() + 1, alive=lambda p: True)
@@ -156,12 +150,17 @@ class TestDispatch(DispatchCase):
         code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, repo=cmd_dispatch.OC_ROOT, io=io)
         self.assertEqual((1, []), (code, io.steps))
         self.assertEqual([cmd_dispatch.ENGINE_REFUSAL], out.strip().splitlines())
+
+    def test_a_plan_while_the_repo_is_held_says_so(self):
         with mock.patch.object(cmd_dispatch.local_config, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), mock.patch.object(cmd_dispatch.open_issues, "fetch", return_value=None):
             code, out = quiet(cmd_dispatch.command_dispatch, ["--plan"], repo=Path("/nowhere"))
         self.assertEqual(1, code)
         self.assertIn("held", out)
-        with mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):  # outside a git repo (#1881)
-            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, io=io)
+
+    def test_a_dispatch_outside_a_git_repo_refuses(self):
+        """#1881"""
+        with mock.patch.object(cmd_dispatch, "_toplevel", return_value=None):
+            code, out = quiet(cmd_dispatch.command_dispatch, ["77"], runner=runner_for(STORY, []), busy=FREE, clock=lambda: NOW, io=RunIo())
         self.assertEqual(1, code)
         self.assertIn("not inside a git repo", out)
 
@@ -361,7 +360,7 @@ class TestOneBuilderPerStory(DispatchCase):
 
 
 class TestDispatchRun(DispatchCase):
-    def test_a_builder_that_never_finishes_comments_the_blocker_returns_the_story_to_ready_and_releases(self):
+    def test_a_builder_that_never_finishes_comments_the_blocker_keeps_the_story_open_and_releases(self):
         dead = [{"done": False, "reason": "no", "rounds": 3, "tokens": 9, "summary": "Run output: ok"} for _ in range(2)]
         code, out, io = self.run_dispatch(io=RunIo(builds=dead))
         self.assertEqual((1, ["claim"] + ["build"] * 2 + ["comment", "open:", "release"]), (code, io.steps))

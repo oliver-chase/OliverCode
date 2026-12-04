@@ -52,8 +52,7 @@ class TestSessionDigest(RepoCase):
 
     def test_a_governed_repo_gets_the_three_lines(self):
         self.gates(point_git_at_them=True)
-        os.environ.pop("OLIVERCODE_HEADLESS", None)
-        found, write = self.digest()
+        found, write = self.digest({"OLIVERCODE_HEADLESS": ""})
         self.assertEqual(self.LINES, found)
         write.assert_called_once()
 
@@ -64,8 +63,7 @@ class TestSessionDigest(RepoCase):
         write.assert_not_called()
 
     def test_a_repo_without_gates_gets_none(self):
-        os.environ.pop("OLIVERCODE_HEADLESS", None)
-        found, write = self.digest()
+        found, write = self.digest({"OLIVERCODE_HEADLESS": ""})
         self.assertEqual([], found)
         write.assert_not_called()
 
@@ -78,6 +76,12 @@ class TestCommitGuard(RepoCase):
         self.assertIn("core.hooksPath is unset", guard.reason(f'git -C "{self.repo}" commit -m x', self.tmp))
         for cmd in ('git commit -am "msg; with semicolon"', 'git commit -m "a && b"'):  # separators still reach the check
             self.assertIn("core.hooksPath is unset", guard.reason(cmd, self.repo), cmd)
+
+    def test_an_alias_chain_is_followed_up_to_the_depth_limit_and_not_past_it(self):
+        self.gates(point_git_at_them=True)
+        chain = lambda n: "git " + " ".join(f"-c alias.a{k}=a{k + 1}" for k in range(n)) + f" -c alias.a{n}='commit -n' a0 -m x"
+        self.assertIn("skips the repo's commit gates", guard.reason(chain(50), self.repo))
+        self.assertEqual("", guard.reason(chain(250), self.repo))  # past the limit of 200 expansions, the chain is not followed
 
     def test_allows_a_commit_when_the_gates_run(self):
         self.gates(point_git_at_them=True)
