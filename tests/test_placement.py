@@ -246,6 +246,18 @@ class TestClean(unittest.TestCase):
         placement.clean(self.cfg, apply=True)
         self.assertFalse(path.exists())
 
+    def test_a_landed_story_is_removed_though_its_commits_are_no_ancestor_and_unlanded_work_stays(self):
+        landed, open_ = self.add("story-90", branch="story/90"), self.add("story-91", branch="story/91")
+        for path in (landed, open_):
+            git(path, "commit", "--allow-empty", "-q", "-m", "work")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "Landed (#90)")  # the squash: a new hash, not the branch's
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertIn(f"REMOVE {landed}", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"KEEP   {open_}", " ".join(placement.clean(self.cfg)))
+        self.assertTrue(placement.remove_landed(landed))
+        self.assertFalse(landed.exists())
+        self.assertFalse(placement.remove_landed(open_ / "missing"))
+
     def test_the_worktree_that_holds_the_running_code_is_kept(self):  # #1724
         path = self.add("engine")
         with mock.patch.object(placement, "OC_ROOT", path):

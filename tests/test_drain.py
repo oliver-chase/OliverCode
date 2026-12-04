@@ -189,6 +189,11 @@ def state():
 
 
 class DrainCase(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(cmd_drain.placement, "remove_landed")  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
+        self.removed = patch.start()
+        self.addCleanup(patch.stop)
+
     def run_drain(self, io, st=None):
         st = st or state()
         code, out = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
@@ -201,6 +206,7 @@ class DrainCase(unittest.TestCase):
             _, _, st = self.run_drain(io)
         self.assertEqual([2], io.started)
         self.assertEqual([2], st["closed"])
+        self.removed.assert_called_once_with(Path("/wt/2"))  # landing removes the worktree (#2092)
         self.assertEqual("FAIL: tests/test_x.py", st["red"])  # story 1 still waits, so the run-end row says why (#1490)
         notify.assert_called_once()
         self.assertIn("FAIL: tests/test_x.py", notify.call_args.args[0])

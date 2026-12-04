@@ -428,6 +428,8 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     found: list[Problem] = []
     removed, kept = [], []
     trees = placement.worktrees(cfg)
+    from lib import storage  # noqa: PLC0415 -- storage imports this module
+    sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
         lines = placement.clean(cfg, apply=True, remote=local_config.delete_merged_remote_branches())  # deleting on origin is the owner's call
         removed = [l for l in lines if l.startswith("REMOVE")]
@@ -449,7 +451,8 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
             age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
             (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
     if removed:
-        what = f"{len(removed)} merged and clean worktree(s)"
+        freed = sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed)
+        what = f"{len(removed)} merged or landed and clean worktree(s), {storage.readable(freed)} freed"
         found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
     if kept:
         found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
