@@ -891,7 +891,7 @@ def _unset_hooks(repos: list[tuple[str, Path]]) -> tuple[list[str], bool]:
 def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     """Undo `install`: remove what it wrote in ~/.claude and nothing else, then move the OliverCode home to the Trash.
 
-    A link is removed when it points into this checkout, or when it dangles and an
+    A link is removed when it points into this checkout or at the voice or design file install linked, or when it dangles and an
     OliverCode install wrote it (a checkout that moved), by the install record or, for an
     older install, by corroboration (see _dangling_from_install). Every other link stays,
     and so does a link into another live checkout. The install record goes too.
@@ -925,7 +925,8 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
 
     for name, rel in RULE_LINKS.items():
         path, note = claude_dir / name, ""
-        if path.is_symlink() and (_points_into(path, (root / rel).resolve()) or _points_into(path, voice_file(root).resolve()) or name in moved_links):
+        if path.is_symlink() and (_points_into(path, (root / rel).resolve()) or _points_into(path, voice_file(root).resolve())
+                                  or _points_into(path, design_file(root).resolve()) or name in moved_links):
             if not path.exists():
                 note = f" (it pointed at {os.readlink(path)}, which is gone)"
             path.unlink()
