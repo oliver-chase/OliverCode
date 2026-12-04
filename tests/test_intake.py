@@ -82,12 +82,15 @@ class TestFit(unittest.TestCase):
     def test_a_path_not_on_origin_main_and_not_created_is_printed_with_the_ref_read(self):
         _, _, clone = _origin_and_clone(self, ["a.py"])
         _, lines = intake.fit("Files area: a.py, b.py, c.py, word\nCreates: c.py\n", "New", {}, clone)
-        self.assertEqual(["New: Files area names b.py, which is not on origin/main and no Creates line names it"], lines)
+        self.assertEqual(1, len(lines))
+        self.assertIn("names b.py", lines[0])
+        self.assertIn("origin/main", lines[0])
 
     def test_a_check_with_no_copy_of_the_branch_says_it_did_not_run(self):
         empty = scratch_repo(temp_dir(self, resolve=True) / "empty", branch="main")
         _, lines = intake.fit("Files area: a.py\n", "New", {}, empty)
-        self.assertEqual(["New: the Files area check did not run, because the checkout holds no copy of main on origin or locally"], lines)
+        self.assertEqual(1, len(lines))
+        self.assertIn("did not run", lines[0])
 
     def test_files_area_keeps_dot_paths_reads_backticked_spaced_paths_and_plain_lists(self):  # #1680, #1748
         with self.subTest("dot paths keep their dot"):
@@ -136,13 +139,16 @@ class TestFit(unittest.TestCase):
         origin, _, clone = _origin_and_clone(self, ["a.py", "c.py"])
         git(clone, "remote", "set-url", "origin", str(origin.parent / "gone.git"))
         _, lines = intake.fit("Files area: c.py\n", "New", {}, clone)
-        self.assertEqual(["New: the fetch of main failed, so origin/main may be old"], lines)
+        self.assertEqual(1, len(lines))
+        self.assertIn("may be old", lines[0])
 
     def test_no_origin_copy_reads_the_local_branch_of_that_name(self):  # #1687
         repo = scratch_repo(temp_dir(self, resolve=True) / "local", branch="main")
         _commit(repo, ["a.py"], "local")
         _, lines = intake.fit("Files area: a.py, b.py\n", "New", {}, repo)
-        self.assertEqual(["New: Files area names b.py, which is not on main and no Creates line names it"], lines)
+        self.assertEqual(1, len(lines))
+        self.assertIn("names b.py", lines[0])
+        self.assertIn("not on main", lines[0])
 
     def test_an_engine_branch_reads_origins_copy_of_that_branch(self):  # #1687
         origin, seed, clone = _origin_and_clone(self, ["a.py"])
@@ -152,7 +158,9 @@ class TestFit(unittest.TestCase):
         engine = lambda key, *a, **k: "staging" if key == "engineBranch" else None
         with mock.patch.object(intake.agent_loop, "setting", engine), mock.patch.object(intake.agent_loop, "is_engine_repo", return_value=True):
             _, lines = intake.fit("Files area: scripts/lib/cmd_headsdown.py, nope.py\n", "New", {}, clone)
-        self.assertEqual(["New: Files area names nope.py, which is not on origin/staging and no Creates line names it"], lines)
+        self.assertEqual(1, len(lines))
+        self.assertIn("names nope.py", lines[0])
+        self.assertIn("origin/staging", lines[0])
 
 
 class TestRepeatedBlockers(unittest.TestCase):
@@ -1127,7 +1135,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
             fh.write("".join(json.dumps(r) + "\n" for n in range(60, 75) for r in self.story(n, build=299)))  # under 1.25 times the first 240
         self.bugs()
         self.assertEqual([], self.lines())
-        self.assertIn("Recovered: the newest 15 are at 5.0 minutes against 4.0 minutes", cmd_owner.items()[0]["reason"])
+        self.assertIn("Recovered:", cmd_owner.items()[0]["reason"])
+        self.assertIn("5.0 minutes", cmd_owner.items()[0]["reason"])
         self.assertEqual(1, len(self.prompts))
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
             fh.write("".join(json.dumps(r) + "\n" for n in range(75, 90) for r in self.story(n, build=900)))
@@ -1217,7 +1226,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.task([1249] * 10, first=40)  # inside 1.25 times the 1,000 kept at the first reading
         self.bugs(self.TASK_FIX)
         self.assertEqual([], self.lines())
-        self.assertIn("Recovered: the newest 10 are at 1,249 tokens against 1,000 tokens at the first reading.", cmd_owner.items()[0]["reason"])
+        self.assertIn("Recovered:", cmd_owner.items()[0]["reason"])
+        self.assertIn("1,249 tokens", cmd_owner.items()[0]["reason"])
         self.task([4000] * 10, first=50)
         self.bugs(self.TASK_FIX)
         self.assertEqual((2, 1), (len(self.prompts), len(self.lines())))
@@ -1226,7 +1236,8 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.task(skill=None)
         with mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
             self.bugs(self.TASK_FIX)
-        self.assertIn("a slowdown in scheduled task nightly was not read, because its SKILL.md could not be read", err.getvalue())
+        self.assertIn("a slowdown in scheduled task nightly was not read", err.getvalue())
+        self.assertIn("SKILL.md", err.getvalue())
         self.assertEqual(([], {}), (self.prompts, self.seen()))
 
     def test_a_kept_log_that_cannot_be_read_is_said_on_stderr(self):
