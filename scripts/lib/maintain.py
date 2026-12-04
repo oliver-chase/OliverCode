@@ -65,7 +65,6 @@ STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run f
 MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
 GONE_REASON = "the daily job no longer reports it"
-TWICE_REASON = "the hooks step queues the same worktree"
 
 
 @dataclass
@@ -543,26 +542,35 @@ def check_outsiders(fix: bool) -> list[Problem]:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False, unread=True)]
 
 
-def check_pull_requests(cfg: placement.Config) -> list[Problem]:
-    """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
-    merged or closed, and a pull request whose outsider line is already queued stays with that line (#1805)."""
-    from lib import cmd_owner, outsiders
+def _backlog_repos(cfg: placement.Config):
+    """(repo, board, slug) for each repo whose backlog config names the checkout's origin, once per GitHub repo. A config that cannot be read
+    is (repo, the error, None). A user's install leaves its OliverCode checkout out."""
     maintainer = bool(local_config.setting("engineBranch"))
-    queued = [i["step"] for i in cmd_owner.items()]
     checked: set[str] = set()
-    found: list[Problem] = []
     for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
         if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
             continue
         try:
             board = local_config.backlog_config(repo)
             slug = f"{board['repoOwner']}/{board['repoName']}".lower()
-        except (OSError, ValueError, KeyError) as error:
-            found.append(Problem("pull requests", f"the open pull requests of {repo.name} were not checked: {error}", unread=True))
+        except Exception as error:  # noqa: BLE001 -- one repo's unreadable config never stops the others
+            yield repo, error, None
             continue
-        if slug in checked or slug != agent_loop.origin_of(repo):
+        if slug not in checked and slug == agent_loop.origin_of(repo):
+            checked.add(slug)
+            yield repo, board, slug
+
+
+def check_pull_requests(cfg: placement.Config) -> list[Problem]:
+    """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
+    merged or closed, and a pull request whose outsider line is already queued stays with that line (#1805)."""
+    from lib import cmd_owner, outsiders
+    queued = [i["step"] for i in cmd_owner.items()]
+    found: list[Problem] = []
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            found.append(Problem("pull requests", f"the open pull requests of {repo.name} were not checked: {board}", unread=True))
             continue
-        checked.add(slug)
         pulls = outsiders._rows(f"repos/{slug}/pulls?state=open&per_page=100")
         if pulls is None:
             found.append(Problem("pull requests", f"the open pull requests of {slug} were not checked: GitHub is held or the read failed", unread=True))
@@ -589,17 +597,12 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     if not fix or not local_config.daily_repo_changes():
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
-    maintainer = bool(local_config.setting("engineBranch"))
-    checked: set[str] = set()
-    for repo in [OC_ROOT, *_repos(cfg), *repo_repair.adopted(cfg)]:
-        if not local_config.has_backlog_config(repo) or (not maintainer and intake.engine_checkout(repo)):
+    for repo, board, slug in _backlog_repos(cfg):
+        if slug is None:
+            print(f"maintain: the epic check for {repo.name} failed open: {type(board).__name__}: {board}", file=sys.stderr)
             continue
         try:
-            board = local_config.backlog_config(repo)
-            slug = f"{board['repoOwner']}/{board['repoName']}".lower()
-            if slug not in checked and slug == agent_loop.origin_of(repo):
-                checked.add(slug)
-                complete_story.close_epics(board, repo)
+            complete_story.close_epics(board, repo)
         except Exception as exc:  # noqa: BLE001 -- one repo's epic check never stops the daily repair
             print(f"maintain: the epic check for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
     return []
@@ -704,34 +707,15 @@ def check_suite(fix: bool, root: Path | None = None, record: Path | None = None,
     return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or 'no module was named'}")]
 
 
-def failure_gaps() -> list[tuple[str, str, str]]:
-    """(repo, title, body) for each failing check the nightly run can name a repo for: a worktree whose commit hooks predate
-    origin/main is filed under its own origin."""
-    from lib import placement
-    from lib.health_checks import stale_hook
-    gaps = []
-    for wt in placement.worktrees():
-        path = Path(wt.path)
-        why = stale_hook(path)
-        slug = (repo_state.origin(path, timeout=60) or "") if why else ""
-        if slug:
-            gaps.append((slug, f"Rebase {path.name} onto origin/main to refresh its commit hooks",
-                         f"The nightly maintenance job finds the commit hooks in {path} older than origin/main ({why}).\n\n"
-                         f"Fix: `git -C \"{path}\" rebase origin/main`, then `olivercode worktree fix \"{path}\"`.\n"))
-    return gaps
-
-
 def check_failure_gaps(fix: bool) -> list[Problem]:
-    """The daily run reports each failing check as a problem that names its repo and fix. It files no story and writes no list.
-    A gate blocked 3 or more times is reported with its reason and latest time. A check that cannot read its inputs is reported."""
+    """A gate blocked 3 or more times is reported with its reason and latest time. It files no story and writes no list. A stale worktree's
+    hooks are the hooks step's alone (check_worktree_hooks), so this step does not repeat them. A read that fails is reported."""
     if not fix:
         return []
     try:
-        gaps = failure_gaps()
+        return [Problem("blocker", line, fixable=False) for line in intake.repeated_blockers()]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return [Problem("gaps", f"the failing checks could not be read: {error}", fixable=False, unread=True)]
-    return [Problem("gaps", f"{repo}: {title}. {body.strip().splitlines()[-1]}", fixable=False) for repo, title, body in gaps] + \
-           [Problem("blocker", line, fixable=False) for line in intake.repeated_blockers()]
 
 
 STATE_STEP = "state"
@@ -961,8 +945,12 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
     from lib import health_checks
     before = health_checks.memory_pressure() if fix and fleet is None else None
-    problems = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
-                *check_git_sync(cfg, fix), *(check_repos(cfg, fix) if fleet is None else []), *(check_main_checkout(fix) if fleet is None else []), *(check_epics(cfg, fix) if fleet is None else []), *(check_test_audit(cfg, fix) if fleet is None else []), *(check_outsiders(fix) if fleet is None else []), *(check_pull_requests(cfg) if fleet is None else []), *(check_queues(fix) if fleet is None else []), *(check_suite(fix, daily=daily) if fleet is None else []), *(check_failure_gaps(fix) if fleet is None else []), *(check_state(fix) if fleet is None else []), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),*check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
+    always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
+              *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
+              *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
+    machine = [*check_repos(cfg, fix), *check_main_checkout(fix), *check_epics(cfg, fix), *check_test_audit(cfg, fix), *check_outsiders(fix),
+               *check_pull_requests(cfg), *check_queues(fix), *check_suite(fix, daily=daily), *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
+    problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
@@ -987,11 +975,6 @@ def _owner_step(p: Problem) -> str:
     head = f"maintain {p.step}: {first}"
     joined = f"{head} {'; '.join(rest)}" if rest else head
     return head if cmd_owner.holds_secret(joined) else joined
-
-
-def _hooks_queues_it(p: Problem) -> bool:
-    """True for a stale worktree the gaps step reports, since the hooks step queues the same worktree."""
-    return p.step == "gaps" and not p.unread
 
 
 def _hooks_step(problems: list[Problem]) -> str:
@@ -1024,16 +1007,15 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
     except OSError:
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
-    carried = {_same(_owner_step(p)) for p in problems if not _hooks_queues_it(p) and p.step != "hooks"}
+    carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks"}
     if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does (#1798)
         carried.add(_same(hooks))
-    twice = {_same(_owner_step(p)) for p in problems if _hooks_queues_it(p)}
     for item in cmd_owner.items():
         step = str(item.get("step", ""))
         if item.get("session") != "maintain" or not step.startswith(read) or _same(step) in carried:
             continue
         if item["status"] == "open":
-            cmd_owner.close(item["id"], TWICE_REASON if _same(step) in twice else GONE_REASON)
+            cmd_owner.close(item["id"], GONE_REASON)
         elif item.get("answer") and not item.get("gone"):
             cmd_owner.mark_gone(item["id"])
 
@@ -1048,7 +1030,7 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or _hooks_queues_it(p) or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637); a check only run asks nothing about a kept worktree (#1840)
+        elif p.step in REPORT_ONLY or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637); a check only run asks nothing about a kept worktree (#1840)
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"

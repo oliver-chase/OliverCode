@@ -116,7 +116,7 @@ class TestOwnerLines(Base):
 
     def test_a_step_that_reports_a_failed_read_keeps_its_lines(self):
         failed = OSError("disk full")
-        reads = (("gaps", "failure_gaps", mock.patch.object(maintain, "failure_gaps", side_effect=failed)),
+        reads = (("gaps", "failure_gaps", mock.patch.object(maintain.intake, "repeated_blockers", side_effect=failed)),
                  ("queues", "queues", mock.patch("lib.denials.close_resolved", side_effect=failed)),
                  ("outsiders", "outsiders", mock.patch("lib.cmd_sweep.boards", side_effect=failed)))
         for step, check, patch in reads:
@@ -232,17 +232,16 @@ class TestOwnerLines(Base):
                                f"maintain health: {docs}"], self.lines())
         self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items() if i["status"] == "done"})
 
-    def test_one_stale_worktree_holds_one_open_line(self):
+    def test_a_stale_worktree_is_reported_once_under_the_hooks_step(self):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
-        gaps = [("o/r", "Rebase w onto origin/main to refresh its commit hooks", "Fix: x")]
-        with mock.patch.object(maintain, "failure_gaps", return_value=gaps), mock.patch.object(maintain.intake, "repeated_blockers", return_value=[]), \
-                mock.patch.object(placement, "worktrees", return_value=[]), \
-                mock.patch.object(health_checks, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
-            self.daily(real=("failure_gaps", "worktree_hooks"))
+        with mock.patch.object(health_checks, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
+            self.daily(real=("worktree_hooks",))
         self.assertEqual(["maintain hooks: 1 worktree(s) run commit hooks older than origin/main: /w. Rebase each with `git -C \"<path>\" rebase origin/main`, "
                           "then run `olivercode worktree fix \"<path>\"` on each"], self.lines())
-        self.assertEqual(["the hooks step queues the same worktree"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
-        self.assertIn("[REPORTED] gaps: o/r: Rebase w", (self.home / "maintenance.log").read_text())
+        self.assertEqual([GONE], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
+        log = (self.home / "maintenance.log").read_text()
+        self.assertEqual(1, log.count("/w runs commit hooks"))
+        self.assertNotIn("gaps:", log)
 
 
 class TestSchedule(Base):
