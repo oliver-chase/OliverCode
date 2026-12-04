@@ -740,6 +740,19 @@ class TestCleanRebasesOntoTheLandingBranch(Base):
         self.assertEqual(["Add b (#9)"], git(self.wt, "log", "--format=%s", "origin/staging..HEAD").stdout.splitlines())
 
 
+class TestWorktreeAddOutsideARepo(unittest.TestCase):
+    def test_worktree_add_outside_a_repo_refuses_and_builds_no_path(self):  # #2075
+        from lib import cmd_repo
+        outside = temp_dir(self)
+        cwd = os.getcwd()
+        os.chdir(outside)
+        self.addCleanup(os.chdir, cwd)
+        with mock.patch.object(cmd_land, "add_worktree") as add:
+            code, out = quiet(cmd_repo.command_worktree, ["add", "9"])
+        self.assertEqual((1, "not in a git repo" in out), (code, True), out)
+        add.assert_not_called()
+
+
 class TestResumeWorktree(unittest.TestCase):
     """#877: a story whose first headless session stopped is restarted on the same branch."""
 

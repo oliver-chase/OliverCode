@@ -78,7 +78,7 @@ class _HealthTally:
 
 
 def command_health() -> int:
-    """Run health checks on this machine's setup: Claude Code hooks, control plane, skill links, remotes."""
+    """Run health checks on this machine's setup: Claude Code hooks, placement, policy, memory, activation links, schedules and remotes."""
     print("OliverCode Health Check")
     print("=" * 40)
     print(f"  [INFO] {role_line()}")
@@ -94,7 +94,7 @@ def command_health() -> int:
     t.add(*_check_sleep())
 
     # Claude Code hooks. Only a machine where install linked this checkout is expected
-    # to carry them; a fresh clone or CI runner has not installed, which is a skip.
+    # to carry them; a fresh clone or CI runner has not installed, which is a warning, not a fail.
     print("\nClaude Code hooks:")
     # A registered hook whose script is gone is reported whether or not install linked this checkout (#1270).
     gone = _claude_settings.dead(_claude_dir() / "settings.json")

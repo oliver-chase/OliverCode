@@ -303,6 +303,8 @@ class TestFollow(test_run_lock.HeadsDownCase):
         io_ = Following()
         io_.gone = True
         self.assertIn("stopped without ending: its process", self.follow(io_))
+        code, out = test_run_lock.quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
+        self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
 
 
 class TestOwnerAnswer(test_run_lock.HeadsDownCase):

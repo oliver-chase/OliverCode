@@ -1,4 +1,4 @@
-"""Launcher commands that read or stamp one repo: discover and bootstrap."""
+"""Launcher commands on repos: discover, bootstrap, place, clean, worktree, policy and gh-limit."""
 
 from __future__ import annotations
 
@@ -393,7 +393,11 @@ def command_worktree(argv: list[str]) -> int:
     from lib import cmd_land, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
-        repo = Path(subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip() or ".git").parent
+        found = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+        if found.returncode:
+            print("Error: this folder is not in a git repo, so no worktree is made.")
+            return 1
+        repo = Path(found.stdout.strip()).parent
         wt = placement.config().worktrees / f"{repo.name}-{argv[1]}"
         problems = cmd_land.add_worktree(repo, wt, argv[1])
     elif argv[:1] == ["fix"] and len(argv) <= 2:
