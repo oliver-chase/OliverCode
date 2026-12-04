@@ -2,8 +2,8 @@
 
 `start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file (#1650), in the order
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing (#1952); the first of them puts the stories
-it judged to be left stopped back on Ready, once each.
+landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing (#1952), but while buildable stories remain it is held and drained again, up to
+three holds (#2027). The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
 A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
 at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
@@ -210,7 +210,7 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
     for item in cmd_owner.open_items():
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
             cmd_owner.close(item["id"], "a newer heads down run started")
-    sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: caffeinate is missing or this is not a Mac."
+    sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     print(f"Heads down run started on {', '.join(scope)} in its own process, with a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE}). Log: {out.name}. {sleep}")
     return 0
 
@@ -557,7 +557,7 @@ def main(argv: list[str], io=None) -> int:
             numbers = {name[2:]: float(value) for name, value in values.items() if name != "--goal"}
         except ValueError:
             numbers = {"": 0.0}
-        if all(0 < number <= cmd_drain.MOST for number in numbers.values()):  # also refuses nan
+        if all((0 <= number <= cmd_drain.MOST) if name == "after" else (0 < number <= cmd_drain.MOST) for name, number in numbers.items()):  # also refuses nan; an id may be 0
             if argv[0] == "start":
                 return start(repos, numbers.get("hours"), numbers.get("cap", CAP), values.get("--goal", ""), io=io)
             if not repos:
