@@ -73,15 +73,12 @@ class TestEvaluate(unittest.TestCase):
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git push origin --delete story/old", repo=repo))
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git push origin HEAD", repo=self.on_branch("main")))
 
-    def test_a_wrapped_command_is_read(self):
-        self.assertEqual("deny", policy.evaluate_bash(ALLOW_GIT, "bash -c 'zzz now'").kind)
-
     def test_the_default_policy_allows_ordinary_commands(self):
         for command in ("which git", "curl -s example.test", "docker ps", "timeout 600 pytest -q", "nice -n 5 pytest -q", "sudo -u root ls"):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command), command)
 
     def test_a_wrapper_does_not_hide_the_command_it_runs(self):
-        for command in ("timeout 9 zzz", "nice -n 5 zzz", "env -i FOO=1 zzz"):
+        for command in ("timeout 9 zzz", "nice -n 5 zzz", "env -i FOO=1 zzz", "bash -c 'zzz now'"):
             self.assertEqual("deny", policy.evaluate_bash(ALLOW_GIT, command).kind, command)
 
     def test_a_force_push_is_denied_in_every_spelling_and_a_lease_is_not(self):
