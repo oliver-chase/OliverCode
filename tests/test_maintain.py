@@ -1256,50 +1256,13 @@ class TestFailureGaps(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_the_nightly_run_reports_each_failing_check_and_check_only_reports_none(self):
-        gaps = [("acme/widget", "Rebase widget", "Fix: x"), ("acme/gadget", "Gate for task nightly", "Fix: y")]
-        with mock.patch.object(maintain, "failure_gaps", return_value=gaps):
-            found = maintain.check_failure_gaps(True)
-            self.assertEqual([], maintain.check_failure_gaps(False))
-        self.assertEqual(2, len(found))
-        self.assertIn("acme/widget: Rebase widget", found[0].text)
-        self.assertFalse(any(p.fixable for p in found))
-
-    def test_a_stale_worktree_names_its_own_repo(self):
-        repo = scratch_repo(temp_dir(self) / "widget")
-        git(repo, "remote", "add", "origin", "git@github.com:acme/widget.git")
-        wt = mock.Mock(path=repo)
-        with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
-                mock.patch("lib.health_checks.stale_hook", return_value="hooks.py changed on origin/main"):
-            gaps = maintain.failure_gaps()
-        self.assertEqual(["acme/widget"], [g[0] for g in gaps if g[1].startswith("Rebase")])
-
-    def test_a_trailing_slash_on_the_origin_still_names_the_repo(self):
-        repo = scratch_repo(temp_dir(self) / "widget")
-        git(repo, "remote", "add", "origin", "https://github.com/acme/widget/")
-        wt = mock.Mock(path=repo)
-        with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
-                mock.patch("lib.health_checks.stale_hook", return_value="hooks.py changed on origin/main"):
-            gaps = maintain.failure_gaps()
-        self.assertEqual(["acme/widget"], [g[0] for g in gaps])
-
-    def test_a_checkout_with_no_github_origin_names_no_repo_and_maintain_uses_the_60_second_timeout(self):
-        repo = scratch_repo(temp_dir(self) / "widget")
-        git(repo, "remote", "add", "origin", "https://example.com/acme/widget.git")
-        wt = mock.Mock(path=repo)
-        with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
-                mock.patch("lib.health_checks.stale_hook", return_value="hooks.py changed on origin/main"), \
-                mock.patch.object(maintain.repo_state, "origin", wraps=maintain.repo_state.origin) as origin:
-            gaps = maintain.failure_gaps()
-        self.assertEqual([], gaps)
-        origin.assert_called_once_with(repo, timeout=60)
-
     def test_the_same_gate_failure_three_times_is_reported_and_no_candidate_is_written(self):
         """#1275: three identical failures, then the nightly run: the repeat is reported and nothing is filed or listed."""
         for _ in range(3):
             failure_log.record("gate 4", "land interrupted", "r")
-        with mock.patch("subprocess.run") as gh, mock.patch.object(maintain, "failure_gaps", return_value=[]):
+        with mock.patch("subprocess.run") as gh:
             problems = maintain.check_failure_gaps(True)
+            self.assertEqual([], maintain.check_failure_gaps(False))
         self.assertTrue(any("blocked 3 times" in p.text for p in problems))
         gh.assert_not_called()
         self.assertEqual([False], [p.fixable for p in problems])  # reported once, with nothing for --fix to act on
