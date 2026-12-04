@@ -36,6 +36,7 @@ HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is wait
 FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds (#1672)
+HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it (#2091)
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder (#1712)
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
@@ -258,6 +259,7 @@ class Io:
 
     unread = ""  # why the last board read failed, empty when it did not
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
+    hold_since, hold_cause, hold_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT (#2091)
     last_start = float("-inf")  # the monotonic clock at this run's last builder start (#1672)
     base_output = ""  # the whole output of the latest failed base check (#1787)
 
@@ -497,9 +499,20 @@ class Io:
         if not held:
             return min(free, 1)
         from lib.health_checks import LOW, memory_pressure
-        room = (time.monotonic() - self.last_start >= START_GAP and os.getloadavg()[0] <= (os.cpu_count() or 1)
-                and (memory_pressure()[0] or 0) < LOW)
+        busy = os.getloadavg()[0] > (os.cpu_count() or 1)
+        room = (time.monotonic() - self.last_start >= START_GAP and not busy and (memory_pressure()[0] or 0) < LOW)
+        self.note_load_hold(busy)
         return min(free, held + 1 if room else held)
+
+    def note_load_hold(self, busy: bool) -> None:
+        """Say once, with its cause, that a start waits for the load, and keep the cause when the hold passes HOLD_REPORT seconds for the run report."""
+        if not busy:
+            self.hold_since = None
+        elif self.hold_since is None:
+            self.hold_since, self.hold_cause = time.monotonic(), agent_loop.busiest()
+            print(f"Holding new builders: the load is above the core count. Busiest: {self.hold_cause}.", flush=True)
+        elif not self.hold_told and time.monotonic() - self.hold_since >= HOLD_REPORT:
+            self.hold_told = f"A start was held for load for {HOLD_REPORT // 60} minutes. Busiest: {self.hold_cause}."
 
     def free_space(self) -> int | None:
         """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read (#1712)."""
@@ -1786,6 +1799,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                    else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
                    else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
                    else "")  # `watch --until-exit` prints it (#1490)
+            if getattr(io, "hold_told", ""):
+                why = f"{why} {io.hold_told}".lstrip()
             if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again (#1650)
                 why = f"{why} {END_REACHED}".lstrip()
             if at_cap(state):  # first, since the run log cuts a long reason
