@@ -997,6 +997,12 @@ class DrainCase(unittest.TestCase):
         _, _, st = self.run_drain(io)
         self.assertEqual(([], []), (io.started, io.closed))
 
+    def test_a_checkout_edited_after_the_start_lands_nothing_and_the_run_builds_on(self):  # #2094
+        io = FakeIo([issue(1)])
+        io.blocker = "the installed checkout is edited (a.py) and cannot take a landing"
+        closed, why = cmd_drain.land_and_close(io, Path("/wt/1"), 1)
+        self.assertEqual((False, io.blocker, []), (closed, why, io.closed))
+
     def test_a_close_refused_for_a_checkout_that_lacks_the_commit_is_retried_once_after_an_update(self):  # #2026
         io = FakeIo([issue(1)])
         refusals = iter(["the installed checkout at /oc lacks abc even after `olivercode update`", ""])
@@ -3951,13 +3957,18 @@ class CloseByScript(unittest.TestCase):
         self.assertEqual([], io.kept)  # keep_open would log a second stopped row
 
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
-        a, b, c = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog")
-        io = FakeIo([a, b, c])
+        a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
+        io = FakeIo([a, b, c, d])
         io.staged = lambda: True
-        io.on_main = {1}
-        lines = []
-        cmd_drain.close_waiting_in_qa(io, lines.append)
-        self.assertEqual([1], io.closed)
+        io.on_main = {1, 4}
+        io.blocker = "the installed checkout is edited (a.py)"  # #2094: a blocked checkout closes nothing and the next read closes once it is clear
+        lines, counted = [], []
+        cmd_drain.close_waiting_in_qa(io, lines.append, counted)
+        self.assertEqual(([], []), (io.closed, counted))
+        io.blocker = ""
+        lines.clear()
+        cmd_drain.close_waiting_in_qa(io, lines.append, counted)
+        self.assertEqual(([1, 4], [1, 4]), (io.closed, counted))  # the Ready story counts as landed
         self.assertEqual(1, len(lines))
         self.assertIn("#2", lines[0])
 
