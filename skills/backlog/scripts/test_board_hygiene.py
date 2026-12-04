@@ -128,6 +128,11 @@ class BoardSpelling(unittest.TestCase):
         with mock.patch.object(bh.board_rest, "repo_issues", return_value=rest_issues), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
             self.assertEqual([], bh.check_status_drift([item(1, "Done")], self.CFG, "Done"))
+        many = [{"number": n, "state": "CLOSED", "title": "t"} for n in range(1, bh.ITEM_LIMIT + 1)]
+        with mock.patch.object(bh.board_rest, "repo_issues", return_value=many), \
+                mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
+            bh.check_status_drift([item(1, "Done")], self.CFG, "Done")  # the REST path has no list limit
+        self.assertIs(bh.cs.gh_budget, sys.modules["lib.gh_budget"])  # one module under both names
         with mock.patch.object(bh.board_rest, "project_items", return_value=[{"id": 1}]), \
                 mock.patch.object(bh, "run_gh", side_effect=AssertionError("GraphQL read")):
             self.assertEqual([{"id": 1}], bh.fetch_items(self.CFG))

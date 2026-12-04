@@ -131,9 +131,9 @@ def check_status_drift(items, config, finished="Complete"):
                 "issue", "list", "--repo", repo, "--state", "all", "--limit", str(ITEM_LIMIT),
                 "--json", "number,state,title",
             ]))
-        if len(issues) >= ITEM_LIMIT:
-            sys.exit(f"{repo} returned {len(issues)} issues, the list limit, so status drift may be cut short. "
-                     "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
+            if len(issues) >= ITEM_LIMIT:  # REST pages with no cap, so only the capped gh list can be cut short
+                sys.exit(f"{repo} returned {len(issues)} issues, the list limit, so status drift may be cut short. "
+                         "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
         by_number = {x["number"]: x for x in issues}
         cards = {(i.get("content") or {}).get("number"): i for i in items if (i.get("content") or {}).get("repository") == repo}
         own = repo.lower() == f"{config['repoOwner']}/{config['repoName']}".lower()  # only the config's own repo is expected to be fully on this board

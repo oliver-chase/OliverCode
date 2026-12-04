@@ -24,11 +24,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-import board_mirror  # noqa: E402
-import gh_budget  # noqa: E402
-import repo_name_guard  # noqa: E402
+from lib import board_mirror  # noqa: E402  one name per module, so state is not split
+from lib import gh_budget  # noqa: E402
+from lib import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
