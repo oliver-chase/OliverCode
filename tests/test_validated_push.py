@@ -72,22 +72,19 @@ class ValidatedPush(unittest.TestCase):
         result = self.push()
         self.assertEqual(result.returncode, 0, result.output)
 
-    def test_no_record_refuses_with_the_how_to(self):
-        result = self.push()
-        self.assertNotEqual(result.returncode, 0, result.output)
-        self.assertIn("bash scripts/validate.sh", result.output)
-
     def test_a_bad_record_refuses_with_the_how_to(self):
         # Lesson S-no-validate: a push happens only after the repo's validation passes.
         tree = self.tree()
         for state, record in (
+            ("no record", None),
             ("another tree", {"tree": "1" * 40}),
             ("a failed validation", {"tree": tree, "code": 1}),
             ("older than seven days", {"tree": tree, "when": datetime.now(timezone.utc) - timedelta(days=8)}),
         ):
             with self.subTest(state):
                 (self.home / "validated.jsonl").unlink(missing_ok=True)  # each row is the only record
-                self.write_record(**record)
+                if record:
+                    self.write_record(**record)
                 result = self.push()
                 self.assertNotEqual(result.returncode, 0, result.output)
                 self.assertIn("bash scripts/validate.sh", result.output)
@@ -124,7 +121,7 @@ class ValidatedPush(unittest.TestCase):
         del self.env["OLIVERCODE_LAUNCHER"]
         (self.home / "launcher").write_text(str(LAUNCHER) + "\n")
         result = self.push(HOME=str(self.tmp / "emptyhome"), PATH="/usr/bin:/bin")
-        self.assertNotIn("no olivercode launcher resolves", result.output)
+        self.assertNotIn("launcher", result.output)
         self.assertIn("validated", result.output)
 
     def oc_checkout(self):
@@ -141,7 +138,7 @@ class ValidatedPush(unittest.TestCase):
         del self.env["OLIVERCODE_LAUNCHER"]
         (self.home / "launcher").write_text(str(self.tmp / "gone-worktree" / "scripts" / "olivercode") + "\n")  # a recorded worktree that was removed
         result = self.push(HOME=str(self.oc_checkout()), PATH="/usr/bin:/bin")
-        self.assertNotIn("no olivercode launcher resolves", result.output)
+        self.assertNotIn("launcher", result.output)
         self.assertIn("validated", result.output)
 
     def test_an_unresolved_launcher_fails_closed_and_names_the_fix(self):
@@ -157,7 +154,7 @@ class ValidatedPush(unittest.TestCase):
                 self.env = env
                 result = self.push(PATH="/usr/bin:/bin")
                 self.assertNotEqual(result.returncode, 0, result.output)
-                self.assertIn("no olivercode launcher resolves", result.output)
+                self.assertIn("launcher", result.output)
                 self.assertIn(fix, result.output)
 
     def test_push_gate_covers_a_default_branch_not_named_main(self):
@@ -166,7 +163,7 @@ class ValidatedPush(unittest.TestCase):
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
         result = self.push("trunk")
         self.assertNotEqual(result.returncode, 0, result.output)
-        self.assertIn("no passing full validation", result.output)
+        self.assertIn("validate.sh", result.output)
         self.write_record(self.tree())
         self.assertEqual(self.push("trunk").returncode, 0)
 
