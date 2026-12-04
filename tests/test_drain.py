@@ -2517,6 +2517,21 @@ class HeadsDown(unittest.TestCase):
         self.assertIn("heads down", text)
         self.assertIn("heads down", cmd_drain.USAGE)
 
+    def test_a_backlog_story_a_drain_can_build_goes_to_ready_and_the_rest_stay(self):  # #2040
+        rows = [{"number": 4, "status": "Backlog", "labels": [], "body": ""},
+                {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
+                {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
+                {"number": 7, "status": "Ready", "labels": [], "body": ""}]
+        for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
+            with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
+                board = cmd_headsdown.Io()
+                board.open_stories = lambda repo, issues=issues: (issues, "")
+                result, printed = quiet(board.promote, {"slug": "o/r", "path": "/repo"})
+                self.assertEqual(moved, result)
+                self.assertEqual([mock.call(n, {"status": "Ready"}) for n in moved], card.call_args_list)
+                self.assertEqual(bool(moved), send.called)
+                self.assertIn(said, printed)
+
 
 class SettleIo(FakeIo):
     """A FakeIo as settle_stopped reads it: each story's comments, which the judgement joins, and the queued card writes it asks to send."""
