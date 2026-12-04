@@ -67,16 +67,16 @@ gh api graphql -f query="{ repository(owner: \"$(jq -r '.repoOwner' "$CONFIG")\"
 
 ## Baseline check
 
-`python3 scripts/check_board_hygiene.py --config CONFIG --verify-baseline` reads the Project's field list from `gh`. `--fields-file FILE` compares a saved `gh project field-list --format json` output with no network call. A config with no option ID for a baseline lane such as QA stays valid: add the lane to the Project, then copy its option ID from the field list into the config. `olivercode backlog-setup DIR --apply` makes the changes the check asks for and keeps every item's field values. Built-in workflows do not appear in the field list, so a pull-request workflow on the Project is turned off by hand.
+`python3 "$OC/skills/backlog/scripts/check_board_hygiene.py" --config CONFIG --verify-baseline` reads the Project's field list from `gh`. `--fields-file FILE` compares a saved `gh project field-list --format json` output with no network call. A config with no option ID for a baseline lane such as QA stays valid: add the lane to the Project, then copy its option ID from the field list into the config. `olivercode backlog-setup DIR --apply` makes the changes the check asks for and keeps every item's field values. Built-in workflows do not appear in the field list, so a pull-request workflow on the Project is turned off by hand.
 
 ## Sweep dimensions
 
 Each dimension's `--dimension` name is in brackets.
 
-- **Required fields** (`fields`): every open item has Priority and Size, plus Work Type where the config defines it
+- **Required fields** (`fields`): every open item has Status, Priority and Size, plus Work Type where the config defines it
 - **Status drift** (`drift`): the finished column, such as `Complete` or `Done`, holds only closed issues, and no open column holds one. The board's own column names decide. Every open issue of the config's own repo is on the board
 - **Duplicate cards** (`duplicates`): no issue has more than one card on the board, counted per repo and number, so the same number in two repos is two issues
 - **Close gate** (`close-gate`): every Complete item numbered at or above the config's `closeGateFromIssue` has a comment ending in `Closed by complete_story.py.`, which only `complete_story.py` writes. A story closed through the API, `gh issue close` or the web has none and is listed with the fix: reopen it and run `complete_story.py`. A story closed as not planned has no such comment, but its last comment by the repo's own people must name a replacement story (`#N`) or a finding, else it is listed as closed as not planned with no reason. A null or absent key switches the dimension off
-- **Grooming** (`groom`): a Backlog or Ready item with a builder entry belongs in QA. An epic whose sub-issues are all closed belongs in the finished column, and one with some closed belongs in In Progress. Two open stories sharing three or more title words, most of the shorter title, may duplicate each other
+- **Grooming** (`groom`): a Backlog or Ready item with a builder entry belongs in QA. An epic whose sub-issues are all closed belongs in the finished column, and one with some closed belongs in In Progress. Two open stories that are not epics may duplicate each other when their titles share at least three content words, at least 60% of the shorter title's words and at least 70% of all the words in both titles together
 
 The board list, issue lists and comment history are read with explicit limits and pagination. Without `--config`, or with a path that holds no file, the script stops with one line that names the example config a fork starts from.
