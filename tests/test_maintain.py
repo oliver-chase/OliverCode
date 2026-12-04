@@ -743,6 +743,40 @@ class TestRepoRepair(RepoRepairCase):
         self.assertEqual(before, self.head(self.mine))
 
 
+class TestTestAudit(RepoRepairCase):
+    """On Mondays each adopted repo gets one test audit story under its errorEpic, Ready, and none while one is open (#2037)."""
+
+    def setUp(self):
+        super().setUp()
+        for patch in (mock.patch.object(local_config, "daily_repo_changes", return_value=True), mock.patch.object(local_config, "setting", return_value=None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        clock = mock.patch.object(maintain, "datetime")
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.clock.now.return_value.weekday.return_value = 0
+
+    def test_a_repo_with_no_open_audit_story_gets_one_ready_story_under_its_epic_asking_for_the_overlapping_tests(self):
+        problems = maintain.check_test_audit(self.cfg, True)
+        self.file.assert_called_once()
+        args = self.file.call_args.args
+        self.assertEqual("Audit the tests of mine", args[2])
+        self.assertIn("Epic: #900", args[3])
+        self.assertIn("FILE::test", args[3])
+        self.assertEqual("Ready", self.file.call_args.kwargs["status"])
+        self.assertEqual([("test audit", True, True)], [(p.step, p.fixable, p.fixed) for p in problems])
+
+    def test_an_open_audit_story_a_check_only_run_and_another_day_each_file_nothing(self):
+        self.opened.return_value = [{"number": 7, "title": "Audit the tests of mine"}]
+        self.assertEqual([], maintain.check_test_audit(self.cfg, True))
+        self.opened.return_value = []
+        problems = maintain.check_test_audit(self.cfg, False)
+        self.assertIn("would be filed in Ready (run with --fix)", problems[0].text)
+        self.clock.now.return_value.weekday.return_value = 1
+        self.assertEqual([], maintain.check_test_audit(self.cfg, True))
+        self.file.assert_not_called()
+
+
 class TestSetupRepair(RepoRepairCase):
     """Daily maintenance repairs each adopted repo's managed files, permission policy and ignore rules in one local commit (#1644).
     A scratch OliverCode checkout ships two versions of one managed file and one version of another."""
