@@ -9,7 +9,7 @@ The default route: a repo, a suite or a system read end to end.
 
 ```bash
 git ls-files | wc -l
-git ls-files | xargs wc -l | tail -1
+git ls-files -z | xargs -0 wc -l 2>/dev/null | awk '$2 != "total" {n += $1} END {print n}'
 for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s lines\n" "$d" "$(git ls-files "$d" | wc -l)" "$(git ls-files "$d" | xargs cat 2>/dev/null | wc -l)"; done
 ```
 
@@ -20,7 +20,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 
 ## The reviewer brief
 
-Give each reader this brief, one reader per batch from `audit_ledger.py --batches`, run in waves as step 3 of the procedure says until no batch is left.
+Give each reader this brief, one reader per batch from `python3 $OC/skills/audit/scripts/audit_ledger.py --batches`, run in waves as step 3 of the procedure says until no batch is left.
 
 > You are auditing one slice of `<target>`, line by line. Make no edits.
 >
@@ -33,7 +33,7 @@ Give each reader this brief, one reader per batch from `audit_ledger.py --batche
 ## After the reviewers return
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
-- Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `findings.py cross`, as "A chunked audit" in `SKILL.md` describes
+- Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `python3 $OC/skills/audit/scripts/findings.py cross`, as "A chunked audit" in `SKILL.md` describes
 - Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold. For every gate, check, rule and audit, name what it produces, the file that enforces it and any other part that does the same job; a rule with no enforcing file, or two parts with one job, is a finding in "Engine parts to cut or merge" and is filed
 - Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
 
@@ -45,6 +45,6 @@ Build a ledger first: one row per finding and per "Simplify" item, each with its
 
 A chunked audit runs its ledger through three commands, none with a model call. Each prints its counts and seconds.
 
-- `python3 scripts/findings.py LEDGER verdicts --from FILE --claims DIR --session S`: reads `ID | status | P | what I ran | smallest fix` lines, with each claim in `DIR/ID.txt`, and records each verdict from a fresh reader
-- `python3 scripts/findings.py LEDGER stories --epic N --session S [--dry-run]`: files each group of confirmed findings as a story under the epic and sets its fields
-- `python3 scripts/findings.py LEDGER report --full --session S --prose PROSE.json --target TARGET`: prints the ten-section report
+- `python3 $OC/skills/audit/scripts/findings.py LEDGER verdicts --from FILE --claims DIR --session S`: reads `ID | status | P | what I ran | smallest fix` lines, with each claim in `DIR/ID.txt`, and records each verdict from a fresh reader. Run it once per ledger, with every verdict in that one FILE
+- `python3 $OC/skills/audit/scripts/findings.py LEDGER stories --epic N --session S [--dry-run]`: files each group of confirmed findings as a story under the epic and sets its fields
+- `python3 $OC/skills/audit/scripts/findings.py LEDGER report --full --session S --prose PROSE.json --target TARGET`: prints the ten-section report

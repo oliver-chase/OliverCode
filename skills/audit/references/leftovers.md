@@ -18,7 +18,7 @@ The route for "find leftovers", "what's outdated" and "remove old versions". It 
 4. **Keep what still serves someone.** A fallback for a record a user may still hold, and a mode a live caller still selects, are not leftovers. The reader names the record or the caller and drops the line. A protection (lens 5) is never filed.
 5. **Verify.** Every finding goes through procedure step 4: a fresh reader tries to prove that the old version still serves a live path. A confirmed finding names its replacement. An unproven finding carries no priority and is not filed.
 6. **File.** The confirmed findings go to `backlog` as procedure step 6 says: one epic, and one story per boundary. Each story gives its `file:line` evidence, the replacement it cites or "none cited", and a command that shows the old version before the removal and its absence after, such as the scan's count.
-7. **Report.** Print the findings table for lenses 11 and 12, each row with its issue number. Pipe it to `python3 scripts/check_report.py - --route changes`, fix each line it prints, and run it again. When it passes, print one line after the report:
+7. **Report.** Print the findings table for lenses 11 and 12, each row with its issue number. Pipe it to `python3 $OC/skills/audit/scripts/check_report.py - --route changes`, fix each line it prints, and run it again. When it passes, print one line after the report:
 
    `Answer: N leftovers and M script candidates filed in epic #E. K candidates dropped.`
 

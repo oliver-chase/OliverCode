@@ -45,7 +45,7 @@ Every claim is checked against the code, and the code wins.
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
 - Size: a file over 400 lines, tests or docs that outweigh the code they cover, a module with one consumer, two files that merge, a custom script a standard tool replaces, a config file that restates defaults. Each is a finding with its lines
 - **Protections are never cut.** A finding that would delete trust-boundary validation, data-loss error handling, a security check or an accessibility attribute is dropped as a protection and never filed
-- **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
+- **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `python3 $OC/skills/audit/scripts/sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
 
 **Usage evidence.** For each command, scheduler, gate or flag ask "has it ever run?" and record evidence a person could check: an installed job (`ls ~/Library/LaunchAgents`, `crontab -l`), a state or log file, a registered repo, a commit or release that used it, or a nonzero count in a log. A part referenced only by docs, its own tests or an unfilled registry entry counts as unused.
 
@@ -65,7 +65,7 @@ Every claim is checked against the code, and the code wins.
 
 `VOICE.md` is the only writing standard. Read it first, then check every text a person reads.
 
-- Run `python3 skills/audit/scripts/fleet_check.py <target>` for the mechanical kinds with their file and line, and read the text for the rest
+- Run `python3 $OC/skills/audit/scripts/fleet_check.py <target>` for the mechanical kinds with their file and line, and read the text for the rest
 - Count violations by kind: contrast framing, fragments, filler openings, process history in reader text, curly quotes, Title Case headings, trailing periods on bullets
 - Name every file that sets writing rules of its own. A self-contained suite's byte-identical copy of `VOICE.md` is the same standard
 
@@ -98,7 +98,7 @@ Decide first whether the target should be shareable, from what it is, and record
 - **Portable** is the default for a tool, framework, skill or template meant to run for someone else. It is done when a stranger can clone it, run its first step by talking, and find no owner data, secrets or personal addresses in the tree or the history
 - **Personal** fits a target built on the owner's own accounts, data or life, such as Apple Notes or Photos skills, family records or a private deployment. State why it should not be shared, and still keep secrets and owner data out of git and out of anything that leaves the machine
 - **Portable after fixes** is a portable target with blockers, each one a story. Say which verdict you reached and why, and let the owner overturn it
-- Run `python3 skills/audit/scripts/portability.py <target>`. It lists tracked secret files, home paths, owner identities in the tree, personal emails and secret-shaped values in the history, and a missing license, README or `.gitignore` entry, then what stops each skill working for someone else, with the fix. `--skills` checks a skill folder or a folder of skills alone
+- Run `python3 $OC/skills/audit/scripts/portability.py <target>`. It lists tracked secret files, home paths, owner identities in the tree, personal emails and secret-shaped values in the history, and a missing license, README or `.gitignore` entry, then what stops each skill working for someone else, with the fix. `--skills` checks a skill folder or a folder of skills alone
 - Commits: every author and committer address is a noreply or project address. History that holds a secret or owner data gets an owner-decision story, since removing it rewrites shared history (`git filter-repo`), and the credential is revoked first. Keep any file that names a personal address out of the tree
 - Settings: a private repo meant to be shared names the steps to publish it, and a public repo has a license and a security contact
 
@@ -114,4 +114,4 @@ Code, config, docs and tests that still serve a replaced version. The scan and t
 A step where the same fixed input always gets the same checkable answer is a script candidate.
 
 - Each candidate names its `file:line`, the step, and the check that would prove it: the command that gives the same answer for every input
-- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opener under this lens gives the kept and dropped counts, and a dropped candidate is never filed
+- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opening sentence under this lens (step 4 of `SKILL.md`) gives the kept and dropped counts, and a dropped candidate is never filed

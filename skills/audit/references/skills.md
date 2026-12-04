@@ -7,11 +7,11 @@ A skill, a family of skills or a whole skills folder. Read every `SKILL.md`, eve
 Run these from this skill's folder before reading. Each scans every skill under `SKILL_FLEET_ROOT`, or the path given as an argument. A finding is a candidate to judge in context, and a phrase shared on purpose is not drift.
 
 ```bash
-python3 scripts/check_skill_structure.py <path>            # a cited skill or file that does not exist
-python3 scripts/check_skill_structure.py --weight <path>   # files, size, description words, unreferenced and uncalled files per skill
-python3 scripts/check_skill_structure.py --routes <path>   # route rows that load more than 2,000 words for one task
-python3 scripts/check_skill_structure.py --baseline <path>  # also the mechanical baseline rules and every portability skill finding
-python3 scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
+python3 $OC/skills/audit/scripts/check_skill_structure.py <path>            # a cited skill or file that does not exist
+python3 $OC/skills/audit/scripts/check_skill_structure.py --weight <path>   # files, size, description words, unreferenced and uncalled files per skill
+python3 $OC/skills/audit/scripts/check_skill_structure.py --routes <path>   # route rows that load more than 2,000 words for one task
+python3 $OC/skills/audit/scripts/check_skill_structure.py --baseline <path>  # also the mechanical baseline rules and every portability skill finding
+python3 $OC/skills/audit/scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
 ```
 
 `--baseline` covers the mechanical part of rules 1 (local paths and addresses), 2, 3 and 12 (the setup step), 5, 6, 8, 13 (macOS commands, local paths and cache folders), 16 and 17. Each other part of those rules, and rules 4, 7, 9 to 11, 14, 15, 19 and 20, is judged in context against the skill-creation SKILL.md.
@@ -40,7 +40,7 @@ When the request is about a task this session just ran, list its real tool calls
 Record these before the first fix and again after the last, in the story's comments:
 
 ```bash
-python3 scripts/check_skill_structure.py --weight <path>
+python3 $OC/skills/audit/scripts/check_skill_structure.py --weight <path>
 find <path> -name '*.md' | xargs wc -w | tail -1
-find <path> -type f \( -name '*.py' -o -name '*.js' -o -name '*.sh' \) -not -name 'test_*' | xargs wc -l | tail -1
+find <path> -type f \( -name '*.py' -o -name '*.js' -o -name '*.sh' \) -not -name 'test_*' -print0 | xargs -0 cat | wc -l
 ```
