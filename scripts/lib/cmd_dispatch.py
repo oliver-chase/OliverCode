@@ -249,6 +249,12 @@ def read_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
     return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict)], ""
 
 
+def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
+    """(comments, error): story n's comments by the repo's own people, oldest first, from every page (#1627)."""
+    rows, why = read_comments(runner, slug, n)
+    return [c for c in rows if own_people(c)], why
+
+
 def _plan(repo) -> int:
     """`dispatch --plan`: print the parallel groups, the models, the stories to rewrite and the long waits (#794)."""
     try:

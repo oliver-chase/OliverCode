@@ -550,8 +550,7 @@ class Io:
 
     def own_comments(self, n: int) -> tuple[list[dict], str]:
         """(comments, error): story n's comments by the repo's own people, oldest first, from every page (#1627)."""
-        rows, why = cmd_dispatch.read_comments(self.gh, self.slug, n)
-        return [c for c in rows if cmd_dispatch.own_people(c)], why
+        return cmd_dispatch.own_comments(self.gh, self.slug, n)
 
     def held_finding(self, n: int) -> str:
         """The finding in story n's latest held comment, or '' when it has none (#1474). Only the repo's own people are read, since the text goes into a builder's brief.

@@ -266,16 +266,16 @@ def _folder(f):
     return top.split("/")[0] if "/" in top else "."
 
 
-def body(epic, cur, files, who="the owner"):
+def body(epic, cur, files):
     pri = min(f["priority"] for f in cur)
     head = _clean(cur[0]["defect"])
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
                    f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n\n" for f in cur)
-    return (f"**As {who}**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
+    return (f"**As the owner**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
             f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {'XS' if len(cur) == 1 else 'S'}. Work type: Story.\n\n"
             f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
-            f"a search of open and closed stories for the files named finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
+            f"the open-story check at filing finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
             f"Fit: extends the existing code and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
             f"Files area: {', '.join(files)}\n")
 

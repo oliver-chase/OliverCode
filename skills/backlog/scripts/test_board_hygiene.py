@@ -229,13 +229,13 @@ class GroomingReads(unittest.TestCase):
                 numbers = [int(n) for n in re.findall(r"\be(\d+):", query)]
                 repo = {f"e{n}": {"subIssuesSummary": {"total": 2, "completed": 2}} for n in numbers}
                 return json.dumps({"data": {"repository": repo}})
-            if args[-1] == "repos/o/r/issues/1/comments":
+            if args[1:2] == ["repos/o/r/issues/1/comments"]:
                 return json.dumps([[{"body": "Agent action\n- Agent: b\n- Role: builder\n- Result: built", "author_association": "OWNER"}]])
             return "[]"
 
         found = bh.check_grooming(items, CONFIG, "Complete", {"Ready", "Backlog"}, runner)
         graphql = [c for c in calls if c[:2] == ["api", "graphql"]]
-        rest = [c[-1] for c in calls if c[:2] != ["api", "graphql"]]
+        rest = [c[1] for c in calls if c[:2] != ["api", "graphql"]]
         self.assertEqual(2, len(graphql), "30 epics fit in two chunks, not 30 calls")
         self.assertEqual(["repos/o/r/issues/1/comments", "repos/o/r/issues/3/comments"], rest)
         self.assertEqual(len(calls), 4, "the card of another repo is never looked up")
@@ -288,7 +288,7 @@ class CloseGateDimension(unittest.TestCase):
     @staticmethod
     def runner(comments_by_issue, reasons=None):
         def run(args):
-            number = int(args[-1].split("/")[-2] if args[-1].endswith("/comments") else args[0].split("/")[-1])
+            number = int(args[1].split("/")[-2] if "--slurp" in args else args[0].split("/")[-1])
             if "--slurp" in args:
                 return subprocess.CompletedProcess([], 0, json.dumps([comments_by_issue.get(number, [])]), "")
             if ".state_reason" in args:

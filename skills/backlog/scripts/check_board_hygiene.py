@@ -19,12 +19,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import gh_budget  # noqa: E402
 import complete_story as cs  # noqa: E402
-from log_action import gh_api, own_people  # noqa: E402
+from lib import cmd_dispatch  # noqa: E402
+from log_action import gh_api  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
 ITEM_LIMIT = 2000
@@ -35,18 +37,17 @@ FINISHED_STATUS_KEYS = {"complete", "done"}
 REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lower() not in FINISHED_STATUS_KEYS}
 
 
-def run_gh(args):
-    result = subprocess.run(["gh"] + args, capture_output=True, text=True)
-    if result.returncode != 0:
-        print(f"gh {' '.join(args)} failed: {result.stderr.strip()}", file=sys.stderr)
-        sys.exit(1)
-    return result.stdout
-
-
 def run_gh_soft(args):
     """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback (#1310)."""
     result = subprocess.run(["gh"] + args, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
+
+
+def run_gh(args):
+    out = run_gh_soft(args)
+    if out is None:
+        sys.exit(f"gh {' '.join(args)} failed")
+    return out
 
 
 def load_items(config, use_cache=True):
@@ -172,11 +173,6 @@ def closed_as_not_planned(repo, number, runner):
     return result.stdout.strip() == "not_planned"
 
 
-def own_comments(pages):
-    """The comments the repo's own people wrote, from the pages of a slurped read. Nobody else's close mark or builder entry counts (#1630)."""
-    return [c for page in pages for c in page if own_people(c)]
-
-
 def check_close_gate(items, config, finished="Complete", runner=gh_api):
     """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
     own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
@@ -199,7 +195,9 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             continue
         try:
             not_planned = closed_as_not_planned(own, number, runner)
-            mine = own_comments(cs.fetch(own, number, runner, want_body=False)[0])
+            mine, why = cmd_dispatch.own_comments(runner, own, number)  # nobody else's close mark counts (#1630)
+            if why:
+                raise RuntimeError(why)
         except (RuntimeError, ValueError) as exc:
             sys.exit(f"cannot read #{number} to check how it closed: {exc}")
         if not_planned:  # shortcut: any "#N" or "finding" in the last own comment counts as a reason, upgrade when a bare number passes as one
@@ -229,8 +227,9 @@ def open_issue_comments(items, config, runner=run_gh):
         number = i.get("content", {}).get("number")
         if i.get("status") not in WAITING_STATUSES or not number or is_foreign(i, config):
             continue
-        pages = json.loads(runner(["api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments"]) or "[]")
-        out[number] = own_comments(pages)
+        out[number], why = cmd_dispatch.own_comments(lambda a: subprocess.CompletedProcess(a, 0, runner(a), ""), repo, number)
+        if why:
+            sys.exit(f"cannot read #{number}: {why}")
     return out
 
 
