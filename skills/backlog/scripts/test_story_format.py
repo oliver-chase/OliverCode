@@ -166,6 +166,13 @@ class StorySize(unittest.TestCase):
                              "Removes tests: tests/test_a.py::test_old_thing\nFiles area: tests/test_a.py")
         self.assertEqual([], sf.check_body(named + "\n**Do**\n- Delete `test_old_thing` from `tests/test_a.py`.\n"))
         self.assertEqual([], sf.check_body(good + "\n**Do**\n- Delete the unused helper `_make_row` and the import of `os`.\n"))
+        cut = good + "\n**Do**\n- Remove the `assertEqual` line that checks the reply.\n"
+        [(part, fix)] = sf.check_body(cut)
+        self.assertEqual("Removes assertions line for the assertions the Do list cuts", part)
+        self.assertIn("write `Removes assertions: file::test` above `Files area:`", fix)
+        kept = good.replace("Files area: skills/backlog/scripts/check_story_format.py",
+                            "Removes assertions: tests/test_a.py::test_a_thing\nFiles area: tests/test_a.py")
+        self.assertEqual([], sf.check_body(kept + "\n**Do**\n- Remove the `assertEqual` line that checks the reply.\n"))
 
     def test_a_removes_tests_entry_without_a_file_is_refused_with_the_form(self):
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py",
@@ -304,6 +311,7 @@ class StoryFormat(unittest.TestCase):
             self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotRegex(skill, r"(?i)pull request|\bweekly\b|ask where a config|Which dimension should I check")
+        self.assertIn("`Removes assertions: file::test`", TEMPLATE.read_text(encoding="utf-8"))
         for text in (TEMPLATE.read_text(encoding="utf-8"), skill):  # the file limit guidance matches (#1828)
             self.assertRegex(text, r"(?i)only code files count")
             self.assertRegex(text, r"(?i)carries its tests and guide updates in its own story")

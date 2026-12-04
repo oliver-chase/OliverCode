@@ -62,6 +62,9 @@ SHRINK = re.compile(
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
 GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit (#1828)
 REMOVES_TESTS = re.compile(r"^\W*Removes tests:", re.I | re.M)
+REMOVES_ASSERTIONS = re.compile(r"^\W*Removes assertions:", re.I | re.M)
+# shortcut: a bullet that names any assert word, so a cut that only mentions one is refused too; tighten when one is filed.
+CUTS_ASSERTION = re.compile(r"^\s*[-*]\s*(?i:remove|delete|cut|drop)\b[^\n]*?\bassert\w*", re.M)
 DO_LIST = re.compile(r"^\*\*Do\*\*[ \t]*$(.*?)(?=^\*\*[^*\n]+\*\*[ \t]*$|\Z)", re.M | re.S)
 DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test (#1794)
 
@@ -199,6 +202,9 @@ def size_problems(body, size, title=""):
         problems.append(("Removes tests line for the tests the Do list deletes",
                          "write `Removes tests: tests/test_x.py::test_a_thing, or tests/test_x.py::Class::test_a_thing` above "
                          "`Files area:`, naming each test it deletes, as in " + TEMPLATE))
+    if do and CUTS_ASSERTION.search(do.group(1)) and not REMOVES_ASSERTIONS.search(body):
+        problems.append(("Removes assertions line for the assertions the Do list cuts",
+                         "write `Removes assertions: file::test` above `Files area:`, naming the test each cut assertion stays in, as in " + TEMPLATE))
     return problems
 
 
