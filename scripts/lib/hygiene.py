@@ -25,12 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from lib import gitfiles
 
-COPY_NAME = re.compile(r"^(?P<stem>.+?) (?P<n>\d+)(?P<ext>\.[^./ ]+)?$")
+COPY_NAME = re.compile(r"^(?P<stem>.+?) (?P<n>[1-9]\d{0,2})(?P<ext>\.[^./ ]+)?$")  # up to 999, so a dated name such as "Report 2024" is not a copy (#2046)
 STALE_DAYS = 60
 MAX_STALE_PER_REPO = 5
 MIN_ROWS = 20  # a CSV column blank in every one of at least this many rows is dead weight
 MAX_READ = 2_000_000  # shortcut: a file over 2 MB is neither scanned for readers nor read as CSV, when to upgrade: a repo that keeps its data in such files
-VERSIONED = re.compile(r"^(?P<stem>.+?)[-_.]?v(?P<n>\d+)(?P<ext>\.[^./]+)?$")
+VERSIONED = re.compile(r"^(?P<stem>.+?)[-_.]v(?P<n>\d+)(?P<ext>\.[^./]+)?$")  # the separator is required, so "csv1.py" is not version 1 of "cs" (#2046)
 BACKTICK = re.compile(r"`([^`\s]+)`")
 
 

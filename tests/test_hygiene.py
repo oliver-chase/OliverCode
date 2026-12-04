@@ -10,6 +10,19 @@ from _support import git, scratch_repo
 from lib import cmd_owner, hygiene, maintain
 
 
+class TestStrayCopies(Base):
+    def test_a_dated_name_is_not_a_sync_copy_and_a_numbered_one_is(self):
+        repo = self.root / "app"
+        scratch_repo(repo)
+        (repo / "Report.pdf").write_text("r")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "x")
+        (repo / "Report 2024.pdf").write_text("r")  # untracked, a dated document
+        self.assertEqual([], hygiene.stray_copies(repo))
+        (repo / "Report 2.pdf").write_text("r")  # the control: a real sync copy still matches
+        self.assertEqual(["Report 2.pdf"], [c.path.name for c in hygiene.stray_copies(repo)])
+
+
 class TestDeadWeight(Base):
     def make(self):
         repo = self.root / "app"
@@ -22,11 +35,15 @@ class TestDeadWeight(Base):
         (repo / "data" / "plan_v2.md").write_text("new")
         (repo / "data" / "orphan.txt").write_text("nobody names me")
         (repo / "data" / "used.txt").write_text("named by main.sh")
-        (repo / "main.sh").write_text("cat used.txt plan_v2.md plan_v1.md t.csv short.csv\n")
+        (repo / "data" / "csv1.py").write_text("print(1)")  # numbered modules, both named by main.sh: not versions (#2046)
+        (repo / "data" / "csv2.py").write_text("print(2)")
+        (repo / "data" / "foo_v1.py").write_text("old")  # nothing names foo_v1, so it is the replaced twin (#2046)
+        (repo / "data" / "foo_v2.py").write_text("new")
+        (repo / "main.sh").write_text("cat used.txt plan_v2.md plan_v1.md t.csv short.csv csv1.py csv2.py\n")
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "x")
         old = time.time() - 90 * 86400
-        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "used.txt"):
+        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "used.txt", "csv1.py", "csv2.py", "foo_v1.py", "foo_v2.py"):
             os.utime(repo / "data" / name, (old, old))
         return repo
 
@@ -35,8 +52,9 @@ class TestDeadWeight(Base):
         found = "\n".join(hygiene.dead_weight(repo, time.time() + 90 * 86400))  # the commit is now, so look 90 days on
         self.assertIn("data/t.csv: column(s) note blank", found)
         self.assertIn("data/plan_v1.md: replaced by data/plan_v2.md, recommend delete", found)
+        self.assertIn("data/foo_v1.py: replaced by data/foo_v2.py, recommend delete", found)
         self.assertIn("data/orphan.txt: no reader", found)
-        for name in ("data/short.csv:", "data/used.txt:", "data/plan_v2.md:", "main.sh:"):
+        for name in ("data/short.csv:", "data/used.txt:", "data/plan_v2.md:", "data/csv1.py:", "data/csv2.py:", "main.sh:"):
             self.assertNotIn(name, found)
         self.assertNotIn("no reader", "\n".join(hygiene.dead_weight(repo, time.time())))  # an edit under 60 days old keeps a file off the list
         self.assertTrue((repo / "data" / "orphan.txt").exists())
