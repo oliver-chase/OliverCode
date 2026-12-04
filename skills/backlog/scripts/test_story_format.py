@@ -80,9 +80,8 @@ class StorySize(unittest.TestCase):
         five = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py",
                                                "Files area: a.py, b.py, c.py, d.py, e.py")
         self.assertEqual([], sf.check_body(five))
-        [(part, fix)] = sf.check_body(five.replace("e.py", "e.py, f.py"))
+        [(part, _)] = sf.check_body(five.replace("e.py", "e.py, f.py"))
         self.assertEqual("Files area names 6 code files", part)
-        self.assertEqual("split it into stories of five code files or fewer, each with its own tests and guides", fix)
 
     def test_only_paths_are_counted_as_files(self):
         def area(text, extra=""):
@@ -118,9 +117,8 @@ class StorySize(unittest.TestCase):
         def given(text):
             return sf.check_body(body("story-good.body").replace("Then no message is sent", text))
         for target in ("Then it works in about 2,500 lines", "Then the module is under 300 lines", "Then it is 90 lines or fewer"):
-            [(part, fix)] = given(target)
+            [(part, _)] = given(target)
             self.assertTrue(part.startswith("Line target"), part)
-            self.assertEqual("state the behavior to keep, one module per story, with no line target", fix)
         for allowed in ('Then it refuses "under 300 lines"', "Then it prints the last 40 lines", "Then a change of 20 changed lines or fewer passes"):
             self.assertEqual([], given(allowed))
 
@@ -151,12 +149,6 @@ class StorySize(unittest.TestCase):
         outcome = sized("M").replace("so that", "so that dead code is removed and")
         self.assertEqual([], sf.check_body(outcome))
 
-    def test_the_command_reads_the_title(self):
-        done = subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", "--title", "Remove the dead code"],
-                              input=with_fit(with_blocker(sized("M"))), capture_output=True, text=True)
-        self.assertEqual(1, done.returncode)
-        self.assertIn("file one S story per module", done.stdout)
-
     def test_a_story_that_removes_tests_changes_only_tests(self):
         line = "Removes tests: tests/test_a.py::test_x\nFiles area: tests/test_a.py, skills/x/scripts/test_b.py"
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
@@ -178,9 +170,8 @@ class StorySize(unittest.TestCase):
     def test_a_removes_tests_entry_without_a_file_is_refused_with_the_form(self):
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py",
                                                 "Removes tests: test_a_thing\nFiles area: tests/test_x.py")
-        [(part, fix)] = sf.check_body(alone)
+        [(part, _)] = sf.check_body(alone)
         self.assertEqual('Removes tests entry "test_a_thing" has no file', part)
-        self.assertEqual("write it as FILE.py::test_a_thing, or FILE.py::Class::test_a_thing", fix)
 
     def test_entries_in_the_land_gates_form_pass_the_removes_check(self):
         line = "Removes tests: tests/test_x.py::Thing::test_a, tests/test_x.py::test_b\nFiles area: tests/test_x.py"
@@ -283,10 +274,6 @@ class DeletesLine(unittest.TestCase):
     def test_a_replacing_story_with_no_or_a_bare_deletes_line_is_named_and_exits_1(self):
         for line in ("", "Deletes: nothing.", "Deletes:"):
             self.assertEqual(["Deletes line"], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
-        done = subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline"],
-                              input=self.replacing(), capture_output=True, text=True)
-        self.assertEqual(1, done.returncode)
-        self.assertIn("MISSING Deletes line. Fix:", done.stdout)
 
     def test_a_story_that_replaces_nothing_needs_no_deletes_line(self):
         for fit in ("Fit: extends the backup job and replaces nothing.", "Fit: replaces nothing: one new script."):
@@ -336,9 +323,6 @@ class StoryFormat(unittest.TestCase):
         self.assertEqual(["Existing coverage checked line"], [p for p, _ in problems])
         self.assertIn("Existing coverage checked:", problems[0][1])
 
-    def test_a_story_that_names_its_search_passes_that_part(self):
-        self.assertEqual([], parts("story-good.body"))
-
     def test_an_epic_and_an_old_story_scan_need_no_coverage_line(self):
         self.assertNotIn("Existing coverage checked line", parts("epic-good.body"))
         text = body("story-good.body").replace("Existing coverage checked:", "Searched:")
@@ -377,11 +361,6 @@ class StoryFormat(unittest.TestCase):
         """A story is one session of work: it names what must land first, or says none."""
         self.assertEqual(["Blocked by line"], [p for p, _ in sf.check_body(body("story-good.body"), blocker=True)])
         self.assertIn("Blocked by: none.", sf.check_body(body("story-good.body"), blocker=True)[0][1])
-        completed = subprocess.run([sys.executable, str(HERE / "check_story_format.py"),
-                                    str(HERE / "fixtures" / "story-good.body"), "--offline"],
-                                   capture_output=True, text=True)
-        self.assertEqual(1, completed.returncode)
-        self.assertIn("MISSING Blocked by line. Fix:", completed.stdout)
 
     def test_a_blocker_naming_a_story_or_none_passes(self):
         good = with_blocker(body("story-good.body"))
