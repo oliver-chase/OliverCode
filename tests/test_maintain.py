@@ -785,8 +785,16 @@ class TestTestAudit(RepoRepairCase):
         self.clock = clock.start()
         self.addCleanup(clock.stop)
         self.clock.now.return_value.weekday.return_value = 0
+        gh = mock.patch.object(intake, "gh_api", return_value=mock.Mock(returncode=0, stdout="[]"))  # the closed-story list
+        self.gh = gh.start()
+        self.addCleanup(gh.stop)
+
+    def closed_audit(self, days):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+        self.gh.return_value = mock.Mock(returncode=0, stdout=json.dumps([{"title": "Audit the tests of mine", "closed_at": stamp}]))
 
     def test_a_repo_with_no_open_audit_story_gets_one_ready_story_under_its_epic_asking_for_the_overlapping_tests(self):
+        self.closed_audit(10)  # closed longer than seven days ago blocks nothing
         problems = maintain.check_test_audit(self.cfg, True)
         self.file.assert_called_once()
         args = self.file.call_args.args
@@ -796,10 +804,13 @@ class TestTestAudit(RepoRepairCase):
         self.assertEqual("Ready", self.file.call_args.kwargs["status"])
         self.assertEqual([("test audit", True, True)], [(p.step, p.fixable, p.fixed) for p in problems])
 
-    def test_an_open_audit_story_a_check_only_run_and_another_day_each_file_nothing(self):
+    def test_an_open_or_recently_closed_audit_story_a_check_only_run_and_another_day_each_file_nothing(self):
         self.opened.return_value = [{"number": 7, "title": "Audit the tests of mine"}]
         self.assertEqual([], maintain.check_test_audit(self.cfg, True))
         self.opened.return_value = []
+        self.closed_audit(3)
+        self.assertEqual([], maintain.check_test_audit(self.cfg, True))
+        self.gh.return_value = mock.Mock(returncode=0, stdout="[]")
         problems = maintain.check_test_audit(self.cfg, False)
         self.assertIn("would be filed in Ready", problems[0].text)
         self.clock.now.return_value.weekday.return_value = 1
