@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -42,6 +43,13 @@ class LockCase(unittest.TestCase):
 
 
 class TestRunLock(LockCase):
+    def test_a_long_build_beats_the_held_lock_each_interval(self):  # #2048
+        self.acquire("drain r", 111)
+        beaten = threading.Event()
+        with run_lock.Heartbeat("o/r", 111, every=0.01, clock=lambda: NOW + 60, also=beaten.set):
+            self.assertTrue(beaten.wait(5))
+        self.assertEqual(NOW + 60, run_lock.active("o/r", NOW + 61, lambda p: True)["beat"])
+
     def test_a_second_run_starts_no_builder_and_its_stories_join_the_queue(self):
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 111))
         run_lock.beat("o/r", 111, NOW + 5, [42])

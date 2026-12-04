@@ -5,6 +5,7 @@ import fcntl
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -17,6 +18,31 @@ from unittest import mock
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
 from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
+
+
+class TestEpicsAndJobPython(Base):
+    def test_a_finished_epic_closes_with_fix_and_a_check_only_run_closes_nothing(self):  # #2048
+        board = {"repoOwner": "o", "repoName": "r"}
+        close = mock.Mock()
+        with mock.patch.dict(sys.modules, {"complete_story": mock.Mock(close_epics=close)}), \
+                mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=True), \
+                mock.patch.object(maintain.local_config, "has_backlog_config", return_value=True), \
+                mock.patch.object(maintain.local_config, "backlog_config", return_value=board), \
+                mock.patch.object(maintain.intake, "engine_checkout", return_value=False), \
+                mock.patch.object(maintain.agent_loop, "origin_of", return_value="o/r"), \
+                mock.patch.object(maintain, "_repos", return_value=[]), mock.patch.object(maintain.repo_repair, "adopted", return_value=[]):
+            self.assertEqual([], maintain.check_epics(self.cfg, False))
+            close.assert_not_called()
+            self.assertEqual([], maintain.check_epics(self.cfg, True))
+        close.assert_called_once_with(board, maintain.OC_ROOT)
+
+    def test_a_daily_job_on_an_old_python_is_one_jobpython_problem(self):  # #2048
+        agents = temp_dir(self)
+        (agents / f"{maintain.LABEL}.plist").write_bytes(plistlib.dumps({"ProgramArguments": ["/old/python3"]}))
+        with mock.patch("lib.cli.python_version", return_value=(3, 9)):
+            self.assertEqual(["jobpython"], [p.step for p in maintain.check_job_python(agents)])
+        with mock.patch("lib.cli.python_version", return_value=maintain.MIN_PYTHON):
+            self.assertEqual([], maintain.check_job_python(agents))
 
 
 class TestRetiredJobs(Base):
