@@ -84,10 +84,10 @@ def write(record: dict) -> None:
     failure_log.write_private(record_path(), json.dumps(record))
 
 
-def active(now: float, alive=None) -> dict:
+def active(now: float) -> dict:
     """The record of the run in progress, or {}. A run whose process is gone or silent, as after a computer restart, is not in progress."""
     record = read()
-    return {} if not record or record.get("ended") or run_lock.dead_reason(record, now, alive) else record
+    return {} if not record or record.get("ended") or run_lock.dead_reason(record, now) else record
 
 
 def _stamp(at: float) -> str:
