@@ -1377,7 +1377,8 @@ class TestLoop(unittest.TestCase):
     def test_the_reader_brief_checks_the_builder_rules_and_reports_only_a_miss_it_can_place(self):  # #1698
         for ask in ("breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing",
                     "Report such a miss only when you can name its file", "Never report style, and never ask to cut a safety check",
-                    "repeats what another test checks is such a miss: name both tests"):
+                    "repeats what another test checks is such a miss: name both tests", *agent_loop.BLOAT,
+                    "The size of an addition is not itself a finding"):
             self.assertIn(ask, agent_loop.REVIEW_BRIEF)
 
     def test_a_brief_swaps_the_question_and_skips_the_diff_it_does_not_name(self):
