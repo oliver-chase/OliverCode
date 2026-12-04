@@ -34,7 +34,7 @@ Give each reader this brief, one reader per batch from `audit_ledger.py --batche
 
 - Re-check the biggest claims yourself and drop any that do not reproduce
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `findings.py cross`, as "A chunked audit" in `SKILL.md` describes
-- Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold
+- Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold. For every gate, check, rule and audit, name what it produces, the file that enforces it and any other part that does the same job; a rule with no enforcing file, or two parts with one job, is a finding in "Engine parts to cut or merge" and is filed
 - Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
 
 ## Filing
