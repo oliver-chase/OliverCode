@@ -18,10 +18,10 @@ def live_copies() -> dict[Path, Path]:
     return {Path(live).expanduser().resolve(): Path(agent).expanduser() for live, agent in raw.items()}
 
 
-def problem(launcher: Path, copies: dict[Path, Path] | None = None) -> str:
+def problem(launcher: Path) -> str:
     """The sentence naming the agent copy to use when the launcher sits in a live path, or an empty string."""
     here = Path(launcher).resolve()
-    for live, agent in (live_copies() if copies is None else copies).items():
+    for live, agent in live_copies().items():
         if here == live or live in here.parents:
             return f"the launcher runs from {live}, which a running bot reads; use the agent copy at {agent}"
     return ""

@@ -31,9 +31,10 @@ class LocalConfig(unittest.TestCase):
 
     def test_the_builder_limit_follows_cores_and_memory_unless_the_owner_sets_it(self):
         """#1055: half the cores or the memory in GB less 4, whichever is smaller, and never below 1."""
-        self.assertEqual(4, local_config.default_builders(cores=8, mem_gb=8))
-        self.assertEqual(8, local_config.default_builders(cores=16, mem_gb=32))
-        self.assertEqual(1, local_config.default_builders(cores=2, mem_gb=4))
+        for cores, mem_gb, want in ((8, 8, 4), (16, 32, 8), (2, 4, 1)):
+            with mock.patch.object(local_config.os, "cpu_count", return_value=cores), \
+                    mock.patch.object(local_config.os, "sysconf", side_effect=lambda name, mem_gb=mem_gb: 2**30 if name == "SC_PAGE_SIZE" else mem_gb):
+                self.assertEqual(want, local_config.default_builders())
         with mock.patch.object(local_config, "default_builders", return_value=4):
             self.write({"maxBuilders": 6})
             self.assertEqual(6, local_config.max_builders())

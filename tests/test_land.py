@@ -1,5 +1,6 @@
 """`olivercode land` pushes a worktree to main and keeps the main checkout level with it (#608)."""
 
+import contextlib
 import io
 import json
 import os
@@ -52,8 +53,7 @@ def validation_rows():
 class Base(unittest.TestCase):
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
-        p = mock.patch.dict(os.environ, git_env(), clear=True); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(cmd_land, "LOG_DIR", self.root / "logs"); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
         for name in ("origin.git", "seed", "main", "wt"):
             shutil.copytree(self._template / name, self.root / name, symlinks=True)
         self.main, self.wt = self.root / "main", self.root / "wt"
@@ -103,11 +103,11 @@ class TestLandResumes(Base):
         self.assertEqual(1, code)
         self.assertEqual(1, len(calls))
         self.assertIn("RESULT push-failed", out)
-        self.assertIn("Permission to push denied", (self.root / "logs" / "land-main-9.log").read_text())
+        self.assertIn("Permission to push denied", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_a_second_land_for_a_running_story_refuses_and_names_the_log(self):
-        logs = self.root / "logs"
-        logs.mkdir()
+        logs = self.root / "home" / "land"
+        logs.mkdir(parents=True)
         with cmd_land._claim(logs / "land-main-9.lock"):
             code, out = self.land()
         self.assertEqual(1, code)
@@ -125,15 +125,15 @@ class TestLandResumes(Base):
         self.assertEqual(1, results.count("won"), results)
 
     def test_a_lock_file_no_process_holds_does_not_block_a_land(self):
-        logs = self.root / "logs"
-        logs.mkdir()
+        logs = self.root / "home" / "land"
+        logs.mkdir(parents=True)
         (logs / "land-main-9.lock").write_text("999999999")
         code, out = self.land()
         self.assertEqual(0, code, out)
 
     def test_a_land_waits_for_a_running_version_cut_then_continues(self):
-        logs = self.root / "logs"
-        logs.mkdir()
+        logs = self.root / "home" / "land"
+        logs.mkdir(parents=True)
         lock = logs / cmd_land.CUT_LOCK
         lock.write_text(str(os.getppid()))
         sleeps = []
@@ -149,14 +149,14 @@ class TestLandResumes(Base):
         self.assertEqual(1, sleeps[0])
 
     def test_a_cut_that_is_this_process_does_not_block_its_own_land(self):
-        logs = self.root / "logs"
-        logs.mkdir()
+        logs = self.root / "home" / "land"
+        logs.mkdir(parents=True)
         (logs / cmd_land.CUT_LOCK).write_text(str(os.getpid()))
         self.assertIsNone(cmd_land.cut_running(logs))
 
     def test_the_log_name_carries_the_repo_so_two_repos_do_not_share_one(self):
         self.land()
-        self.assertTrue((self.root / "logs" / "land-main-9.log").is_file())
+        self.assertTrue((self.root / "home" / "land" / "land-main-9.log").is_file())
 
 
 class TestLandLimits(Base):
@@ -376,14 +376,7 @@ class TestLand(Base):
         self.assertIn("fast-forwarded", out)
         self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
         self.assertTrue((self.main / "b.txt").exists())
-        self.assertIn("RESULT pushed", (self.root / "logs" / "land-main-9.log").read_text().splitlines()[-1])
-
-    def test_the_log_goes_to_the_running_users_own_home_by_default(self):
-        home = self.root / "home"
-        with mock.patch.object(cmd_land, "LOG_DIR", None), mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            code, out = self.land()
-        self.assertEqual(0, code)
-        self.assertIn("RESULT pushed", (home / "land" / "land-main-9.log").read_text())
+        self.assertIn("RESULT pushed", (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines()[-1])
 
     def test_an_edited_main_checkout_is_left_alone_and_its_lag_is_printed(self):
         (self.main / "a.txt").write_text("local edit")
@@ -402,7 +395,7 @@ class TestLand(Base):
         self.assertEqual(1, code)
         self.assertEqual(2, out.count("=== validate: gate 'smoke' started ==="))  # once per validation try
         self.assertNotIn("noisy-detail", out)
-        log = (self.root / "logs" / "land-main-9.log").read_text()
+        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
         self.assertIn("noisy-detail", log)
         self.assertIn("gate 'smoke' started", log)
 
@@ -551,7 +544,7 @@ class TestLandReusesAPass(Base):
         self.assertIn("RESULT pushed", out)
         validates.assert_not_called()
         self.assertEqual([], validation_rows())
-        log = (self.root / "logs" / "land-main-9.log").read_text()
+        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
         self.assertIn("passed validation at", log, "the log names the record land used")
 
     def test_a_tree_the_rebase_changed_is_validated_again_before_the_push(self):
@@ -598,9 +591,11 @@ class TestLandWaitsForATurn(Base):
         git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
 
     def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
-        log, said = (self.root / "log").open("w+"), []
+        log = (self.root / "log").open("w+")
         with log, self.waiting():
-            self.assertTrue(cmd_land._validates(self.wt, log, lambda line, **_: said.append(line)))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(cmd_land._validates(self.wt, log))
+            said = out.getvalue().splitlines()
             log.seek(0)
             text = log.read()
         self.assertEqual(["Validation is waiting: every validation turn on this computer is held.", "=== validate: gate ran ==="], [line.split(" The load")[0] for line in said])
@@ -856,7 +851,7 @@ class TestLandStaysInStory(Base):
         code, out = self.land()
         self.assertEqual(0, code, out)
         self.assertIn("RESULT pushed", out)
-        self.assertIn("b.txt", (self.root / "logs" / "land-main-9.log").read_text())
+        self.assertIn("b.txt", (self.root / "home" / "land" / "land-main-9.log").read_text())
         self.comment.assert_called_once()
         text = self.comment.call_args.args[2]
         self.assertIn("b.txt", text)
@@ -872,7 +867,7 @@ class TestLandStaysInStory(Base):
         code, out = self.land()
         self.assertEqual(1, code)
         self.assertIn("RESULT weakened-test", out)
-        self.assertIn("tests/test_b.py:2 adds a skip", (self.root / "logs" / "land-main-9.log").read_text())
+        self.assertIn("tests/test_b.py:2 adds a skip", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_a_story_that_cannot_be_read_is_refused_rather_than_checked_against_nothing(self):
         self.body = None
@@ -906,7 +901,7 @@ class TestLandKeepsItsCheck(Base):
         self.assertEqual(1, code, out)
         self.assertIn("RESULT weakened-test", out)
         check.assert_called_once_with(self.wt, "origin/main", self.body)
-        self.assertIn("Refused: weak.", (self.root / "logs" / "land-main-9.log").read_text())
+        self.assertIn("Refused: weak.", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
 
 class TestAfterLandingStep(Base):
@@ -948,7 +943,7 @@ class TestAfterLandingStep(Base):
         [item] = self.lines()
         self.assertEqual("After-landing step pending for story #9: run convert.py on the server.", item["step"])
         self.assertIn(item["step"], out.splitlines())
-        self.assertIn(item["step"], (self.root / "logs" / "land-main-9.log").read_text().splitlines())
+        self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
     def test_a_story_with_neither_section_adds_no_owner_line(self):
         self.body = "Scenario: After landing, the page is level.\nThe machine step is automatic."
@@ -1028,7 +1023,7 @@ class TestDeclaredRemovals(Base):
         code, out = self.land()
         self.assertEqual(1, code, out)
         self.assertIn("RESULT weakened-test", out)
-        log = (self.root / "logs" / "land-main-9.log").read_text()
+        log = (self.root / "home" / "land" / "land-main-9.log").read_text()
         for text in named:
             self.assertIn(text, log)
         return log
@@ -1040,7 +1035,7 @@ class TestDeclaredRemovals(Base):
         self.assertEqual(0, code, out)
         self.assertIn("RESULT pushed", out)
         validates.assert_called_once()
-        self.assertIn(NAMED, (self.root / "logs" / "land-main-9.log").read_text())
+        self.assertIn(NAMED, (self.root / "home" / "land" / "land-main-9.log").read_text())
         self.comment.assert_called_once()
         self.assertIn(NAMED, self.comment.call_args.args[2])
 

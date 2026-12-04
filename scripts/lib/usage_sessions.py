@@ -217,11 +217,11 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
     return found, {_session(path) for path in recent}, earliest[0] if earliest[0] < float("inf") else None, len(failed)
 
 
-def day_spend(state: dict, since: float, seconds: float, projects: Path | None = None) -> tuple[dict, bool]:
+def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
     """(state, partial): STATE with the API-price dollars of each session's replies written at SINCE or later, under "sessions" (#1815). It reads only what each
     transcript gained since the call that made STATE, counts a message id once, and stops after SECONDS of reading, so the next call goes on from there. A STATE of
     another SINCE starts empty. Partial when it stopped early, a file or folder cannot be read or a reply has no rate."""
-    projects = projects or claude_dir() / "projects"
+    projects = claude_dir() / "projects"
     if state.get("since") != since:
         state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
     failed, late = [], False

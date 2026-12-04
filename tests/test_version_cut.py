@@ -331,9 +331,9 @@ class CutAndLand(unittest.TestCase):
         self.assertEqual("", git(self.oc, "branch", "--list", "version-cut-2026-11-02").stdout.strip())
 
     def test_the_cut_holds_the_lock_while_it_lands_and_releases_it_after(self):
-        logs = self.oc.parent / "logs"
+        logs = self.oc.parent / "home" / "land"
         seen = []
-        with mock.patch.object(cmd_version.cmd_land, "LOG_DIR", logs), \
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(logs.parent)}), \
                 mock.patch.object(cmd_version.cmd_land, "command_land", side_effect=lambda argv: seen.append((logs / "version-cut.lock").is_file()) or 0), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
@@ -347,10 +347,10 @@ class CutAndLand(unittest.TestCase):
         self.assertEqual([("2026-11-01", "638")] * 2, [c.args[1:] for c in cut.call_args_list])
 
     def test_a_second_cut_while_one_runs_refuses(self):
-        logs = self.oc.parent / "logs"
-        logs.mkdir()
+        logs = self.oc.parent / "home" / "land"
+        logs.mkdir(parents=True)
         out = io.StringIO()
-        with mock.patch.object(cmd_version.cmd_land, "LOG_DIR", logs), cmd_version.cmd_land._claim(logs / "version-cut.lock"), contextlib.redirect_stdout(out):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(logs.parent)}), cmd_version.cmd_land._claim(logs / "version-cut.lock"), contextlib.redirect_stdout(out):
             self.assertEqual(1, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
         self.assertIn("already running", out.getvalue())
         self.assertEqual([], self.landed)
@@ -358,12 +358,12 @@ class CutAndLand(unittest.TestCase):
     def test_a_denied_push_reaches_the_owner_queue_once_with_the_exact_command(self):
         from lib import cmd_owner
         home = temp_dir(self)
-        logs = home / "logs"
+        logs = home / "land"
         logs.mkdir()
         def land(argv):
             (logs / f"land-oc-{argv[1]}.log").write_text("remote: Permission to push denied by the classifier\nRESULT main-kept-moving\n")
             return 1
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), mock.patch.object(cmd_version.cmd_land, "LOG_DIR", logs), \
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), \
                 mock.patch.object(cmd_version.cmd_land, "command_land", side_effect=land), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(1, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
             wt = self.worktrees / "oc-cut-2026-11-01"

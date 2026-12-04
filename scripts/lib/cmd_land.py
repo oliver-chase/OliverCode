@@ -35,7 +35,6 @@ from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
 from lib import gitfiles
 
-LOG_DIR: Path | None = None  # None means failure_log.home() / "land", which belongs to the user running it
 TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
@@ -81,14 +80,14 @@ class _Stop(Exception):
     """Ends a landing from inside its validation with the result word it carries."""
 
 
-def _validates(wt: Path, log, say=print, after_wait=None) -> bool:
+def _validates(wt: Path, log, after_wait=None) -> bool:
     """Validate up to twice, each run holding a validation turn (#1714), in a temp folder of its own and held to the runner's time limit (#1615). Every
     line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
     `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log (#1730)."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
         log.flush()
-        say(line, flush=flush)
+        print(line, flush=flush)
 
     for _ in range(2):
         with agent_loop.turn(waiting) as (waited, env):
@@ -102,7 +101,7 @@ def _validates(wt: Path, log, say=print, after_wait=None) -> bool:
                         log.write(line)
                         output.append(line)
                         if line.startswith(PROGRESS):
-                            say(line.rstrip("\n"), flush=True)
+                            print(line.rstrip("\n"), flush=True)
                     code = proc.wait()
                 if proc.timed_out:
                     log.write(f"validate: ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped.\n")
@@ -934,7 +933,7 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
     return "main-kept-moving", ""
 
 
-def stack(items: list[tuple[Path, str]], say=print) -> bool:
+def stack(items: list[tuple[Path, str]]) -> bool:
     """Stack the commits of several finished stories on the landing branch in a scratch worktree, run the repo's quick validation once on the stack,
     and record that pass for the tree after each story, so each story's own land reuses it and validates nothing again (#1317). The stories' worktrees are
     never touched. A story whose commits conflict with the stack is left out and lands alone. Returns True when two or more stories stacked and the
@@ -956,14 +955,14 @@ def stack(items: list[tuple[Path, str]], say=print) -> bool:
                 head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
                 if not first or not head or gitfiles.run(scratch, "cherry-pick", f"{first}..{head}").returncode:
                     gitfiles.run(scratch, "cherry-pick", "--abort")
-                    say(f"Story #{story} does not stack on the others, so it lands alone.")
+                    print(f"Story #{story} does not stack on the others, so it lands alone.")
                     continue
                 trees.append(gitfiles.run(scratch, "rev-parse", "HEAD^{tree}").stdout.strip())
             if len(trees) < 2:
                 return False
             link_venv(main, scratch)
             passed, tail = agent_loop.validate(scratch)
-            say(f"A batch of {len(trees)} stories {'passed' if passed else 'failed'} its one validation." + ("" if passed else f"\n{tail}"))
+            print(f"A batch of {len(trees)} stories {'passed' if passed else 'failed'} its one validation." + ("" if passed else f"\n{tail}"))
             if passed:
                 for tree in trees[:-1]:
                     validated.record(scratch, tree)
@@ -1000,7 +999,7 @@ def _repo_name(wt: Path) -> str:
 
 
 def log_dir() -> Path:
-    return LOG_DIR or failure_log.home() / "land"
+    return failure_log.home() / "land"
 
 
 def cut_running(directory: Path) -> int | None:
@@ -1169,83 +1168,83 @@ def _size_refusal(wt: Path, slug: str) -> str:
     return f"No file is unread since it changed, and the tracked files hold {lines} lines" + (f", within the epic's goal of {goal}." if goal is not None else ".")
 
 
-def promote(repo: Path, say=print) -> int:
+def promote(repo: Path) -> int:
     """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within intake.VALIDATION_BUDGET seconds (#1822), so every story keeps its own commit, and label each story it carries `on-main`.
     The stories closed when they landed on staging, so none is reopened or closed again (#1305). Everything that can refuse runs before the push, so a
     refusal leaves main, staging and every label as they were. A label write GitHub refuses after the push is queued for `gh-limit replay` (#1807)."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
     if not staging or not agent_loop.is_engine_repo(repo):
-        say("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
+        print("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")
         return 1
     if slug and run_lock.active(slug):
-        say("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
+        print("Refused: a drain is running in this repo, which would slow the timing. Stop it or wait until it ends.")
         return 1
     if gitfiles.run(repo, "fetch", "-q", "origin").returncode:
-        say("Refused: git fetch origin failed, so staging and main are unknown.")
+        print("Refused: git fetch origin failed, so staging and main are unknown.")
         return 1
     main = "main"  # shortcut: promote targets main by name, the story's own word for it; upgrade when a repo promotes to another branch
     if gitfiles.run(repo, "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{staging}").returncode:
-        say(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. Merge {main} into {staging} first.")
+        print(f"Refused: origin/{main} has a commit origin/{staging} lacks, so nothing was pushed. Merge {main} into {staging} first.")
         return 1
     ahead = gitfiles.run(repo, "log", "--reverse", "--no-merges", "--format=%s", f"origin/{main}..origin/{staging}").stdout.splitlines()
     if not ahead:
-        say(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
+        print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
     head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
     why = _ci_refusal(slug, head)
     if why:
-        say(why)
+        print(why)
         return 1
     stories = list(dict.fromkeys(m.group(1) for s in ahead if (m := re.search(r"\(#(\d+)\)\s*$", s))))
     with tempfile.TemporaryDirectory(prefix="olivercode-promote-") as tmp:
         wt = Path(tmp)
         try:
             if gitfiles.run(repo, "worktree", "add", "-q", "--detach", str(wt), head).returncode:
-                say("Refused: a worktree for the promotion could not be made.")
+                print("Refused: a worktree for the promotion could not be made.")
                 return 1
             link_venv(repo, wt)
             audited = _size_refusal(wt, slug)
-            say(audited)
+            print(audited)
             if audited.startswith("Refused"):
                 return 1
             rehearsed, said = _rehearse_upgrade(repo, wt, head)
             if not rehearsed:
-                say(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
+                print(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
                 return 1
             began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
             passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
             if not passed:
-                say(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
+                print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
                 return 1
             took, limit = time.monotonic() - began[0], intake.VALIDATION_BUDGET
             if took > limit:
-                say(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
+                print(f"Refused: the validation of {staging} took {math.ceil(took)} seconds, over the {limit}-second limit, so nothing was promoted.")
                 return 1
             env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
             old = gitfiles.run(repo, "rev-parse", f"origin/{main}").stdout.strip()
             archive = f"archive/{main}-{time.strftime('%Y-%m-%d')}"
             if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                say(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
+                print(f"The tag {archive} could not be pushed, so main's old head is tagged {archive}-{old[:8]}.")
                 archive += f"-{old[:8]}"  # the day's tag may be taken by an earlier promote, so this one takes a name of its own
                 if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{old}:refs/tags/{archive}"], env=env, capture_output=True, text=True).returncode:
-                    say(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
+                    print(f"Refused: the tag {archive} could not be pushed at main's old head, so main was not moved and nothing was promoted.")
                     return 1
             if subprocess.run(["git", "-C", str(wt), "push", "origin", f"{head}:refs/heads/{main}"], env=env, capture_output=True, text=True).returncode:
-                say(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
+                print(f"Refused: origin/{main} moved or rejected the push, so nothing was promoted. Run promote again.")
                 return 1
             names = ", ".join(f"#{n}" for n in stories) or "no numbered story"
-            say(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
+            print(f"{main} fast-forwarded to {head[:8]}, which carries {names}.")
             unlabeled = [n for n in stories if _gh(f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main") is None]
             if unlabeled:
                 try:
                     for n in unlabeled:
                         gh_budget.enqueue(["gh", "api", f"repos/{slug}/issues/{n}/labels", "-f", "labels[]=on-main"], cwd=str(repo))
                 except OSError:
-                    say("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
+                    print("These stories lack on-main (GitHub may be rate limited; queue with `olivercode gh-limit queue -- gh ...`): " + ", ".join(f"#{n}" for n in unlabeled))
                     return 1
-                say(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
+                print(f"{len(unlabeled)} refused on-main label write(s) are queued: send them with `olivercode gh-limit replay`.")
                 return 0
-            say(f"{len(stories)} stories carry on-main.")
+            print(f"{len(stories)} stories carry on-main.")
             return 0
         finally:
             gitfiles.run(repo, "worktree", "remove", "--force", tmp)
