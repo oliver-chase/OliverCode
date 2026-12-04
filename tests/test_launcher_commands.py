@@ -315,6 +315,16 @@ class TestUninstall(HomeCase):
         self.assertFalse((self.claude / "VOICE.md").is_symlink())
         self.assertEqual(json.loads((self.claude / "settings.json").read_text()), {"model": "opus"})
 
+    def test_removes_the_design_link_install_made_from_a_custom_design_file(self):
+        own = self.tmp / "my-design.md"
+        own.write_text("design\n")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_DESIGN_FILE": str(own)}):
+            self._quiet(cmd_install.command_install)
+            self.assertEqual((self.claude / "DESIGN.md").resolve(), own.resolve())
+            self.assertEqual(self._quiet(cmd_install.command_uninstall), 0)
+        self.assertFalse((self.claude / "DESIGN.md").is_symlink())
+        self.assertTrue(own.exists())
+
     def test_restores_the_rules_install_backed_up(self):
         self.claude.mkdir(parents=True)
         (self.claude / "CLAUDE.md").write_text("my existing rules\n", encoding="utf-8")
@@ -331,11 +341,11 @@ class TestUninstall(HomeCase):
         (self.claude / "skills" / "vendor-skill").mkdir(parents=True)
         (self.claude / "skills" / "their-skill").symlink_to(elsewhere / "their-skill")
         self._quiet(cmd_install.command_install)
-        for name in ("CLAUDE.md", "VOICE.md"):  # the owner re-pointed both after install
+        for name in ("CLAUDE.md", "VOICE.md", "DESIGN.md"):  # the owner re-pointed all three after install
             (self.claude / name).unlink()
             (self.claude / name).symlink_to(elsewhere / "rules.md")
         self._quiet(cmd_install.command_uninstall)
-        for name in ("CLAUDE.md", "VOICE.md"):
+        for name in ("CLAUDE.md", "VOICE.md", "DESIGN.md"):
             self.assertEqual((self.claude / name).resolve(), (elsewhere / "rules.md").resolve(), name)
         self.assertEqual((self.claude / "skills" / "their-skill").resolve(), (elsewhere / "their-skill").resolve())
         self.assertTrue((self.claude / "skills" / "vendor-skill").is_dir())
