@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from _support import temp_dir  # noqa: E402
+from _support import REPO_ROOT, temp_dir  # noqa: E402
 from lib import cmd_install, local_config  # noqa: E402
 
 
@@ -155,3 +155,24 @@ class ConvergeLocalConfig(unittest.TestCase):
         cmd_install._converge_local_config()
         self.assertEqual(cmd_install._converge_local_config(), [])
         self.assertEqual(len(list((self.home / "backups").iterdir())), 1)
+
+
+class VoiceFile(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.object(local_config, "LOCAL_FILE", self.home / "olivercode.local.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+    def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):
+            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
+        mine = self.home / "mine.md"
+        mine.write_text("my voice")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(mine)}):
+            self.assertEqual(local_config.voice_file(), mine)
+
+    def test_a_missing_owner_file_falls_back_to_the_shipped_voice(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(self.home / "none.md")}):
+            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")

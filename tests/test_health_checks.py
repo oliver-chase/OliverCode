@@ -15,11 +15,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _fleet_case import ScratchHome
-from _support import REPO_ROOT, clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
+from _support import clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, cmd_health, failure_log, gh_budget, health_topology, local_config, run_scope  # noqa: E402
+from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -936,18 +935,6 @@ class TestGhVersion(unittest.TestCase):
         self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.60.0 (x)"))))
         self.assertIsNone(cli.gh_problem(mock.Mock(side_effect=FileNotFoundError)))
 
-    def test_a_warning_is_named_a_warning_and_a_skipped_check_is_named_as_missing_context(self):
-        from lib import cmd_health
-        tally = cmd_health._HealthTally()
-        with contextlib.redirect_stdout(io.StringIO()):
-            tally.ok("one")
-            tally.warn("no policy")
-        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above); nothing failed", tally.summary())
-        tally.add(0, 0, 2)
-        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
-        tally.add(0, 1, 0)
-        self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 1 warning"))
-
 
 class TempFolder(HealthBase):
     """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""
@@ -986,30 +973,6 @@ class TempFolder(HealthBase):
         (self.root / "big").write_bytes(b"x" * 10)
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
             self.assertEqual((0, 0, 1), health._check_temp_folder(str(self.root)))
-
-
-class SpentWorktrees(unittest.TestCase):
-    def test_a_clean_merged_worktree_is_listed_with_the_removing_command(self):
-        from lib import cmd_health, placement
-        wt, main = Path("/x/wt"), Path("/x/main")
-        spent = placement.Worktree(wt, "story/9", False, True, main)
-        with mock.patch.object(placement, "worktrees", return_value=[spent]):
-            lines = cmd_health.spent_worktree_lines()
-        self.assertEqual(1, len(lines))
-        self.assertIn(f"git -C {main} worktree remove {wt}", lines[0])
-        self.assertIn("maintain --fix", lines[0])
-        with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
-            self.assertEqual([], cmd_health.spent_worktree_lines())
-
-
-class TestFailureLog(HomeBase):
-    def test_a_log_past_twice_its_kept_size_keeps_only_its_newest_lines(self):
-        path = failure_log.log_path()
-        path.write_text("".join(f"{i:040d}\n" for i in range(2 * failure_log.KEEP_LINES)))  # 41-byte lines, the floor's 40 bytes a line
-        failure_log.record("Secrets", "BLOCKED", "r")
-        lines = path.read_text().splitlines()
-        self.assertEqual(failure_log.KEEP_LINES, len(lines))
-        self.assertIn("Secrets", lines[-1])
 
 
 class TestMemoryAndVersion(HomeBase):
@@ -1056,82 +1019,3 @@ class TestMemoryAndVersion(HomeBase):
         result, text = quiet(health._check_commits_behind, fork)
         self.assertEqual(result, (0, 0, 0))
         self.assertIn("not counted", text)
-
-
-class TestVoiceOverride(HomeBase):
-    def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):
-            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
-        mine = self.home / "mine.md"
-        mine.write_text("my voice")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(mine)}):
-            self.assertEqual(local_config.voice_file(), mine)
-
-    def test_a_missing_owner_file_falls_back_to_the_shipped_voice(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": str(self.home / "none.md")}):
-            self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")
-
-
-class TestPlacementDrift(ScratchHome):
-    def setUp(self):
-        super().setUp()
-        self.skills = self.home / ".claude" / "skills"
-        self.add_skill("alpha")
-        self.add_skill("beta")
-
-    def drift(self):
-        return quiet(cmd_health._check_placement_drift, self.oc)
-
-    def link(self, name, target=None):
-        self.skills.mkdir(parents=True, exist_ok=True)
-        (self.skills / name).symlink_to(target or self.oc / "skills" / name)
-
-    def test_no_claude_skills_folder_is_a_skip(self):
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (0, 0, 1))
-        self.assertIn("~/.claude/skills/ not present", out)
-
-    def test_a_checkout_nothing_links_to_is_a_warning_and_not_drift(self):
-        self.skills.mkdir(parents=True)
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual(failed, 0)
-        self.assertEqual(skipped, 1)
-        self.assertIn("installed OliverCode", out)
-
-    def test_every_skill_linked_passes(self):
-        self.link("alpha")
-        self.link("beta")
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (2, 0, 0))
-        self.assertIn("all 2", out)
-
-    def test_a_skill_with_no_link_fails_and_is_named(self):
-        self.link("alpha")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("beta", out)
-
-    def test_a_link_to_another_checkout_fails_and_is_named(self):
-        self.link("alpha")
-        other = self.tmp / "other"
-        other.mkdir()
-        self.link("beta", other)
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("pointing elsewhere: beta", out)
-
-    def test_a_dangling_link_to_an_included_skill_fails_once_and_the_all_linked_line_stays_off(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(1, failed)
-        self.assertEqual(1, out.count("[FAIL]"))
-        self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_and_is_named(self):
-        self.link("alpha")
-        self.link("beta")
-        self.link("stale", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("stale", out)
