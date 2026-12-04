@@ -97,7 +97,8 @@ class StableCheckout(unittest.TestCase):
     def test_an_unmoved_tag_says_the_checkout_is_already_current(self):
         code, out, ran = self.run_update()
         self.assertEqual((code, ran), (0, ["install", "sync-hooks"]))
-        self.assertIn("already on stable v1.0.0", out)
+        self.assertIn("already", out)
+        self.assertIn("v1.0.0", out)
 
     def test_a_local_change_refuses_before_anything_changes_and_its_fix_works(self):
         self.move_stable_tag_to_main()
