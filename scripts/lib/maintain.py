@@ -1060,7 +1060,7 @@ def report(problems: list[Problem], fix: bool) -> int:
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)
-    if left:  # a run that leaves no failure prints nothing; the log still records it
+    if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back (#1832); the log still records it
         print(text)
     log = failure_log.home() / "maintenance.log"
     log.parent.mkdir(parents=True, exist_ok=True)
