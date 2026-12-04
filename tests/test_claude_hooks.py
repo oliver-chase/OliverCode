@@ -340,7 +340,8 @@ class TestSessionCheck(RepoCase):
         (self.repo / "fresh.txt").write_text("x")
         text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("2 uncommitted file(s), the oldest edit 12 days old", text)
-        self.assertIn("commit -m WIP", text)
+        self.assertIn("(#<story>)", text)
+        self.assertNotIn("-m WIP", text)
         self.assertIn("clean -fd", text)
         old.unlink()  # every changed file is now fresh
         self.assertNotIn("uncommitted", " ".join(session.notes(self.repo, self.claude)))

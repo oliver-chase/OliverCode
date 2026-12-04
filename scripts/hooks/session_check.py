@@ -77,7 +77,7 @@ def old_changes(root: Path) -> list[str]:
     if days < 2:
         return []
     return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
-            f"Land them with `git -C {root} add -A && git -C {root} commit -m WIP` on a story branch, "
+            f"Land them with `git -C {root} add -A && git -C {root} commit -m 'Describe the change (#<story>)'` on a story branch, "
             f"or discard them with `git -C {root} reset --hard && git -C {root} clean -fd`."]
 
 

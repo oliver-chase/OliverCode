@@ -133,6 +133,9 @@ class TestDispatch(DispatchCase):
             code, _, _ = self.run_dispatch()
         self.assertEqual((0, [77, 78]), (code, [c.args[1]["number"] for c in w.call_args_list]))
         self.assertEqual({}, run_lock.active("o/r"))
+        with mock.patch.object(cmd_drain, "work_story", side_effect=lambda io, s, st: (s["number"] == 77, 1) if queues_78(io, s, st) else None), mock.patch.object(cmd_dispatch, "read_story", side_effect=lambda r, s, n: (dict(STORY, number=n), "")):
+            code, _, _ = self.run_dispatch()  # the queued 78 fails after 77 closes
+        self.assertEqual(1, code)
 
     def test_a_dispatch_cut_short_prints_the_queued_stories_it_never_ran_and_why(self):
         """#1881"""

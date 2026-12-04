@@ -138,8 +138,12 @@ if ! grep -qF 'Pre-commit hook: public repos' "$HOOK_DIR/pre-commit" 2>/dev/null
   echo "  Gate 4 not needed (no public pre-commit hook beside this one)."
 else
 {{PII_ROWS}}
-  # The publicAddresses list as HEAD holds it, read as the pre-commit hook's gate_list reads it.
-  PUBLIC_ADDRESSES="$(git show HEAD:docs/PII-GATE.json 2>/dev/null | tr '\n' ' ' \
+  # The publicAddresses list as each pushed commit holds it, read as the pre-commit hook's gate_list reads it.
+  PUBLIC_ADDRESSES="$(while read -r local_ref local_sha remote_ref remote_sha; do
+      [ -z "$local_ref" ] && continue
+      [ "$local_sha" = "$ZERO_SHA" ] && continue
+      git show "$local_sha:docs/PII-GATE.json" 2>/dev/null
+    done <<< "$PUSH_INPUT" | tr '\n' ' ' \
     | sed -n 's/.*"publicAddresses"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
     | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)"
   # Every remote's tracking refs count, because a commit any remote holds is already published.

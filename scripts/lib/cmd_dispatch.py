@@ -330,7 +330,7 @@ def command_dispatch(argv: list[str], runner=gh, busy=None, clock=None, repo=Non
                         stories.append(st)
                 for nxt in sorted(stories, key=open_issues.rank):
                     if not live_claim(slug, nxt["number"], nxt, clock()):
-                        _build(io, cmd_drain, nxt, nxt["number"], placement_config().worktrees / f"{repo.name}-{nxt['number']}")
+                        code = _build(io, cmd_drain, nxt, nxt["number"], placement_config().worktrees / f"{repo.name}-{nxt['number']}") or code
             return code
     finally:
         if left := run_lock.release(slug, pid):  # stories queued after the last release were never run
