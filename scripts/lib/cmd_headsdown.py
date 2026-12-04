@@ -11,7 +11,7 @@ wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py), and one more call checks
 a rewrite before it replaces a body (#1657). Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
 backlog (#1667, settle_stopped.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. It promotes and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
+reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready (#2040), and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662), with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
@@ -128,6 +128,25 @@ class Io:
             board.set_card(n, {"status": "Ready"})
             print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
         board.send_cards()
+
+    def promote(self, repo: dict) -> list[int]:
+        """Move the repo's Backlog stories that are not epics and not owner-gated to Ready before its first drain, and name them (#2040). The rest stay in Backlog, and the report names them."""
+        try:
+            stories, why = self.open_stories(repo)
+        except Exception as exc:  # noqa: BLE001 -- a board that raises never ends the run
+            stories, why = None, f"{type(exc).__name__}: {exc}"
+        if stories is None:
+            print(f"{repo['slug']} keeps its Backlog: its stories were not read, since {why}.")
+            return []
+        numbers = [s["number"] for s in stories if s.get("status") == "Backlog" and not cmd_drain.is_epic(s) and not cmd_drain.owner_gated(s)]
+        if not numbers:
+            return []
+        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        for n in numbers:
+            board.set_card(n, {"status": "Ready"})
+        board.send_cards()
+        print(f"{repo['slug']} moves {', '.join(f'#{n}' for n in numbers)} from Backlog to Ready before its first drain.")
+        return numbers
 
     def goal(self, record: dict) -> dict:
         """Judge the run's stated goal as it ends (#1658). A fault in the check never fails the run, and the report says the goal is unknown."""
@@ -432,8 +451,9 @@ def run(io=None) -> int:
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
     counted: set[str] = set()
     offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
-    for repo in record["repos"]:  # each repo's backlog is groomed before the first drain starts (#1667)
+    for repo in record["repos"]:  # each repo's backlog is groomed before the first drain starts (#1667), and its Backlog stories a drain can build go to Ready (#2040)
         io.groom(record, repo, partial(may_review, io, record, counted, ""))
+        io.promote(repo)
     while True:
         record["beat"] = io.now()
         for repo in record["repos"]:  # every ended drain is taken in before any starts, so none starts against a limit another repo's drain just met
