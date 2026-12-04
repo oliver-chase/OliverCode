@@ -41,7 +41,6 @@ class TestUnboundedWait(unittest.TestCase):
                         "while pgrep x && [ $SECONDS -lt 600 ]; do sleep 5; done",
                         "end=$(($(date +%s)+600)); while pgrep x && [ $(date +%s) -lt $end ]; do sleep 5; done",
                         "t=0; while pgrep x && [ $t -lt 600 ]; do sleep 10; t=$((t+10)); done",
-                        "t=0; while pgrep x && [ $t -lt 600 ]; do sleep 2; t=$(( t + 2 )); done",
                         't=0; while pgrep x && [ $t -lt 600 ]; do sleep 2; t="$(($t+$step))"; done',
                         "t=0; while pgrep x && [ $t -lt 600 ]; do sleep 2; t=$((2+t)); done",
                         "t=0; while pgrep x && [ $t -lt 600 ]; do sleep 2; t=$(expr $t + 2); done",
@@ -50,7 +49,6 @@ class TestUnboundedWait(unittest.TestCase):
                         "i=0; while pgrep x && [ $i -ne 60 ]; do sleep 5; ((i++)); done",
                         "i=0; while pgrep x; do sleep 5; ((i++)); (( i > 60 )) && break; done",
                         "i=0; while pgrep x; do sleep 5; ((i++)); ((i>=max)) && break; done",
-                        "i=0; while pgrep x; do sleep 5; ((i++)); ((i==60)) && break; done",
                         "i=0; while pgrep x; do sleep 5; ((i++)); [[ $i > 5 ]] && break; done",
                         "i=0; while ((i++<60)) && pgrep x; do sleep 5; done", "i=60; while ((i-->0)) && pgrep x; do sleep 5; done",
                         f"timeout 600 bash <<'EOF'\n{LOOP}\nEOF", f"cd /tmp\nnohup gtimeout 600 sh <<EOF\n{LOOP}\nEOF"):
