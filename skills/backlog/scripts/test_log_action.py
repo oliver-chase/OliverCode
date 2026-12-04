@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -322,3 +323,45 @@ class WritesAreCounted(unittest.TestCase):
                 self.send(writes)
                 # the session's run leaves out the guard's one of its two writes, and the drain's records its one
                 self.assertEqual((writes + 1, len(seeded) + 1), (self.sent.call_count, len(self.stamps())))
+
+
+class ClaimRace(unittest.TestCase):
+    def test_only_the_earliest_claim_builds(self):
+        comments = []
+        lock = threading.Lock()
+
+        def runner(args):
+            if reply := access(args):
+                return reply
+            with lock:
+                if "-f" in args:
+                    comments.append(args[2].removeprefix("body="))
+                    return subprocess.CompletedProcess([], 0, "https://example.invalid/c\n", "")
+                return subprocess.CompletedProcess([], 0, "".join(json.dumps({"body": b, "author_association": "OWNER"}) + "\n" for b in comments), "")
+
+        codes = {}
+
+        def claim(name):
+            def go():
+                codes[name] = la.main(["--repo", "o/r", "--story", "9", "--agent", name, "--role", "claim"], runner=runner,
+                                      out=mock.MagicMock(), err=mock.MagicMock())
+            return go
+        threads = [threading.Thread(target=claim(name)) for name in ("a", "b")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual([0, 1], sorted(codes.values()))
+
+    def test_a_dead_claim_is_replaced_and_a_refresh_stands(self):
+        old = la.build_claim("a", datetime(2026, 11, 17, 8, 0, tzinfo=timezone.utc))
+        new = la.build_claim("b", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
+        refresh = la.build_claim("a", datetime(2026, 11, 17, 11, 30, tzinfo=timezone.utc))
+        now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
+
+        def status(*bodies):
+            text = "".join(json.dumps({"body": b, "author_association": "OWNER"}) + "\n" for b in bodies)
+            return la.claim_status("o/r", 9, lambda _a: subprocess.CompletedProcess([], 0, text, ""), now)
+        self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))
+        self.assertTrue(status(new, refresh).startswith("claimed by b"))
+        self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))

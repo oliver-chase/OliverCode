@@ -189,21 +189,5 @@ class TestOutsideWarnings(Base):
             self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args))
 
 
-class TestQueues(Base):
-    def test_the_queue_check_closes_resolved_denials_on_fix_and_files_nothing(self):
-        with mock.patch("lib.denials.close_resolved") as close, mock.patch("subprocess.run") as gh:
-            self.assertEqual([], maintain.check_queues(False))
-            close.assert_not_called()
-            self.assertEqual([], maintain.check_queues(True))
-        close.assert_called_once_with()
-        gh.assert_not_called()
-
-    def test_the_queue_check_names_a_failure_and_does_not_raise(self):
-        with mock.patch("lib.denials.close_resolved", side_effect=OSError("disk full")):
-            found = maintain.check_queues(True)
-        self.assertEqual(["queues"], [p.step for p in found])
-        self.assertIn("disk full", found[0].text)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from _support import access, REPO_ROOT, temp_dir
+from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -94,44 +94,6 @@ class QueueAndTimings(StateCase):
             self.assertEqual(1, len(posted))
             self.assertEqual(1000.0 + 3600, io.claimed_at[5])
         self.assertIn("agent-x", cmd_dispatch._local_claim("o/r", 5, 1000.0 + 3700))
-
-
-class ClaimRace(unittest.TestCase):
-    def test_only_the_earliest_claim_builds(self):
-        comments = []
-        lock = threading.Lock()
-
-        def runner(args):
-            if reply := access(args):
-                return reply
-            with lock:
-                if "-f" in args:
-                    comments.append(args[2].removeprefix("body="))
-                    return subprocess.CompletedProcess([], 0, "https://example.invalid/c\n", "")
-                return subprocess.CompletedProcess([], 0, "".join(json.dumps({"body": b, **OWN}) + "\n" for b in comments), "")
-
-        codes = {}
-
-        def claim(name):
-            def go():
-                codes[name] = log_action.main(["--repo", "o/r", "--story", "9", "--agent", name, "--role", "claim"], runner=runner,
-                                              out=mock.MagicMock(), err=mock.MagicMock())
-            return go
-        together(claim("a"), claim("b"))
-        self.assertEqual([0, 1], sorted(codes.values()))
-
-    def test_a_dead_claim_is_replaced_and_a_refresh_stands(self):
-        old = log_action.build_claim("a", datetime(2026, 11, 17, 8, 0, tzinfo=timezone.utc))
-        new = log_action.build_claim("b", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
-        refresh = log_action.build_claim("a", datetime(2026, 11, 17, 11, 30, tzinfo=timezone.utc))
-        now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
-
-        def status(*bodies):
-            text = "".join(json.dumps({"body": b, **OWN}) + "\n" for b in bodies)
-            return log_action.claim_status("o/r", 9, lambda _a: subprocess.CompletedProcess([], 0, text, ""), now)
-        self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))
-        self.assertTrue(status(new, refresh).startswith("claimed by b"))
-        self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))
 
 
 class ClaimAuthors(StateCase):
