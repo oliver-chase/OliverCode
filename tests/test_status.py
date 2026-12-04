@@ -941,13 +941,13 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertNotIn("unverified", self.report(met))
 
     def test_where_we_need_you_gives_what_waits_and_a_recommendation_or_says_unknown(self):
-        long = "Which plan, given that " + "the team has asked for each option to be weighed again " * 3 + "and mail kiana@example.test waits?"
+        long = "Which plan, given that " + "the team has asked for each option to be weighed again " * 3 + "and mail person@example.test waits?"
         queued = [{"id": 3, "step": "Pick a plan", "story": 7, "key": "policy-stop:o/a#7"},
                   {"id": 4, "step": "Sign in", "after": "publishes the page", "tab": "https://example.test/in", "recommend": "Use the team account"},
                   {"id": 5, "step": long, "story": 7, "key": "policy-stop:o/a#7"}, {"id": 6, "step": "Just ask."}]
         need = self.part(self.report(self.record(release="a patch release"), queued=queued), "Where we need you")
-        self.assertIn(f"- Question 5: {long.replace('kiana@example.test', '(email left out)')} Waits on it: story #7 in o/a.", need)
-        self.assertNotIn("kiana@", need)
+        self.assertIn(f"- Question 5: {long.replace('person@example.test', '(email left out)')} Waits on it: story #7 in o/a.", need)
+        self.assertNotIn("person@", need)
         self.assertIn("- Question 6: Just ask.", need.splitlines())
         self.assertIn("- Question 3: Pick a plan. Waits on it: story #7 in o/a. Recommendation: unknown.", need)
         self.assertIn("Waits on it: publishes the page. Recommendation: Use the team account (unverified).", need)
