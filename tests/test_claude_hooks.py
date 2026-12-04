@@ -200,6 +200,8 @@ class TestUpdateNotice(unittest.TestCase):
         self.assertEqual(line, out["systemMessage"])
         self.assertIn(line, out["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("systemMessage", session.payload(["OliverCode session check: other"], ["other"]))
+        inside = "Run `git checkout main`, then run `olivercode update`"  # a note that holds the command in its own text is not the update line
+        self.assertNotIn("systemMessage", session.payload([inside], [inside]))
 
     def commit(self, repo, name):
         (repo / name).write_text(name)

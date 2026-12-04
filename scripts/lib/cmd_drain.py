@@ -17,7 +17,7 @@ import threading
 import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
@@ -63,6 +63,7 @@ def is_audit(issue: dict) -> bool:
 
 
 NO_AREA = "it names no Files area"
+LARGE = ("L", "XL")  # the text Sizes one builder cannot take
 PARKED = re.compile(r"shares [^\n]* in its Files area|Size \w+ is too large for one builder", re.I)
 RETURNED = "Back to Ready:"
 HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back (#1474)
@@ -169,7 +170,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
         needs.append("a Size of XS, S or M (it has none)")
     if needs:  # every missing card field in one line, so one round of edits is enough (#1511)
         return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
-    if (size := intake.size_of(issue)) in ("L", "XL"):  # the text's Size routes the builder, so it also decides the refusal (#1342)
+    if (size := intake.size_of(issue)) in LARGE:  # the text's Size routes the builder, so it also decides the refusal (#1342)
         return "size", f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:
@@ -924,7 +925,7 @@ class Io:
 
     def claim_body(self, now: float) -> str:
         """The claim comment for time `now`."""
-        return cmd_dispatch.log_action.build_claim(self.agent, cmd_dispatch.datetime.datetime.fromtimestamp(now, cmd_dispatch.datetime.timezone.utc))
+        return cmd_dispatch.log_action.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
 
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
@@ -947,7 +948,7 @@ class Io:
             self.claimed_at.pop(n, None)
         why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
         if not why:
-            stamp = cmd_dispatch.datetime.datetime.now(cmd_dispatch.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             try:
                 cmd_dispatch.log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
                                                      self.api)
@@ -1277,11 +1278,11 @@ def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict
     return rows
 
 
-def stop_builders(io, running: dict, reasons: dict | None = None) -> None:
+def stop_builders(io, running: dict, reasons: dict) -> None:
     """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim (#1076). Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
-        for effect in (lambda: io.keep_open(n, (reasons or {}).get(n, "drain was stopped before the builder landed")), lambda: io.release(n)):
+        for effect in (lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n)):
             try:
                 effect()
             except Exception:
@@ -1494,7 +1495,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if issue.get("status") == "Backlog" and issue["number"] not in unparked and not owner_gated(issue):  # a story parked for an overlap or a Size returns once that cause is gone (#1348)
                     unparked.add(issue["number"])
                     cause = io.parked_for(issue["number"])
-                    if cause and not (cause == "size" and intake.size_of(issue) in ("L", "XL")):
+                    if cause and not (cause == "size" and intake.size_of(issue) in LARGE):
                         io.set_card(issue["number"], {"status": "Ready"})
                         io.comment(issue["number"], f"{RETURNED} " + ("the drain builds stories that share files one after the other." if cause == "overlap" else f"its text Size {intake.size_of(issue)} fits one builder."))
                         issue["status"] = "Ready"
