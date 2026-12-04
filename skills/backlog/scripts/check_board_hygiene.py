@@ -182,7 +182,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
     """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
     own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
     or the web has none, and skipped the QA, live and hook or job checks (#836). An issue closed as not planned is a
-    duplicate whose findings moved to a surviving story, so it is skipped (#1074). A null or absent key switches the
+    duplicate whose findings moved to a surviving story, so it needs no such comment, only a reason: its last own comment names a replacement story or a finding (#1074, #2043). A null or absent key switches the
     dimension off, and a failed read exits so a cut-short read can never pass as clean."""
     start = config.get("closeGateFromIssue")
     if start is None:
@@ -199,14 +199,15 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
         if (c.get("repository") or own).lower() != own.lower():
             continue
         try:
-            if closed_as_not_planned(own, number, runner):
-                continue
-            data, _ = cs.fetch(own, number, runner)
+            not_planned = closed_as_not_planned(own, number, runner)
+            mine = own_comments(cs.fetch(own, number, runner)[0])
         except (RuntimeError, ValueError) as exc:
             sys.exit(f"cannot read #{number} to check how it closed: {exc}")
-        if not cs.closed_by_script(own_comments(data)):
-            problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed without complete_story.py. "
-                            f"Fix: reopen #{number} and run complete_story.py --story {number} --config CONFIG --evidence TEXT")
+        if not_planned:  # shortcut: any "#N" or "finding" in the last own comment counts as a reason, upgrade when a bare number passes as one
+            if not (mine and re.search(r"#\d+|\bfindings?\b", mine[-1]["body"], re.IGNORECASE)):
+                problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed as not planned with no reason. Fix: comment on #{number} naming its replacement story or finding")
+        elif not cs.closed_by_script(mine):
+            problems.append(f"#{number} \"{c.get('title', '')[:50]}\": closed without complete_story.py. Fix: reopen #{number} and run complete_story.py --story {number} --config CONFIG --evidence TEXT")
     return problems
 
 
