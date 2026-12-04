@@ -27,11 +27,10 @@ class TestOcPaths(RepoCase):
         (self.repo / "CLAUDE.md").write_text(text)
         return check_references(self.repo)[1]
 
-    def test_a_broken_oc_path_fails(self):
-        self.assertEqual(1, len(self.check(f"Read {BT}$OC/docs/MISSING.md{BT} first.\n")))
-
-    def test_a_real_oc_path_passes(self):
-        self.assertEqual([], self.check(f"Read {BT}$OC/docs/REAL.md{BT} first.\n"))
+    def test_an_oc_path_fails_only_when_no_file_in_this_repo_has_it(self):
+        for path, broken in (("MISSING.md", 1), ("REAL.md", 0)):
+            with self.subTest(path=path):
+                self.assertEqual(broken, len(self.check(f"Read {BT}$OC/docs/{path}{BT} first.\n")))
 
     def test_a_skills_test_fixture_path_is_not_a_claim_about_this_repo(self):
         test = self.repo / "skills" / "audit" / "scripts" / "test_audit.py"

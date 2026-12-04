@@ -45,26 +45,21 @@ class CheckRepo(ScratchCheck):
         self.assertEqual(0, done.returncode)
         self.assertIn("[SKIP]", done.stdout)
 
-    def test_a_tracked_archive_directory_fails(self):
-        self.add("archive/old.md", "# Old\n")
-        result = self.run_check()
-        self.assertEqual(1, result.returncode)
-        self.assertIn("archive/old.md", result.stdout)
-
-    def test_a_file_that_marks_itself_historical_fails(self):
-        self.add("notes.md", "Status: SUPERSEDED\n\nOld text.\n")
-        self.assertIn("notes.md", self.run_check().stdout)
-
-    def test_a_python_syntax_error_fails(self):
-        self.add("broken.py", "def (:\n")
-        result = self.run_check()
-        self.assertEqual(1, result.returncode)
-        self.assertIn("syntax error in", result.stdout)
-
-    def test_a_lib_module_no_test_mentions_fails(self):
-        self.add("scripts/lib/orphan.py", "X = 1\n")
-        self.add("tests/test_other.py", "import unittest\n")
-        self.assertIn("scripts/lib/orphan.py", self.run_check().stdout)
+    def test_each_failing_file_fails_the_check_and_is_named(self):
+        cases = (
+            ("archive/old.md", "# Old\n", "archive/old.md"),  # a tracked archive directory
+            ("notes.md", "Status: SUPERSEDED\n\nOld text.\n", "notes.md"),  # a file that marks itself historical
+            ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
+            ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module no test mentions
+        )
+        for rel, text, named in cases:
+            with self.subTest(rel=rel):
+                self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
+                self.add(rel, text)
+                self.add("tests/test_other.py", "import unittest\n")
+                result = self.run_check()
+                self.assertEqual(1, result.returncode)
+                self.assertIn(named, result.stdout)
 
     def test_a_typescript_file_over_400_lines_fails_unless_it_is_a_test_file(self):
         self.add("big.ts", "x\n" * 401)
