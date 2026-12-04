@@ -792,6 +792,16 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(1, out.count(f"Waiting {why}."))
         self.assertEqual([("waiting", why)], [r for r in rows if r[0] == "waiting"])
 
+    def test_a_failing_base_keeps_waiting_for_a_builder_past_the_usual_limit(self):  # #2028
+        io = FakeIo([issue(1, body="Priority: P0")], cap=[0] * 60 + [1])
+        io.red = ["FAIL: test_x"]
+        naps = []
+        with mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: None):
+            _, out = quiet(cmd_drain.drain, io, cmd_drain.new_state(), sleep=naps.append)
+        self.assertEqual([1], io.started)
+        self.assertGreater(len(naps), cmd_drain.FULL_WAITS)
+        self.assertIn("until the failing base is fixed", out)
+
     def test_a_held_story_is_not_restarted_or_pushed_and_one_comment_holds_the_finding(self):
         io = FakeIo([issue(1)], builds={1: [{"done": False, "held": "scripts/a.py: no test"}]})
         _, _, st = self.run_drain(io)
