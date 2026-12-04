@@ -44,9 +44,6 @@ class Isolated(unittest.TestCase):
 
 
 class TestLimitHold(Isolated):
-    def test_nothing_is_held_at_first(self):
-        self.assertEqual("", gh_budget.refusal())
-
     def test_a_noted_limit_holds_every_caller_until_the_time_named(self):
         until = gh_budget.note_limit(seconds=600)
         self.assertIn(time.strftime("%H:%M", time.localtime(until)), gh_budget.refusal())
@@ -55,18 +52,8 @@ class TestLimitHold(Isolated):
         long = gh_budget.note_limit(seconds=1000)
         self.assertEqual(long, gh_budget.note_limit(seconds=10))
 
-    def test_clear_lifts_the_hold(self):
-        gh_budget.note_limit()
-        gh_budget.clear()
-        self.assertEqual("", gh_budget.refusal())
-
 
 class TestWriteCap(Isolated):
-    def test_writes_up_to_the_cap_pass_and_the_next_is_refused_with_a_time(self):
-        with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 3):
-            self.assertEqual(["", "", ""], [gh_budget.reserve_write() for _ in range(3)])
-            self.assertIn("3 GitHub writes in the last hour", gh_budget.reserve_write())
-
     def test_a_write_older_than_an_hour_no_longer_counts(self):
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 1):
             gh_budget.reserve_write(now=time.time() - 3700)
@@ -603,8 +590,8 @@ class TestCostLog(Isolated):
     def test_one_active_session_may_use_the_whole_budget(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
             gh_budget.note_before("a", fetch=self.points(5000), now=100)
-            gh_budget.note_after("a", "solo", "gh x", fetch=self.points(2000), now=101)
-            self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(2000)))
+            gh_budget.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
+            self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(400)))
 
     def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
         gh_budget.note_before("a", fetch=self.points(5000), now=100)

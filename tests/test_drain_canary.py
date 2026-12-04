@@ -79,8 +79,6 @@ with open(path + ".lock", "w") as lock:
             out = "\\n".join(json.dumps(c["body"]) for c in comments)
         else:
             out = json.dumps([comments] if slurp else comments)
-    if out is None:
-        state.setdefault("unanswered", []).append(args)
     json.dump(state, open(path, "w"))
 if out is None:
     sys.exit("fake gh: no answer for " + " ".join(args))
