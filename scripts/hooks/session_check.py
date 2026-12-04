@@ -13,7 +13,9 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
 - the checkout's install code, hook registrations or shipped skills changed since install last finished, in a session that is not headless (#1824)
 - a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
+- GitHub's shared rate-limit hold is on
 
+A run in this repo that is active adds one line naming its story, since a request is filed as a story and joins the queue (#992).
 The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
 
 In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
@@ -31,6 +33,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import gitfiles  # noqa: E402
 import repo_gates  # noqa: E402
@@ -105,7 +108,6 @@ def digest_notes(cwd: Path) -> list[str]:
         root = repo_gates.repo_root(cwd)
         if not root or not repo_gates.has_gates(root):
             return []
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import cmd_status, repo_state
         slug, path = repo_state.origin(root), cmd_status.digest_path()
         board = next((line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("Board: ")), "") if path.is_file() else ""
@@ -125,7 +127,6 @@ def run_notes(cwd: Path) -> list[str]:
         root = repo_gates.repo_root(cwd)
         if not root:
             return []
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import repo_state, run_lock
         slug = repo_state.origin(root)
         rec = run_lock.active(slug) if slug else {}
@@ -145,7 +146,6 @@ def run_report() -> tuple[str, list[str]]:
     if headless():
         return "", []
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import cmd_status  # before the claim, so a failed import leaves the report unshown
         text = cmd_status.claim_report()
         if not text:
@@ -159,7 +159,6 @@ def run_report() -> tuple[str, list[str]]:
 def placement_notes() -> list[str]:
     """One note naming the repos, worktrees and backups outside repoRoot, or nothing."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import placement
         stray = placement.findings()
     except Exception as exc:  # noqa: BLE001 -- a placement bug never blocks a session
@@ -177,7 +176,6 @@ def job_notes() -> list[str]:
     if headless():
         return []
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib.health_checks import missing_job_lines
         return [f"{line}." for line in missing_job_lines()]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
@@ -188,7 +186,6 @@ def job_notes() -> list[str]:
 def checkout_notes() -> list[str]:
     """Names an OliverCode checkout that holds commits origin/main lacks (#785); runs no git merge, since scheduled maintenance does the fast-forward (#901)."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import main_checkout
         from lib.local_config import OC_ROOT
         ahead = main_checkout.ahead_refusal(OC_ROOT) or main_checkout.stale_refusal(OC_ROOT)  # names the commits an ahead checkout holds, with the command that moves them (#785)
@@ -203,7 +200,6 @@ def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
     if headless():
         return []
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from lib import cmd_install
         behind = cmd_install.install_is_behind(claude_dir, root or Path(__file__).resolve().parent.parent.parent)
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
@@ -286,7 +282,7 @@ def payload(parts: list[str], found: list[str], report: str = "") -> dict:
     system message, since context alone reaches only the model (#1285, #1597). A run's report is a system message too, and its text stays out of the
     context, which gets only the path (#1662, #1722)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
-    shown = [n for n in found if "`olivercode update`" in n or " --schedule`" in n]
+    shown = [n for n in found if n.endswith(". Run `olivercode update`.") or (n.startswith("The ") and " --schedule`" in n)]  # whole sentences, since a checkout note names the command inside its own text
     if shown or report:
         out["systemMessage"] = "\n".join(shown + ([report] if report else []))
     return out
