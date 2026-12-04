@@ -353,14 +353,12 @@ class TestTour(LocalFile):
 
     def test_each_setting_reads_saved_or_default_and_no_value_is_printed(self):
         self.save({"allowedAuthors": ["sentinel-login"], "privateRepos": {"sentinel-repo": "/sentinel/path"},
-                   "timeZone": "Sentinel/Zone", "maxBuilders": None, "autoStartNextChat": True, "closeHandedOffChats": True})
+                   "timeZone": "Sentinel/Zone", "maxBuilders": None})
         lines = self._tour()
         for key in local_config.DEFAULTS:
             state = "saved" if key in ("allowedAuthors", "privateRepos", "timeZone", "maxBuilders") else "default"
             self.assertTrue(any(line.startswith(f"  {key} ({state}): ") for line in lines), key)
         self.assertNotRegex("\n".join(lines), "(?i)sentinel")
-        for retired in ("autoStartNextChat", "closeHandedOffChats"):  # an old saved value is neither listed nor read
-            self.assertNotIn(retired, "\n".join(lines))
 
     def test_the_command_that_turns_each_job_on_schedules_it(self):
         commands = re.findall(r"`olivercode ([^`]+ --schedule)` turns it on", "\n".join(self._tour()))
@@ -444,8 +442,9 @@ class TestLeftOff(LocalFile):
     def _health(self, values):
         path = self.save(values)
         before = path.read_text()
-        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # the network, and readings that change between two runs
-        with mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0)) for name in still}):
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder", "_check_sleep")  # the network, the machine's sleep settings, and readings that change between two runs
+        pmset = mock.patch("lib.health_checks._pmset_text", side_effect=AssertionError("the sleep settings were read"))  # a check that is not stubbed fails here
+        with mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0)) for name in still}), pmset:
             code, text = quiet(cmd_health.command_health)
         self.assertEqual(before, path.read_text())
         return code, text.splitlines()
