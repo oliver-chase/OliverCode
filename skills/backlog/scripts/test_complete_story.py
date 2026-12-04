@@ -69,6 +69,28 @@ class CompleteStory(unittest.TestCase):
         self.run_it("no-builder.json")  # nothing was written, so the copy stays
         self.assertTrue(self.copy.exists())
 
+    def test_an_empty_evidence_or_an_unreadable_config_exits_2_with_its_message(self):
+        code, text, calls = self.run_it("no-builder.json", evidence="  ")
+        self.assertEqual((2, []), (code, calls))
+        self.assertIn("--evidence is empty", self.err.getvalue())
+        err = io.StringIO()
+        code = cs.main(["--story", "54", "--config", str(self.copy.parent / "missing.json"), "--evidence", "Run output:\nOK"],
+                       runner=lambda args: self.fail(f"read {args} before the config"), out=io.StringIO(), err=err)
+        self.assertEqual(2, code)
+        self.assertIn("cannot read the config", err.getvalue())
+
+    def test_a_landed_builder_gets_its_entry_from_the_close_and_the_close_follows(self):  # #2029
+        comments, logged = [], []
+
+        def write_entry(story, root, config):
+            logged.append(story)
+            comments.append(self.entry("abc1234", "OWNER"))
+            return True
+        with unittest.mock.patch.object(cs, "log_landed_builder", side_effect=write_entry):
+            code, text, calls = self.run_it(comments)
+        self.assertEqual((0, [54]), (code, logged), text)
+        self.assertTrue(any("state=closed" in c for c in calls))
+
     def test_a_report_closes_with_no_builder_entry_and_only_with_run_output_and_no_unlanded_commit(self):  # #1793
         for held, evidence, code, said in ((None, "Run output:\nOK", 0, "closed"), (None, "all met", 1, "no run output"),
                                            ("branch story/54 holds a commit", "Run output:\nOK", 1, "holds a commit")):
