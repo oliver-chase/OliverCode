@@ -290,6 +290,25 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "POST" in c])
 
+    def test_a_batch_failure_after_an_error_keeps_the_first_error(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        base = fake_run([])
+        links = []
+
+        def run(args, cwd=None, input=None):  # the first story files and links; the second fails to link, then the batch fails
+            if "batch_project.py" in " ".join(args):
+                return subprocess.CompletedProcess(args, 1, "", "board refused")
+            if any("sub_issues" in a for a in args):
+                links.append(args)
+                return subprocess.CompletedProcess(args, 1 if len(links) == 2 else 0, "", "link refused")
+            return base(args, cwd, input)
+
+        with mock.patch.object(findings, "run", run):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 1)
+        self.assertIn("not linked to #1", out)
+        self.assertNotIn("board refused", out)
+
     def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         self.led["findings"][0]["defect"] = "a | b\nc"
@@ -308,9 +327,12 @@ class Pipeline(Base):
         self.assertIn("accuracy", out)
         prose_file.write_text(json.dumps(prose))
         issues = [{"number": 900, "state": "OPEN", "stateReason": None}, {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
-        with mock.patch.object(findings, "run", fake_run([], issues)):
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls, issues)):
             code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
+        listing = next(c for c in calls if c[:2] == ["gh", "issue"])
+        self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
         self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
 

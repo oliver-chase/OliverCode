@@ -315,6 +315,7 @@ def stories(path, led, session, epic, dry_run=False):
     t0 = time.perf_counter()
     filed = []
     with tempfile.TemporaryDirectory() as tmp:
+        failed = False
         try:
             for cur, files in plan:
                 title = _clean(cur[0]["fix"]).rstrip(".")[:80]
@@ -345,13 +346,20 @@ def stories(path, led, session, epic, dry_run=False):
                 save(path, led)
                 filed.append((int(number), pri, size))
                 print(f"filed #{number} {title} ({ids}, {pri}, {size})")
+        except BaseException:
+            failed = True
+            raise
         finally:
             if filed:
                 batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]}
                 r = run([sys.executable, str(ROOT / "skills/backlog/scripts/batch_project.py"), "--config", str(config), "--input", "-"],
                         cwd=led["target"], input=json.dumps(batch))
                 if r.returncode != 0:
-                    raise Refused(f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. Fix: the stories are filed; run batch_project for them")
+                    msg = f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. Fix: the stories are filed; run batch_project for them"
+                    if failed:  # an earlier error is already in flight and is the one reported; this one goes to stderr
+                        print(f"REFUSED: {msg}", file=sys.stderr)
+                    else:
+                        raise Refused(msg)
     grouped = sum(len(cur) for cur, _ in plan)
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
     print(f"stories: {len(plan)} {verb}, {grouped} findings, {time.perf_counter() - t0:.2f}s")
@@ -407,7 +415,8 @@ def report_full(led, session, prose, target):
         raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
     report(led, session)  # refuses while a finding has no verdict or a confirmed one has no issue
     _, repo = _slug(target)
-    r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "500", "--json", "number,state,stateReason"])
+    # shortcut: 10000 issues per repo, upgrade to gh api --paginate when a repo passes that
+    r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000", "--json", "number,state,stateReason"])
     if r.returncode != 0:
         raise Refused(f"gh could not list the issues of {repo}: {r.stderr.strip()}. Fix: check gh auth, then run again")
     state = {x["number"]: "Done" if x["state"] == "CLOSED" and x["stateReason"] != "NOT_PLANNED"
