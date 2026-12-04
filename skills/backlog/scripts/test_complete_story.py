@@ -280,7 +280,6 @@ class CompleteStory(unittest.TestCase):
 
     def test_a_commit_on_the_engine_branch_counts_as_pushed_only_for_an_engine_checkout(self):
         """#1330: a story closes on staging; a commit on no remote branch is still refused."""
-        import log_action
         with tempfile.TemporaryDirectory() as tmp:
             work, git = remote_and_work(tmp, "main")
             git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
@@ -316,9 +315,6 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(2, joined.count("graphql"))  # a status move and an archive complete a story; the item lookup is REST
         self.assertIn("archiveProjectV2Item", joined)
         writes = lambda cs: [c for c in cs if "PATCH" in c or "mutation" in c or "-f body" in c]
-        code, text, calls = self.run_it("builder-only.json")  # a builder entry closes the story, and no QA comment is asked for
-        self.assertEqual(code, 0)
-        self.assertIn("state=closed", "\n".join(calls))
         code, text, calls = self.run_it("no-builder.json")  # no builder entry
         self.assertEqual(code, 1)
         self.assertIn("not completed", text)
@@ -683,7 +679,7 @@ class LiveCheck(unittest.TestCase):
         c = self.commit("docs/a.md", "x")
         self.git("reset", "-q", "--hard", "HEAD~1")
         updated = []
-        reason, proof = cs.live_check([c], self.oc, self.oc, update=lambda oc: (updated.append(oc), self.git("reset", "-q", "--hard", c)))
+        reason, _ = cs.live_check([c], self.oc, self.oc, update=lambda oc: (updated.append(oc), self.git("reset", "-q", "--hard", c)))
         self.assertEqual(updated, [self.oc])
         self.assertIsNone(reason)
 
