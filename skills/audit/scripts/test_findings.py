@@ -267,6 +267,9 @@ class Pipeline(Base):
         self.assertEqual(len(two_folders), 2)
         six = findings.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
         self.assertEqual([len(files) for _, files in six], [5, 1])
+        text = findings.body(1, [fnd("F1", "skills/a.md:1")], ["skills/a.md"])
+        self.assertIn("the open-story check", text)
+        self.assertNotIn("closed stories", text)
 
     def test_stories_dry_run_files_nothing_and_a_real_run_files_only_what_has_no_issue(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
