@@ -21,7 +21,7 @@ With it on:
 With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
 With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
-On Mondays, with dailyRepoChanges on, each adopted repo with no open test audit story gets one under its errorEpic, asking for the audit's overlapping tests (check_test_audit, #2037).
+On Mondays, with dailyRepoChanges on, each adopted repo with no open or recently closed test audit story gets one under its errorEpic, asking for the audit's overlapping tests (check_test_audit, #2037, #2067).
 """
 
 from __future__ import annotations
@@ -622,7 +622,7 @@ Feature: The overlapping tests of {name} are removed
     Then every behavior it covered still has a test
 ```
 
-Existing coverage checked: the weekly job found no open test audit story for {name}.
+Existing coverage checked: the weekly job found no open or recently closed test audit story for {name}.
 
 Fit: removes tests that repeat a covered test, so the suite runs each behavior once; adds no file.
 
@@ -636,9 +636,25 @@ Priority: P2. Size: S. Work type: Story.
 """
 
 
+AUDIT_QUIET_SECONDS = 7 * 86400  # a test audit story closed this recently blocks a new one (#2067)
+
+
+def _audit_closed_recently(slug: str, title: str) -> bool:
+    """True when a story with the audit's title closed in the last seven days (#2067). An unreadable list counts as none.
+    shortcut: reads the 100 stories updated last, which holds every story closed this week unless 100 others changed since, upgrade to paging."""
+    done = intake.gh_api(["-X", "GET", f"repos/{slug}/issues", "-f", "state=closed", "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=100"])
+    try:
+        rows = json.loads(done.stdout or "[]") if done.returncode == 0 else []
+    except ValueError:
+        rows = []
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - AUDIT_QUIET_SECONDS))  # GitHub's stamps sort as text
+    return any(str(r.get("title", "")).startswith(title) and str(r.get("closed_at") or "") >= cutoff for r in rows if isinstance(r, dict))
+
+
 def check_test_audit(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """On Mondays with dailyRepoChanges on, file one test audit story in each repo with a backlog config that has none open, under its errorEpic
-    (#2037). The repos are each adopted repo and, on a maintainer's install, OliverCode's own checkout. A check-only run names each story it would file.
+    """On Mondays with dailyRepoChanges on, file one test audit story in each repo with a backlog config that has none open or closed in the last
+    seven days, under its errorEpic (#2037, #2067). The repos are each adopted repo and, on a maintainer's install, OliverCode's own checkout.
+    A check-only run names each story it would file.
     shortcut: a machine asleep on Monday files that week's stories on its next Monday run, upgrade to a stored last-filed date."""
     if not local_config.daily_repo_changes() or datetime.now().weekday() != AUDIT_WEEKDAY:
         return []
@@ -661,7 +677,7 @@ def check_test_audit(cfg: placement.Config, fix: bool) -> list[Problem]:
         title = AUDIT_TITLE.format(name=name)
         if opened is None:
             problems.append(Problem(TEST_AUDIT_STEP, f"{name}: the open issues of {slug} could not be read, so no test audit story was filed", fixable=True))
-        elif any(str(issue.get("title", "")).startswith(title) for issue in opened):
+        elif any(str(issue.get("title", "")).startswith(title) for issue in opened) or _audit_closed_recently(slug, title):
             continue
         elif not fix:
             problems.append(Problem(TEST_AUDIT_STEP, f"{name}: a test audit story would be filed in Ready (run with --fix)", fixable=True))
