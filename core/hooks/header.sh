@@ -74,10 +74,10 @@ search_snapshot() {
   printf '%s' "$unplain"
   [ -z "$found" ] || printf '%s\n' "$found" | sed 's|^\./||'
 }
-# gate_list FILE KEY prints each string in the JSON array KEY of FILE as HEAD holds it.
+# gate_list FILE KEY [REV] prints each string in the JSON array KEY of FILE as REV (default HEAD) holds it.
 gate_list() {
-  # It reads the config from HEAD, because a commit that edits the config would otherwise exempt itself.
-  git show "HEAD:$1" 2>/dev/null | tr '\n' ' ' \
+  # It reads the config from a commit, because a commit that edits the config would otherwise exempt itself.
+  git show "${3:-HEAD}:$1" 2>/dev/null | tr '\n' ' ' \
     | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
     | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true
 }
