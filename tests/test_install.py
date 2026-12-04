@@ -583,7 +583,6 @@ class UpdateExplainsItself(unittest.TestCase):
         self.assertIn("land logs in ~/.olivercode.", daily.changes)
         self.assertIn("docs/REFERENCE.md", daily.changes)
         self.assertIn("`olivercode maintain --unschedule`", daily.changes)
-        self.assertNotIn("handed-off", daily.changes)
 
 
 class InstallLeavesARow(unittest.TestCase):

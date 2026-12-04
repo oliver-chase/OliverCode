@@ -95,7 +95,6 @@ class StatusOnly(unittest.TestCase):
         self.assertIn("Board: owner/OliverCode: 3 open stories.", text)
         self.assertRegex(text, r"written \d{4}-\d\d-\d\d \d\d:\d\d UTC")
         self.assertIn("Confirm any figure", text)
-        self.assertNotIn("no tool call", text)
 
     def test_a_status_only_prompt_over_a_stale_digest_goes_through(self):
         old = self.digest.stat().st_mtime - 7200

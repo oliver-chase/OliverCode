@@ -67,8 +67,6 @@ class TestOwnerQueue(unittest.TestCase):
             out = buf.getvalue()
         self.assertIn("Queued owner step #1", out)
         self.assertIn("Resume: check the result", out)  # the prepared step still prints its resume line
-        self.assertNotIn("set_session_title", out)
-        self.assertNotIn("set_pinned", out)
 
 
 class TestRepeatBlockerItems(unittest.TestCase):

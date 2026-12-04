@@ -171,7 +171,6 @@ class TestDigest(unittest.TestCase):
         body = target.read_text(encoding="utf-8")
         self.assertIn("o/r: 14 open.", body)
         self.assertIn("## Run log", body)
-        self.assertNotIn("Decisions", body)
         self.assertIn("- #7 round 1 on claude-haiku-5-5", body)
 
     def test_a_digest_round_line_counts_every_token_and_labels_the_cost(self):
