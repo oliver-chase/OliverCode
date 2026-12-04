@@ -482,8 +482,8 @@ def idle_text(open_now: int | None) -> str:
     return f"Runner idle: no story is building{count}. Start it with `olivercode drain REPO`."
 
 
-def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
-    """The log rows of story N in SLUG's repo, its reader's rounds included, since two repos reuse a number (#1664). A row's repo is its slug. A row with
+def own_log(log: list[dict], slug: str) -> list[dict]:
+    """The log rows of SLUG's repo, whatever their story, since two repos reuse a number (#1664). A row's repo is its slug. A row with
     none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
     # shortcut: a row that names no slug and no folder counts for every repo, as in logged_spend; upgrade if one repo's old round rows hide another's stall.
     linked = {r.get("repo"): r["slug"] for r in log if r.get("stage") in ("queue", "run-end") and r.get("slug")}
@@ -495,7 +495,12 @@ def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
             return named == slug
         return not folder or folder == slug.rsplit("/", 1)[-1]
 
-    return [r for r in log if r.get("story") in (f"story-{n}", f"story-{n}-review") and own(r)]
+    return [r for r in log if own(r)]
+
+
+def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
+    """The log rows of story N in SLUG's repo, its reader's rounds included (#1664)."""
+    return [r for r in own_log(log, slug) if r.get("story") in (f"story-{n}", f"story-{n}-review")]
 
 
 def run_holders(claims: dict, slug: str, now: float) -> dict:
@@ -625,8 +630,9 @@ def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slu
                  "The landing rate counts the stories closed as completed in the last 7 days, per day. The finish date divides the open count by the daily fall, so it is an estimate."]
     if log is None:
         return ["Pace:"] + lines + [f"Tokens and sizes: unknown, because the run log could not be read ({unread})."]
-    tokens_line = "Tokens per closed story: unknown, because the closed issues were not read from GitHub." if rows is None else tokens_per_story(rows, log)
-    return ["Pace:"] + lines + [tokens_line] + size_lines(log, now.timestamp())
+    mine = own_log(log, slug)  # a story number two repos reuse counts only in its own repo (#2052)
+    tokens_line = "Tokens per closed story: unknown, because the closed issues were not read from GitHub." if rows is None else tokens_per_story(rows, mine)
+    return ["Pace:"] + lines + [tokens_line] + size_lines(mine, now.timestamp())
 
 
 def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print, waiting=lambda: waiting_lines()) -> int:
