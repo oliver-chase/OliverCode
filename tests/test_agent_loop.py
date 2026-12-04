@@ -582,6 +582,40 @@ class TestRewrite(unittest.TestCase):
         self.assertEqual(("CATEGORY: kept", False), (found["body"], "category" in found))
 
 
+class TestSplit(unittest.TestCase):
+    """#2042: a stop that reports items done keeps its finished part and files the rest as stories of at most 20 scenarios, and no reviewer starts for it."""
+
+    setUp, stop, review, settle = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "settle"))
+
+    def test_a_stop_reporting_items_done_is_split_and_a_stop_with_none_done_is_judged_as_before(self):
+        scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
+        body = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n", scenarios)
+        io = test_drain.SettleIo([test_drain.issue(1, body, status="Backlog"), test_drain.issue(2, status="Backlog"), test_drain.issue(3, OLD_BODY, status="Backlog")])
+        self.stop(1, reason="Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done, then it ran out of turns.")
+        self.stop(2, reason="Drain stopped: 0 of 50 items done, and the rounds failed.")
+        self.stop(3, reason="Drain stopped: 1 of 1 items done, and nothing is left.")
+        filed = []
+
+        def file_story(slug, root, title, text, gh, **kw):
+            filed.append((title, text))
+            return 100 + len(filed)
+
+        with mock.patch.object(settle_stopped.intake, "file_story", side_effect=file_story):
+            self.assertEqual([], self.settle(io))
+        self.assertEqual(["Story 1 (part 1 of 3)", "Story 1 (part 2 of 3)", "Story 1 (part 3 of 3)"], [title for title, _ in filed])
+        self.assertEqual([20, 20, 5], [text.count("  Scenario:") for _, text in filed])  # each names at most 20 items
+        for _, text in filed:
+            self.assertIn("Blocked by: none.", text)  # the parts inherit the story's Blocked by line and add none
+        self.assertFalse(any(f"Scenario: Runs {i}\n" in text for _, text in filed for i in range(5)))  # the finished items are not filed again
+        self.assertIn("Scenario: Runs 5\n", filed[0][1])
+        ((_, comment),) = [c for c in io.comments if c[0] == 1]
+        self.assertTrue(comment.startswith(settle_stopped.SPLIT))
+        self.assertIn("finished 5 of 50 items", comment)
+        self.assertIn("#101, #102, #103", comment)
+        self.assertIn((1, {"status": "Backlog"}), io.cards)
+        self.assertEqual(["story-2", "story-3"], [a[0] for a in self.asked])  # a stop with none done, or with nothing left, is judged as before
+
+
 class TestExitOne(unittest.TestCase):
     """#877: a session that stops on the turn cap or the timeout is resumed once, and every non-zero exit records the CLI's own stop reason and stderr."""
 
