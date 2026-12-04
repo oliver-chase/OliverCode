@@ -747,21 +747,23 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
     return guarded, found
 
 
-def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: dict[str, str] | None) -> str:
-    """The story lines that excuse the tests holding the base lines `olds` of `path`, in the form the gate reads, or "" when the file does not parse (#2095).
+def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: dict[str, str] | None, area: list[str]) -> str:
+    """The story lines that excuse the tests holding the base lines `olds` of `path`, each with the count of assertions it cuts, in the form the gate reads,
+    and the Files area line when the area omits `path`, or "" when the file does not parse (#2095, #2098).
     A test gone from the file is a `Removes tests` entry and one that stays is `Removes assertions`; a renamed test excuses nothing."""
     old, new = _test_functions((before or {}).get(path, "")), _test_functions((after or {}).get(path, ""))
     if old is None or new is None:
         return ""
-    names = {min((q for q, (a, b) in old.items() if a <= n <= b), key=lambda q: old[q][1] - old[q][0], default="") for n in olds} - {""}
-    entries = [f"`Removes {'assertions' if q in new else 'tests'}: {path}::{q}`" for q in sorted(names)]
-    return f"; add to the story: {', '.join(entries)} (a renamed test excuses nothing)" if entries else ""
+    names = Counter(min((q for q, (a, b) in old.items() if a <= n <= b), key=lambda q: old[q][1] - old[q][0], default="") for n in olds)
+    entries = [f"`Removes {'assertions' if q in new else 'tests'}: {path}::{q}` ({names[q]} assertion(s))" for q in sorted(names) if q]
+    note = f"; add {path} to the Files area" if path not in area else ""
+    return f"; add to the story: {', '.join(entries)} (a renamed test excuses nothing){note}" if entries else ""
 
 
 def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
              before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
              modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset(),
-             guarded: set[tuple[str, int]] = frozenset()) -> list[str]:
+             guarded: set[tuple[str, int]] = frozenset(), area: list[str] = ()) -> list[str]:
     """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
@@ -831,7 +833,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
     if net_code <= 0:
         found += [f"{path}:{first} removes {net} assertion(s) without removing the code they cover"
                   + (f", unmatched in the new test files: {' | '.join(unmatched[path])}" if path in unmatched else "")
-                  + _entries(path, olds, before, after)
+                  + _entries(path, olds, before, after, area)
                   for path, (first, net, olds) in lost.items() if net > 0]
     return found
 
@@ -860,7 +862,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
         excused.setdefault(path, set()).update(numbers)
     guarded, unguarded = _guards(wt, since, rows, changed)
     followed = _followed_skips(wt, since, rows) | _shared_skips(wt, since, rows, changed) | _moved_skips(rows, changed)
-    found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded)
+    found += unguarded + weakened(rows, excused, before, added, after, modules, followed, guarded, area)
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
