@@ -77,9 +77,9 @@ def allow_lines(settings_path: Path) -> list[str]:
 # The autoMode rules a builder start needs, so auto mode never denies the session that runs a backlog story. Only the
 # owner's own terminal run of install writes them (an agent editing its own oversight settings is what auto mode refuses),
 # so an agent run prints them for the owner to add.
-def automode_rules(oc_root: Path | None = None) -> dict:
+def automode_rules() -> dict:
     """The autoMode rules, naming the checkout they were written for (#719)."""
-    root = str(oc_root or OC_ROOT)
+    root = str(OC_ROOT)
     return {
         "environment": (
             "OliverCode runs on this machine as one owner thread. The owner's thread starts headless builder sessions "
