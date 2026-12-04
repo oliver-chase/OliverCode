@@ -764,7 +764,7 @@ def session_lines(slug: str, open_now: int, log: list[dict], path: Path) -> list
 
 
 def _render(head: list[str], runs: list[str], total: int) -> str:
-    lines = head + [f"## Run log, {len(runs)} of {total}"] + runs
+    lines = head + [f"## Run log, showing {len(runs)} of {total} story and run rows"] + runs
     return "\n".join(lines) + "\n"
 
 
@@ -782,11 +782,12 @@ def build_digest(board: str, runs: list[dict], now: datetime, opened: list[dict]
     if rises:  # below "## Landed", so they never push open stories out of the status hook's answer
         head += _section("Confirmed rises", [f"- {line}" for line in rises[:DIGEST_RISES]] + ["Figures: `olivercode status usage`."], "")
     head += _section("Waits on the owner", waiting or [], "Nothing.")
-    run = [_run_line(r) for r in [r for r in runs if "stage" not in r][-DIGEST_ITEMS:]]
-    text = _render(head, run, len(runs))
+    counted = [r for r in runs if "stage" not in r]  # stage rows are never shown, so the total leaves them out
+    run = [_run_line(r) for r in counted[-DIGEST_ITEMS:]]
+    text = _render(head, run, len(counted))
     while tokens(text) > DIGEST_TOKENS and run:
         run = run[1:]
-        text = _render(head, run, len(runs))
+        text = _render(head, run, len(counted))
     return text[: DIGEST_TOKENS * DIGEST_CHARS]
 
 
@@ -857,22 +858,34 @@ def digest(slug: str | None, out=print, **kw) -> int:
     return 0
 
 
-def kept_lines() -> list[str]:
-    """Every run-log line this computer keeps, oldest first: the backups a roll moved into backups/ (#1607), then the backup and the live log. Unlike run_log it
-    creates nothing, and a file that is there and cannot be read raises OSError or ValueError, so no part of the history goes missing unsaid."""
-    home = failure_log.home_path()
+def kept_file_lines(path: Path) -> list[str]:
+    """Every line PATH keeps, oldest first: the copies a roll or cut saved in its backups/ folder (#1607, #1622), then its one backup `<name>.1`, then PATH.
+    It creates nothing, and a file that is there and cannot be read raises OSError, so no part of the history goes missing unsaid. When none of them is there,
+    PATH's FileNotFoundError stands."""
+    folder = path.parent / "backups"
     try:
-        names = os.listdir(home / "backups")
+        names = os.listdir(folder)
     except FileNotFoundError:
         names = []
-    older = sorted((n for n in names if re.fullmatch(r"run-log\.jsonl\.\d+", n)), key=lambda n: int(n.rsplit(".", 1)[1]))
-    lines = []
-    for path in [home / "backups" / n for n in older] + [home / "run-log.jsonl.1", home / "run-log.jsonl"]:
+    older = sorted((n for n in names if re.fullmatch(re.escape(path.name) + r"\.\d+", n)), key=lambda n: int(n.rsplit(".", 1)[1]))
+    lines, found = [], False
+    for part in [folder / n for n in older] + [path.with_name(path.name + ".1"), path]:
         try:
-            lines += path.read_text(encoding="utf-8").splitlines()
+            lines += part.read_text(encoding="utf-8", errors="replace").splitlines()
+            found = True
         except FileNotFoundError:
             pass
+    if not found:
+        raise FileNotFoundError(str(path))
     return lines
+
+
+def kept_lines() -> list[str]:
+    """Every run-log line this computer keeps (#1607), oldest first. A run log that is not there yet reads as no lines."""
+    try:
+        return kept_file_lines(failure_log.home_path() / "run-log.jsonl")
+    except FileNotFoundError:
+        return []
 
 
 def kept_rows() -> list[dict]:
@@ -880,31 +893,11 @@ def kept_rows() -> list[dict]:
     return _rows(kept_lines())
 
 
-def _kept_failure_lines(path: Path) -> list[str]:
-    """The failure log's kept lines, oldest first: the copies its cuts saved in backups/ (#1622), then the live log. A copy or the live log that is there and cannot
-    be read raises OSError. With no copy and no live log, the live log's FileNotFoundError stands."""
-    folder = path.parent / "backups"
-    try:
-        names = os.listdir(folder)
-    except FileNotFoundError:
-        names = []
-    older = sorted((n for n in names if re.fullmatch(re.escape(path.name) + r"\.\d+", n)), key=lambda n: int(n.rsplit(".", 1)[1]))
-    lines = []
-    for name in older:
-        lines += (folder / name).read_text(encoding="utf-8", errors="replace").splitlines()
-    try:
-        lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except FileNotFoundError:
-        if not older:
-            raise
-    return lines
-
-
 def gate_blocks() -> tuple[list[tuple[float, str, str]], float | None]:
     """(time, repo, gate) for each commit gate block in the failure log, and the time of its first line of any kind, None when it holds none. The lines are the
     kept ones, so a cut's copies in backups/ count with the live log, each once. It creates nothing, and a log that is missing or cannot be read raises OSError or ValueError."""
     path = Path(os.environ.get("OLIVERCODE_FAILURE_LOG") or failure_log.home_path() / "failures.log")
-    lines = [line.split("\t") for line in _kept_failure_lines(path)]
+    lines = [line.split("\t") for line in kept_file_lines(path)]
     found = [(_epoch(r[0]), r[1], r[2]) for r in lines if len(r) == 4 and _epoch(r[0])]
     blocks = [b for b in found if not b[2].endswith("_guard") and b[2] not in NOT_COMMIT_GATES]
     return blocks, min((at for at, _, _ in found), default=None)
@@ -1769,7 +1762,7 @@ def maintenance_changes(start: float, end: float) -> list[str]:
     """What the maintenance runs between START and END say they fixed, from the maintenance log's FIXED lines, each once. A log that cannot be read raises
     OSError, and a computer with none has no line."""
     try:
-        lines = _kept_failure_lines(failure_log.home_path() / "maintenance.log")
+        lines = kept_file_lines(failure_log.home_path() / "maintenance.log")
     except FileNotFoundError:
         return []
     inside, found = False, []

@@ -94,18 +94,22 @@ def other_device() -> tuple[set[str], set[str]]:
             {str(o).lower() for o in local.get("otherDeviceOwners", [])})
 
 
+def _own_file(env: str, key: str, oc_root: Path, shipped: str) -> Path:
+    """The owner's own file, named by the environment variable ENV or the local KEY, when that file exists; else the SHIPPED file this checkout ships."""
+    own = _path(os.environ.get(env) or load_local().get(key))
+    return own if own and own.is_file() else oc_root / "docs" / shipped
+
+
 def voice_file(oc_root: Path = OC_ROOT) -> Path:
     """The voice file install links as ~/.claude/VOICE.md: the owner's own file when `voiceFile` (or
     OLIVERCODE_VOICE_FILE) names one that exists, else the neutral voice this checkout ships."""
-    own = _path(os.environ.get("OLIVERCODE_VOICE_FILE") or load_local().get("voiceFile"))
-    return own if own and own.is_file() else oc_root / "docs" / "VOICE.md"
+    return _own_file("OLIVERCODE_VOICE_FILE", "voiceFile", oc_root, "VOICE.md")
 
 
 def design_file(oc_root: Path = OC_ROOT) -> Path:
     """The design file install links as ~/.claude/DESIGN.md: the user's own file when `designFile` (or
     OLIVERCODE_DESIGN_FILE) names one that exists, else the design standard this checkout ships (#719)."""
-    own = _path(os.environ.get("OLIVERCODE_DESIGN_FILE") or load_local().get("designFile"))
-    return own if own and own.is_file() else oc_root / "docs" / "DESIGN.md"
+    return _own_file("OLIVERCODE_DESIGN_FILE", "designFile", oc_root, "DESIGN.md")
 
 
 def local_path() -> Path:
@@ -170,16 +174,27 @@ def daily_cap() -> float:
     return saved if isinstance(saved, (int, float)) and not isinstance(saved, bool) and saved >= 0 else DEFAULTS["dailyCapDollars"]
 
 
+_zones: dict = {}  # one entry: the zone of the local file as it was when last read, keyed by its path, mtime and size
+
+
 def zone():
     """The owner's timeZone for datetime.astimezone: the named zone, this computer's zone when none is set or the database does not hold it (#1386).
-    The value "local" gives None, which astimezone reads as this computer's own zone (#1486)."""
-    name = str(setting("timeZone") or DEFAULTS["timeZone"])
-    if name == "local":
-        return None
+    The value "local" gives None, which astimezone reads as this computer's own zone (#1486). The local file is read again only when it changes, so a loop
+    of local_time calls reads it once."""
+    path = local_path()
     try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (str(path), None, None)
+    if key not in _zones:
+        _zones.clear()
+        name = str(setting("timeZone") or DEFAULTS["timeZone"])
+        try:
+            _zones[key] = None if name == "local" else ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            _zones[key] = None
+    return _zones[key]
 
 
 def local_time(at, spec: str = "%H:%M %Z") -> str:

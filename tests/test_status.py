@@ -210,9 +210,10 @@ class TestDigest(unittest.TestCase):
         self.assertIn(f"tokens, limit {cmd_status.DIGEST_TOKENS}", text)
 
     def test_the_board_line_and_the_run_log_appear_and_no_decisions_section(self):
-        _, _, target = self.write([round_row(7)])
+        _, _, target = self.write([round_row(7), {"story": "#8", "stage": "built"}])  # a stage row is not shown, so it is not counted (#2076)
         body = target.read_text(encoding="utf-8")
         self.assertIn("o/r: 14 open.", body)
+        self.assertIn("## Run log, showing 1 of 1 story and run rows", body)
         self.assertNotIn("Decisions", body)
         self.assertIn("- #7 round 1 on claude-haiku-5-5: 1200 input, 300 output, 0 cache read and 0 cache write tokens, cost $0.01 (API-price equivalent, not billed)", body)
 

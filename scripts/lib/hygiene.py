@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import filecmp
+import io
 import os
 import re
 import shutil
@@ -238,10 +239,9 @@ def stale_docs(repo: Path, days: int = STALE_DAYS) -> list[str]:
     return out[:MAX_STALE_PER_REPO]
 
 
-def _blank_columns(path: Path) -> list[str]:
-    """The header names of the columns blank in every row of a CSV with at least MIN_ROWS rows."""
-    with path.open(newline="", errors="ignore") as handle:
-        rows = list(csv.reader(handle))
+def _blank_columns(body: bytes) -> list[str]:
+    """The header names of the columns blank in every row of the CSV BODY, when it has at least MIN_ROWS rows."""
+    rows = list(csv.reader(io.StringIO(body.decode(errors="ignore"), newline="")))
     if len(rows) <= MIN_ROWS:
         return []
     head, body = rows[0], rows[1:]
@@ -253,9 +253,10 @@ def dead_weight(repo: Path, now: float, days: int = STALE_DAYS) -> list[str]:
     under `days` old is not listed. Nothing is removed."""
     times = last_changed(repo)
     tracked = [p for p in times if (repo / p).is_file() and not evicted(repo / p)]
+    text = {rel: (repo / rel).read_bytes() for rel in tracked if (repo / rel).stat().st_size <= MAX_READ}  # each file is read once, for the CSV columns and the readers
     out = []
-    for rel in sorted(p for p in tracked if p.endswith(".csv") and (repo / p).stat().st_size <= MAX_READ):
-        if blank := _blank_columns(repo / rel):
+    for rel in sorted(p for p in text if p.endswith(".csv")):
+        if blank := _blank_columns(text[rel]):
             out.append(f"{rel}: column(s) {', '.join(blank)} blank in every row, recommend delete the column(s) and keep the rest")
     names = {}
     for rel in tracked:
@@ -264,10 +265,6 @@ def dead_weight(repo: Path, now: float, days: int = STALE_DAYS) -> list[str]:
     for versions in names.values():
         for n in sorted(versions)[:-1]:
             out.append(f"{versions[n]}: replaced by {versions[max(versions)]}, recommend delete (git keeps its history) or archive")
-    text = {}
-    for rel in tracked:
-        if (repo / rel).stat().st_size <= MAX_READ:
-            text[rel] = (repo / rel).read_bytes()
     for rel in sorted(tracked):
         name = Path(rel).name
         if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
