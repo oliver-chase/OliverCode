@@ -30,17 +30,15 @@ class TestOpenIssues(unittest.TestCase):
         self.assertFalse(open_issues.owner_gated(issue(3, body="Needs owner approval first")))
         self.assertFalse(open_issues.owner_gated(issue(4, body="a normal story", labels=["bug"])))
 
-    def test_rank_orders_by_priority_then_number(self):
-        found = sorted([issue(3, body="Priority: P2"), issue(2, body="Priority: P0"), issue(1)], key=open_issues.rank)
-        self.assertEqual([2, 3, 1], [i["number"] for i in found])
-
-    def test_xs_stories_rank_first_then_priority_then_number(self):
-        found = sorted([issue(2, body="Priority: P0. Size: S."), issue(3, body="Priority: P2. Size: XS."), issue(1, body="Priority: P1. Size: XS.")], key=open_issues.rank)
-        self.assertEqual([1, 3, 2], [i["number"] for i in found])
-
-    def test_a_story_with_no_size_line_ranks_with_the_non_xs_stories(self):
-        found = sorted([issue(1, body="Priority: P1. Size: XS."), issue(2, body="Priority: P0"), issue(3, body="x" * 10)], key=open_issues.rank)
-        self.assertEqual([1, 2, 3], [i["number"] for i in found])
+    def test_rank_puts_xs_stories_first_then_orders_by_priority_then_number(self):
+        cases = {
+            "priority then number": ([issue(3, body="Priority: P2"), issue(2, body="Priority: P0"), issue(1)], [2, 3, 1]),
+            "XS first": ([issue(2, body="Priority: P0. Size: S."), issue(3, body="Priority: P2. Size: XS."), issue(1, body="Priority: P1. Size: XS.")], [1, 3, 2]),
+            "no size line ranks with the non-XS": ([issue(1, body="Priority: P1. Size: XS."), issue(2, body="Priority: P0"), issue(3, body="x" * 10)], [1, 2, 3]),
+        }
+        for name, (stories, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(want, [i["number"] for i in sorted(stories, key=open_issues.rank)])
 
     def test_a_failed_or_unreadable_read_returns_none(self):
         for name, reply in (("gh exits 1", mock.Mock(returncode=1, stdout='[[{"number":1}]]')), ("unreadable reply", mock.Mock(returncode=0, stdout="not json"))):

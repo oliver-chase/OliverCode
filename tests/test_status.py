@@ -212,20 +212,13 @@ class TestDigest(unittest.TestCase):
         self.assertIn("status-digest.md", lines[2])
         self.assertIn("No story landing is recorded", cmd_status.session_lines("o/r", 0, [], Path("/x"))[1])
 
-    def test_no_origin_writes_nothing_and_exits_one(self):
-        code, text, target = self.write([], slug=None)
-        self.assertEqual(1, code)
-        self.assertIn("no GitHub origin", text)
-        self.assertFalse(target.exists())
-
-    def test_a_failed_read_writes_nothing_and_exits_one(self):
-        out = io.StringIO()
-        target = Path(self.tmp.name) / "status-digest.md"
-        code = cmd_status.digest("o/r", count=lambda s, state: None, fetch=lambda s, since: [], now=NOW, out=lambda t: out.write(t + "\n"),
-                                 runs=lambda: [], target=target, opened=lambda slug: [], waiting=lambda: [])
-        self.assertEqual(1, code)
-        self.assertIn("were not read", out.getvalue())
-        self.assertFalse(target.exists())
+    def test_no_origin_or_a_failed_read_writes_nothing_and_exits_one(self):
+        for kwargs, said in (({"slug": None}, "no GitHub origin"), ({"open_now": None}, "were not read")):
+            with self.subTest(said):
+                code, text, target = self.write([], **kwargs)
+                self.assertEqual(1, code)
+                self.assertIn(said, text)
+                self.assertFalse(target.exists())
 
     def test_a_story_building_prints_its_stage_its_stage_time_and_its_total(self):
         """#1291: claimed at 09:35 and validating since 09:37, status at 09:40."""
