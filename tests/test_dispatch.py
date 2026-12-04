@@ -54,6 +54,7 @@ class RunIo:
         self.repo = Path("/repo")
 
     def validation(self): return ["bash", "scripts/validate.sh"]
+    def checkout_blocker(self): return ""
     def worktree(self, n): return Path(f"/wt/{n}")
     def beat(self, building): pass
     def claim(self, n): self.steps.append("claim")

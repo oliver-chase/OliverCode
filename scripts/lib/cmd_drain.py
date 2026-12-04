@@ -988,6 +988,8 @@ def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
     through complete_story.py with no model call. New commits land first, so an older commit on main that names the story never stands in for them (#1011).
     Returns (landed, why or the blocker). A refused close comments the gate's message on the story and raises CloseRefused (#912)."""
     if io.commits(worktree) > 0:
+        if blocker := io.checkout_blocker():  # the checkout gained an edit since the run began, so nothing lands until the owner clears it (#2094)
+            return False, blocker
         ok, why = io.land(worktree, n)
         if not ok:
             return False, f"Landing failed: {why}"
@@ -1015,10 +1017,10 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
         raise CloseRefused(reason)
 
 
-def close_waiting_in_qa(io, say=print) -> bool:
-    """On an engine repo, close each open story whose card waits in QA and whose commit is on the engine branch, through the same close
-    a fresh landing gets. A QA story with no commit there stays open and is named (#1330). Returns False when the board read returned
-    nothing, so the drain tries again on its next read (#1345)."""
+def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
+    """On an engine repo, close each open story whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
+    a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named (#1330). While the installed checkout is
+    blocked nothing closes, since the close would be refused. Returns False when the board read returned nothing, so the drain tries again on its next read (#1345, #2094)."""
     if not io.staged():
         return True
     issues = io.list_open()
@@ -1027,15 +1029,22 @@ def close_waiting_in_qa(io, say=print) -> bool:
         return False
     for issue in issues:
         n = issue["number"]
-        if issue.get("status") != "QA":
+        if issue.get("status") not in ("QA", "Ready"):
             continue
         if not io.landed(n):
-            say(f"Left open #{n}: its card is in QA and no commit for it is on the engine branch.")
+            if issue["status"] == "QA":
+                say(f"Left open #{n}: its card is in QA and no commit for it is on the engine branch.")
             continue
+        if blocker := io.checkout_blocker():  # asks the owner once; the next board read tries again
+            say(f"Put off closing #{n}: {blocker}.")
+            return True
         try:
             finish(io, io.repo, n, "already on the engine branch", stage="closed")
         except CloseRefused as exc:  # finish has commented and logged the refusal
             say(f"Left open #{n}: {exc}")
+        else:
+            if closed is not None:
+                closed.append(n)
     return True
 
 
@@ -1433,7 +1442,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         io.beat([i["number"] for i in running.values()])
 
     try:
-        qa_closed = False  # the QA close waits for a board read, so a hold at start cannot skip it (#1345)
         while True:
             start_batch()  # before any hold or read failure ends the loop, so a committed story is never left waiting
             if halted():  # the stories in flight finish, then the run ends (#1480)
@@ -1461,8 +1469,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 gh_budget.replay()  # the writes queued during the hold go first
                 continue
             hold_waited = False
-            if not qa_closed:
-                qa_closed = close_waiting_in_qa(io, say)
+            close_waiting_in_qa(io, say, state["closed"])  # every read, so a close the checkout refused is retried (#2094)
             issues = io.list_open()
             if issues is None:
                 if running or landing:  # builders and the batch in flight settle first, so no committed story is left claimed
