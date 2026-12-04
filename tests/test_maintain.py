@@ -637,7 +637,7 @@ class TestRepoRepair(RepoRepairCase):
                     settings.write_text(json.dumps({"dailyRepoChanges": on}))
                     git(self.mine, "worktree", "add", "-q", "--detach", str(gone))
                     shutil.rmtree(gone)
-                    code, _ = quiet(maintain.command_maintain, ["--fix"])
+                    code, out = quiet(maintain.command_maintain, ["--fix"])
                     report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
                     self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
                     self.assertEqual((on, on, on), (self.head(self.mine) != before, self.file.called, bugs.called))
@@ -645,9 +645,12 @@ class TestRepoRepair(RepoRepairCase):
                     self.assertEqual(not on, "set dailyRepoChanges" in report)
                     if not on:
                         self.assertEqual(0, code)
+                        self.assertIn("[REPORTED] held:", out)  # the held line prints (#2047)
                         for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
                                       "bug intake did not run", "no finished epic was closed", "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
+                    else:
+                        self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
             settings.write_text(json.dumps({"dailyRepoChanges": True}))  # #1868: a check only run files nothing
             calls = bugs.call_count
             quiet(maintain.command_maintain, [])
