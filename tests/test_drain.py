@@ -1433,7 +1433,7 @@ class TestRealIo(unittest.TestCase):
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
         sessions, out = self.read_commit(ONE_TEST)
         self.assertEqual((["story-7"], False), (sessions, out["done"]))
-        self.assertEqual("Refused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover.", out["refused"])
+        self.assertEqual("Refused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (a renamed test excuses nothing).", out["refused"])  # #2095
 
     def test_a_clean_commit_starts_the_reader_though_origin_moved_on(self):  # #1551
         sessions, out = self.read_commit(TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", base_moves=True)

@@ -316,6 +316,20 @@ def buildable(io, repo: dict) -> list[int]:
     return [s["number"] for s in stories or [] if not s.get("held") and not s.get("blocked_by")]
 
 
+def refused_waiting(io, record: dict) -> list[str]:
+    """Each story a drain of this run saw refused by the landing gate that still waits open, with what it needs (#2095)."""
+    found = []
+    for repo in record["repos"]:
+        try:
+            open_ = {s["number"] for s in io.open_stories(repo)[0] or []}
+        except Exception:  # noqa: BLE001 -- an unreadable board names nothing
+            continue
+        found += [f"#{n} ({repo['slug']}) needs the `Removes tests:` or `Removes assertions:` entry its refusal comment names"
+                  for n, rows in settle_stopped.stopped_stories(repo, record["start"]).items()
+                  if n in open_ and "weakened-test" in str(rows[-1].get("reason"))]
+    return found
+
+
 def done(repo: dict, why: str) -> None:
     repo["state"], repo["why"] = "done", why
     print(f"{repo['slug']} is done: {why}.")
@@ -505,6 +519,8 @@ def run(io=None) -> int:
     check_end(io, record, counted)  # the rows the last drain wrote as it ended
     record["goal_check"] = io.goal(record)  # one reviewer, unless no goal, the cap or a hold stands (#1658)
     check_end(io, record, counted)  # and the reviewer's own spend
+    if not record["why"] and (waiting := refused_waiting(io, record)):
+        record["why"] = f"Stopped, not done: {len(waiting)} refused stories wait in Backlog: {'; '.join(waiting)}."
     record["why"] = record["why"] or ALL_DONE
     record["ended"] = io.now()
     record["held_seconds"] = round(record["ended"] - record["start"]) if record.get("awake") else 0

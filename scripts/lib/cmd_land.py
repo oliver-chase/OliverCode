@@ -747,6 +747,17 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
     return guarded, found
 
 
+def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: dict[str, str] | None) -> str:
+    """The story lines that excuse the tests holding the base lines `olds` of `path`, in the form the gate reads, or "" when the file does not parse (#2095).
+    A test gone from the file is a `Removes tests` entry and one that stays is `Removes assertions`; a renamed test excuses nothing."""
+    old, new = _test_functions((before or {}).get(path, "")), _test_functions((after or {}).get(path, ""))
+    if old is None or new is None:
+        return ""
+    names = {min((q for q, (a, b) in old.items() if a <= n <= b), key=lambda q: old[q][1] - old[q][0], default="") for n in olds} - {""}
+    entries = [f"`Removes {'assertions' if q in new else 'tests'}: {path}::{q}`" for q in sorted(names)]
+    return f"; add to the story: {', '.join(entries)} (a renamed test excuses nothing)" if entries else ""
+
+
 def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[int]] | None = None,
              before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
              modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset(),
@@ -813,14 +824,15 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
             found.append(f"{path}:{line} adds || true to a test command")
         if test and ASSERT.search(text) and not (sign == "-" and was in excused.get(path, ())) \
                 and (sign, path, was if sign == "-" else line) not in counted:
-            first, net = lost.get(path, (None, 0))
+            first, net, olds = lost.get(path, (None, 0, []))
             if sign == "-" and first is None:
                 first = line
-            lost[path] = (first, net + (1 if sign == "-" else -1))
+            lost[path] = (first, net + (1 if sign == "-" else -1), olds + [was] * (sign == "-"))
     if net_code <= 0:
         found += [f"{path}:{first} removes {net} assertion(s) without removing the code they cover"
                   + (f", unmatched in the new test files: {' | '.join(unmatched[path])}" if path in unmatched else "")
-                  for path, (first, net) in lost.items() if net > 0]
+                  + _entries(path, olds, before, after)
+                  for path, (first, net, olds) in lost.items() if net > 0]
     return found
 
 

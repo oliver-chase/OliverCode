@@ -1114,7 +1114,7 @@ class TestDeclaredRemovals(Base):
 
     def test_an_assertion_removed_from_a_named_test_that_stays_is_refused(self):
         self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
-        self.refused(f"{GUIDE}:6 removes 1 assertion(s)")
+        self.refused(f"{GUIDE}:6 removes 1 assertion(s)", f"`Removes assertions: {GUIDE}::TestGuide::{NAMED.partition('::')[2]}`", "a renamed test excuses nothing")  # #2095
 
     def test_a_declared_assertion_cut_from_a_test_that_stays_lands_and_a_second_cut_is_refused(self):  # #1955
         self.body = f"Removes assertions: {NAMED}\n\nFiles area: {GUIDE}"
