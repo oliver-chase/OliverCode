@@ -61,6 +61,8 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 - **P1.** A wrong result, a broken command, a wrong or missing document for a shipped part, or waste of 10% or more in size, tokens or time
 - **P2.** Everything else. It is filed and fixed last, and never dropped
 
+8. **System map.** A whole-repo audit also rewrites `docs/SYSTEM-MAP.md` in the audit's worktree, per "The system map" in `references/system.md`. Run it before step 7, so the ledger and the map land in one commit
+
 Fix nothing during the audit itself. The exceptions: the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. The audit stops at the report and the filed issues unless the owner says "audit and fix" or sets `auditMode` to full. A request to report only skips the to-done phase. Once the report and every issue are filed, `python3 $OC/skills/audit/scripts/audit_mode.py next` (add `--fix` for "audit and fix") says whether the to-done phase starts (`references/done.md`).
 
 ## The report
@@ -85,4 +87,5 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 - A layout or design fix is judged by whether the composition holds up to realistic longer content, not only the sample shown: uniform margins, deliberate element placement and real slack for longer text
 - An example or source file (a template, fixture, deck-copy example or transcript) may break a content rule on purpose, so it is never filed as a defect. Text a build copies into a finished document as written is output and keeps its rules
 - Owner data in a shipped file is a finding even when no list of names exists: a person's or business's name, an ID, a color, a motif or a niche written as the default
+- A question about how a folder works starts from `docs/SYSTEM-MAP.md` when the target has one: its row says what the folder does and which tests guard it, and the answer reads code only for what the row omits, and says so
 - Count each voice violation by kind and name the file of every competing writing rule. `python3 $OC/skills/audit/scripts/fleet_check.py` prints each violation it finds and every board difference from `shared/kanban-baseline.json`

@@ -28,7 +28,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 >
 > Apply the twelve lenses in `<path to lenses.md>`, and verify each finding against the code before you report it. Use step 3 of `<path to leftovers.md>` for the old-version kinds. Read `<path to VOICE.md>` first.
 >
-> Report only defects with evidence, of every kind: bugs, over-engineering, inefficiency, dead code, optimization, missing, stale or wrong documentation, and functionality gaps. Return a ranked list, each with an id (R1, R2 and so on), the lens, `file:line`, the defect in one sentence, the command or code that proves it and the smallest fix. Then add a second list headed "Simplify": every file, function, export, flag, config key, test or gate in your slice that could be deleted, merged, shrunk or replaced by a standard tool with the same behavior, each with the lines it removes and the evidence of use. Name any file over 400 lines and say whether it should split. Then list the files you read that are clean, and your totals of files and lines read. Keep it under 1,500 words. The lead re-checks your claims, so cite the exact line and command. Read only: do not run tests, scratch repos or mutations. For a suspected bug or a test that cannot fail, cite the file and line and the one command the lead should run.
+> Report only defects with evidence, of every kind: bugs, over-engineering, inefficiency, dead code, optimization, missing, stale or wrong documentation, and functionality gaps. Return a ranked list, each with an id (R1, R2 and so on), the lens, `file:line`, the defect in one sentence, the command or code that proves it and the smallest fix. Then add a second list headed "Simplify": every file, function, export, flag, config key, test or gate in your slice that could be deleted, merged, shrunk or replaced by a standard tool with the same behavior, each with the lines it removes and the evidence of use. Name any file over 400 lines and say whether it should split. Then one map row per folder in your slice: the folder, what it does in one sentence, and the test files that run its code (or "none"). Then list the files you read that are clean, and your totals of files and lines read. Keep it under 1,500 words. The lead re-checks your claims, so cite the exact line and command. Read only: do not run tests, scratch repos or mutations. For a suspected bug or a test that cannot fail, cite the file and line and the one command the lead should run.
 
 ## After the reviewers return
 
@@ -36,6 +36,14 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `python3 $OC/skills/audit/scripts/findings.py cross`, as "A chunked audit" in `SKILL.md` describes
 - Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold. For every gate, check, rule and audit, name what it produces, the file that enforces it and any other part that does the same job; a rule with no enforcing file, or two parts with one job, is a finding in "Engine parts to cut or merge" and is filed
 - Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
+
+## The system map
+
+`docs/SYSTEM-MAP.md` is the record of how the system works, so a later question is answered from it and not from a fresh read.
+
+- One table, one row per folder from the "Before reading" count: `| Folder | What it does | Guarded by |`, with the test files from each reader's map row, or "none"
+- The audit session writes the table from the readers' map rows. It rewrites only the rows of folders with a file in `audit_ledger.py --pending` and keeps every other row as it was. A folder that no longer exists loses its row
+- Each row is one sentence for "What it does", with no line-by-line commentary
 
 ## Filing
 

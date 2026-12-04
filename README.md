@@ -163,6 +163,7 @@ Four things differ in a fork. This repository is public. Get the code by cloning
 | [`docs/VOICE.md`](docs/VOICE.md) | Writing rules loaded in every session |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard, read on visual work |
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted, each with its reason |
+| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Per-folder map of what the code does and which tests guard it, written by each whole-repo audit |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Review marker for the live GitHub Project backlog |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared, and why |
 | [`skills/INDEX.md`](skills/INDEX.md) | Included skill catalog |
