@@ -25,6 +25,7 @@ from lib import agent_loop, backlog_setup, cmd_dispatch, cmd_land, cmd_owner, fa
 from lib.open_issues import fetch as fetch_open, owner_gated, rank
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
+from lib import placement
 from lib.placement import config as placement_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill (#1014)
@@ -724,8 +725,7 @@ class Io:
 
     def landing_sha(self, n: int) -> str:
         """The sha of the newest commit on origin's default branch, made after this claim, that names the story, or '' when there is none (#877, #1306)."""
-        ran = subprocess.run(["git", "-C", str(self.repo), "log", f"origin/{self.branch()}", "-n", "400", *self.since_claim(n), "--format=%H%x09%s"], capture_output=True, text=True)
-        return next((line.split("\t")[0] for line in ran.stdout.splitlines() if f"(#{n})" in line), "")
+        return placement.landing_sha(self.repo, f"origin/{self.branch()}", n, *self.since_claim(n))
 
     def landed(self, n: int) -> bool:
         """True when a commit made after this claim that names the story is on origin's default branch (#877, #1306). It reads the main checkout, so a builder that landed and
@@ -999,6 +999,7 @@ def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
     else:
         return False, "The builder finished with no commit on the branch."
     finish(io, worktree, n, why)
+    placement.remove_landed(worktree)  # the story landed, so its clean folder goes in the same step; git refuses the main checkout (#2092)
     return True, why
 
 

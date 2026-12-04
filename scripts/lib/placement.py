@@ -230,6 +230,22 @@ def uncommitted(path: Path) -> bool | None:
     return any(not line.startswith("!!") or LOCAL_ONLY.search(line[3:]) for line in status.stdout.splitlines() if line.strip())
 
 
+def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
+    """The sha of the newest commit on `ref` that names story n as (#n), or ''. A story lands as a squashed commit, so this is the proof it landed,
+    which the drain's close and `worktrees` share. `since` holds extra git log filters."""
+    ran = gitfiles.run(repo, "log", ref, "-n", "400", *since, "--format=%H%x09%s", timeout=60)
+    return next((line.split("\t")[0] for line in ran.stdout.splitlines() if f"(#{n})" in line), "") if ran.returncode == 0 else ""
+
+
+def remove_landed(path: Path) -> bool:
+    """Remove a worktree whose story just landed unless it holds a change or OliverCode runs from it. git keeps one that changed since."""
+    common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
+    if common.returncode or uncommitted(path) is not False or _runs_olivercode(path):
+        return False
+    owner = (path / common.stdout.strip()).resolve().parent
+    return gitfiles.run(owner, "worktree", "remove", str(path), timeout=30).returncode == 0
+
+
 def worktrees(cfg: Config | None = None) -> list[Worktree]:
     """Every linked worktree under the root, the watched folders or _worktrees, with its merge and dirty state."""
     cfg = cfg or config()
@@ -249,6 +265,8 @@ def worktrees(cfg: Config | None = None) -> list[Worktree]:
             merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
             common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
             branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
+            story = re.fullmatch(r"story/(\d+)", branch.stdout.strip())
+            merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
         except OSError:
             continue
         if dirty is None or common.returncode or branch.returncode:
