@@ -43,7 +43,7 @@ class FakeDrains(cmd_headsdown.Io):
     def __init__(self, plan=None, ticks=(), stops=None):
         self.clock, self.plan, self.ticks = time.time(), plan or {}, list(ticks)
         self.drains, self.runs, self.live, self.back, self.successor, self.slept = [], [], {}, {}, False, 0
-        self.holds, self.awake = [], True
+        self.holds, self.awake, self.sent = [], True, []  # `sent`: (repo name, drains started so far) at each send of queued board writes (#2096)
         self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
         self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
@@ -85,6 +85,9 @@ class FakeDrains(cmd_headsdown.Io):
         for n in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped to be left
             repo.setdefault("judgements", {})[str(n)] = {"outcome": "leave", "posted": True}
         return self.back.pop(repo["name"], [])
+
+    def send_cards(self, repo):
+        self.sent.append((repo["name"], len(self.drains)))
 
     def relaunch(self, repo, numbers):
         self.relaunched.append((repo["name"], list(numbers)))
@@ -141,6 +144,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
         quiet(cmd_headsdown.run, io)
         self.assertEqual(["b", "a", "b", "a"], io.started())
+        self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 3), ("b", 4), ("a", 4)], io.sent)  # a send before each of the four drains, and one before each repo's reread at its end (#2096)
         for _, kwargs in io.drains:
             self.assertTrue(kwargs["start_new_session"])
             self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])

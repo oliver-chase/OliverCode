@@ -129,6 +129,10 @@ class Io:
             print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
         board.send_cards()
 
+    def send_cards(self, repo: dict) -> None:
+        """Send the board writes queued so far, so the read a drain or the run makes next shows them (#2096)."""
+        cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
+
     def promote(self, repo: dict) -> list[int]:
         """Move the repo's Backlog stories that are not epics and not owner-gated to Ready before its first drain, and name them (#2040). The rest stay in Backlog, and the report names them."""
         try:
@@ -443,6 +447,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     elif not limited and not landed and not run_lock.active(repo["slug"], io.now()):  # an empty drain (#1952)
         repo["empty"] = repo.get("empty", 0) + 1
         if repo["empty"] >= EMPTY_PASSES:
+            io.send_cards(repo)  # stories just set to Ready may still read as Backlog, so the one reread comes after the writes land (#2096)
             left = buildable(io, repo)
             if left and repo.get("holds", 0) < HOLDS:  # stories a drain may build remain, so the repo is held and tried again, never called done (#2027)
                 repo["holds"] = repo.get("holds", 0) + 1
@@ -506,6 +511,7 @@ def run(io=None) -> int:
                 if repo["state"] != "held":
                     wait(repo, "held", HELD)
             else:
+                io.send_cards(repo)  # the drain's first read sees every story set to Ready before it (#2096)
                 drain = {"before": end_rows(repo), "landings": landed_rows(repo), "started": io.now(), "after_hold": repo.pop("resume", None) is not None}
                 drains[slug] = {**drain, "process": start_drain(io, repo, ("--parallel", "1") if limit else ())}
                 if limit:  # the one try of this hour
