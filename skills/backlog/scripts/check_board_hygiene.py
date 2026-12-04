@@ -64,9 +64,7 @@ def fetch_items(config):
     """The board through REST (core budget). It never reads through `gh project item-list`, which spends the GraphQL
     budget every agent shares (#1310)."""
     items = board_rest.project_items(config, run_gh_soft)
-    if items is None:
-        sys.exit("the board could not be read over REST")
-    return items
+    return items if items is not None else sys.exit("the board could not be read over REST")
 
 
 def resolve_statuses(config, live_names):
@@ -84,9 +82,10 @@ def resolve_statuses(config, live_names):
 
 
 def live_status_names(config):
-    status = config["fields"].get("status")
-    if not status:
+    if not (status := config["fields"].get("status")):
         return {}
+    if refusal := gh_budget.points_refusal():
+        sys.exit(f"The status read did not run. {refusal}")
     out = run_gh([
         "api", "graphql", "-f",
         f'query={{ node(id: "{status["id"]}") {{ ... on ProjectV2SingleSelectField {{ options {{ id name }} }} }} }}',
@@ -137,7 +136,7 @@ def check_status_drift(items, config, finished="Complete"):
                      "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
         by_number = {x["number"]: x for x in issues}
         cards = {(i.get("content") or {}).get("number"): i for i in items if (i.get("content") or {}).get("repository") == repo}
-        own = repo == f"{config['repoOwner']}/{config['repoName']}"  # only the config's own repo is expected to be fully on this board
+        own = repo.lower() == f"{config['repoOwner']}/{config['repoName']}".lower()  # only the config's own repo is expected to be fully on this board
         for n, kind in status_drift(items, {n: x["state"] for n, x in by_number.items()}, repo, finished):
             if kind != "add":
                 c = cards[n]
@@ -200,7 +199,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             continue
         try:
             not_planned = closed_as_not_planned(own, number, runner)
-            mine = own_comments(cs.fetch(own, number, runner)[0])
+            mine = own_comments(cs.fetch(own, number, runner, want_body=False)[0])
         except (RuntimeError, ValueError) as exc:
             sys.exit(f"cannot read #{number} to check how it closed: {exc}")
         if not_planned:  # shortcut: any "#N" or "finding" in the last own comment counts as a reason, upgrade when a bare number passes as one

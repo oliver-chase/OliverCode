@@ -82,10 +82,10 @@ def flatten(data):
     return bodies
 
 
-def fetch(repo, story, runner):
-    """The story's comments and body, read through REST. Raises RuntimeError on a failed read."""
+def fetch(repo, story, runner, want_body=True):
+    """The story's comments and body, read through REST. Raises RuntimeError on a failed read. `want_body=False` skips the body call and returns ""."""
     comments = call(runner, ["--paginate", "--slurp", f"repos/{repo}/issues/{story}/comments"])
-    body = call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"])
+    body = call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"]) if want_body else ""
     return json.loads(comments or "[]"), body
 
 
