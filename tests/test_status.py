@@ -139,6 +139,9 @@ class TestStatus(unittest.TestCase):
         self.assertEqual("Tokens per closed story: 1,500 across the 2 stories that recorded tokens, out of 2 closed in the last 7 days.",
                          cmd_status.tokens_per_story(rows, log))
         self.assertIn("not recorded", cmd_status.tokens_per_story(rows, []))
+        two_repos = [{"story": "story-4", "slug": "o/one", "round": 1, "input": 1000, "output": 0}, {"story": "story-4", "slug": "o/two", "round": 1, "input": 9000, "output": 0}]
+        pace = "\n".join(cmd_status.pace_lines(NOW, 1, [dict(issue("2026-11-01", "2026-11-20"), number=4)], "o/one", two_repos, ""))
+        self.assertIn("Tokens per closed story: 1,000 across the 1 stories", pace)  # #2052: the number 4 in o/two is left out
 
     def test_status_prints_the_open_count_the_rate_the_tokens_and_the_zero_date(self):
         rows = [dict(issue("2026-11-01", "2026-11-20"), number=n) for n in range(1, 15)] + [issue("2026-11-20")] * 7
