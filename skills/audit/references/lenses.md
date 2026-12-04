@@ -49,7 +49,7 @@ Every claim is checked against the code, and the code wins.
 
 **Usage evidence.** For each command, scheduler, gate or flag ask "has it ever run?" and record evidence a person could check: an installed job (`ls ~/Library/LaunchAgents`, `crontab -l`), a state or log file, a registered repo, a commit or release that used it, or a nonzero count in a log. A part referenced only by docs, its own tests or an unfilled registry entry counts as unused.
 
-**Test necessity.** For each test module report tests of counts, totals and exact message wording, one behavior covered at two levels, tests of process tooling that cover no product behavior, and tests a mutation would not fail (the audit session mutates a scratch copy, never the repo). Give a verdict on tests per 100 lines of code and a cut list in lines.
+**Test necessity.** For each test module report tests of counts, totals and exact message wording, one behavior covered at two levels or by two tests at the same level, tests of process tooling that cover no product behavior, and tests a mutation would not fail (the audit session mutates a scratch copy, never the repo). A file whose tests differ only in their inputs is a finding for a table conversion story. Give a verdict on tests per 100 lines of code and a cut list in lines, each entry naming the test as FILE::test and the test whose assertions already prove it.
 
 **Existing tools.** For each mechanism that distributes or enforces rules, name the standard tool that does the same job (pre-commit framework, lefthook, a global `core.hooksPath`, GitHub rulesets, a package manager) and why it is or is not used.
 
