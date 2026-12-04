@@ -438,7 +438,8 @@ class TestBriefRules(unittest.TestCase):
                     "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
                     "add the assertion or a subTest row to that test and write no new test function",
                     "add no test and name that assertion in your summary",
-                    "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared"):
+                    "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared",
+                    "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT)):
             self.assertIn(ask, brief)
 
     def test_a_check_naming_the_whole_validation_leaves_it_to_the_runner(self):

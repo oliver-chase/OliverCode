@@ -390,9 +390,11 @@ def reader_for(builder: str) -> str:
     return LADDER[max(LADDER.index(READER), LADDER.index(builder) if builder in LADDER else 0)]
 
 
+BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
+         "a parameter only a test passes", "a test in another module's file", "a block copied from another function")  # the six patterns the audit confirmed most (#2093)
 REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the test output below, and you may read and search the worktree. Check that the diff does what the "
                 "story's scenarios say, breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing. Report such a miss only "
-                "when you can name its file. An added test that repeats what another test checks is such a miss: name both tests. Never report style, and never ask to cut a safety check. When the diff alone cannot settle a point, such as whether a "
+                "when you can name its file. An added test that repeats what another test checks is such a miss: name both tests. Name each added line that matches one of these as a finding: " + "; ".join(BLOAT) + ". The size of an addition is not itself a finding. Never report style, and never ask to cut a safety check. When the diff alone cannot settle a point, such as whether a "
                 "helper it calls exists, open the file and check: a doubt you did not check is not a finding. If the diff says it was cut, read the files it names. When the story has a `Removes tests:` line, "
                 "confirm for each test it names that the removed test only checked wording or that another test covers what it checked, opening that test "
                 "to see. A named removal that was neither, or that you cannot confirm, is a finding. Answer PASS on the first line "

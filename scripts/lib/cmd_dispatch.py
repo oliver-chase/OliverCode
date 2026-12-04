@@ -42,7 +42,7 @@ HEADLESS_RULES = """Builder rules:
 - Test each behavior once: where an existing test reaches it, add the assertion or a subTest row to that test and write no new test function. Where an assertion already proves a scenario, add no test and name that assertion in your summary
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
-{check}- Report the branch and the commits
+- Land lean. Avoid: {bloat}. The reader names each added line that matches\n{check}- Report the branch and the commits
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")
@@ -88,7 +88,7 @@ def headless_brief(n: int, story: dict, agent: str, extras: str = "", note: str 
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(n=n, model=model, agent=agent, check=check_rule(body))}\n"
+    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(bloat="; ".join(agent_loop.BLOAT), n=n, model=model, agent=agent, check=check_rule(body))}\n"
     if note:
         text += f"\nAn earlier builder stopped here: {note}\nContinue from the work already in this worktree.\n"
     return text
