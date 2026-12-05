@@ -376,13 +376,28 @@ class TestKeepAwake(HeadsDownCase):
         self.assertEqual(round(record["ended"] - record["start"]), record["held_seconds"])
         self.assertEqual([record["pid"]], io.holds)
 
-    def test_a_run_that_died_has_an_unknown_held_time(self):
-        io = FakeDrains()
-        self.start(io)
-        with mock.patch.object(run_lock, "pid_alive", return_value=False):
-            record = cmd_headsdown.read()
+    def end_dead_run(self, io, answer, repos=None):
+        """Start a run, let its process die and read its state: each claim its drain left is released, and `answer(attempt)` says whether GitHub took
+        the release. Returns the record and each release attempted (#2158)."""
+        self.start(io, repos=repos)
+        attempts = []
+        with mock.patch.object(run_lock, "pid_alive", return_value=False), mock.patch.object(cmd_drain, "local_claims", return_value=[5]), \
+                mock.patch.object(cmd_headsdown.Io, "release_claim", lambda _io, repo, n: attempts.append(n) or answer(len(attempts))), \
+                mock.patch.object(cmd_headsdown.Io, "open_stories", staticmethod(lambda repo: ([], ""))):
             self.assertEqual({}, cmd_headsdown.active(io.now()))
-        self.assertEqual((None, None), (record["ended"], record["held_seconds"]))
+        return cmd_headsdown.read(), attempts
+
+    def test_a_run_that_died_is_ended_and_its_claim_released(self):
+        record, attempts = self.end_dead_run(FakeDrains(), lambda attempt: True, repos=self.repos[:1])
+        self.assertEqual(([5], None), (attempts, record["held_seconds"]))
+        self.assertIn("its process died", record["why"])
+        self.assertIsNotNone(record["ended"])
+
+    def test_a_release_github_refuses_is_retried_three_times_then_left_to_the_timeout(self):
+        for refusals, calls in ((2, 3), (9, 4)):
+            with self.subTest(refusals=refusals):
+                record, attempts = self.end_dead_run(FakeDrains(), lambda attempt: attempt > refusals, repos=self.repos[:1])
+                self.assertEqual((calls, "#5 keeps its claim until the timeout" in record["why"]), (len(attempts), refusals > 3))
 
     def test_no_caffeinate_runs_on_and_says_sleep_is_not_prevented(self):
         path = temp_dir(self)
