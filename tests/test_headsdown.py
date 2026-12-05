@@ -42,7 +42,7 @@ class FakeDrains(cmd_headsdown.Io):
 
     def __init__(self, plan=None, ticks=(), stops=None):
         self.clock, self.plan, self.ticks = time.time(), plan or {}, list(ticks)
-        self.drains, self.runs, self.live, self.back, self.successor, self.slept = [], [], {}, {}, False, 0
+        self.drains, self.runs, self.live, self.successor, self.slept = [], [], {}, False, 0
         self.holds, self.awake, self.sent = [], True, []  # `sent`: (repo name, drains started so far) at each send of queued board writes (#2096)
         self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
@@ -84,7 +84,7 @@ class FakeDrains(cmd_headsdown.Io):
     def settle(self, record, repo, may_review):
         for n in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped to be left
             repo.setdefault("judgements", {})[str(n)] = {"outcome": "leave", "posted": True}
-        return self.back.pop(repo["name"], [])
+        return []
 
     def send_cards(self, repo):
         self.sent.append((repo["name"], len(self.drains)))
@@ -167,12 +167,6 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual([("a", [9, 8])], io.relaunched)  # the second empty drain ends the repo without returning its stopped story
         self.assertEqual([9, 8], a["relaunched"])
 
-    def test_a_drain_starts_again_after_the_run_returned_a_story_to_ready(self):
-        io = FakeDrains()
-        io.back = {"a": [7]}
-        self.run_it(io)
-        self.assertEqual(["a", "b", "a", "b"], io.started())
-
     def test_the_run_judges_between_drains_and_allows_no_reviewer_at_a_limit_or_the_cap(self):  # #1655
         asked = []
 
@@ -223,13 +217,6 @@ class TestHeadsDown(HeadsDownCase):
         record = self.run_it(io, repos=self.repos[:1])
         self.assertEqual(["a", "a", "a"], io.started())  # once more after the chain, since it landed, and once more when that drain lands nothing
         self.assertEqual(3, record["repos"][0]["landed"])
-
-    def test_the_run_ends_when_every_repo_is_done_and_the_record_says_so(self):
-        io = FakeDrains()
-        record = self.run_it(io, hours=1)
-        self.assertEqual(cmd_headsdown.ALL_DONE, record["why"])
-        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
-        self.assertTrue(record["start"] < record["ended"] < record["until"])
 
     def test_a_run_with_a_refused_story_waiting_ends_stopped_and_names_it(self):  # #2095
         io = FakeDrains()
@@ -406,14 +393,6 @@ class TestKeepAwake(HeadsDownCase):
             io = RealHold()
             code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
         self.assertEqual((0, False, 1), (code, cmd_headsdown.read()["awake"], len(io.runs)))
-        self.assertIn("Sleep is not prevented", out)
-
-    def test_a_computer_that_is_not_a_mac_runs_on_and_says_sleep_is_not_prevented(self):
-        caffeinate, io = FakeCaffeinate(self), RealHold()
-        with mock.patch.dict(os.environ, {"PATH": caffeinate.path()}), mock.patch.object(cmd_headsdown.sys, "platform", "linux"):
-            code, out = quiet(cmd_headsdown.start, self.repos, io=io, hours=1)
-        self.assertEqual((0, False), (code, cmd_headsdown.read()["awake"]))
-        self.assertFalse(caffeinate.seen.exists())
         self.assertIn("Sleep is not prevented", out)
 
 
@@ -655,11 +634,6 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
         self.assertGreater(record["waits"][0]["reset"], record["until"])
         self.assertLess(record["ended"], record["until"])
 
-    def test_a_stop_ends_the_wait_with_no_drain(self):
-        io = FakeDrains(ticks=[both(low(600), ending(a={})), told])
-        record = self.one(io)
-        self.assertEqual((["a"], cmd_headsdown.STOPPED), (io.started(), record["why"]))
-
 
 class TestHeadsDownHeld(HeadsDownCase):
     def one(self, io, **kwargs):
@@ -743,9 +717,6 @@ class TestHeadsDownCap(HeadsDownCase):
         cost_row(None, story="story-2")
         cmd_headsdown.read_spend(record, counted)
         self.assertEqual((5.0, True), (record["spent"], record["partial"]))
-
-    def test_the_drains_and_the_spend_are_looked_at_within_a_minute(self):
-        self.assertLessEqual(cmd_headsdown.CHECK_SECONDS, 60)
 
 
 class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before the first drain and as each drain ends

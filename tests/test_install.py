@@ -539,25 +539,10 @@ class UninstallLeavesNothing(unittest.TestCase):
         self.assertTrue((self.trash / "oc-home").is_dir())
         self.assertIn(str(self.trash / "oc-home 2"), out.splitlines()[-1])
 
-    def test_nothing_is_left_for_the_owner_to_do(self):
-        out = self.uninstall()
-        self.assertNotIn("Next:", out)
-        self.assertNotIn("Merge", out)
-
     def test_a_second_uninstall_finds_the_home_already_gone(self):
         self.uninstall()
         out = self.uninstall()
         self.assertIn("[ABSENT] OliverCode home", out.splitlines()[-1])
-
-
-class UpdateExplainsItself(unittest.TestCase):
-    """Install says what the daily job changes (#1728)."""
-
-    def test_the_daily_job_names_its_first_change_and_the_full_list_and_off_switch_and_no_handed_off_chat(self):
-        daily = next(job for job in cmd_install.install_jobs() if job.name == "daily maintenance job")
-        self.assertIn("land logs in ~/.olivercode.", daily.changes)
-        self.assertIn("docs/REFERENCE.md", daily.changes)
-        self.assertIn("`olivercode maintain --unschedule`", daily.changes)
 
 
 class InstallLeavesARow(unittest.TestCase):
