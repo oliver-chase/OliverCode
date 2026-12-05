@@ -244,6 +244,7 @@ class TestRises(unittest.TestCase):  # #1691
         self.keep(mixed(check=155))
         self.assertEqual(["r, test run rose: median 155 seconds for the newest 15 against 120 seconds for the 30 before them, 15 of the 15 above the earlier "
                           "median. The 15 landed from 2026-11-21 00:57 EST to 2026-11-21 14:57 EST."], self.rises())
+        self.assertLess(self.report().index("test run rose"), self.report().index("Unknown for 3 repo and size groups"))  # the groups fold after the rise
         self.keep(mixed(check=149))  # 29 seconds above
         self.assertEqual([], self.rises())
         self.keep(mixed(check=155, reader=True))
@@ -260,18 +261,19 @@ class TestRises(unittest.TestCase):  # #1691
     def test_too_few_stories_read_unknown_with_the_number_held_and_needed(self):
         self.keep(self.changed(total=29, first=14, build=900))
         text = self.report()
-        self.assertIn("  None.\n  r, S stories: unknown for building minutes (29 held), validating minutes (29 held), landing minutes (29 held), "
-                      "tokens per story (29 held), first-time passes (29 held). Each needs 30.\n  r: unknown for test run (29 held). It needs 30.", text)
+        self.assertIn("  None.\n", text)
+        self.assertIn("  Unknown for 2 repo and size groups, which hold too little history: each needs 30 figures.\n", text)
+        self.assertNotIn("unknown for", text)
 
     def test_a_story_with_unknown_usage_is_left_out_of_the_token_figures(self):
         self.keep([self.story(n, unknown=n == 3) for n in range(30)])
-        self.assertIn("r, S stories: unknown for tokens per story (29 held). Each needs 30.", self.report())
+        self.assertIn("  Unknown for 1 repo and size groups, which hold too little history: each needs 30 figures.", self.report())
         self.assertIsNone(cmd_status.usage_stories(cmd_status.tag_repos(self.story(1, unknown=True)))[0]["tokens"])
 
     def test_chat_builds_are_not_compared(self):
         chat = [[{**r, "runner": "thread"} for r in rows] for rows in self.changed(build=360)]
         self.keep(chat)
-        self.assertEqual(([], []), cmd_status.confirmed_rises(cmd_status.kept_rows()))
+        self.assertEqual(([], 0), cmd_status.confirmed_rises(cmd_status.kept_rows()))
 
     def test_the_rank_score_corrects_for_ties_and_is_zero_when_every_value_ties(self):
         self.assertAlmostEqual(1.964, cmd_status.rank_score([4, 5, 6], [1, 2, 3]), places=3)
