@@ -22,6 +22,10 @@ launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import claude_settings, cmd_ghreplay, cmd_install, health_checks, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
 
 
+def _launch(*args, cwd=REPO_ROOT, env=None):
+    return subprocess.run([sys.executable, str(LAUNCHER), *args], capture_output=True, text=True, cwd=str(cwd), env=env)
+
+
 class HomeCase(unittest.TestCase):
     """A test case whose home folder is a fresh temporary folder."""
 
@@ -51,6 +55,10 @@ class HomeCase(unittest.TestCase):
         (root / ".githooks" / "pre-commit").chmod(0o755)
         return root
 
+    def _claude(self):
+        (self.tmp / ".claude").mkdir(parents=True, exist_ok=True)
+        return self.tmp / ".claude"
+
 
 class TestInstall(HomeCase):
     """`install` activates a checkout. Its one hard property: never destroy rules
@@ -70,8 +78,7 @@ class TestInstall(HomeCase):
         with mock.patch("lib.cmd_ghreplay.schedule", return_value=0) as sched, mock.patch("lib.maintain.schedule", return_value=0) as daily, mock.patch.dict(os.environ, {"XPC_SERVICE_NAME": "0"}):
             cmd_install.command_install(self.root)  # HOME is a temp folder here
             sched.assert_not_called()
-            real = self.tmp  # a home that matches the account's own home folder
-            with mock.patch("pwd.getpwuid", return_value=mock.Mock(pw_dir=str(real))), \
+            with mock.patch("pwd.getpwuid", return_value=mock.Mock(pw_dir=str(self.tmp))), \
                  mock.patch.object(cmd_install.sys, "platform", "darwin"):
                 cmd_install._schedule_jobs()
             self.assertEqual([sched.call_args_list, daily.call_args_list], [[mock.call(True)]] * 2)
@@ -87,8 +94,7 @@ class TestInstall(HomeCase):
             self.assertIn(text, out)
 
     def test_existing_real_claude_md_is_backed_up_not_destroyed(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         (claude_dir / "CLAUDE.md").write_text("my existing rules\n", encoding="utf-8")
 
         cmd_install.command_install(self.root)
@@ -115,8 +121,7 @@ class TestInstall(HomeCase):
         self.assertEqual(self._all_backups(), [])
 
     def test_relinks_a_recorded_link_whose_checkout_moved_without_a_backup(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         old = str(self.tmp / "old" / "OliverCode" / "CLAUDE.md")
         (claude_dir / "CLAUDE.md").symlink_to(old)
         cmd_install._write_record(claude_dir, {"CLAUDE.md": old})
@@ -131,8 +136,7 @@ class TestInstall(HomeCase):
         self.assertEqual(record, {str(p.relative_to(claude_dir)): os.readlink(p) for p in links})
 
     def test_backs_up_a_lone_dangling_link_of_the_owners(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         (claude_dir / "CLAUDE.md").symlink_to("/Volumes/Ext/dotfiles/CLAUDE.md")  # a drive not mounted
         cmd_install.command_install(self.root)
         backup = claude_dir / "CLAUDE.md.pre-olivercode"
@@ -140,8 +144,7 @@ class TestInstall(HomeCase):
         self.assertEqual(os.readlink(backup), "/Volumes/Ext/dotfiles/CLAUDE.md")
 
     def test_backs_up_a_dangling_link_the_record_does_not_name(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         cmd_install._write_record(claude_dir, {"CLAUDE.md": "/somewhere/else/CLAUDE.md"})
         (claude_dir / "CLAUDE.md").symlink_to(self.tmp / "old" / "OliverCode" / "CLAUDE.md")
         cmd_install.command_install(self.root)
@@ -151,8 +154,7 @@ class TestInstall(HomeCase):
         fork = self.tmp / "fork"
         (fork / "docs").mkdir(parents=True)
         (fork / "CLAUDE.md").write_text("fork rules")
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         (claude_dir / "CLAUDE.md").symlink_to(fork / "CLAUDE.md")
         cmd_install.command_install(self.root)
         self.assertEqual((claude_dir / "CLAUDE.md.pre-olivercode").resolve(), (fork / "CLAUDE.md").resolve())
@@ -162,8 +164,7 @@ class TestInstall(HomeCase):
         self.assertEqual(len(self._all_backups()), 1)
 
     def test_installs_the_claude_code_hooks_and_keeps_the_owners_settings(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         (claude_dir / "settings.json").write_text(json.dumps({"model": "opus"}))
         self.assertEqual(cmd_install.command_install(self.root), 0)
         settings = json.loads((claude_dir / "settings.json").read_text())
@@ -194,10 +195,9 @@ class TestInstall(HomeCase):
         self.assertEqual(git(parent, "config", "--get", "core.hooksPath", check=False).stdout.strip(), "")
 
     def test_a_non_executable_pre_commit_names_chmod(self):
-        root = self.root
-        git(root, "config", "core.hooksPath", ".githooks")
-        (root / ".githooks" / "pre-commit").chmod(0o644)
-        rc, out = self._install(root)
+        git(self.root, "config", "core.hooksPath", ".githooks")
+        (self.root / ".githooks" / "pre-commit").chmod(0o644)
+        rc, out = self._install()
         self.assertIn("chmod +x", out)
 
     def test_hooks_path_already_githooks_changes_nothing(self):
@@ -242,8 +242,7 @@ class TestInstall(HomeCase):
         self.assertTrue((skills / "owners-skill").is_symlink(), "a link into anywhere else is the owner's")
 
     def test_leaves_a_broken_settings_file_alone_and_fails(self):
-        claude_dir = self.tmp / ".claude"
-        claude_dir.mkdir(parents=True)
+        claude_dir = self._claude()
         (claude_dir / "settings.json").write_text("{not json")
         self.assertEqual(cmd_install.command_install(self.root), 1)
         self.assertEqual((claude_dir / "settings.json").read_text(), "{not json")
@@ -254,17 +253,21 @@ class TestUninstall(HomeCase):
 
     def setUp(self):
         super().setUp()
-        self.claude = self.tmp / ".claude"
+        self.claude = self._claude()
+        (self.claude / "skills").mkdir()
 
     def _quiet(self, fn):
         return quiet(fn, self.root)[0]
+
+    def _install_then_uninstall(self):
+        self._quiet(cmd_install.command_install)
+        self._quiet(cmd_install.command_uninstall)
 
     def _links_into_checkout(self):
         root = self.root.resolve()
         return [p for p in self.claude.rglob("*") if p.is_symlink() and p.resolve().is_relative_to(root)]
 
     def test_removes_every_link_and_hook_install_wrote(self):
-        self.claude.mkdir(parents=True)
         (self.claude / "settings.json").write_text(json.dumps({"model": "opus"}))
         self.assertEqual(self._quiet(cmd_install.command_install), 0)
         self.assertTrue(self._links_into_checkout())
@@ -285,10 +288,8 @@ class TestUninstall(HomeCase):
         self.assertTrue(own.exists())
 
     def test_restores_the_rules_install_backed_up(self):
-        self.claude.mkdir(parents=True)
         (self.claude / "CLAUDE.md").write_text("my existing rules\n", encoding="utf-8")
-        self._quiet(cmd_install.command_install)
-        self._quiet(cmd_install.command_uninstall)
+        self._install_then_uninstall()
         self.assertFalse((self.claude / "CLAUDE.md").is_symlink())
         self.assertEqual((self.claude / "CLAUDE.md").read_text(), "my existing rules\n")
         self.assertFalse((self.claude / "CLAUDE.md.pre-olivercode").exists())
@@ -356,7 +357,6 @@ class TestUninstall(HomeCase):
         def entry(script, root):
             return {"matcher": "x", "hooks": [{"type": "command", "command": f'python3 "{root}/scripts/hooks/{script}"'}]}
         mine = {"matcher": "Edit", "hooks": [{"type": "command", "command": "~/mine.sh"}]}
-        self.claude.mkdir(parents=True)
         hooks = {"PreToolUse": [mine, entry("pretool_guard.py", self.root), entry("denial_watch.py", "/old/OliverCode")],
                  "Stop": [entry("wip_save.py", "/moved/OliverCode")]}
         (self.claude / "settings.json").write_text(json.dumps({"hooks": hooks}))
@@ -376,8 +376,7 @@ class TestUninstall(HomeCase):
         self.assertEqual(self._tree(), tree)
 
     def test_a_fresh_home_is_left_with_no_settings_file(self):
-        self._quiet(cmd_install.command_install)
-        self._quiet(cmd_install.command_uninstall)
+        self._install_then_uninstall()
         self.assertFalse((self.claude / "settings.json").exists(), "an empty {} settings file was left behind")
         self.assertEqual([p for p in self.claude.rglob("*") if p.is_file() or p.is_symlink()], [])
 
@@ -385,7 +384,6 @@ class TestUninstall(HomeCase):
         old = self.tmp / "old" / "OliverCode"
         skill = next(p.name for p in (self.root / "skills").iterdir() if (p / "SKILL.md").is_file())
         skills = self.claude / "skills"
-        skills.mkdir(parents=True)
         (self.claude / "CLAUDE.md").symlink_to(old / "CLAUDE.md")
         (self.claude / "VOICE.md").symlink_to(old / "docs" / "VOICE.md")
         (skills / skill).symlink_to(old / "skills" / skill)
@@ -398,7 +396,6 @@ class TestUninstall(HomeCase):
         self.assertIn("1 of them dangling", out)
 
     def test_keeps_a_lone_dangling_link_on_a_machine_never_installed(self):
-        (self.claude / "skills").mkdir(parents=True)
         (self.claude / "CLAUDE.md").symlink_to("/Volumes/Ext/dotfiles/CLAUDE.md")
         skill = next(p.name for p in sorted((self.root / "skills").iterdir()) if (p / "SKILL.md").is_file())
         (self.claude / "skills" / skill).symlink_to(f"/Volumes/X/my-skills/skills/{skill}")
@@ -407,7 +404,6 @@ class TestUninstall(HomeCase):
         self.assertTrue((self.claude / "skills" / skill).is_symlink())
 
     def test_removes_a_recorded_dangling_link_and_keeps_an_unrecorded_one(self):
-        (self.claude / "skills").mkdir(parents=True)
         old = str(self.tmp / "old" / "OliverCode" / "CLAUDE.md")
         (self.claude / "CLAUDE.md").symlink_to(old)
         skill = next(p.name for p in sorted((self.root / "skills").iterdir()) if (p / "SKILL.md").is_file())
@@ -422,14 +418,11 @@ class TestUninstall(HomeCase):
         fork = self.tmp / "fork"
         fork.mkdir()
         (fork / "CLAUDE.md").write_text("fork rules")
-        self.claude.mkdir(parents=True)
         (self.claude / "CLAUDE.md").symlink_to(fork / "CLAUDE.md")
-        self._quiet(cmd_install.command_install)
-        self._quiet(cmd_install.command_uninstall)
+        self._install_then_uninstall()
         self.assertEqual((self.claude / "CLAUDE.md").resolve(), (fork / "CLAUDE.md").resolve())
 
     def test_restores_the_newest_backup_and_lists_the_older_one(self):
-        self.claude.mkdir(parents=True)
         (self.claude / "CLAUDE.md").write_text("first\n")
         self._quiet(cmd_install.command_install)
         (self.claude / "CLAUDE.md").unlink()
@@ -458,8 +451,7 @@ class TestUninstall(HomeCase):
     def test_rejects_an_unknown_flag_without_touching_home(self):
         env = {**os.environ, "HOME": str(self.tmp), "OLIVERCODE_HOME": str(self.tmp / "oc-home")}
         self._quiet(cmd_install.command_install)
-        result = subprocess.run([sys.executable, str(LAUNCHER), "uninstall", "--bogus"],
-                                capture_output=True, text=True, cwd=str(self.tmp), env=env)
+        result = _launch("uninstall", "--bogus", cwd=self.tmp, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unexpected argument", result.stdout)
         self.assertIn("olivercode uninstall", result.stdout)
@@ -470,8 +462,7 @@ class TestUninstall(HomeCase):
         for cmd in ("install", "health", "update", "sync-hooks",
                     "discover --root . "):
             with self.subTest(cmd):
-                done = subprocess.run([sys.executable, str(LAUNCHER), *cmd.split(), "--bogus"],
-                                      capture_output=True, text=True, cwd=str(self.tmp), env=env)
+                done = _launch(*cmd.split(), "--bogus", cwd=self.tmp, env=env)
                 self.assertEqual(1, done.returncode, done.stdout + done.stderr)
                 self.assertIn("unexpected argument", done.stdout)
                 self.assertEqual(1, len(done.stdout.strip().splitlines()), done.stdout)
@@ -486,21 +477,15 @@ class TestRootFlag(unittest.TestCase):
 class TestUnknownArgsRejected(unittest.TestCase):
     """An ignored flag is a wrong success. These must fail loudly."""
 
-    def _run(self, *args):
-        return subprocess.run(
-            [sys.executable, str(LAUNCHER), *args],
-            capture_output=True, text=True, cwd=str(REPO_ROOT),
-        )
-
     def test_invalid_command_still_fails(self):
-        result = self._run("not-a-command")
+        result = _launch("not-a-command")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("is not a valid command", result.stdout + result.stderr)
         # A command removed from the launcher (#1767) is unknown like any other, with no replacement named (#1945).
         for name in ("fleet-sync",):
             with self.subTest(name):
-                gone = self._run(name, "x")
+                gone = _launch(name, "x")
                 self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
                 self.assertIn(f"'{name}' is not a valid command. Guide: olivercode guide", gone.stdout + gone.stderr)
 
@@ -568,20 +553,19 @@ class TestRemovedJobs(HomeCase):
         for module in (launchd, cmd_ghreplay):
             self.enterContext(mock.patch.object(module, "newer_python", return_value="/usr/bin/python3"))
         self.enterContext(mock.patch.object(cmd_install, "real_home", return_value=True))
+        quiet(maintain.schedule, False)  # the daily job starts removed in every test
 
     def loaded_labels(self):
         """The labels launchctl was asked to bootstrap since the last reset."""
         return [Path(c.args[0][3]).stem for c in self.run.call_args_list if c.args and c.args[0][:2] == ["launchctl", "bootstrap"]]
 
     def test_install_leaves_a_removed_job_off_and_names_the_command_that_turns_it_back_on(self):
-        quiet(maintain.schedule, False)
         self.run.reset_mock()
         _, out = quiet(cmd_install._schedule_jobs)
         self.assertEqual([cmd_ghreplay.LABEL], self.loaded_labels())
         self.assertIn("daily maintenance job is off, because you removed it. Turn it back on with `olivercode maintain --schedule`", out)
 
     def test_health_prints_one_information_line_and_no_failure_for_a_removed_job(self):
-        quiet(maintain.schedule, False)
         self.enterContext(mock.patch.object(health_checks, "install_linked", return_value=True))
         self.enterContext(mock.patch.object(launchd, "loaded", side_effect=lambda label: label != maintain.LABEL))
         result, out = quiet(health_checks._check_scheduled_jobs, self.tmp / "agents")
@@ -591,7 +575,6 @@ class TestRemovedJobs(HomeCase):
         self.assertIn("The daily maintenance job is off, because you removed it. `olivercode maintain --schedule` turns it back on", out)
 
     def test_the_schedule_command_turns_a_removed_job_back_on_and_later_installs_keep_it_on(self):
-        quiet(maintain.schedule, False)
         self.assertEqual(0, quiet(maintain.command_maintain, ["--schedule"])[0])
         self.assertFalse(launchd.is_removed(maintain.LABEL))
         self.assertIn(maintain.LABEL, self.loaded_labels())
