@@ -50,6 +50,15 @@ class Base(unittest.TestCase):
             code = findings.main(["findings.py", self.path, *args])
         return code, out.getvalue()
 
+    def refused(self, fn, *args):
+        with self.assertRaises(findings.Refused):
+            fn(*args)
+
+    def cross_all(self):
+        for c in self.led["chunks"]:
+            findings.done(self.led, c)
+        return findings.cross(self.led, "lead")
+
 
 class OneLedger(Base):
     def test_every_chunk_writes_one_ledger_with_one_numbering(self):
@@ -64,15 +73,12 @@ class OneLedger(Base):
         self.assertEqual(led["scale"], ["P0", "P1", "P2"])
 
     def test_second_start_is_refused(self):
-        with self.assertRaises(findings.Refused):
-            findings.start(self.path, "repo", "other", ["x"])
+        self.refused(findings.start, self.path, "repo", "other", ["x"])
 
     def test_off_scale_priority_unknown_lens_and_missing_field_are_refused(self):
         for bad in (item(priority="high"), item(lens="style"), item(fix="")):
-            with self.assertRaises(findings.Refused):
-                findings.add(self.led, "skills", bad)
-        with self.assertRaises(findings.Refused):
-            findings.add(self.led, "nowhere", item())
+            self.refused(findings.add, self.led, "skills", bad)
+        self.refused(findings.add, self.led, "nowhere", item())
 
 
 class OneCoordinator(Base):
@@ -80,25 +86,20 @@ class OneCoordinator(Base):
         findings.add(self.led, "skills", item())
         for c in self.led["chunks"]:
             findings.done(self.led, c)
-        with self.assertRaises(findings.Refused):
-            findings.cross(self.led, "chunk-session")
+        self.refused(findings.cross, self.led, "chunk-session")
         findings.cross(self.led, "lead")
-        with self.assertRaises(findings.Refused):
-            findings.file_issue(self.led, "chunk-session", "F1", 900)
+        self.refused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        with self.assertRaises(findings.Refused):
-            findings.report(self.led, "chunk-session")
+        self.refused(findings.report, self.led, "chunk-session")
 
     def test_filing_waits_for_the_cross_pass(self):
         findings.add(self.led, "skills", item())
-        with self.assertRaises(findings.Refused):
-            findings.file_issue(self.led, "lead", "F1", 900)
+        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
 
     def test_cross_waits_for_every_chunk(self):
         findings.done(self.led, "skills")
-        with self.assertRaises(findings.Refused):
-            findings.cross(self.led, "lead")
+        self.refused(findings.cross, self.led, "lead")
 
 
 class CrossPass(Base):
@@ -106,24 +107,19 @@ class CrossPass(Base):
         findings.add(self.led, "skills", item(priority="P2", defect="Wrong count."))
         findings.add(self.led, "scripts", item(priority="P0", where="z.py:9", defect="wrong count"))
         findings.add(self.led, "scripts", item(where="b.py:2", defect="other"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        merges, _ = findings.cross(self.led, "lead")
+        merges, _ = self.cross_all()
         self.assertEqual(merges, [("F2", "F1")])
         f1 = self.led["findings"][0]
         self.assertEqual((f1["priority"], f1["chunks"], f1["where"]), ("P0", ["scripts", "skills"], ["a.py:1", "z.py:9"]))
         confirm(self.led, "F1")
         self.assertEqual(findings.file_issue(self.led, "lead", "F2", 901), "F1")
-        with self.assertRaises(findings.Refused):
-            findings.add(self.led, "skills", item(defect="late"))
+        self.refused(findings.add, self.led, "skills", item(defect="late"))
 
     def test_a_rule_broken_in_two_chunks_becomes_one_finding_and_single_chunk_rules_are_checked(self):
         findings.add(self.led, "skills", item(rule="no contrast framing", defect="contrast in s.md"))
         findings.add(self.led, "scripts", item(rule="No contrast framing", where="c.py:4", defect="contrast in c.py"))
         findings.add(self.led, "skills", item(rule="one home", where="d.md:1", defect="two homes"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        merges, checks = findings.cross(self.led, "lead")
+        merges, checks = self.cross_all()
         self.assertEqual(merges, [("F2", "F1")])
         self.assertEqual(len(self.led["findings"]), 2)
         self.assertEqual(checks, ['check rule "one home" (F3, found in skills) in scripts'])
@@ -133,9 +129,7 @@ class MergeKeepsText(Base):
     def test_two_findings_on_one_line_keep_both_defects_fixes_and_the_higher_priority(self):
         findings.add(self.led, "skills", item(priority="P1", where="a.py:5", defect="drops text", evidence="e1", fix="fix one"))
         findings.add(self.led, "scripts", item(priority="P0", where="a.py:5", defect="wrong id", evidence="e2", fix="fix two"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        findings.cross(self.led, "lead")
+        self.cross_all()
         (row,) = self.led["findings"]
         self.assertEqual("P0", row["priority"])
         for text in ("drops text", "wrong id", "e1", "e2", "fix one", "fix two"):
@@ -146,11 +140,8 @@ class OneReport(Base):
     def test_report_is_one_priority_order_that_passes_the_report_check(self):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak | a\nb"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        findings.cross(self.led, "lead")
-        with self.assertRaises(findings.Refused):
-            findings.report(self.led, "lead")
+        self.cross_all()
+        self.refused(findings.report, self.led, "lead")
         confirm(self.led, "F1", "P2")
         confirm(self.led, "F2", "P0")
         findings.file_issue(self.led, "lead", "F1", 910)
@@ -171,16 +162,12 @@ class Verdicts(Base):
     def crossed(self, n=1):
         for i in range(n):
             findings.add(self.led, "skills", item(where=f"a.py:{i}", defect=f"d{i}"))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        findings.cross(self.led, "lead")
+        self.cross_all()
 
     def test_an_unjudged_or_unconfirmed_finding_is_not_filed_or_reported(self):
         self.crossed()
-        with self.assertRaises(findings.Refused):
-            findings.file_issue(self.led, "lead", "F1", 900)
-        with self.assertRaises(findings.Refused):
-            findings.report(self.led, "lead")
+        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
+        self.refused(findings.report, self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -191,12 +178,10 @@ class Verdicts(Base):
 
     def test_unproven_names_its_blocker_carries_no_priority_and_is_reported_unfiled(self):
         self.crossed()
-        with self.assertRaises(findings.Refused):
-            findings.verdict(self.led, "lead", "F1", "reader", "unproven")
+        self.refused(findings.verdict, self.led, "lead", "F1", "reader", "unproven")
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="needs the prod log")
         self.assertIsNone(self.led["findings"][0]["priority"])
-        with self.assertRaises(findings.Refused):
-            findings.file_issue(self.led, "lead", "F1", 900)
+        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
         table = findings.report(self.led, "lead")
         self.assertIn("Unproven, no priority", table)
         self.assertIn("needs the prod log", table)
@@ -212,8 +197,7 @@ class Verdicts(Base):
     def test_a_confirmed_finding_needs_a_priority_and_a_known_status(self):
         self.crossed()
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
-            with self.assertRaises(findings.Refused):
-                findings.verdict(self.led, "lead", "F1", "reader", status, prio)
+            self.refused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
 
 
 def fnd(fid, where, prio="P1"):
@@ -234,9 +218,7 @@ class Pipeline(Base):
         """Findings added, crossed and confirmed, so the story and report steps have their input."""
         for w in wheres:
             findings.add(self.led, "skills", item(where=w, defect="defect " + w))
-        for c in self.led["chunks"]:
-            findings.done(self.led, c)
-        findings.cross(self.led, "lead")
+        self.cross_all()
         for f in self.led["findings"]:
             confirm(self.led, f["id"])
         findings.save(self.path, self.led)
