@@ -5,17 +5,17 @@ landed per day and the date the count reaches zero at that pace. A flat or risin
 
 `olivercode status digest [--root DIR]` writes the same board figures with the open stories in priority order, the last five landed, what waits on the owner
 and the run-log rows to `status-digest.md` in the OliverCode home, at most DIGEST_TOKENS tokens. A new owner thread starts from that file
-alone (#892), and the session-start hook refreshes it and prints `session_lines` (#985). It calls no model.
+alone, and the session-start hook refreshes it and prints `session_lines`. It calls no model.
 
 `olivercode status usage [--days N | --hours N]` compares the last N days or hours with the same length before, and each OliverCode release the rows name, from
-the kept run log, the failure log and the Claude Code transcripts on this computer (#1608). It and the digest name each confirmed rise in a size's figures, a
-repo's test run (#1691) or a scheduled task's tokens per run (#1696). A release is the commits on origin/main after one archive/main tag up to the next, and
-it lists each release's daily checks beside its rows (#1624). It also compares the user's repos with each other and names one that is far slower or costs far more,
-a line only this report holds, and prints the latest daily check, install and update (#1732). It changes no file and makes no network or model call.
+the kept run log, the failure log and the Claude Code transcripts on this computer. It and the digest name each confirmed rise in a size's figures, a
+repo's test run or a scheduled task's tokens per run. A release is the commits on origin/main after one archive/main tag up to the next, and
+it lists each release's daily checks beside its rows. It also compares the user's repos with each other and names one that is far slower or costs far more,
+a line only this report holds, and prints the latest daily check, install and update. It changes no file and makes no network or model call.
 
 When a heads down run ends, `write_report` saves one report of every repo it worked to `headsdown/report.md` in the OliverCode home, and the next new chat shows
-it once (#1662). It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
-log, with no model call. `window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake (#1661).
+it once. It reads the run record, the run log, the transcripts on this computer, the owner queue, the open stories on each board and the maintenance
+log, with no model call. `window_split` splits a window's time, tokens and API-price dollars into chats, builders, readers, drain overhead and keep-awake.
 """
 
 from __future__ import annotations
@@ -41,27 +41,27 @@ import issue_count  # noqa: E402
 import log_action  # noqa: E402
 
 DAYS = 7
-STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled (#987)
+STALL_MINUTES = run_lock.STALL_MINUTES  # a building story with no claim or run-log row newer than this is reported as stalled
 CLEAN_STOPS = ("", "end_turn", "completed")  # the stop reasons that end a round without trouble
 DIGEST_TOKENS = 1500
 DIGEST_CHARS = 3  # characters per token in the estimate: English runs near four, and ids, paths and code run shorter, so three keeps the digest under the limit
 OPEN_SHOWN = 10  # the open stories the digest lists, highest priority first
 DIGEST_ITEMS = 5  # the latest landed stories, run-log rows and owner items the digest keeps before it trims to the limit
-MIN_SIZED = 5  # stories of one size that must reach staging in the window before status compares them (#1301)
-PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed (#1526)
+MIN_SIZED = 5  # stories of one size that must reach staging in the window before status compares them
+PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed
 YARDSTICK_NOTE = "API-price yardstick, not spend"  # the label on a benchmark or ceiling dollar figure
-BENCHMARKS = {"XS": (21, 0.14)}  # size -> (minutes, dollars) from the 23 Nov baseline in #1246; shortcut: only XS is measured, add a size once its baseline is set
+BENCHMARKS = {"XS": (21, 0.14)}  # size -> (minutes, dollars) from the 23 Nov baseline; shortcut: only XS is measured, add a size once its baseline is set
 USAGE = "Usage: olivercode status [--root DIR] | olivercode status digest [--root DIR] | olivercode status usage [--days N | --hours N]"
 MAX_DAYS = 3650  # the longest period `status usage` compares, which keeps both periods inside the dates Python can print
 STAGES = ("building", "validating", "landing")  # the stages whose time a landed story reports
-LINE_KEYS = ("test_added", "test_removed", "other_added", "other_removed")  # the changed lines a drain's landed row holds (#1761)
+LINE_KEYS = ("test_added", "test_removed", "other_added", "other_removed")  # the changed lines a drain's landed row holds
 SIZES = ("XS", "S", "M", "L", "XL")
-RISE_NEW, RISE_BEFORE, RISE_NEEDED = 15, 30, 30  # the newest figures, the most compared before them and the fewest a comparison needs (#1691)
+RISE_NEW, RISE_BEFORE, RISE_NEEDED = 15, 30, 30  # the newest figures, the most compared before them and the fewest a comparison needs
 RISE_RATIO, RISE_SCORE, RISE_POINTS = 1.25, 2, 15  # a rise's least ratio of medians and rank score, and a first-time fall's least points
 RISE_STAGE_SECONDS, RISE_TEST_SECONDS = 60, 30  # the least a stage's and a test run's median must grow
-RUN_NEW, RUN_NEEDED = 10, 20  # a scheduled task's newest runs, compared with up to RISE_BEFORE before them, and the fewest with recorded tokens (#1696)
+RUN_NEW, RUN_NEEDED = 10, 20  # a scheduled task's newest runs, compared with up to RISE_BEFORE before them, and the fewest with recorded tokens
 DIGEST_RISES = 3
-BETWEEN_NEW, BETWEEN_NEEDED = 15, 10  # a repo's newest figures compared with another repo's, and the fewest it needs (#1732)
+BETWEEN_NEW, BETWEEN_NEEDED = 15, 10  # a repo's newest figures compared with another repo's, and the fewest it needs
 BETWEEN_RATIO = 2  # the least ratio of a far slower repo's median to the lowest one, beside a floor and a rank score of RISE_SCORE
 BETWEEN_LAND_SECONDS, BETWEEN_TEST_SECONDS, BETWEEN_COST = 300, 60, 0.25  # the floors: the least seconds or dollars it must be above the lowest median
 NOT_COMMIT_GATES = ("maintain", "policy", "hook-crash", "pre-push")  # failure-log names that are no commit gate's block, as is every name ending in _guard
@@ -122,17 +122,17 @@ def live_claims(now: float) -> dict:
 
 
 def runner_alive() -> bool:
-    """True when a drain or dispatch process runs on this machine, read from the process table. No model call (#987)."""
+    """True when a drain or dispatch process runs on this machine, read from the process table. No model call."""
     try:
-        # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself (#1379).
-        # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain (#1907)
+        # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself.
+        # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain
         return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain|dispatch)( |$)"], capture_output=True).returncode == 0
     except OSError:
         return False
 
 
 def _epoch(value) -> float:
-    """A run-log row's time in epoch seconds, or 0 for a row that has none (rows written before #987 carry no time)."""
+    """A run-log row's time in epoch seconds, or 0 for a row that has none (older rows carry no time)."""
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
     except ValueError:
@@ -145,9 +145,9 @@ def repo_claims(claims: dict, slug: str) -> dict:
 
 
 def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None:
-    """The first story with no live claim in CLAIMS among those SLUG's drain last said it can start (#1486, #1570), or of any repo's drain with no slug.
-    None when no drain has recorded a queue for it, so it is unknown (#1574). '' when the last drain said it can start none. A story landed or closed since then is left out.
-    A queue row outside its repo's latest run is not read, so a run that stopped before it recorded a queue leaves it unknown (#1578)."""
+    """The first story with no live claim in CLAIMS among those SLUG's drain last said it can start, or of any repo's drain with no slug.
+    None when no drain has recorded a queue for it, so it is unknown. '' when the last drain said it can start none. A story landed or closed since then is left out.
+    A queue row outside its repo's latest run is not read, so a run that stopped before it recorded a queue leaves it unknown."""
     # shortcut: the list is as old as the drain's last pass, so a card moved while no drain runs shows after the next run; read the board when status may spend a call.
     latest = {r.get("slug"): i for i, r in enumerate(log) if r.get("stage") == "queue" and (not slug or r.get("slug") == slug)}
     current = [i for i in sorted(latest.values(), reverse=True) if any(r is log[i] for r in run_rows(log, log[i].get("repo")))]
@@ -163,7 +163,7 @@ def next_ready(log: list[dict], slug: str = "", claims: dict = {}) -> str | None
 
 
 def running_slugs(now: float) -> list[str]:
-    """The repos whose drain holds the run lock now, read from the lock files with no GitHub call (#1579)."""
+    """The repos whose drain holds the run lock now, read from the lock files with no GitHub call."""
     slugs = []
     for record in sorted((gh_budget.home() / "runs").glob("*.json")):  # the lock file's name is the slug with '/' as '__' (run_lock.path)
         slug = record.stem.replace("__", "/")
@@ -173,15 +173,15 @@ def running_slugs(now: float) -> list[str]:
 
 
 def status_repos(slug: str, now: float) -> list[str]:
-    """SLUG first, then every other repo whose drain runs now, so each one's next and last-run lines can name it (#1579). With no slug, just ''."""
+    """SLUG first, then every other repo whose drain runs now, so each one's next and last-run lines can name it. With no slug, just ''."""
     if not slug:
         return [""]
     return [slug] + [other for other in running_slugs(now) if other != slug]
 
 
 def next_line(ready: str | None, slug: str = "") -> str:
-    """The one `Next Ready` line status and watch print (#1574): the story the drain can start, nothing left to build when the last drain said none,
-    or unknown until a drain has recorded a queue. It names SLUG's repo when one is given (#1579)."""
+    """The one `Next Ready` line status and watch print: the story the drain can start, nothing left to build when the last drain said none,
+    or unknown until a drain has recorded a queue. It names SLUG's repo when one is given."""
     name = f" for {slug}" if slug else ""
     if ready is None:
         return f"Next Ready{name}: unknown until a drain runs."
@@ -190,7 +190,7 @@ def next_line(ready: str | None, slug: str = "") -> str:
 
 def stall_line(n: str, mine: dict, minutes: int, holder: dict | None) -> str:
     """The warning for a claim with no progress for STALL_MINUTES. While a run holds the repo, the warning names that run's process and the kill that
-    stops it, which releases the claim (#1076). Dispatch would only join that run's queue, so it is named only when no run holds the repo."""
+    stops it, which releases the claim. Dispatch would only join that run's queue, so it is named only when no run holds the repo."""
     if not holder:
         return f"Warning: the runner has stalled on #{n}. Nothing has moved for {minutes} minutes. Resume it with `olivercode dispatch {n}`."
     pid = holder.get("pid")
@@ -214,7 +214,7 @@ def _story_rows(log: list[dict], story: str, upto: str = "") -> list[dict]:
 
 
 def priced(rows: list[dict]) -> list[dict]:
-    """The rows in ROWS that record a cost. A chat build's token rows hold none (#1533), so no cost figure counts them as free."""
+    """The rows in ROWS that record a cost. A chat build's token rows hold none, so no cost figure counts them as free."""
     return [r for r in rows if r.get("cost_usd") is not None]
 
 
@@ -224,7 +224,7 @@ def _cost(rows: list[dict]) -> float:
 
 def _tokens(rows: list[dict]) -> int:
     """The input, output, cache_read and cache_write tokens of the round rows in ROWS. A chat row that names no session is left out, since the stories one session
-    built side by side each summed the same messages into such rows (#1621)."""
+    built side by side each summed the same messages into such rows."""
     return sum(int(r.get(k) or 0) for r in rows if "round" in r and (intake.runner(r) == "drain" or r.get("session"))
                for k in usage_sessions.TOKENS)
 
@@ -243,7 +243,7 @@ def spend_words(tokens: float, cost: float) -> str:
 
 def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | None, float, float]:
     """(stage, repo, since, began) for story N from its stage rows: `since` is when its latest stage began and `began` when it was claimed. A claim with no
-    stage rows yet counts as claimed at the claim's own time (#1291)."""
+    stage rows yet counts as claimed at the claim's own time."""
     stages = [r for r in _story_rows(log, f"story-{n}") if r.get("stage")]
     if not stages:
         return "claimed", None, claim_at, claim_at
@@ -253,7 +253,7 @@ def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | No
 
 def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: float) -> str:
     """'#7 in repo: validating for 3 minutes, 5 minutes in all' from the story's stage rows. The stage time runs from the latest stage row and the total from the
-    claimed row (#1291)."""
+    claimed row."""
     stage, repo, since, began = story_stage(n, claim_at, log)
     rows = _story_rows(log, f"story-{n}")
     spent = spend_words(_tokens(rows), _cost(rows))
@@ -273,8 +273,8 @@ def _stage_seconds(rows: list[dict]) -> dict:
 
 def landings(log: list[dict]) -> list[dict]:
     """The stories the runner landed, newest first, each as {story, repo, at, build, check, land, total, cost}. A stage's time is the `seconds` of the row after
-    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing (#1291). A story is keyed by
-    its repo as well, so a number two repos reuse is two stories (#1863)."""
+    it, summed when the story built or validated more than once, and the cost is the log's rounds between the claim and the landing. A story is keyed by
+    its repo as well, so a number two repos reuse is two stories."""
     found, tagged = [], tag_repos(log)
     for repo, story in dict.fromkeys((repo, str(r.get("story"))) for repo, r in tagged if r.get("stage") == "landed"):
         rows = _story_rows([r for heading, r in tagged if heading == repo], story, upto="landed")
@@ -287,14 +287,14 @@ def landings(log: list[dict]) -> list[dict]:
 
 
 def landing_detail(row: dict) -> str:
-    """'Building took 3 minutes and $0.77, validation 1 minute, landing 2 minutes, 7 minutes in all.' for a landed row from landings (#1291)."""
+    """'Building took 3 minutes and $0.77, validation 1 minute, landing 2 minutes, 7 minutes in all.' for a landed row from landings."""
     spent = spend_words(row.get("tokens", 0), row["cost"])
     cost = f" and {spent}" if spent else ""
     return f"Building took {minutes(row['build'])}{cost}, validation {minutes(row['check'])}, landing {minutes(row['land'])}, {minutes(row['total'])} in all."
 
 
 def landing_line(row: dict, label: str) -> str:
-    """'Last landed: #5 in r at 2026-11-22 04:17 EST. Building took ...', the landing's time in the owner's zone (#1486)."""
+    """'Last landed: #5 in r at 2026-11-22 04:17 EST. Building took ...', the landing's time in the owner's zone."""
     return f"{label}: #{row['story'].rsplit('-', 1)[-1]} in {row['repo']} at {local_config.local_time(row['at'], '%Y-%m-%d %H:%M %Z')}. " + landing_detail(row)
 
 
@@ -302,28 +302,28 @@ CAP_NEXT = "Next: ask the owner before another drain starts."
 
 
 def cap_text(row: dict) -> str:
-    """' The spending cap was reached. ... Next: ...' for the run-end row of a drain that reached its cap, else '' (#1844)."""
+    """' The spending cap was reached. ... Next: ...' for the run-end row of a drain that reached its cap, else ''."""
     from lib import cmd_headsdown  # it imports this module
     reason = row.get("reason") or ""
     return f" {reason} {CAP_NEXT}" if cmd_headsdown.CAP_REACHED in reason else ""
 
 
 def run_end_line(row: dict) -> str:
-    """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row (#1276, #1486). It names the row's slug, or its repo
-    for a row written before run-end rows carried a slug (#1579)."""
+    """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row. It names the row's slug, or its repo
+    for a row written before run-end rows carried a slug."""
     name = row.get("slug") or row.get("repo")
     return f"Last run of {name} ended {local_config.local_time(_epoch(row.get('at')), '%Y-%m-%d %H:%M %Z')}: {row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} landed, {row.get('stopped', 0)} stopped."
 
 
 def run_total(rows: list[dict]) -> dict:
-    """The last row of ROWS, one run from run_rows, with its landed and stopped counts summed over the run and the runs that restarted into it (#1490, #1570). A story a restart carried over counts once (#1783)."""
+    """The last row of ROWS, one run from run_rows, with its landed and stopped counts summed over the run and the runs that restarted into it. A story a restart carried over counts once."""
     ends = [r for r in rows if r["stage"] == "run-end"]
     landed = sum(r.get("landed", 0) for r in ends)
     return {**rows[-1], "landed": landed, "stopped": sum(r.get("stopped", 0) - r.get("carried", 0) for r in ends)}
 
 
 def last_run(log: list[dict], slug: str = "") -> list[str]:
-    """run_end_line for the latest run-end row of SLUG's repo, or of any repo with no slug, counting only that repo's run, or nothing (#1570). A row
+    """run_end_line for the latest run-end row of SLUG's repo, or of any repo with no slug, counting only that repo's run, or nothing. A row
     written before run-end rows named their slug is matched by the repo's name."""
     for i in range(len(log) - 1, -1, -1):
         row = log[i]
@@ -333,14 +333,14 @@ def last_run(log: list[dict], slug: str = "") -> list[str]:
 
 
 def skip_text(row: dict) -> str:
-    """' Skipped #1: its board Status is Backlog, not Ready.' for each story a run-end row says the run did not start, or '' (#1510)."""
+    """' Skipped #1: its board Status is Backlog, not Ready.' for each story a run-end row says the run did not start, or ''."""
     return "".join(f" Skipped #{n}: {why}." for n, why in row.get("skipped", {}).items())
 
 
 def watch_line(row: dict, log: list[dict]) -> str:
-    """One plain line for a new stage row, stamped with the row's time in the owner's zone (#1486): '14:40 EST #7 in repo: validating', '14:40 EST #7 in repo:
-    landed. Building took ...', '14:40 EST #7 in repo: stopped (Landing refused: weakened-test)'. A run-end row already carries its time (#1276),
-    counts the runs in LOG that restarted into it (#1570) and is followed by the stories its run skipped (#1510). LOG ends at a run-end ROW."""
+    """One plain line for a new stage row, stamped with the row's time in the owner's zone: '14:40 EST #7 in repo: validating', '14:40 EST #7 in repo:
+    landed. Building took ...', '14:40 EST #7 in repo: stopped (Landing refused: weakened-test)'. A run-end row already carries its time,
+    counts the runs in LOG that restarted into it and is followed by the stories its run skipped. LOG ends at a run-end ROW."""
     if row["stage"] == "run-end":
         return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
     stamp = local_config.local_time(_epoch(row.get("at")) or time.time(), "%H:%M %Z")
@@ -352,18 +352,18 @@ def watch_line(row: dict, log: list[dict]) -> str:
 
 
 def _restarting(rows: list[dict]) -> bool:
-    """True when ROWS end in the run-end row of a drain that starts itself again (#1480)."""
+    """True when ROWS end in the run-end row of a drain that starts itself again."""
     return [r["stage"] for r in rows[-2:]] == ["restarting", "run-end"]
 
 
 def _drain_holds(rows: list[dict], alive) -> bool:
-    """True while a drain holds the repo: its run lock, or a drain process between a restart's two runs (#1494, #1535)."""
+    """True while a drain holds the repo: its run lock, or a drain process between a restart's two runs."""
     # shortcut: between a restart's two runs any drain process counts as alive, so match this repo's process if another repo's drain ever holds a watch open.
     return alive() or (_restarting(rows) and runner_alive())
 
 
 def run_rows(log: list[dict], repo: str) -> list[dict]:
-    """REPO's stage rows of its latest run, with the runs before it that restarted into it (#1490)."""
+    """REPO's stage rows of its latest run, with the runs before it that restarted into it."""
     rows = [r for r in log if r.get("repo") == repo and r.get("stage")]
     start = 0
     for i in range(len(rows) - 1):
@@ -373,10 +373,10 @@ def run_rows(log: list[dict], repo: str) -> list[dict]:
 
 
 def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool = False, ended: bool = False, capped: bool = False) -> str:
-    """The `Next:` line after a run's end (#1571). A run that landed a story and left one to build or retry tells the session to start the drain
+    """The `Next:` line after a run's end. A run that landed a story and left one to build or retry tells the session to start the drain
     again, unless a usage limit or GitHub hold stopped it. A run a GitHub hold stopped waits for the hold, then starts again, whatever it landed,
-    since it never read the queue (#1578). Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
-    never says to start the drain again (#1650). A run that reached its spending cap leaves the next drain to the owner (#1844)."""
+    since it never read the queue. Otherwise the step names the owner's work, or the step that needs no owner. A run that reached its end time
+    never says to start the drain again. A run that reached its spending cap leaves the next drain to the owner."""
     if capped:
         return CAP_NEXT
     if ended:
@@ -395,8 +395,8 @@ def next_step(repo: str, counted: dict, skipped: dict, limited: bool, held: bool
 
 
 def exit_line(repo: str, rows: list[dict]) -> str:
-    """The lines `watch --until-exit` prints for the run in ROWS: its landed and stopped counts and why it ended (#1490), then each story it
-    skipped and why (#1510), then a `Next:` line (#1571). A run with no run-end row is counted from its story rows."""
+    """The lines `watch --until-exit` prints for the run in ROWS: its landed and stopped counts and why it ended, then each story it
+    skipped and why, then a `Next:` line. A run with no run-end row is counted from its story rows."""
     from lib import cmd_drain
     if not rows:
         return f"No drain is running for {repo}."
@@ -406,7 +406,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
         counted = run_total(rows)
         why = "It logged a restart and the new run never started." if _restarting(rows) else last.get("reason") or "No story it could start was left."
         limited = any(word in (last.get("reason") or "") for word in ("usage limit", "rate limit"))
-        held = "GitHub" in (last.get("reason") or "") and "hold" in (last.get("reason") or "")  # a hold stops the run before it reads the queue (#1578)
+        held = "GitHub" in (last.get("reason") or "") and "hold" in (last.get("reason") or "")  # a hold stops the run before it reads the queue
     else:
         done = {r.get("story") for r in rows if r["stage"] in ("landed", "closed")}
         stopped = {r.get("story") for r in rows if r["stage"] == "stopped" and str(r.get("story")).startswith("story-")} - done
@@ -418,7 +418,7 @@ def exit_line(repo: str, rows: list[dict]) -> str:
 
 def wait_for_exit(repo: str, alive, sleep, out) -> int:
     """Print nothing while REPO's drain runs, then exit_line once: at a new run-end row, or when no drain holds the run lock for three checks in a row.
-    A run that ends by restarting is followed into the new run (#1490)."""
+    A run that ends by restarting is followed into the new run."""
     def ends(log: list[dict]) -> list[dict]:
         return [r for r in log if r.get("repo") == repo and r.get("stage") == "run-end"]
 
@@ -436,10 +436,10 @@ def wait_for_exit(repo: str, alive, sleep, out) -> int:
 
 
 def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> int:
-    """`watch [REPO]` opens with what is building, the last three landings and the next Ready story, as status shows them (#1486). Then it prints one
+    """`watch [REPO]` opens with what is building, the last three landings and the next Ready story, as status shows them. Then it prints one
     line per stage row added to the run log from now on, each stamped in the owner's zone, and ends with the run-end row or when no drain holds the repo's
-    run lock for three checks in a row. A queue row is not printed. It reads the log and the claims only: no model and no GitHub call (#1276, #1486).
-    `watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background (#1490)."""
+    run lock for three checks in a row. A queue row is not printed. It reads the log and the claims only: no model and no GitHub call.
+    `watch REPO --until-exit` prints only the one line of wait_for_exit, which is the form a session runs in the background."""
     from lib import cmd_drain
     until_exit = "--until-exit" in argv
     argv = [a for a in argv if a != "--until-exit"]
@@ -463,13 +463,13 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
         for i, row in enumerate(log[seen:], seen):
             if row.get("stage") not in (None, "queue") and (not repo or row.get("repo") == repo.name):
                 out(watch_line(row, log[:i + 1]))
-                # a run-end right after a restarting row is the old run handing over to the new one, so the watch keeps reading (#1494)
+                # a run-end right after a restarting row is the old run handing over to the new one, so the watch keeps reading
                 ends = row["stage"] == "run-end" and prev != "restarting"
                 prev = row["stage"]
                 if ends:
                     return 0
         seen = len(log)
-        # a restart's gap counts as alive too, so the watch keeps following the new run (#1535)
+        # a restart's gap counts as alive too, so the watch keeps following the new run
         idle = 0 if _drain_holds(run_rows(log, repo.name) if repo else [], alive) else idle + 1
         sleep(2)
     out("No drain is running" + (f" for {repo.name}" if repo else "") + ".")
@@ -477,13 +477,13 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
 
 
 def idle_text(open_now: int | None) -> str:
-    """The idle runner's line. The open count is left out when GitHub could not be read, so no figure is guessed (#1334)."""
+    """The idle runner's line. The open count is left out when GitHub could not be read, so no figure is guessed."""
     count = "" if open_now is None else f" and {open_now} stories are open"
     return f"Runner idle: no story is building{count}. Start it with `olivercode drain REPO`."
 
 
 def own_log(log: list[dict], slug: str) -> list[dict]:
-    """The log rows of SLUG's repo, whatever their story, since two repos reuse a number (#1664). A row's repo is its slug. A row with
+    """The log rows of SLUG's repo, whatever their story, since two repos reuse a number. A row's repo is its slug. A row with
     none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
     # shortcut: a row that names no slug and no folder counts for every repo, as in logged_spend; upgrade if one repo's old round rows hide another's stall.
     linked = {r.get("repo"): r["slug"] for r in log if r.get("stage") in ("queue", "run-end") and r.get("slug")}
@@ -499,21 +499,21 @@ def own_log(log: list[dict], slug: str) -> list[dict]:
 
 
 def own_rows(log: list[dict], n: str, slug: str) -> list[dict]:
-    """The log rows of story N in SLUG's repo, its reader's rounds included (#1664)."""
+    """The log rows of story N in SLUG's repo, its reader's rounds included."""
     return [r for r in own_log(log, slug) if r.get("story") in (f"story-{n}", f"story-{n}-review")]
 
 
 def run_holders(claims: dict, slug: str, now: float) -> dict:
-    """The live run's record, or {}, for SLUG's repo and for each repo a claim in CLAIMS names, by slug (#1664)."""
+    """The live run's record, or {}, for SLUG's repo and for each repo a claim in CLAIMS names, by slug."""
     return {repo: run_lock.active(repo, now) for repo in {slug, *(key.rpartition("#")[0] for key in claims)} if repo}
 
 
 def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, holders: dict | None = None,
                    slug: str = "") -> tuple[list[str], list[str]]:
     """The Building lines and their warnings. One line for each story building (its stage, its time in that stage and its time in all), or the idle or running
-    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly (#987). A claim marked for release (#1603), or
-    whose newest stage row is landed or closed, raises no stall warning (#1664). `holders` holds each repo's live run by slug (#1076), and `slug` is the repo
-    status runs for. It reads only what it is given (#1334)."""
+    line. A warning names a stalled builder, a claim with no runner and a last run that did not stop cleanly. A claim marked for release, or
+    whose newest stage row is landed or closed, raises no stall warning. `holders` holds each repo's live run by slug, and `slug` is the repo
+    status runs for. It reads only what it is given."""
     lines, warnings, holders = [], [], holders or {}
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
@@ -528,7 +528,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else idle_text(open_now))
-    if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no dispatch resumes an overhead call (#1660)
+    if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no dispatch resumes an overhead call
         story = str(log[-1].get("story", ""))
         resume = "" if holders.get(slug) else f" Resume it with `olivercode dispatch {story.rsplit('-', 1)[-1]}`."
         warnings.append(f"Warning: the last run on {story} stopped with {log[-1].get('stop')}.{resume}")
@@ -538,7 +538,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_
 def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: int | None, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
     """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
-    warnings (#987). It reads only what it is given."""
+    warnings. It reads only what it is given."""
     lines, warnings = building_block(now, claims, log, alive, open_now, holders, slug)
     done = landings(log)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
@@ -547,7 +547,7 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, open_now: i
 
 
 def tokens_per_story(rows: list[dict], log: list[dict]) -> str:
-    """The tokens the runner spent per story closed in ROWS, from the four token counts of each of those stories' rounds in the run log (#982, #1608)."""
+    """The tokens the runner spent per story closed in ROWS, from the four token counts of each of those stories' rounds in the run log."""
     spent = {}
     for entry in log:
         spent[str(entry.get("story"))] = spent.get(str(entry.get("story")), 0) + _tokens([entry])
@@ -564,7 +564,7 @@ def _size_rank(size: str) -> int:
 
 def size_lines(log: list[dict], now: float, days: int = DAYS) -> list[str]:
     """One line per story size that reached staging (a landed row) in the last `days`: the median minutes from claim, rounds and cost, and the share that
-    passed validation first time, beside the size's benchmark, or the count and 'too few' under MIN_SIZED. Rows with no size are left out (#1301)."""
+    passed validation first time, beside the size's benchmark, or the count and 'too few' under MIN_SIZED. Rows with no size are left out."""
     by_size: dict[str, list[dict]] = {}
     for story in dict.fromkeys(str(r.get("story")) for r in log if r.get("stage") == "landed"):
         rows = _story_rows(log, story, upto="landed")
@@ -592,14 +592,14 @@ def size_lines(log: list[dict], now: float, days: int = DAYS) -> list[str]:
 
 
 def landed_today(stories: list[dict], now: float) -> list[dict]:
-    """The STORIES from landings that landed on today's date in the owner's zone, newest first (#1334, #1486)."""
+    """The STORIES from landings that landed on today's date in the owner's zone, newest first."""
     today = local_config.local_time(now, "%Y-%m-%d")
     return [f for f in stories if local_config.local_time(f["at"], "%Y-%m-%d") == today]
 
 
 def live_lines(now: datetime, open_now: int | None, slug: str, log: list[dict] | None, unread: str) -> list[str]:
-    """The Building and Landed today sections for this machine, read from the claims, the run log, the process table and the run lock (#1334).
-    A next line and a last-run line come for SLUG's repo and for each other repo whose drain runs, each naming its repo (#1579).
+    """The Building and Landed today sections for this machine, read from the claims, the run log, the process table and the run lock.
+    A next line and a last-run line come for SLUG's repo and for each other repo whose drain runs, each naming its repo.
     A run log that cannot be read (LOG is None, and UNREAD says why) is named as unknown, and nothing is guessed from it."""
     if log is None:
         return [f"Building and landed today: unknown, because the run log could not be read ({unread})."]
@@ -622,7 +622,7 @@ def live_lines(now: datetime, open_now: int | None, slug: str, log: list[dict] |
 
 def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slug: str, log: list[dict] | None, unread: str) -> list[str]:
     """The Pace section: the open count, the landing rate and the estimated finish from GitHub, then the tokens and the size medians from the run log (LOG).
-    A figure that cannot be read is named as unknown with why (UNREAD for the run log), and no figure is guessed (#1334)."""
+    A figure that cannot be read is named as unknown with why (UNREAD for the run log), and no figure is guessed."""
     if open_now is None or rows is None:
         lines = [f"Open count, landing rate and finish date: unknown, because the issues of {slug} were not read from GitHub."]
     else:
@@ -630,14 +630,14 @@ def pace_lines(now: datetime, open_now: int | None, rows: list[dict] | None, slu
                  "The landing rate counts the stories closed as completed in the last 7 days, per day. The finish date divides the open count by the daily fall, so it is an estimate."]
     if log is None:
         return ["Pace:"] + lines + [f"Tokens and sizes: unknown, because the run log could not be read ({unread})."]
-    mine = own_log(log, slug)  # a story number two repos reuse counts only in its own repo (#2052)
+    mine = own_log(log, slug)  # a story number two repos reuse counts only in its own repo
     tokens_line = "Tokens per closed story: unknown, because the closed issues were not read from GitHub." if rows is None else tokens_per_story(rows, mine)
     return ["Pace:"] + lines + [tokens_line] + size_lines(mine, now.timestamp())
 
 
 def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: datetime | None = None, out=print, waiting=lambda: waiting_lines()) -> int:
     """The status page: what needs the owner first, then what is building and what landed today, then the pace. A figure that cannot be read from GitHub
-    is printed as unknown, and the exit code is 1 (#1334)."""
+    is printed as unknown, and the exit code is 1."""
     if not slug:
         out("Error: this repo has no GitHub origin.")
         return 1
@@ -648,7 +648,7 @@ def run(slug: str | None, count=issue_count.count_issues, fetch=recent, now: dat
     now = now or datetime.now(timezone.utc)
     open_now = count(slug, "open")
     rows = fetch(slug, now - timedelta(days=DAYS))
-    steps = waiting()  # a story a policy ask stopped waits on the owner, with the gate's name in its step (#1058)
+    steps = waiting()  # a story a policy ask stopped waits on the owner, with the gate's name in its step
     out("Needs you:")
     for line in steps or ["Nothing."]:
         out(line)
@@ -680,14 +680,14 @@ def digest_path() -> Path:
 
 def run_log() -> list[dict]:
     """The run-log rows, oldest first, its backup before the live log. A line that is not a JSON object is skipped, and a missing log reads as empty.
-    The daily check's row is left out, since it records no story or run (#1607)."""
+    The daily check's row is left out, since it records no story or run."""
     return _rows(agent_loop.run_log_lines())
 
 
 def grow_log(log: list[dict], state: dict) -> None:
     """Bring LOG, the run-log rows so far, up to date. STATE remembers the live file's inode and the byte offset read, so a pass reads only the bytes
     added since the last one. A roll (a new inode) or a shorter file reads the whole log again. The stat comes before the read, so a row written during
-    a roll is read twice rather than missed (#1907)."""
+    a roll is read twice rather than missed."""
     path = failure_log.home() / "run-log.jsonl"
     try:
         st = path.stat()
@@ -715,12 +715,12 @@ def _rows(lines: list[str]) -> list[dict]:
 
 
 def _daily_checks(lines: list[str]) -> list[dict]:
-    """The daily check rows among the run-log LINES, one for each daily run (#1607, #1732)."""
+    """The daily check rows among the run-log LINES, one for each daily run."""
     return [row for row in _objects(lines) if row.get("check") == "daily"]
 
 
 def _text(value, limit: int | None = 160) -> str:
-    """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut (#1839)."""
+    """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut."""
     flat = " ".join(str(value or "").split())
     return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
 
@@ -737,7 +737,7 @@ def _run_line(row: dict) -> str:
 
 
 def landed(rows: list[dict]) -> list[dict]:
-    """The issues closed as completed in ROWS, newest close first. An issue closed as not planned did not land (#1246)."""
+    """The issues closed as completed in ROWS, newest close first. An issue closed as not planned did not land."""
     return sorted((r for r in rows if r.get("closed_at") and r.get("state_reason") == "completed"), key=lambda r: r["closed_at"], reverse=True)
 
 
@@ -754,7 +754,7 @@ def open_lines(opened: list[dict]) -> list[str]:
 def waiting_lines() -> list[str]:
     """The owner-queue steps that are open, one line each."""
     try:
-        cmd_owner.retire_removed()  # a repeat gate block's old lines close once, here, and are never listed again (#1569)
+        cmd_owner.retire_removed()  # a repeat gate block's old lines close once, here, and are never listed again
         found = cmd_owner.open_items()
     except (OSError, ValueError, KeyError):
         return []
@@ -762,7 +762,7 @@ def waiting_lines() -> list[str]:
 
 
 def session_lines(slug: str, open_now: int, log: list[dict], path: Path) -> list[str]:
-    """The three lines a new session prints: the open count, the last story landed and the digest to read. The landing is the run log's latest landed row (#1291)."""
+    """The three lines a new session prints: the open count, the last story landed and the digest to read. The landing is the run log's latest landed row."""
     last = landings(log)
     done = (f"Last story landed: #{last[0]['story'].rsplit('-', 1)[-1]} in {last[0]['repo']} at {local_config.local_time(last[0]['at'], '%Y-%m-%d %H:%M %Z')}."
             if last else "No story landing is recorded in the run log yet.")
@@ -799,8 +799,8 @@ def build_digest(board: str, runs: list[dict], now: datetime, opened: list[dict]
 
 def digest_rises(previous: tuple[str, ...] | list[str] = (), since: float = 0) -> list[str]:
     """The confirmed rises from the kept rows and the scheduled tasks, highest score first, then the PREVIOUS task rise lines of the digest for each task with no
-    run started after SINCE, since their scores are not kept (#1907). Rows or task records that cannot be read add none, which `status usage` then says
-    (#1691, #1696)."""
+    run started after SINCE, since their scores are not kept. Rows or task records that cannot be read add none, which `status usage` then says
+."""
     series, tasks = [], []
     try:
         series += figure_series(kept_rows())
@@ -816,7 +816,7 @@ def digest_rises(previous: tuple[str, ...] | list[str] = (), since: float = 0) -
 
 
 def _last_rises(path: Path) -> tuple[float, list[str]]:
-    """When the digest at PATH was last written (epoch seconds, 0 when none) and the lines of its confirmed rises, without their "- " (#1907)."""
+    """When the digest at PATH was last written (epoch seconds, 0 when none) and the lines of its confirmed rises, without their "- "."""
     try:
         since = path.stat().st_mtime
         text = path.read_text(encoding="utf-8")
@@ -865,7 +865,7 @@ def digest(slug: str | None, out=print, **kw) -> int:
 
 
 def kept_file_lines(path: Path) -> list[str]:
-    """Every line PATH keeps, oldest first: the copies a roll or cut saved in its backups/ folder (#1607, #1622), then its one backup `<name>.1`, then PATH.
+    """Every line PATH keeps, oldest first: the copies a roll or cut saved in its backups/ folder, then its one backup `<name>.1`, then PATH.
     It creates nothing, and a file that is there and cannot be read raises OSError, so no part of the history goes missing unsaid. When none of them is there,
     PATH's FileNotFoundError stands."""
     folder = path.parent / "backups"
@@ -887,7 +887,7 @@ def kept_file_lines(path: Path) -> list[str]:
 
 
 def kept_lines() -> list[str]:
-    """Every run-log line this computer keeps (#1607), oldest first. A run log that is not there yet reads as no lines."""
+    """Every run-log line this computer keeps, oldest first. A run log that is not there yet reads as no lines."""
     try:
         return kept_file_lines(failure_log.home_path() / "run-log.jsonl")
     except FileNotFoundError:
@@ -895,7 +895,7 @@ def kept_lines() -> list[str]:
 
 
 def kept_rows() -> list[dict]:
-    """The story and run rows of kept_lines, oldest first (#1607)."""
+    """The story and run rows of kept_lines, oldest first."""
     return _rows(kept_lines())
 
 
@@ -910,7 +910,7 @@ def gate_blocks() -> tuple[list[tuple[float, str, str]], float | None]:
 
 
 def repo_headings(rows: list[dict]) -> dict[str, str]:
-    """For each folder name that a row gives with an origin `slug`, the origin's repo name, so a repo's main checkout folder and drain folder share it (#1623)."""
+    """For each folder name that a row gives with an origin `slug`, the origin's repo name, so a repo's main checkout folder and drain folder share it."""
     # shortcut: two origins with one repo name share a heading, key on owner/name once one computer builds both
     return {str(r["repo"]): str(r["slug"]).rsplit("/", 1)[-1] for r in rows if r.get("slug") and r.get("repo")}
 
@@ -933,8 +933,8 @@ def tag_repos(rows: list[dict]) -> list[tuple[str, dict]]:
 def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
     """One record for each landed row, from every kept row of its story since that story's landing before: so an attempt that stopped counts toward the sessions,
     the stage times and the first-time pass. `whole` is False when the kept rows start after the story was claimed. `size` is its latest claimed row's.
-    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost (#1732). `costs` holds each session's cost,
-    None where unknown, and `lines` the landed row's LINE_KEYS, or None when it holds none (#1761)."""
+    `tokens` is None unless every session recorded its usage, and `cost` unless every session reported its cost. `costs` holds each session's cost,
+    None where unknown, and `lines` the landed row's LINE_KEYS, or None when it holds none."""
     waiting, found = {}, []
     for repo, row in tagged:
         key = (repo, str(row.get("story", "")).removesuffix("-review"))
@@ -959,7 +959,7 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
 
 def rank_score(new: list[float], before: list[float]) -> float:
     """The Mann-Whitney U normal approximation of NEW against BEFORE, with the tie correction and no continuity correction: positive when NEW ranks higher, and
-    0 when every value ties (#1691)."""
+    0 when every value ties."""
     ranks, below, ties = {}, 0, 0
     for value, count in sorted(Counter(new + before).items()):
         ranks[value] = below + (count + 1) / 2
@@ -971,7 +971,7 @@ def rank_score(new: list[float], before: list[float]) -> float:
 
 
 def sides(points: list, newest: int = RISE_NEW) -> tuple[list, list]:
-    """(the earlier figures, the newest) of POINTS, each (time, figure, story or session): the NEWEST ones and at most RISE_BEFORE before them (#1691)."""
+    """(the earlier figures, the newest) of POINTS, each (time, figure, story or session): the NEWEST ones and at most RISE_BEFORE before them."""
     points = sorted(points)
     return points[-newest - RISE_BEFORE:-newest], points[-newest:]
 
@@ -983,7 +983,7 @@ def middle(points: list, floor: float | None) -> float:
 
 
 def inside_mark(now: float, then: float, floor: float | None) -> bool:
-    """True when the figure NOW is inside the mark a rise passes against THEN: under RISE_RATIO times it, or with no FLOOR under RISE_POINTS points below it (#1695)."""
+    """True when the figure NOW is inside the mark a rise passes against THEN: under RISE_RATIO times it, or with no FLOOR under RISE_POINTS points below it."""
     return then - now < RISE_POINTS - 1e-9 if floor is None else now < RISE_RATIO * then or now <= then
 
 
@@ -1016,7 +1016,7 @@ def _minute_words(seconds: float) -> str:
 def figure_series(rows: list[dict]) -> list[dict]:
     """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
     runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
-    compared with those before) and "needed" (the fewest a comparison takes)} (#1691, #1695)."""
+    compared with those before) and "needed" (the fewest a comparison takes)}."""
     rows = [r for r in rows if _epoch(r.get("at"))]
     tagged = tag_repos(rows)
     stories = [s for s in usage_stories(tagged) if s["whole"] and not s["chat"]]
@@ -1059,7 +1059,7 @@ def confirmed(series: list[dict]) -> list[tuple[str, dict]]:
 
 def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
     """From the kept run-log ROWS: a line for each confirmed rise, highest score first, then a line for each repo and size, and each repo's test run, with too
-    few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo (#1691)."""
+    few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo."""
     series, short = figure_series(rows), {}
     for one in series:
         if (held := len(one["points"])) < one["needed"]:
@@ -1070,7 +1070,7 @@ def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
 
 
 def repo_series(rows: list[dict]) -> list[dict]:
-    """What the repos are compared with each other by, from the kept run-log ROWS (#1732): each repo's time to land and cost per story for each size, over the
+    """What the repos are compared with each other by, from the kept run-log ROWS: each repo's time to land and cost per story for each size, over the
     stories the drain built and landed, and its clean test runs over all sizes, each with its newest BETWEEN_NEW points. They are shaped as figure_series
     gives them, and stay out of it, since bug intake and the digest read that and a comparison names two repos."""
     rows = [r for r in rows if _epoch(r.get("at"))]
@@ -1088,7 +1088,7 @@ def repo_series(rows: list[dict]) -> list[dict]:
 
 
 def between_lines(rows: list[dict]) -> list[str]:
-    """What `status usage` says of the repos beside each other (#1732): a line for each repo far slower than the one with the lowest median, or None, then
+    """What `status usage` says of the repos beside each other: a line for each repo far slower than the one with the lowest median, or None, then
     each repo's medians with their counts, then each repo with too few figures to compare and each with no other repo to compare it with."""
     held = repo_series(rows)
     if not held:
@@ -1130,7 +1130,7 @@ def between_lines(rows: list[dict]) -> list[str]:
 
 def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, list[str]]:
     """(tokens, models) of one session's transcript and its subagents' transcripts, each message id in SEEN counted once, or (0, []) when the session's own
-    transcript records none: it is gone, cannot be read or holds no usage (#1696)."""
+    transcript records none: it is gone, cannot be read or holds no usage."""
     path = usage_sessions.transcript(session, projects)
     if not path:
         return 0, []
@@ -1142,8 +1142,8 @@ def _run_usage(session: str, projects: Path | None, seen: set) -> tuple[int, lis
 
 def task_series(projects: Path | None = None, since: float = 0) -> list[dict] | None:
     """The comparison of each scheduled task's tokens per run, shaped as figure_series gives them, with "task" (its id) and "models" (each session's), over its
-    newest finished runs that the desktop app records. A run with no recorded tokens is left out. None when this computer has no scheduled task records (#1696).
-    A task with no run started after SINCE (epoch seconds) is left out, so its transcripts are not read (#1907)."""
+    newest finished runs that the desktop app records. A run with no recorded tokens is left out. None when this computer has no scheduled task records.
+    A task with no run started after SINCE (epoch seconds) is left out, so its transcripts are not read."""
     runs = schedules.task_runs()
     if not runs:
         return None
@@ -1195,11 +1195,11 @@ def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return found
 
 
-NOT_ON_MAIN = "not yet on main"  # the release key of a commit this checkout holds and origin/main does not (#1624)
+NOT_ON_MAIN = "not yet on main"  # the release key of a commit this checkout holds and origin/main does not
 
 
 def _git(*args: str) -> list[str]:
-    """The stdout lines of `git ARGS` in the OliverCode checkout. It only reads, and a git that fails raises OSError with its message (#1624)."""
+    """The stdout lines of `git ARGS` in the OliverCode checkout. It only reads, and a git that fails raises OSError with its message."""
     done = gitfiles.run(OC_ROOT, *args, timeout=60)
     if done.returncode:
         raise OSError(done.stderr.strip() or f"git {args[0]} failed")
@@ -1207,7 +1207,7 @@ def _git(*args: str) -> list[str]:
 
 
 def release_layout() -> dict:
-    """The releases origin/main holds (#1624). A release is the commits after one archive/main tag that origin/main holds, up to the next such tag or to its head.
+    """The releases origin/main holds. A release is the commits after one archive/main tag that origin/main holds, up to the next such tag or to its head.
     `closings` is (closing commit, its time) of each release, oldest first; `where` maps each commit a release holds to its index in `closings`; `main` is every
     commit origin/main holds; `why` says why no release can be told, else ''. It fetches nothing, and reads only this checkout's git."""
     layout = {"head": "", "closings": [], "where": {}, "main": set(), "why": ""}
@@ -1238,7 +1238,7 @@ def release_layout() -> dict:
 
 def placed(commits: set[str], layout: dict) -> dict[str, str | None]:
     """The release each of COMMITS falls in, as its closing commit's full sha; NOT_ON_MAIN for a commit this checkout holds that origin/main does not; None when no
-    release can be told: no origin/main, no commit or a commit this checkout lacks, or a commit that origin/main holds before its first archive/main tag (#1624)."""
+    release can be told: no origin/main, no commit or a commit this checkout lacks, or a commit that origin/main holds before its first archive/main tag."""
     found = {}
     for commit in commits:
         full = ""
@@ -1258,7 +1258,7 @@ def placed(commits: set[str], layout: dict) -> dict[str, str | None]:
 
 def landing_commits(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """The tagged rows, where the rows of a story that landed take the commit of its landed row, so a story built across releases counts in the release of its
-    landing (#1624). The rows of an attempt that never landed keep their own commit. Each changed row is copied, and the run log is not rewritten."""
+    landing. The rows of an attempt that never landed keep their own commit. Each changed row is copied, and the run log is not rewritten."""
     found, pending = [], {}
     for repo, row in tagged:
         key = (repo, str(row.get("story", "")).removesuffix("-review"))
@@ -1271,8 +1271,8 @@ def landing_commits(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
 
 
 def check_figures(check: dict) -> str:
-    """'38 tests, 2 health failures, 0 warnings' for one daily check row. A row with no suite field ran no suite (#1732), and a figure it did not record
-    says unknown (#1624)."""
+    """'38 tests, 2 health failures, 0 warnings' for one daily check row. A row with no suite field ran no suite, and a figure it did not record
+    says unknown."""
     tests, failures, warnings = check.get("tests"), check.get("health_failures"), check.get("health_warnings")
     suite = f"{'unknown' if tests is None else tests} tests" if "suite_exit" in check else "the suite was not run"
     return (f"{suite}, {'unknown' if not isinstance(failures, list) else len(failures)} health failures, "
@@ -1280,7 +1280,7 @@ def check_figures(check: dict) -> str:
 
 
 def latest_lines(lines: list[str]) -> list[str]:
-    """The latest daily check, install and update among the run-log LINES, each with its date and result (#1732)."""
+    """The latest daily check, install and update among the run-log LINES, each with its date and result."""
     found = []
     for kind, name in (("daily", "Daily check"), ("install", "Install"), ("update", "Update")):
         rows = [r for r in _objects(lines) if r.get("check") == kind and _epoch(r.get("at"))]
@@ -1299,7 +1299,7 @@ def latest_lines(lines: list[str]) -> list[str]:
 
 def check_line(checks: list[dict]) -> str:
     """The daily checks of one release: how many ran, how many had a failing suite, and the latest check's test count, health failure count and warning count.
-    A check that did not record a figure says unknown (#1624)."""
+    A check that did not record a figure says unknown."""
     if not checks:
         return "Daily checks: none recorded."
     latest = max(checks, key=lambda r: _epoch(r.get("at")))
@@ -1320,7 +1320,7 @@ def token_kinds(total: dict) -> str:
 
 
 def chat_words(chat: dict) -> str:
-    """A period's chat steps, the cost per step at API prices over the priced ones (partial when some have no price) and its summaries (#1817)."""
+    """A period's chat steps, the cost per step at API prices over the priced ones (partial when some have no price) and its summaries."""
     steps, priced = chat["steps"], chat["priced"]
     if not priced:
         cost = f"unknown, {'no chat reply is recorded' if not steps else 'no reply names a model with a price'}"
@@ -1351,7 +1351,7 @@ def _stage_medians(stories: list[dict]) -> str:
 
 def size_figures(stories: list[dict]) -> list[str]:
     """One line for each size among the drain STORIES one repo landed in a period: how many, the median minutes by stage, the median tokens per story and the
-    share that passed first time (#1691)."""
+    share that passed first time."""
     run = [s for s in stories if s["whole"] and not s["chat"] and s["size"]]
     lines = []
     for size in sorted({s["size"] for s in run}, key=_size_rank):
@@ -1365,7 +1365,7 @@ def size_figures(stories: list[dict]) -> list[str]:
 
 def line_figures(stories: list[dict]) -> list[str]:
     """Work minutes (the stage minutes) and reported cost per 100 changed lines, then the lines added and removed per story, over the STORIES whose landed row
-    holds changed lines (#1761). A story claimed before the kept rows is left out too, since its minutes and cost are not whole."""
+    holds changed lines. A story claimed before the kept rows is left out too, since its minutes and cost are not whole."""
     sized = [s for s in stories if s["whole"] and s["lines"]]
     left = len(stories) - len(sized)
     out = f" Left out, with no changed lines recorded or claimed before the kept rows: {left}." if left else ""  # a count of none is not printed as 0
@@ -1425,8 +1425,8 @@ def coverage(start: float, end: float, first: float | None, what: str, stamp=_da
 
 
 def usage_report(days: int, now: float | None = None, out=print, projects: Path | None = None, hours: int | None = None) -> int:
-    """Print the confirmed rises, the repos beside each other (#1732) and the scheduled tasks' rises (#1696), then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
-    then of all Claude Code sessions (#1608, #1691), then the latest daily check, install and update. It reads local files
+    """Print the confirmed rises, the repos beside each other and the scheduled tasks' rises, then the usage of the last DAYS days, or HOURS hours when given, beside the same length before, then of each OliverCode release,
+    then of all Claude Code sessions, then the latest daily check, install and update. It reads local files
     only. Returns 1 when a log or a transcript could not be read, so its figures are unknown."""
     now = time.time() if now is None else now
     span = hours * 3600 if hours else days * 86400
@@ -1584,7 +1584,7 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
 
 
 PARTS = {"chats": "Chats with subagents", "builders": "Builders", "readers": "Readers", "overhead": "Drain overhead", "keep-awake": "Keep-awake"}
-KINDS = {"build": "builders", "read": "readers", "overhead": "overhead"}  # a run-log row's `kind` -> its part (#1660)
+KINDS = {"build": "builders", "read": "readers", "overhead": "overhead"}  # a run-log row's `kind` -> its part
 MEASURES = ("time", "tokens", "dollars")
 
 
@@ -1608,7 +1608,7 @@ def _folders(repos: list[dict], rows: list[dict]) -> dict[str, str]:
 
 
 def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: list[dict], record: dict | None = None, projects: Path | None = None) -> list[dict]:
-    """The usage of each (start, end) window split by who spent it (#1661), for REPOS, each {slug, name}, from the kept run-log ROWS, the transcripts on this
+    """The usage of each (start, end) window split by who spent it, for REPOS, each {slug, name}, from the kept run-log ROWS, the transcripts on this
     computer and a heads down run RECORD, with no model or network call. Each window gives {"repos": {slug: parts}, "total": parts, "chats": why chats are
     unknown, or ''}, with parts as _blank makes them. Chats are every session the run log does not name as a drain's. A drain row that names no repo, and
     keep-awake, count in the total only. The record states keep-awake's held seconds, and its `held_tokens` and `held_cost_usd` when it has them."""
@@ -1729,11 +1729,11 @@ def secret_shapes() -> list[re.Pattern]:
 
 def _safe(value, limit: int | None = 160) -> str:
     """VALUE as _text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a
-    secret. Both are checked before the cut, so no part of one slips through (#1662)."""
+    secret. Both are checked before the cut, so no part of one slips through."""
     flat = " ".join(str(value or "").split())
     try:
         shapes = secret_shapes()
-    except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes (#1863)
+    except OSError:  # without the patterns a value cannot be checked, so it is withheld and the report still finishes
         return "(left out, since the secret patterns could not be read)"
     if cmd_owner.holds_secret(flat) or any(shape.search(flat) for shape in shapes):
         return "(left out, since it looks like it holds a secret)"
@@ -1809,7 +1809,7 @@ def _record_lines(repo: dict) -> list[str]:
         return "" if item.get("checked") is True else " (unverified)"
 
     def value(item: dict, key: str) -> str:
-        return "unknown" if item.get(key) is None else _safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end (#1839)
+        return "unknown" if item.get(key) is None else _safe(item[key], 60).rstrip(".") or "empty"  # a trailing period reads as the line's end
 
     lines = [f"- Rewrote #{value(i, 'story')}: {_safe(i.get('what')) or 'what changed is unknown'}{mark(i)}." for i in repo.get("rewrites") or []]
     lines += [f"- Closed epic #{value(i, 'story')}{mark(i)}." for i in repo.get("epics_closed") or []]
@@ -1943,7 +1943,7 @@ def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float,
 
 
 def _goal_line(record: dict) -> str:
-    """The run's stated goal with the verdict its reviewer gave when the run ended, or that no goal was stated. A run whose check is missing says unknown (#1658)."""
+    """The run's stated goal with the verdict its reviewer gave when the run ended, or that no goal was stated. A run whose check is missing says unknown."""
     if not record.get("goal"):
         return "No goal was stated."
     check = record.get("goal_check") or {}
@@ -1953,7 +1953,7 @@ def _goal_line(record: dict) -> str:
 
 def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:
     """The report of an ended run, from its RECORD, the kept run-log rows, each repo's board_open answer by slug, the open owner-queue items and the
-    maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table (#1662)."""
+    maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table."""
     start, end = record["start"], record["ended"]
     # only the drains' rows: a story built in a chat during the run is not the run's work
     mine = {repo["slug"]: [r for r in log or [] if intake.runner(r) == "drain"
@@ -1979,7 +1979,7 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
 
 
 def write_report(record: dict, opened=board_open) -> Path:
-    """Write the report of an ended run to report_path, mark it for the next new chat to show, and return the path (#1662)."""
+    """Write the report of an ended run to report_path, mark it for the next new chat to show, and return the path."""
     def read(source):
         try:
             return source()
