@@ -25,6 +25,7 @@
   "repoRoot": "~/Developer/Repos",
   "schedules": {},
   "skillsRoot": "~/path/to/skills",
+  "standing": [],
   "timeZone": "local",
   "voiceFile": null,
   "watchRoots": null

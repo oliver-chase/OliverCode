@@ -240,14 +240,14 @@ class Sizes(Case):
         self.patch(mock.patch.object(maintain, "unchanged_since", side_effect=lambda path, cutoff: self.ages[path.name] > 7))  # ctime is now, so the age is stubbed
         new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 4)]  # the newest 3 stay, and d is under 7 days
         old = [self.aged("e", 10), self.aged("f", 30)]
-        with mock.patch.object(local_config, "OC_ROOT", self.tmp / "oc"):  # no rule yet
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}):  # no rule yet
             [question] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
             self.assertEqual((False, False), (question.fixable, question.fixed))
             self.assertIn("2 dated backup(s) in", question.text)
             self.assertIn("e 1.0 KB, f 1.0 KB", question.text)
             self.assertIn("maintain-backups --always keep-newest-3-and-7-days", question.text)
             self.assertTrue(all(p.exists() for p in (*new, *old)))
-            policy.add_standing(self.tmp / "oc", "maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
+            policy.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
             [check] = [p for p in storage.sizes(self.repos) if p.step == storage.BACKUP_STEP]
             self.assertEqual((True, False, "2 old backup(s) (2.0 KB): e, f"), (check.fixable, check.fixed, check.text))
             self.assertTrue(all(p.exists() for p in (*new, *old)))

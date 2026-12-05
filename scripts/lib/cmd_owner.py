@@ -239,9 +239,8 @@ def command_owner(argv: list[str]) -> int:
             return 1
         if always := parsed[0].get("--always"):  # the answer becomes a standing rule for the kind, e.g. "maintain branches:" is maintain-branches (#2008)
             from lib import policy
-            from lib.local_config import OC_ROOT
             try:
-                policy.add_standing(OC_ROOT, kind(found[0]), always, _now().date().isoformat())
+                policy.add_standing(kind(found[0]), always, _now().date().isoformat())
             except ValueError as exc:
                 print(f"Refused: {exc}. Nothing was written.")
                 return 1

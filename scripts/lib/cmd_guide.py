@@ -102,6 +102,7 @@ SETTING_LINES = {
     "repoRoot": "The one folder that holds every repo, worktree and backup",
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
     "skillsRoot": "Your personal skills folder, which health checks",
+    "standing": "Your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking",
     "timeZone": "The time zone that times print in",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
