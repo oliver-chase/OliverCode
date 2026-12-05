@@ -46,7 +46,7 @@ class LocalConfig(unittest.TestCase):
         """#1872, #2076: the example names every key the code reads, and copied as the local file it leaves outsiders, audit mode and builder count at their defaults."""
         example = json.loads((Path(__file__).resolve().parent.parent / "olivercode.local.example.json").read_text())
         self.assertEqual(set(example) - {"_comment"}, set(local_config.DEFAULTS))
-        kept = ("allowedAuthors", "auditMode", "maxBuilders")
+        kept = ("auditMode", "maxBuilders")
         self.assertEqual({k: example[k] for k in kept}, {k: local_config.DEFAULTS[k] for k in kept})
         self.write(example)
         self.assertEqual(local_config.load_local(), example)

@@ -528,13 +528,11 @@ def check_queues(fix: bool) -> list[Problem]:
 
 
 def check_outsiders(fix: bool) -> list[Problem]:
-    """Queues each issue or pull request by an author outside `allowedAuthors` for the owner once. Each warning of `outsiders.warn` is a
-    fixable problem, so the report lists it and queues no owner line."""
+    """Each warning of `outsiders.warn` is a fixable problem, so the report lists it and queues no owner line."""
     from lib import cmd_sweep, outsiders
     try:
         cfgs = [json.loads(p.read_text()) for _, p in cmd_sweep.boards()] if fix else []
         found = [(c["repoName"], f"{c['repoOwner']}/{c['repoName']}") for c in cfgs]
-        outsiders.check(found)
         return [Problem("outsiders", line, fixable=True, unread=" did not run for " in line or " was not checked: " in line) for line in outsiders.warn(found)]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False, unread=True)]
@@ -561,9 +559,8 @@ def _backlog_repos(cfg: placement.Config):
 
 def check_pull_requests(cfg: placement.Config) -> list[Problem]:
     """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
-    merged or closed, and a pull request whose outsider line is already queued stays with that line."""
-    from lib import cmd_owner, outsiders
-    queued = [i["step"] for i in cmd_owner.items()]
+    merged or closed."""
+    from lib import outsiders
     found: list[Problem] = []
     for repo, board, slug in _backlog_repos(cfg):
         if slug is None:
@@ -574,8 +571,6 @@ def check_pull_requests(cfg: placement.Config) -> list[Problem]:
             found.append(Problem("pull requests", f"the open pull requests of {slug} were not checked: GitHub is held or the read failed", unread=True))
         for pr in pulls or []:
             ref = f"{slug}#{pr['number']}"
-            if any(f"outsider {ref} " in step for step in queued):
-                continue
             who = (pr.get("user") or {}).get("login") or "unknown"
             found.append(Problem("pull requests", f"{ref} is an open pull request by {who}: {pr.get('html_url')}"))
     return found

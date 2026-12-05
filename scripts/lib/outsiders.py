@@ -1,6 +1,5 @@
-"""Outsider activity (#826): an issue or pull request by an author outside `allowedAuthors` (olivercode.local.json) reaches the owner queue once, as its reference, author and link without the title.
-An empty list switches the queue off. A line is never re-queued, open or done, so a closed line stays closed.
-The daily check also warns of each recent outside issue and comment, and of a comment limit that is ending, with no queue line (#1634)."""
+"""Outside activity (#1634): the daily check warns of each recent issue and comment by an author who is not the repo's own people, and of a
+comment limit that is ending. It queues nothing, and a warning holds no title, text, link or page address."""
 
 import json
 import re
@@ -8,16 +7,12 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-from lib import cmd_owner, gh_budget
-from lib.local_config import OC_ROOT, load_local
+from lib import gh_budget
+from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
 LINK = re.compile(r"https?://|\bwww\.", re.I)
-
-
-def allowed() -> set[str]:
-    return {str(a).lower() for a in load_local().get("allowedAuthors", [])}
 
 
 def _since() -> str:
@@ -38,11 +33,6 @@ def _rows(path: str, jq: str = ".[]|tojson") -> list | None:
 
 def _issues(slug: str) -> list[dict] | None:
     return _rows(f"repos/{slug}/issues?state=all&since={_since()}&per_page=100")
-
-
-def recent(slug: str) -> list[dict]:
-    """Issues and pull requests open or changed in the last 7 days, through REST."""
-    return _issues(slug) or []
 
 
 def comment_limit(slug: str) -> dict | None:
@@ -66,10 +56,10 @@ def _limit(slug: str) -> list[str]:
 
 
 def warn(boards: list[tuple[str, str]]) -> list[str]:
-    """One line for each issue or issue comment made on a board in the last 7 days by an author who is neither the repo's own people nor allowed, and the
+    """One line for each issue or issue comment made on a board in the last 7 days by an author who is not the repo's own people, and the
     comment limit lines. A line holds no title, text, link or page address, since sessions read the report. A failed read is a line of its own (#1634)."""
     from log_action import own_people  # noqa: PLC0415
-    ok, since, lines = allowed(), _since(), []
+    since, lines = _since(), []
     for _, slug in boards:
         issues, comments = _issues(slug), _rows(f"repos/{slug}/issues/comments?since={since}&per_page=100")
         if issues is None or comments is None:
@@ -78,22 +68,7 @@ def warn(boards: list[tuple[str, str]]) -> list[str]:
         found += [("comment", c["issue_url"].rsplit("/", 1)[-1], c, c.get("body") or "") for c in comments or []]
         for kind, number, row, text in found:
             who = (row.get("user") or {}).get("login") or "unknown"
-            if row["created_at"] >= since and not own_people(row) and who.lower() not in ok:  # `since` also returns older items that changed
+            if row["created_at"] >= since and not own_people(row):  # `since` also returns older items that changed
                 lines.append(f"outside {kind} on {slug}#{number} by {who}, {'holds a link' if LINK.search(text) else 'holds no link'}")
         lines += _limit(slug)
     return lines
-
-
-def check(boards: list[tuple[str, str]]) -> None:
-    """Queue each outsider item of each (name, owner/repo) board that the queue does not already hold."""
-    from log_action import own_people  # noqa: PLC0415
-    ok = allowed()
-    for slug in ([s for _, s in boards] if ok else []):
-        held = cmd_owner.items()
-        for it in recent(slug):
-            who, ref = (it.get("user") or {}).get("login") or "unknown", f"{slug}#{it['number']}"
-            if who.lower() in ok or own_people(it) or any(f"outsider {ref} " in i["step"] for i in held):
-                continue
-            # An outsider writes the title, so the queue, which sessions read, holds only the reference, the author and the link.
-            if line := cmd_owner.add("maintain", f"outsider {ref} ({'pull request' if 'pull_request' in it else 'issue'}, {it.get('state')}) by {who}: {it.get('html_url')}"):
-                held.append(line)

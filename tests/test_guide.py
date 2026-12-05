@@ -27,10 +27,10 @@ class TestTour(LocalFile):
         return text.splitlines()
 
     def test_each_setting_reads_saved_or_default_and_no_value_is_printed(self):
-        self.save({"allowedAuthors": ["sentinel-login"], "privateRepos": {"sentinel-repo": "/sentinel/path"},
+        self.save({"privateRepos": {"sentinel-repo": "/sentinel/path"},
                    "timeZone": "Sentinel/Zone", "maxBuilders": None})
         lines = self._tour()
         for key in local_config.DEFAULTS:
-            state = "saved" if key in ("allowedAuthors", "privateRepos", "timeZone", "maxBuilders") else "default"
+            state = "saved" if key in ("privateRepos", "timeZone", "maxBuilders") else "default"
             self.assertTrue(any(line.startswith(f"  {key} ({state}): ") for line in lines), key)
         self.assertNotRegex("\n".join(lines), "(?i)sentinel")

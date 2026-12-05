@@ -184,7 +184,7 @@ git fetch upstream && git merge upstream/main        # resolve conflicts deliber
 bash scripts/qa/rehearse-install.sh && scripts/olivercode sync-hooks
 ```
 
-Your own state lives outside the tracked files, so an update never touches it. Settings such as the allowed authors sit in the git-ignored `olivercode.local.json`, and a key you never set takes the default a release ships. Other state sits under `~/.olivercode`. `backlog-setup` writes each of your repos' board to the config that repo's `CLAUDE.md` names, else `docs/backlog-config.json`. A `docs/backlog-config.local.json` you create by hand is git-ignored and overrides that file.
+Your own state lives outside the tracked files, so an update never touches it. Settings such as the time zone sit in the git-ignored `olivercode.local.json`, and a key you never set takes the default a release ships. Other state sits under `~/.olivercode`. `backlog-setup` writes each of your repos' board to the config that repo's `CLAUDE.md` names, else `docs/backlog-config.json`. A `docs/backlog-config.local.json` you create by hand is git-ignored and overrides that file.
 
 ### Installed checkout stays level with origin
 

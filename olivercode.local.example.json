@@ -2,7 +2,6 @@
   "_comment": "The example of this machine's local config: every key the code reads, each at its shipped default unless marked otherwise. Copy it to olivercode.local.json and fill it in.",
   "addAllowRules": true,
   "allowOutside": [],
-  "allowedAuthors": [],
   "auditMode": null,
   "clearToolCaches": [],
   "dailyCapDollars": 100,

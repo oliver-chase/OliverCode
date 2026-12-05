@@ -104,7 +104,7 @@ class TestOwnerLines(Base):
                 self.assertIn("maintain gaps: the failing checks could not be read: disk full", self.lines())
         for text in ("the outside check did not run for o/r: GitHub is held or a read failed",
                      "the comment limit of o/r was not checked: GitHub is held or the read failed"):
-            with mock.patch("lib.cmd_sweep.boards", return_value=[]), mock.patch("lib.outsiders.check"), \
+            with mock.patch("lib.cmd_sweep.boards", return_value=[]), \
                     mock.patch("lib.outsiders.warn", return_value=[text]):
                 self.daily(real=("outsiders",))
             self.assertIn("maintain outsiders: an earlier line", self.lines(), text)
