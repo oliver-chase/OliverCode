@@ -1057,16 +1057,12 @@ def confirmed(series: list[dict]) -> list[tuple[str, dict]]:
     return [(rise[1], one) for rise, one in sorted(found, key=lambda f: -f[0][0])]
 
 
-def confirmed_rises(rows: list[dict]) -> tuple[list[str], list[str]]:
-    """From the kept run-log ROWS: a line for each confirmed rise, highest score first, then a line for each repo and size, and each repo's test run, with too
-    few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo."""
-    series, short = figure_series(rows), {}
-    for one in series:
-        if (held := len(one["points"])) < one["needed"]:
-            short.setdefault((one["repo"], one["size"]), []).append(f"{one['what']} ({held} held)")
-    unknown = [f"{repo}, {size} stories: unknown for {', '.join(what)}. Each needs {RISE_NEEDED}." if size else
-               f"{repo}: unknown for {what[0]}. It needs {RISE_NEEDED}." for (repo, size), what in short.items()]
-    return [line for line, _ in confirmed(series)], unknown
+def confirmed_rises(rows: list[dict]) -> tuple[list[str], int]:
+    """From the kept run-log ROWS: a line for each confirmed rise, highest score first, and the number of repo and size groups (each repo's test runs count
+    as one) with too few figures to compare. Stories are compared within one repo and size, and clean test runs within one repo."""
+    series = figure_series(rows)
+    short = {(one["repo"], one["size"]) for one in series if len(one["points"]) < one["needed"]}
+    return [line for line, _ in confirmed(series)], len(short)
 
 
 def repo_series(rows: list[dict]) -> list[dict]:
@@ -1470,8 +1466,8 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
     out(f"Run log: {log_error or (f'kept from {_day(first)}.' if first else 'unknown, because no row is kept.')}")
     out("")
     out(f"Confirmed rises, the newest {RISE_NEW} landings against up to {RISE_BEFORE} before them, from all kept rows:")
-    rises, short = ([], []) if log_error else confirmed_rises(rows)
-    for line in [log_error] if log_error else (rises or ["None."]) + short:
+    rises, thin = ([], 0) if log_error else confirmed_rises(rows)
+    for line in [log_error] if log_error else (rises or ["None."]):
         out(f"  {line}")
     out("")
     out(f"Between your repos, the newest {BETWEEN_NEW} figures of each from all kept rows. A repo is far slower, or costs far more, when its median is at least "
@@ -1486,6 +1482,8 @@ def usage_report(days: int, now: float | None = None, out=print, projects: Path 
         said, code = [f"unknown, because the scheduled task records could not be read ({err})."], 1
     for line in said:
         out(f"  {line}")
+    if thin:
+        out(f"  Unknown for {thin} repo and size groups, which hold too little history: each needs {RISE_NEEDED} figures.")
     window = [(repo, r) for repo, r in tagged if inside(_epoch(r["at"]), *both)]
     repos = sorted({repo for repo, _ in window} | {repo for at, repo, _, _ in blocks if repo and inside(at, *both)})
     others = [(at, folder, gate) for at, repo, folder, gate in blocks if not repo and inside(at, *both)]
