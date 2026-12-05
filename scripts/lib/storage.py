@@ -116,14 +116,11 @@ def clear_leftovers() -> list[maintain.Problem]:
             *maintain.check_run_folders(True), *prune(True, failure_log.home() / "land", placement.config().worktrees)]
 
 
-def _cache_base() -> Path:
-    return Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
-
-
 def tool_cache(tool: str) -> Path:
     """The folder `tool`'s cleanup empties.
     shortcut: each tool's default folder, so a cache moved by the tool's own setting is not seen; ask the tool for its folder when a user moves one."""
-    return {"npm": Path.home() / ".npm" / "_cacache", "pip": _cache_base() / "pip", "brew": _cache_base() / "Homebrew"}[tool]
+    base = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
+    return {"npm": Path.home() / ".npm" / "_cacache", "pip": base / "pip", "brew": base / "Homebrew"}[tool]
 
 
 def _report(text: str) -> maintain.Problem:
