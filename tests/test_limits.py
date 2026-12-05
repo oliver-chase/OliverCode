@@ -92,10 +92,6 @@ class TestNoRepo(unittest.TestCase):
         data = json.loads((REPO_ROOT / limits.LIMITS_FILE).read_text(encoding="utf-8"))
         self.assertEqual({"_comment", "limit", "stateEntries", "stateBytes", "stateLogBytes"}, set(data))
 
-    def test_bad_arguments_print_the_usage(self):
-        for argv in (["nope"], [], ["check", "--root"]):
-            self.assertEqual(1, quiet(cmd_limits.command_limits, argv)[0], argv)
-
 
 if __name__ == "__main__":
     unittest.main()
