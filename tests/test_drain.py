@@ -976,6 +976,7 @@ class DrainCase(unittest.TestCase):
                 io.update_checkout.return_value = update_ok
                 self.assertIn(want, cmd_drain.Io.checkout_blocker(io))
                 self.assertEqual(asks, add.call_count)
+                self.assertTrue(all(c.kwargs["key"] == "checkout-blocked" for c in add.call_args_list))
                 self.assertEqual(int(lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)
 
     def test_new_commits_land_before_the_landed_shortcut_and_no_commit_takes_it_only_when_main_holds_the_story(self):
