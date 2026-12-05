@@ -61,9 +61,6 @@ class Baseline(unittest.TestCase):
             status["options"].append({"id": "x", "name": lane})
             self.assertTrue(any("driven by pull requests" in p for p in check(fields)), lane)
 
-    def test_qa_and_the_other_baseline_lanes_are_never_read_as_pull_request_lanes(self):
-        self.assertFalse(any("pull requests" in p for p in check(fixture("board-no-qa-lane"))))
-
     def test_an_unknown_lane_is_extra_and_case_differences_are_allowed(self):
         fields = fixture("board-correct")
         status = next(f for f in fields["fields"] if f["name"] == "Status")

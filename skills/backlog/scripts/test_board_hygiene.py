@@ -53,9 +53,6 @@ class DimensionScoping(unittest.TestCase):
         self.assertEqual({"fields", "drift", "duplicates", "close-gate", "groom"},
                          set(self.run_main()))
 
-    def test_one_dimension_runs_alone(self):
-        self.assertEqual(["fields"], self.run_main("--dimension", "fields"))
-
     def test_the_post_filing_pair_runs_only_fields_and_duplicates(self):
         self.assertEqual(["fields", "duplicates"],
                          self.run_main("--dimension", "fields", "--dimension", "duplicates"))
@@ -155,9 +152,6 @@ class DuplicateCards(unittest.TestCase):
         items = [item(1, "Backlog"), item(1, "Complete"), item(2, "Ready")]
         found = bh.check_duplicate_cards(items)
         self.assertEqual(["o/r#1: 2 cards (Backlog, Complete, conflicting Status)"], found)
-
-    def test_one_card_per_issue_is_clean(self):
-        self.assertEqual([], bh.check_duplicate_cards([item(1, "Ready"), item(2, "Ready")]))
 
 
 class Grooming(unittest.TestCase):

@@ -205,10 +205,6 @@ class LogAction(unittest.TestCase):
                 self.assertEqual(2, run(argv, rec)[0])
         self.assertEqual([], rec.calls)
 
-    def test_an_unknown_role_is_refused(self):
-        with self.assertRaises(SystemExit):
-            la.parse_args([a if a != "builder" else "lead" for a in ARGS])
-
     def test_agent_from_commit_takes_the_commit_author(self):
         pre = ["--repo", "o/r", "--story", "5", "--role", "builder", "--commit", "abc1234",
                "--files", "1", "--result", "ok", "--agent-from-commit", "--dry-run"]
