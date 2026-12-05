@@ -154,9 +154,9 @@ def write_skill(root, rel, body, name=None, refs=None):
     skill = Path(root) / rel
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(SKILL_HEAD.format(n=name or skill.name) + body, encoding="utf-8")
-    for fname, text in (refs or {}).items():
-        (skill / "references").mkdir(exist_ok=True)
-        (skill / "references" / fname).write_text(text, encoding="utf-8")
+    for sub, text in (refs or {}).items():
+        (skill / sub).parent.mkdir(parents=True, exist_ok=True)
+        (skill / sub).write_text(text, encoding="utf-8")
     return skill
 
 
@@ -165,25 +165,26 @@ def run_gate(root, *flags):
     return proc.returncode, proc.stdout
 
 
+def gate_on(rel, body, refs=None):
+    """Run the gate on one fixture skill at `rel` and return its exit code and output."""
+    with tempfile.TemporaryDirectory() as tmp:
+        write_skill(tmp, rel, body, refs=refs)
+        return run_gate(tmp)
+
+
 class DanglingSkillReferenceFinding(unittest.TestCase):
     def test_reference_to_missing_skill_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, "fam/alpha-skill", "Hand the result to the `ghost-skill-zz` skill.\n")
-            code, out = run_gate(tmp)
+        code, out = gate_on("fam/alpha-skill", "Hand the result to the `ghost-skill-zz` skill.\n")
         self.assertEqual(code, 1, out)
         self.assertIn("[dangling-skill-reference]", out)
         self.assertIn("ghost-skill-zz", out)
         # A single-word skill name is a skill name too.
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, "fam/alpha-skill", "Hand the result to the `ghost` skill.\n")
-            code, out = run_gate(tmp)
+        code, out = gate_on("fam/alpha-skill", "Hand the result to the `ghost` skill.\n")
         self.assertEqual(code, 1, out)
         self.assertIn("ghost", out)
 
     def test_a_skills_path_naming_a_missing_skill_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, "fam/alpha-skill", "See `skills/ghost-zz/SKILL.md` and `skills/ghost-yy`.\n")
-            code, out = run_gate(tmp)
+        code, out = gate_on("fam/alpha-skill", "See `skills/ghost-zz/SKILL.md` and `skills/ghost-yy`.\n")
         self.assertEqual(code, 1, out)
         self.assertIn("ghost-zz", out)
         self.assertIn("ghost-yy", out)
@@ -197,24 +198,22 @@ class DanglingSkillReferenceFinding(unittest.TestCase):
 
 
 class DescriptionCap(unittest.TestCase):
-    def long_skill(self, tmp, words):
-        skill = Path(tmp) / "fam" / "wordy-skill"
-        skill.mkdir(parents=True)
-        desc = " ".join(["word"] * words)
-        (skill / "SKILL.md").write_text(f'---\nname: wordy-skill\ndescription: "{desc}"\n---\n\nBody.\n', encoding="utf-8")
+    def gate(self, words):
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "fam" / "wordy-skill"
+            skill.mkdir(parents=True)
+            desc = " ".join(["word"] * words)
+            (skill / "SKILL.md").write_text(f'---\nname: wordy-skill\ndescription: "{desc}"\n---\n\nBody.\n', encoding="utf-8")
+            return run_gate(tmp)
 
     def test_a_151_word_description_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.long_skill(tmp, 151)
-            code, out = run_gate(tmp)
+        code, out = self.gate(151)
         self.assertEqual(code, 1, out)
         self.assertIn("[description-over-cap]", out)
         self.assertIn("151 words", out)
 
     def test_a_150_word_description_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.long_skill(tmp, 150)
-            code, out = run_gate(tmp)
+        code, out = self.gate(150)
         self.assertEqual(code, 0, out)
 
 
@@ -259,23 +258,18 @@ class DanglingFileReferenceFinding(unittest.TestCase):
     SCOPE = "fam/doc-builder"
 
     def test_reference_to_missing_file_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, self.SCOPE, "Load `voice-missing.md` first.\n")
-            code, out = run_gate(tmp)
+        code, out = gate_on(self.SCOPE, "Load `voice-missing.md` first.\n")
         self.assertEqual(code, 1, out)
         self.assertIn("[dangling-file-reference]", out)
         self.assertIn("voice-missing.md", out)
 
     def test_reference_to_shipped_file_is_clean(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, self.SCOPE, "Load `voice-core.md` first.\n", refs={"voice-core.md": "Voice.\n"})
-            code, out = run_gate(tmp)
+        code, out = gate_on(self.SCOPE, "Load `voice-core.md` first.\n", refs={"references/voice-core.md": "Voice.\n"})
         self.assertEqual(code, 0, out)
 
     def test_every_skill_is_scanned_including_one_directly_under_the_root(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, "solo-skill", "Load `voice-missing.md` first.\n")
-            self.assertEqual(run_gate(tmp)[0], 1)
+        code, out = gate_on("solo-skill", "Load `voice-missing.md` first.\n")
+        self.assertEqual(code, 1, out)
 
 
 class ScanOneSkill(unittest.TestCase):
@@ -291,14 +285,9 @@ class FileRefScan(unittest.TestCase):
 
     def scan(self, skill_text, extra=None):
         with tempfile.TemporaryDirectory() as tmp:
-            skill = Path(tmp) / "fam" / "doc"
-            skill.mkdir(parents=True)
+            skill = write_skill(tmp, "fam/doc", "", refs=extra)
             (skill / "SKILL.md").write_text(skill_text, encoding="utf-8")
-            for rel, body in (extra or {}).items():
-                (skill / rel).parent.mkdir(parents=True, exist_ok=True)
-                (skill / rel).write_text(body, encoding="utf-8")
-            (Path(tmp) / "fam" / "other").mkdir()
-            (Path(tmp) / "fam" / "other" / "elsewhere.md").write_text("x")
+            write_skill(tmp, "fam/other", "", refs={"elsewhere.md": "x"})
             with mock.patch.object(C, "SKILLS_ROOT", Path(tmp)):
                 return C.file_ref_scan([skill])
 
@@ -333,13 +322,9 @@ class ShellScriptReferences(unittest.TestCase):
 class BaselineChecks(unittest.TestCase):
     """The mechanical baseline rules, run only with --baseline."""
 
-    def findings(self, files, *, skill="fam/doc-skill", flags=("--baseline",), root_skill=False):
+    def findings(self, files, *, skill="fam/doc-skill", flags=("--baseline",)):
         with tempfile.TemporaryDirectory() as tmp:
-            write_skill(tmp, skill, "Body.\n")
-            base = Path(tmp) / skill
-            for rel, body in files.items():
-                (base / rel).parent.mkdir(parents=True, exist_ok=True)
-                (base / rel).write_text(body, encoding="utf-8")
+            write_skill(tmp, skill, "Body.\n", refs=files)
             return run_gate(tmp, *flags)
 
     def assert_flags(self, files, rule, **kw):
@@ -391,8 +376,7 @@ class BaselineChecks(unittest.TestCase):
         self.assert_flags({"references/a.md": "Load ~/.claude/skills/other-skill/.env.local.\n"}, "baseline-outside-read")
         self.assert_clean({"references/a.md": "Run `python3 ~/.claude/skills/doc-skill/scripts/x.py`.\n"})
         with tempfile.TemporaryDirectory() as tmp:
-            skill = write_skill(tmp, "fam/doc-skill", "Body.\n")
-            (skill / "a.md").write_text("Run `python3 $OC/skills/other-skill/scripts/x.py`.\n", encoding="utf-8")
+            skill = write_skill(tmp, "fam/doc-skill", "Body.\n", refs={"a.md": "Run `python3 $OC/skills/other-skill/scripts/x.py`.\n"})
             with mock.patch.object(C.portability, "OC_SKILLS", Path(tmp)):
                 self.assertEqual(C.baseline_findings(skill), [])
 
