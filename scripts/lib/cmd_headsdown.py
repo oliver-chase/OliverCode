@@ -14,7 +14,8 @@ backlog (#1667, settle_stopped.groom). The run ends when every repo is done, or 
 reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready (#2040), and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path (#1662), with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
-whether that hold was taken and the held seconds of an ended run; a run that died has no end, so its held time is unknown (`held_seconds` is None).
+whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
+(`held_seconds` is None).
 A chat the owner says heads down in calls this module (#1659): `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
 background, which prints nothing until the run queues a question for the owner or ends. With no argument the module is the run's own process.
 """
@@ -52,6 +53,8 @@ ENDING = "the run is ending, so no drain starts"
 LIMIT_SPENT = f"The usage limit was still on after {MOST_TRIES} tries."
 LIMIT_LATE = "The usage limit resets after the run's end."
 NO_TIME = "The usage limit named no usable reset, and the next try would not start within the run's time."
+RELEASE_TRIES = 4  # a claim release: the first try and three retries when GitHub refuses it (#2158)
+DIED = "The run ended: its process died."
 STILL_HELD = "the drain started after a GitHub reset landed nothing, and GitHub was held or under its reserve again"
 
 
@@ -84,9 +87,31 @@ def write(record: dict) -> None:
     failure_log.write_private(record_path(), json.dumps(record))
 
 
+def reap(now: float, io=None) -> dict:
+    """The newest run's record. A run whose process is gone, with no drain of its repos live, has died: it is ended here as DIED, each claim its drains
+    left is released (each retried when GitHub refuses it), and the report says what is left to the timeout (#2158)."""
+    io = io or Io()
+    record = read()
+    if not record or record.get("ended") or run_lock.pid_alive(record.get("pid", 0)) or any(run_lock.active(r["slug"], now) for r in record["repos"]):
+        return record
+    kept = []
+    for repo in record["repos"]:
+        for n in cmd_drain.local_claims(repo["slug"]):
+            if not any(io.release_claim(repo, n) for _ in range(RELEASE_TRIES)):
+                kept.append(f"#{n}")
+    why = DIED + (f" {', '.join(kept)} keeps its claim until the timeout: GitHub refused the release {RELEASE_TRIES} times." if kept else "")
+    record.update(ended=now, why=why, held_seconds=None)
+    write(record)
+    try:
+        cmd_status.write_report(record, opened=io.open_stories)
+    except Exception as exc:  # noqa: BLE001 -- the run is ended, so a report fault is said on stderr and never stops the read
+        print(f"The report was not written: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return record
+
+
 def active(now: float) -> dict:
     """The record of the run in progress, or {}. A run whose process is gone or silent, as after a computer restart, is not in progress."""
-    record = read()
+    record = reap(now)
     return {} if not record or record.get("ended") or run_lock.dead_reason(record, now) else record
 
 
@@ -159,6 +184,10 @@ class Io:
         except Exception as exc:  # noqa: BLE001 -- the run has ended, so the check's fault is said in its log
             print(f"The goal was not checked: {type(exc).__name__}: {exc}", file=sys.stderr)
             return {"verdict": "unknown", "evidence": f"The check failed: {type(exc).__name__}."}
+
+    def release_claim(self, repo: dict, n: int) -> bool:
+        """Release a claim a dead drain left on the repo, through the drain's own release: the comment is posted and the local claim dropped (#2158)."""
+        return cmd_drain.Io(Path(repo["path"]), repo["slug"]).release(n)
 
     def keep_awake(self, pid: int) -> bool:
         """Hold the computer awake until process `pid` exits, so the hold lasts as long as the run and no model session is started for it. False when
@@ -547,7 +576,7 @@ def follow(after: int = 0, io=None) -> int:
         print("No heads down run is recorded.")
         return 1
     while True:
-        record = read()
+        record = reap(io.now(), io)
         over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
         new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after and cmd_status._epoch(i["created"]) >= int(start)]
         if new or over:
