@@ -52,14 +52,14 @@ INSTALL_RECORD = ".olivercode-install.json"
 # The first install's closing text: how work runs, the first steps and the habits that keep it cheap, in 20 lines at most (#972, #991).
 INTRODUCTION = """How OliverCode works
   You work in one thread and say what you want. Each request becomes a story on the repo's board.
-  `olivercode dispatch N` or `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
+  `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
   The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost.
 
 First steps, in order
   1. Set up your repos: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it
   2. Find your repos: olivercode discover --root <folder holding your repos>
   3. Check this machine: olivercode health
-  4. File your first story: say what you want in Claude Code, then build it with `olivercode dispatch N` or `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
+  4. File your first story: say what you want in Claude Code, then build it with `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
 
 Using it well
 """ + "\n".join(f"  {habit}" for habit in cmd_guide.USING_IT_WELL) + """

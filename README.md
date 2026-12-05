@@ -6,7 +6,6 @@ Every project gets the same rules, skills, templates and repository checks, and 
 
 What the harness covers today:
 
-- `olivercode dispatch`: Claude Code headless on a board story, with the repo's own validation between rounds
 - `olivercode drain` and `olivercode land`: a repo's open stories worked in priority order, each rebased, validated and pushed to main
 - Heads down: `olivercode drain` with hours works one or more repos for that long or until they are empty, under a spending cap
 - Shared instructions, voice and design standards, and skills that install into `~/.claude`
@@ -37,7 +36,7 @@ Read [`docs/SETUP.md`](docs/SETUP.md) for machine setup, restoration, removal an
 
 ## How work runs
 
-You work in one thread, and you say what you want. Each request becomes a story on the repo's board. `olivercode dispatch N` or `olivercode drain REPO` builds a story in one fresh headless Claude session, in its own worktree. The builder commits and stops, and the runner validates the commit, lands it on main, logs the story and closes it. The one-story rule, that a chat builds no board story by hand, is stated in `CLAUDE.md`; the runner builds it through `olivercode dispatch N` or `olivercode drain REPO`. `olivercode watch` shows what is building and what lands. You decide production deploys, payments, credentials and the rules files, and the runner leaves those to you.
+You work in one thread, and you say what you want. Each request becomes a story on the repo's board. `olivercode drain REPO` builds a story in one fresh headless Claude session, in its own worktree. The builder commits and stops, and the runner validates the commit, lands it on main, logs the story and closes it. The one-story rule, that a chat builds no board story by hand, is stated in `CLAUDE.md`; the runner builds it through `olivercode drain REPO`. `olivercode watch` shows what is building and what lands. You decide production deploys, payments, credentials and the rules files, and the runner leaves those to you.
 
 A drain stops starting work once it has recorded 100 US dollars of spend at API prices, or the figure `--cap` names, and the next one waits for your word. To work heads down, give the drain command hours and one or more repos, such as `olivercode drain app website --hours 6`. The run takes the repos in the order you name them, stops spending at 100 US dollars at API prices unless `--cap` sets another figure, and checks the `--goal` you give it once it ends, with one reviewer whose met, not met or unknown verdict and evidence the report gives. It starts each of those repos' drains itself, so a drain you start for one of them is refused until the run ends. `olivercode drain --stop` ends the run after the work in progress. Or say heads down in a chat, with a time, a spending cap, both or neither: it starts the run, asks you its questions there and records your answers. With no chat open, they wait in `olivercode owner list` and the report.
 
@@ -69,12 +68,8 @@ Each ticket gets a cook who starts fresh and leaves when the plate goes out, whi
 - Never ask a thread for status. Run `olivercode watch`
 - Say what you want once and let the runner build it
 - Keep a story small and name its files
-- Never start a builder in a chat: `olivercode dispatch N` builds a board story without one
+- Never start a builder in a chat: `olivercode drain REPO` builds a board story without one
 - A long thread costs more on every message, because all of it is re-read
-
-## Dispatch planning
-
-`olivercode dispatch --plan` reads each story's Files area, holds back stories that overlap and runs the rest in parallel, and sets the model by story size. A story with no Files area is refused until it gets one.
 
 ## Use it in a project
 
@@ -102,7 +97,7 @@ python3 scripts/olivercode health
 | --- | --- |
 | Install and update | `olivercode install`, `olivercode uninstall`, `olivercode update`, `olivercode bootstrap`, `olivercode sync-hooks`, `olivercode place`, `olivercode clean`, `olivercode worktree`, `olivercode commit-check` |
 | Check a machine or a repo | `olivercode health`, `olivercode maintain`, `olivercode limits` |
-| Run and land work | `olivercode dispatch`, `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
+| Run and land work | `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Docs | `olivercode docs-check` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
 | Owner and decisions | `olivercode owner` |

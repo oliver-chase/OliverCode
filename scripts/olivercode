@@ -39,7 +39,6 @@ if __name__ == "__main__":
 from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks, command_update,
 )
-from lib.cmd_dispatch import command_dispatch  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_board import command_board  # noqa: E402
 from lib.cmd_version import command_docs_check  # noqa: E402
@@ -126,8 +125,6 @@ def main() -> int:
     if cmd == "docs-check":
         _reject_extra(cmd, argv)
         return command_docs_check()
-    if cmd == "dispatch":
-        return command_dispatch(argv)
     if cmd == "drain":
         return command_drain(argv)
     if cmd == "limits":

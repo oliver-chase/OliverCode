@@ -21,8 +21,6 @@ def story(n, area="", size="S", extra=""):
     return {"number": n, "title": f"S{n}", "labels": [], "body": f"{'Files area: ' + area + '.' if area else ''}\nPriority: P2. Size: {size}.\n{extra}"}
 
 
-# README section "Dispatch planning" (#794): `dispatch --plan` holds back overlapping stories and sets the model by size.
-
 class TestSplit(unittest.TestCase):
     def test_non_overlapping_stories_are_parallel_and_shared_files_are_ordered(self):
         found = intake.plan([story(1, "a/x.py"), story(2, "b/y.py"), story(3, "a/x.py, c/z.py"), story(4, "b/")], TODAY)
@@ -34,7 +32,7 @@ class TestSplit(unittest.TestCase):
                                            3: ("sonnet", "sonnet", "its Files area touches scripts/lib/cmd_land.py")})
         self.assertIn("#3 (sonnet builder, sonnet QA, chosen for its Files area touches scripts/lib/cmd_land.py)", intake.render(found))
 
-    def test_a_story_with_no_area_is_flagged_and_dispatch_refuses_it(self):
+    def test_a_story_with_no_area_is_flagged_for_rewrite(self):
         self.assertEqual(intake.plan([story(5)], TODAY)["rewrite"], [5])
         self.assertIn("5 names no files area", intake.render(intake.plan([story(5)], TODAY)).replace("#", ""))
 
