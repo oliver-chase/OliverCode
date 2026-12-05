@@ -157,10 +157,7 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, int, int]
             bad, old = _copy_differs(oc_root, root, "VOICE.md", canonical)
             failed, skipped = failed + bad, skipped + old
     # A repo may follow the shipped DESIGN.md or the owner's own designFile (#995), so either one passes and a repo matching neither fails.
-    sources = []
-    for candidate in (oc_root / "docs" / "DESIGN.md", design_file(oc_root)):
-        if candidate.is_file() and candidate.read_bytes() not in [s.read_bytes() for s in sources]:
-            sources.append(candidate)
+    sources = [c for c in (oc_root / "docs" / "DESIGN.md", design_file(oc_root)) if c.is_file()]
     if sources:
         for root in sorted(r for r in all_roots if (r / "docs" / "DESIGN.md").is_file()):
             text = (root / "docs" / "DESIGN.md").read_bytes()
