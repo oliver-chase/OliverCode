@@ -96,7 +96,7 @@ python3 scripts/olivercode health
 
 ## Commands
 
-`python3 scripts/olivercode --help` prints every command with its arguments, and `python3 scripts/olivercode guide` prints how work runs, the first steps and these same rows with one plain line per command, and `olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives. `docs/SETUP.md` ("Launcher commands") holds what the help line cannot say. The table below names each command once, by job.
+`python3 scripts/olivercode --help` prints every command with its arguments, `python3 scripts/olivercode guide` prints how work runs, the first steps and every command grouped by its job, and `olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives. `docs/SETUP.md` ("Launcher commands") holds what the help line cannot say. The table below names each command once, by job.
 
 | Job | Commands |
 | --- | --- |
@@ -115,7 +115,7 @@ Filing a story adds its card, and closing it sets Status to Complete. For issues
 
 ## Skills
 
-Say what you want to Claude Code and the matching skill loads, for example "audit this". `python3 scripts/olivercode guide` lists every skill with the phrases that load it, and [`skills/INDEX.md`](skills/INDEX.md) is the catalog.
+Say what you want to Claude Code and the matching skill loads, for example "audit this". `python3 scripts/olivercode guide skills` lists every skill with the phrases that load it, and [`skills/INDEX.md`](skills/INDEX.md) is the catalog.
 
 ## What runs automatically
 
