@@ -170,29 +170,6 @@ def _git_root(path: Path) -> Path | None:
     return None
 
 
-REFRESH_WORDS = re.compile(r"republish|refresh|\bpublish\b|artifact tool|dashboard", re.IGNORECASE)
-PAGE_WORDS = re.compile(r"dashboard|\bpage\b|artifact|work ?map", re.IGNORECASE)
-TOKEN_FREE_HINT = ("Run the build from a launchd job that starts no Claude session and have the page read its data at view time "
-                   "so no token is spent per refresh.")
-
-
-def refreshes(tasks_dir: Path | None = None, agents_dir: Path | None = None, home: Path | None = None,
-              prefixes=None, found=None) -> list[tuple[str, bool]]:
-    """Each job that refreshes a dashboard or page, as (name, starts_a_claude_session). A scheduled task always runs in
-    a Claude session. A launchd job does when its command line runs the claude program."""
-    home = home or Path.home()
-    prefixes = tuple(prefixes if prefixes is not None else label_prefixes())
-    tasks_dir = tasks_dir or home / ".claude" / "scheduled-tasks"
-    agents_dir = agents_dir or launchd.agents_dir(home)
-    out = []
-    for name, text, _ in (found if found is not None else jobs(tasks_dir, agents_dir, home, prefixes)):
-        if not (REFRESH_WORDS.search(name + " " + text) and PAGE_WORDS.search(text)):
-            continue
-        is_task = (tasks_dir / name / "SKILL.md").is_file()
-        out.append((name, is_task or bool(re.search(r"(^|[/<>\s])claude(\s|<|$)", text))))
-    return out
-
-
 def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None,
           prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> list[Finding]:
     """Findings for every scheduled task and launchd job. `runs` is a dict of task to Run lists, a callable returning one, or None to read the app's files."""
@@ -240,9 +217,6 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
                 resolved_root, files = tracked[root]
                 if str(path.resolve().relative_to(resolved_root)) not in files:
                     out.append(Finding("WARN", name, f"{raw} is not tracked by git in {root.name}"))
-    for name, spends in refreshes(tasks_dir, agents_dir, home, prefixes, found=listed):
-        if spends:
-            out.append(Finding("WARN", name, f"refreshes a page but starts a Claude session on every run. {TOKEN_FREE_HINT}"))
     history = runs() if callable(runs) else runs if runs is not None else task_runs()
     for task, lst in sorted((history or {}).items()):
         last = lst[-LAST_RUNS:]
