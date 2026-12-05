@@ -68,7 +68,7 @@ def _path(value: str | None) -> Path | None:
 
 
 def daily_repo_changes() -> bool:
-    """True only when the owner set dailyRepoChanges in olivercode.local.json. The daily job repairs adopted repos and runs bug intake only with this (#1832)."""
+    """True only when the owner set dailyRepoChanges in olivercode.local.json. The daily job repairs adopted repos only with this (#1832)."""
     return load_local().get("dailyRepoChanges") is True
 
 

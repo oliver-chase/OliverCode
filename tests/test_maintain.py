@@ -590,7 +590,6 @@ class TestRepoRepair(RepoRepairCase):
         with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_repos", "check_worktrees"))), \
                 mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
                 mock.patch.object(health_checks, "memory_pressure", return_value=None), \
-                mock.patch.object(intake, "bugs") as bugs, \
                 mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
             for on in (False, True):
                 with self.subTest(on=on):
@@ -600,22 +599,16 @@ class TestRepoRepair(RepoRepairCase):
                     code, out = quiet(maintain.command_maintain, ["--fix"])
                     report = (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1]
                     self.assertNotIn("gone", git(self.mine, "worktree", "list").stdout)  # machine upkeep runs either way
-                    self.assertEqual((on, on, on), (self.head(self.mine) != before, self.file.called, bugs.called))
-                    self.assertEqual(2 if on else 0, bugs.call_count)  # a fix run reads each of two repos once: OliverCode and the one repo here
+                    self.assertEqual((on, on), (self.head(self.mine) != before, self.file.called))
                     self.assertEqual(not on, "set dailyRepoChanges" in report)
                     if not on:
                         self.assertEqual(0, code)
                         self.assertIn("[REPORTED] held:", out)  # the held line prints (#2047)
                         for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
-                                      "bug intake did not run", "set dailyRepoChanges to true"):
+                                      "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
-            settings.write_text(json.dumps({"dailyRepoChanges": True}))  # #1868: a check only run files nothing
-            calls = bugs.call_count
-            quiet(maintain.command_maintain, [])
-            self.assertEqual(calls, bugs.call_count)
-            self.assertIn("bug intake did not run", (failure_log.home() / "maintenance.log").read_text().split("OliverCode maintain ")[-1])
 
     def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()

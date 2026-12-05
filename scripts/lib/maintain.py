@@ -16,7 +16,7 @@ With --fix it removes old land logs and left-behind base worktrees and runs the 
 other large folders without counting that as a failure (storage).
 Each adopted repo is fetched, whether the setting below is on or off.
 With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
-The daily job fast-forwards and commits in adopted repos, files their repair stories and runs bug intake only when dailyRepoChanges is true in
+The daily job fast-forwards and commits in adopted repos, and files their repair stories only when dailyRepoChanges is true in
 olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure.
 With it on:
 With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair).
@@ -1019,13 +1019,4 @@ def command_maintain(argv: list[str]) -> int:
         print("Usage: olivercode maintain [--fix | --schedule | --unschedule]")
         return 1
     fix = argv == ["--fix"]
-    changes = local_config.daily_repo_changes()
-    write = changes and fix  # a check only run writes nothing, so bug intake waits for --fix
-    held = [] if write else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened. {TURN_ON if not changes else 'Run with --fix to let it run.'}")]
-    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if write else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):  # a clean daily run prints nothing, and a failure still reaches stderr
-                intake.bugs(repo)
-        except Exception as exc:  # noqa: BLE001 -- bug intake never stops the daily repair
-            print(f"maintain: bug intake for {repo.name} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return report([*held, *run(fix)], fix)
+    return report(run(fix), fix)
