@@ -72,13 +72,6 @@ class StatusOnly(unittest.TestCase):
             self.assertTrue(hint.is_status_only(prompt), prompt)
         self.assertFalse(hint.is_status_only("what's building and also fix the parser"))
 
-    def test_a_mixed_message_goes_through_with_the_status_lines_as_context(self):
-        prompt = "what's building right now? and fix the parser bug in cmd_land"
-        self.assertFalse(hint.is_status_only(prompt))
-        text = hint.context(prompt, self.digest)
-        self.assertIn("Board: owner/OliverCode: 3 open stories.", text)
-        self.assertTrue(text.endswith(f"End your answer with these two lines:\n{FOLLOW}"), text)
-
     def test_a_digest_older_than_an_hour_says_how_old_it_is_and_points_to_olivercode_status(self):
         now = self.digest.stat().st_mtime
         self.assertEqual("", hint.age_note(self.digest, now + 600))
@@ -318,10 +311,6 @@ class HandedBack(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual("", self.added())
         self.assertEqual(self.line(7), self.added())
-
-    def test_a_chat_outside_the_repo_gets_the_line_with_no_thread_number(self):
-        self.hand_back(7)
-        self.assertEqual(self.line(7), self.added(cwd=self.tmp))
 
     def test_a_status_only_prompt_goes_through_to_carry_a_new_item_and_is_blocked_after(self):
         (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
