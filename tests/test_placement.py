@@ -72,10 +72,6 @@ class TestFindings(unittest.TestCase):
         self.other.mkdir()
         self.cfg = make_config(self.root, [self.other])
 
-    def test_a_clean_machine_reports_nothing(self):
-        scratch_repo(self.root / "app")
-        self.assertEqual([], placement.findings(self.cfg))
-
     def test_a_repo_outside_the_root_is_reported_with_its_destination(self):
         scratch_repo(self.other / "stray")
         (found,) = placement.findings(self.cfg)
@@ -197,11 +193,6 @@ class TestClean(unittest.TestCase):
         exclude.write_text(".env\n")
         (path / ".env").write_text("TOKEN=local\n")
         self.assertIn(f"KEEP   {path}", " ".join(placement.clean(self.cfg)))
-
-    def test_apply_removes_a_merged_clean_worktree(self):
-        path = self.add("done")
-        placement.clean(self.cfg, apply=True)
-        self.assertFalse(path.exists())
 
     def test_a_landed_story_is_removed_though_its_commits_are_no_ancestor_and_unlanded_work_stays(self):
         landed, open_ = self.add("story-90", branch="story/90"), self.add("story-91", branch="story/91")

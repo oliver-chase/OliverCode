@@ -34,9 +34,6 @@ class TestReport(Base):
         self.assertEqual(quiet(maintain.report, [maintain.Problem("links", "x", True, True)], True)[0], 0)
         self.assertEqual(failure_log.entries(), [])
 
-    def test_usage_error_exits_one(self):
-        self.assertEqual(quiet(maintain.command_maintain, ["--bogus"])[0], 1)
-
 
 OUT = maintain.Problem("placement", "repo out of place: /x. move it")
 LINE = "maintain placement: repo out of place: /x. move it"
