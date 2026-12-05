@@ -466,7 +466,6 @@ def run(io=None) -> int:
     io = io or Io()
     with failure_log.locked(record_path()):  # `start` holds this lock until the record names this process
         record = read()
-    record["pid"] = os.getpid()
     drains: dict[str, dict] = {}  # slug -> the drain's process and what there was when it started
     counted: set[str] = set()
     offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
