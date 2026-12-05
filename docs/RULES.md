@@ -116,7 +116,7 @@ The runner builds each story in its own worktree under `_worktrees` in `repoRoot
 
 Work ends landed or discarded and never parks on a branch. Before a session stops or reports, it lands what passes validation, fixes what fails, and discards what is superseded with its reason on the story. The pre-push hook and the policy guard refuse any other branch.
 
-An epic closes itself. An open epic closes when it has at least one sub-issue, every sub-issue is closed, at least one as completed, and no open story names it. A sub-issue closed another way counts as settled and the close comment names it. An epic with none completed, an outside author or an owner label stays open. The close script checks after each close and the daily job checks every repo when `dailyRepoChanges` is on, so nobody asks and no model is called.
+An epic closes itself. An open epic closes when it has at least one sub-issue, every sub-issue is closed, at least one as completed, and no open story names it. A sub-issue closed another way counts as settled and the close comment names it. An epic with none completed, an outside author or an owner label stays open. The close script checks after each close and the daily job checks every repo whether or not `dailyRepoChanges` is on, so nobody asks and no model is called.
 
 `olivercode backlog-setup` creates or repairs a repo's Project to the baseline.
 

@@ -637,7 +637,7 @@ class CloseEpics(unittest.TestCase):
         self.assertEqual(["o/r", "o/private"], daily())
         self.issue(5, [(7, "completed")])
         self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"dailyRepoChanges": true, "engineBranch": "staging"}'))
-        self.assertEqual([], daily(saved="{}"))  # off by default (#1832)
+        self.assertEqual(["o/r", "o/private"], daily(saved="{}"))  # the setting is off by default and epics still close (#2135)
         with unittest.mock.patch.object(maintain, "check_epics", return_value=[]) as step, \
                 unittest.mock.patch.object(maintain.placement, "config"), unittest.mock.patch.multiple(maintain, **{
                     name: unittest.mock.Mock(return_value=[]) for name in dir(maintain) if name.startswith("check_") and name != "check_epics"}), \
