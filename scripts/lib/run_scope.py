@@ -99,23 +99,6 @@ def _end(proc: subprocess.Popen, folder: str) -> None:
             sleep(0.05)
 
 
-def _remove(folder: str) -> None:
-    shutil.rmtree(folder, ignore_errors=True)
-    if not os.path.lexists(folder):
-        return
-    if not os.path.islink(folder):  # a test that took away its own write permission would keep the folder
-        for root, dirs, _ in os.walk(folder):
-            for path in (root, *(os.path.join(root, d) for d in dirs)):
-                if not os.path.islink(path):
-                    with contextlib.suppress(OSError):
-                        os.chmod(path, 0o700)
-    try:
-        shutil.rmtree(folder)
-    except OSError as exc:
-        from lib import agent_loop, failure_log  # local import: agent_loop imports this module
-        agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
-
-
 def leftovers(base: str | None = None) -> list[Path]:
     """The run folders in the temp folder whose runner is gone, so a crash left them and no process holds them (#1617). A folder whose
     runner is alive, or whose name carries no pid, is never listed."""
@@ -127,9 +110,23 @@ def leftovers(base: str | None = None) -> list[Path]:
     return sorted(found)
 
 
-def remove(path: Path) -> None:
-    """Remove a leftover run folder the way a run removes its own."""
-    _remove(str(path))
+def remove(path: Path | str) -> None:
+    """Remove a run's own folder or a leftover one, the same way."""
+    folder = str(path)
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder):
+        return
+    if not os.path.islink(folder):  # a test that took away its own write permission would keep the folder
+        for root, dirs, _ in os.walk(folder):
+            for entry in (root, *(os.path.join(root, d) for d in dirs)):
+                if not os.path.islink(entry):
+                    with contextlib.suppress(OSError):
+                        os.chmod(entry, 0o700)
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        from lib import agent_loop, failure_log  # local import: agent_loop imports this module
+        agent_loop.append_run_log({"check": "run-folder", "folder": folder, "reason": str(exc), "at": failure_log.stamp()})
 
 
 def user_temp() -> str:
@@ -202,7 +199,7 @@ class _Run:
         with self.lock:
             if not self.closed:
                 self.stop()
-                _remove(self.folder)
+                remove(self.folder)
                 self.closed = True
         _active.discard(self)
 
