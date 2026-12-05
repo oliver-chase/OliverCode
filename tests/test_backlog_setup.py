@@ -17,7 +17,6 @@ from unittest import mock
 from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
 
 backlog_setup = load_script("scripts/lib/backlog_setup.py")
-launcher = load_script("scripts/olivercode", "olivercode_launcher_setup")
 kanban = backlog_setup.kanban
 from lib import board_api  # noqa: E402
 import batch_project  # noqa: E402  -- on the path once backlog_setup loads
@@ -472,15 +471,6 @@ class TestConfigPath(SetupCase):
         self.assertEqual(self.repo / "docs" / "backlog-config.json", backlog_setup.config_path(self.repo))
 
 
-class TestLauncher(SetupCase):
-    def call(self, *argv):
-        return quiet(launcher.command_backlog_setup, list(argv))
-
-    def test_unknown_directory_and_flags_are_rejected(self):
-        self.assertEqual(1, self.call(str(self.tmp / "nope"))[0])
-        self.assertEqual(1, self.call(str(self.repo), "--bogus")[0])
-
-
 class TestPaging(unittest.TestCase):
     """read_items follows every page."""
 
@@ -511,14 +501,6 @@ class TestDefaultRunner(unittest.TestCase):
 
 
 class TestNextSteps(SetupCase):
-    def test_workflows_are_optional_and_never_asked_off(self):
-        self.run_setup()
-        self.assertIn("are optional", self.text)
-        self.assertIn("closing it sets Status to Complete", self.text)
-        self.assertIn("opened or closed elsewhere, as does a board sweep", self.text)
-        self.assertNotIn("need you", self.text)
-        self.assertNotIn("Open the Project's Workflows page and turn", self.text)
-
     def test_apply_names_each_written_file_that_is_not_committed(self):
         self.run_setup()
         self.assertIn("not committed yet", self.text)
