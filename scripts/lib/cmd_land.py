@@ -865,7 +865,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
-CUT_LINE = re.compile(r"^\W*(?:Deletes|Removes[^:\n]*):[ \t]*(?!none\b)\S", re.I | re.M)
+CUT_LINE = re.compile(r"^\W*(?:Deletes|Removes[^:\n]*):[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
 
 
 def growth(wt: Path, since: str, body: str) -> str:
