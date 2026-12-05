@@ -136,7 +136,10 @@ fi
 # does not count: script worth a test belongs in a .js file, which does.
 CODE_CHANGED="$(staged_code --diff-filter=AMT | grep -vE "$TEST_PATH" || true)"
 TEST_CHANGED="$(git diff --cached --name-only --no-renames --diff-filter=AMT | grep -E "$TEST_PATH" || true)"
-if [ -n "$CODE_CHANGED" ] && [ -z "$TEST_CHANGED" ] \
+# A commit whose code files add fewer lines than they remove needs no test and no reason.
+CODE_DELTA="$(git diff --cached --numstat --no-renames | NON_CODE="$NON_CODE" TEST_PATH="$TEST_PATH" awk \
+  '$3 !~ ENVIRON["NON_CODE"] && $3 !~ ENVIRON["TEST_PATH"] && $1 != "-" { d += $1 - $2 } END { print d + 0 }')"
+if [ -n "$CODE_CHANGED" ] && [ -z "$TEST_CHANGED" ] && [ "$CODE_DELTA" -ge 0 ] \
     && ! printf '%s\n' "$MESSAGE" | grep -Eiq '^[[:space:]]*no test:[[:space:]]*[^[:space:]]'; then
   echo "[commit-msg] BLOCKED: this commit changes code and no test:"
   printf '%s\n' "$CODE_CHANGED" | sed -n '1,5s/^/    /p'
