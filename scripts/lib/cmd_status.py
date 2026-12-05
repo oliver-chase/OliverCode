@@ -295,7 +295,7 @@ def landing_detail(row: dict) -> str:
 
 def landing_line(row: dict, label: str) -> str:
     """'Last landed: #5 in r at 2026-11-22 04:17 EST. Building took ...', the landing's time in the owner's zone."""
-    return f"{label}: #{row['story'].rsplit('-', 1)[-1]} in {row['repo']} at {local_config.local_time(row['at'], '%Y-%m-%d %H:%M %Z')}. " + landing_detail(row)
+    return f"{label}: #{_number(row)} in {row['repo']} at {local_config.local_time(row['at'], '%Y-%m-%d %H:%M %Z')}. " + landing_detail(row)
 
 
 CAP_NEXT = "Next: ask the owner before another drain starts."
@@ -344,7 +344,7 @@ def watch_line(row: dict, log: list[dict]) -> str:
     if row["stage"] == "run-end":
         return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
     stamp = local_config.local_time(_epoch(row.get("at")) or time.time(), "%H:%M %Z")
-    n = str(row.get("story")).rsplit("-", 1)[-1]
+    n = _number(row)
     if row["stage"] == "landed":
         done = next((f for f in landings(log) if f["story"] == row["story"] and f["repo"] == row.get("repo")), None)
         return f"{stamp} #{n} in {row.get('repo')}: landed" + (f". {landing_detail(done)}" if done else ".")
@@ -705,18 +705,18 @@ def grow_log(log: list[dict], state: dict) -> None:
     state["at"] += end
 
 
-def _objects(lines: list[str]) -> list[dict]:
-    return list(agent_loop.json_objects(lines))
+def _number(row: dict) -> str:
+    return str(row.get("story")).rsplit("-", 1)[-1]
 
 
 def _rows(lines: list[str]) -> list[dict]:
     """The story and run rows among the run-log LINES."""
-    return [row for row in _objects(lines) if "check" not in row]
+    return [row for row in agent_loop.json_objects(lines) if "check" not in row]
 
 
 def _daily_checks(lines: list[str]) -> list[dict]:
     """The daily check rows among the run-log LINES, one for each daily run."""
-    return [row for row in _objects(lines) if row.get("check") == "daily"]
+    return [row for row in agent_loop.json_objects(lines) if row.get("check") == "daily"]
 
 
 def _text(value, limit: int | None = 160) -> str:
@@ -764,7 +764,7 @@ def waiting_lines() -> list[str]:
 def session_lines(slug: str, open_now: int, log: list[dict], path: Path) -> list[str]:
     """The three lines a new session prints: the open count, the last story landed and the digest to read. The landing is the run log's latest landed row."""
     last = landings(log)
-    done = (f"Last story landed: #{last[0]['story'].rsplit('-', 1)[-1]} in {last[0]['repo']} at {local_config.local_time(last[0]['at'], '%Y-%m-%d %H:%M %Z')}."
+    done = (f"Last story landed: #{_number(last[0])} in {last[0]['repo']} at {local_config.local_time(last[0]['at'], '%Y-%m-%d %H:%M %Z')}."
             if last else "No story landing is recorded in the run log yet.")
     return [f"{slug}: {open_now} open stories.", done, f"Read {path} before acting."]
 
@@ -1283,7 +1283,7 @@ def latest_lines(lines: list[str]) -> list[str]:
     """The latest daily check, install and update among the run-log LINES, each with its date and result."""
     found = []
     for kind, name in (("daily", "Daily check"), ("install", "Install"), ("update", "Update")):
-        rows = [r for r in _objects(lines) if r.get("check") == kind and _epoch(r.get("at"))]
+        rows = [r for r in agent_loop.json_objects(lines) if r.get("check") == kind and _epoch(r.get("at"))]
         if not rows:
             found.append(f"{name}: none recorded.")
             continue
@@ -1778,10 +1778,6 @@ def maintenance_changes(start: float, end: float) -> list[str]:
         elif inside and (fixed := re.match(r"  \[FIXED\] (.+)", line)):
             found.append(fixed[1])
     return list(dict.fromkeys(found))
-
-
-def _number(row: dict) -> str:
-    return str(row.get("story")).rsplit("-", 1)[-1]
 
 
 def _run_facts(rows: list[dict]) -> dict:
