@@ -97,7 +97,7 @@ olivercode bootstrap <repo> --dry-run    # prints NEW/OVERWRITE per file, writes
 olivercode bootstrap <repo>
 ```
 
-The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source unless they hold work made by hand (`docs/GATES.md`, "Kept hooks"). Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
+The manifest gives every file a mode: `presence` files are created only if absent, `strict` files are overwritten to stay byte-identical with the source unless they hold work made by hand (`docs/GATES.md`, "Kept hooks"). An entry with `requires` is written only where the repo holds one of the paths it lists, and a copy elsewhere is removed unless it holds uncommitted work. Read the OVERWRITE lines first, because that list is exactly what you agree to lose.
 
 It also writes the default permission policy where the repo has none, and a run that writes ends by naming the steps left (#1802).
 

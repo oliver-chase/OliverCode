@@ -47,10 +47,32 @@ class BootstrapOutput(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin", "https://github.com/jane-doe/shop.git"],
                        check=True)
         self.env = git_env(HOME=str(self.home))
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
         done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)],
                               env=self.env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.out = done.stdout
+
+    def test_a_repo_with_no_versioning_rules_or_docs_gates_gets_neither_script(self):
+        bare = scratch_repo(self.tmp / "bare")
+        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(bare)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for name in ("version_cut.py", "docs_check.py"):
+            self.assertFalse((bare / "scripts" / name).exists(), name)
+
+    def test_a_stale_copy_of_either_script_is_removed_by_the_next_bootstrap(self):
+        names = ("version_cut.py", "docs_check.py")
+        for name in names:
+            shutil.copy(REPO_ROOT / "core" / "templates" / "project" / "scripts" / name, self.repo / "scripts" / name)
+        subprocess.run(["git", "-C", str(self.repo), "add", *(f"scripts/{n}" for n in names)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "--no-verify", "-m", "stale copies"], check=True)
+        (self.repo / "docs" / "GATES.md").unlink()
+        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for name in names:
+            self.assertFalse((self.repo / "scripts" / name).exists(), name)
+        self.assertIn("[REMOVED  ] scripts/docs_check.py", done.stdout)
 
     def test_every_file_claude_md_names_exists(self):
         self.assertEqual(policy.DEFAULT, json.loads((self.repo / policy.POLICY_FILE).read_text()))

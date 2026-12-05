@@ -197,6 +197,11 @@ def hand_changes(root: Path, incoming: dict[str, bytes]) -> list[str]:
     return lines
 
 
+def wanted(root: Path, entry: dict) -> bool:
+    """False when the manifest entry has a `requires` list and the repo holds none of its paths, so the file would read nothing there."""
+    return not entry.get("requires") or any((root / rel).exists() for rel in entry["requires"])
+
+
 def _hand_made(root: Path, rel: str, new: bytes, shipped) -> str:
     """Why bootstrap leaves the strict file at REL, or "": hand_changes names it, or it differs from NEW and SHIPPED finds no version of it."""
     line = "".join(hand_changes(root, {rel: new}))
@@ -216,8 +221,9 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     byte-identity with the template) unless hand_changes names them or they match no
     shipped version. `presence` files are only created when missing so
     repo-specific content is never clobbered, and scripts/validate.sh is not created
-    where an npm script already validates the repo. A missing permission policy gets the default one,
-    and a run that writes ends by naming the steps left.
+    where an npm script already validates the repo. An entry whose `requires` paths the repo
+    lacks is not written, and a copy already there is removed unless hand_changes names it.
+    A missing permission policy gets the default one, and a run that writes ends by naming the steps left.
     Nothing is written through a link that leaves the repo.
     """
     manifest_path = oc_root / "shared" / "project-bootstrap-manifest.json"
@@ -270,13 +276,23 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
 
     from lib import agent_loop
     command = agent_loop.validation_command(target) or []  # read before any write, since a new validate.sh would replace an npm command
-    new = overwritten = kept = 0
+    new = overwritten = kept = removed = 0
     missing_src = []
     for entry in manifest.get("templatedFiles", []):
         src, dst_rel, mode = oc_root / entry["source"], entry["target"], entry.get("mode", "presence")
         if dst_rel == ".githooks/pre-commit" and visibility != "public":
             src = src.with_name("pre-commit-private")
         dst = target / dst_rel
+        if not wanted(target, entry):
+            if dst.is_file() or dst.is_symlink():
+                if kept_line := hand_changes(target, {dst_rel: b""}):
+                    print(f"  [KEPT] {kept_line[0]}")
+                else:
+                    removed += 1
+                    print(f"  [REMOVED  ] {dst_rel}   (the repo holds none of: {', '.join(entry['requires'])})")
+                    if not dry_run:
+                        dst.unlink()
+            continue
         if losses and dst_rel.startswith(".githooks/"):
             continue
         if not src.is_file():
@@ -322,7 +338,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
             if not dry_run:
                 policy.write_default(target)
 
-    print(f"\n  {new} new, {overwritten} overwritten (strict), {kept} kept (presence, already present)")
+    print(f"\n  {new} new, {overwritten} overwritten (strict), {kept} kept (presence, already present), {removed} removed")
     for rel in missing_src:
         print(f"  [FAIL] template source missing from this checkout: {rel}")
 
