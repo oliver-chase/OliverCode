@@ -795,6 +795,7 @@ class TestTestAudit(RepoRepairCase):
         self.assertEqual("Audit the tests of mine", args[2])
         self.assertIn("Epic: #900", args[3])
         self.assertIn("FILE::test", args[3])
+        self.assertIn("skills/audit/scripts/test_overlap.py", args[3])
         self.assertEqual("Ready", self.file.call_args.kwargs["status"])
         self.assertEqual([("test audit", True, True)], [(p.step, p.fixable, p.fixed) for p in problems])
 
