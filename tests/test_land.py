@@ -66,6 +66,17 @@ class Base(unittest.TestCase):
     def land(self):
         return quiet(cmd_land.command_land, [str(self.wt), "9"])
 
+    def put(self, path, text):
+        (self.wt / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.wt / path).write_text(text)
+
+    def push(self):
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the lane (#9)"); git(self.wt, "push", "-q", "origin", "HEAD:main")
+
+    def move_main(self, name="m.txt"):
+        (self.main / name).write_text("m")
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
+
 
 class TestLandResumes(Base):
     """A land resumes after an interruption, keeps retrying while main moves, and runs once per story and repo (#784)."""
@@ -284,20 +295,16 @@ class TestLand(Base):
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore")
         return repo
 
-    def test_a_linked_venv_symlink_is_ignored_by_git(self):
-        main, wt = self.root / "vmain", self._repo_with_gitignore("vwt")
-        (main / ".venv").mkdir(parents=True)
-        self.assertTrue(cmd_land.link_venv(main, wt))
-        self.assertTrue((wt / ".venv").is_symlink())
-        self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
-        git(wt, "add", "-A")
-        self.assertNotIn(".venv", git(wt, "diff", "--cached", "--name-only").stdout)
-
-    def test_a_linked_venv_is_ignored_even_with_only_the_directory_pattern(self):
-        main, wt = self.root / "omain", self._repo_with_gitignore("owt", ".venv/\n")
-        (main / ".venv").mkdir(parents=True)
-        cmd_land.link_venv(main, wt)
-        self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
+    def test_a_linked_venv_symlink_is_ignored_by_git_with_the_repos_gitignore_or_the_directory_pattern_alone(self):
+        for name, pattern in (("v", None), ("o", ".venv/\n")):  # None reads the repo's own .gitignore
+            with self.subTest(pattern):
+                main, wt = self.root / f"{name}main", self._repo_with_gitignore(f"{name}wt", pattern)
+                (main / ".venv").mkdir(parents=True)
+                self.assertTrue(cmd_land.link_venv(main, wt))
+                self.assertTrue((wt / ".venv").is_symlink())
+                self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
+                git(wt, "add", "-A")
+                self.assertNotIn(".venv", git(wt, "diff", "--cached", "--name-only").stdout)
 
     def test_a_node_repo_gets_node_modules_linked_and_an_existing_one_is_left_alone(self):
         main, wt = self.root / "nmain", self.root / "nwt"
@@ -355,9 +362,8 @@ class TestLand(Base):
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
         git(self.wt, "commit", "-qam", "talkative validation")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}):
-            code, out = self.land()
-            rows = validation_rows()
+        code, out = self.land()
+        rows = validation_rows()
         self.assertEqual([("story-9", 0, 1, "noisy-detail")] * 2, [(r["story"], r["waited"], r["exit"], r["failing_line"]) for r in rows])
         self.assertEqual(1, code)
         self.assertEqual(2, out.count("=== validate: gate 'smoke' started ==="))  # once per validation try
@@ -377,7 +383,6 @@ class TestLandChatTelemetry(Base):
     def setUp(self):
         super().setUp()
         self.home = self.root / "home"
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}); p.start(); self.addCleanup(p.stop)
         self.body = "Size: S"
         projects = self.root / "projects" / "p"
         (projects / "sess" / "subagents").mkdir(parents=True)
@@ -496,12 +501,7 @@ class TestLandReusesAPass(Base):
     """A tree the runner validated and recorded is pushed without a second validation, and a tree the rebase changed is validated again (#910)."""
 
     def record_pass(self):
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}); p.start(); self.addCleanup(p.stop)
         validated.record(self.wt)
-
-    def move_main(self):
-        (self.main / "m.txt").write_text("m")
-        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
 
     def test_a_recorded_pass_for_the_same_tree_is_pushed_without_a_second_validation(self):
         self.record_pass()
@@ -533,8 +533,7 @@ class TestLandWaitsForATurn(Base):
     def setUp(self):
         super().setUp()
         self.now = 0.0
-        for p in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}), mock.patch.object(agent_loop, "turns", return_value=1)):
-            p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(agent_loop, "turns", return_value=1); p.start(); self.addCleanup(p.stop)
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
         self.held = agent_loop.turn(self.fail)
         self.held.__enter__()
@@ -552,10 +551,6 @@ class TestLandWaitsForATurn(Base):
 
         fake = mock.Mock(monotonic=lambda: self.now, sleep=sleep, time=time.time)
         return mock.patch.object(agent_loop, "time", fake)
-
-    def move_main(self, name="m.txt"):
-        (self.main / name).write_text("m")
-        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "Main moves (#1)"); git(self.main, "push", "-q", "origin", "HEAD:main")
 
     def test_a_waiting_run_says_so_in_the_log_and_the_terminal_and_then_runs(self):
         log = (self.root / "log").open("w+")
@@ -728,15 +723,19 @@ class TestResumeWorktree(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.wt = self.root / "_worktrees" / "app-5"
 
+    def partial(self):
+        """The story's worktree with one commit of its own on its branch."""
+        cmd_land.add_worktree(self.repo, self.wt, "5")
+        (self.wt / "done.txt").write_text("partial\n")
+        git(self.wt, "add", "done.txt")
+        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
+
     def test_a_fresh_story_gets_a_new_branch_and_no_resume_note(self):
         self.assertEqual(([], ""), cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main"))
         self.assertEqual("story/5", git(self.wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
 
     def test_an_existing_branch_with_its_worktree_keeps_commits_and_uncommitted_work(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "done.txt").write_text("partial\n")
-        git(self.wt, "add", "done.txt")
-        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
+        self.partial()
         (self.wt / "wip.txt").write_text("unsaved\n")
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "main moves")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -750,10 +749,7 @@ class TestResumeWorktree(unittest.TestCase):
         self.assertIn("main moves", git(self.wt, "log", "--format=%s").stdout)
 
     def test_an_existing_branch_without_its_worktree_is_attached_with_its_commits(self):
-        cmd_land.add_worktree(self.repo, self.wt, "5")
-        (self.wt / "done.txt").write_text("partial\n")
-        git(self.wt, "add", "done.txt")
-        git(self.wt, "commit", "-q", "-m", "Partial (#5)")
+        self.partial()
         git(self.repo, "worktree", "remove", "--force", str(self.wt))
         problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual([], problems)
@@ -939,10 +935,6 @@ class TestAfterLandingStep(Base):
     """A landed story that still has an after-landing step is put in front of the owner (#1566)."""
 
     BODY = "Intro.\r\n\r\n## After landing\r\n\r\nA lead converts the live data\r\nwith convert.py.\r\n\r\n## Notes\r\nNot part of it."
-
-    def setUp(self):
-        super().setUp()
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}); p.start(); self.addCleanup(p.stop)
 
     def lines(self):
         return [i for i in cmd_owner.open_items() if str(i.get("key", "")).startswith("after-landing:")]
@@ -1182,17 +1174,14 @@ class TestMovedTests(Base):
 
     def setUp(self):
         super().setUp()
+        self.lane(MOVE_TESTS)
+
+    def lane(self, tests):
+        """The lane's test file and module on main, where each move starts."""
         self.body = "Files area: lane/, extra/"
-        self.put(MOVE_FROM, MOVE_TESTS)
+        self.put(MOVE_FROM, tests)
         self.put("lane/lane.py", "def lane():\n    return 1\n")
         self.push()
-
-    def put(self, path, text):
-        (self.wt / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.wt / path).write_text(text)
-
-    def push(self):
-        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add the lane (#9)"); git(self.wt, "push", "-q", "origin", "HEAD:main")
 
     def move(self, files, body=None):
         """The refusal of a commit that moves the lane's code, deletes its test file and writes `files`."""
@@ -1289,14 +1278,11 @@ KEPT_TEST = "\n\nclass TestStays(unittest.TestCase):\n    def test_stays(self):\
 class TestMovedWithRenamedModule(Base):
     """A test that moves to a new file and calls its module by the new name lands (#1584)."""
 
-    put, push = TestMovedTests.put, TestMovedTests.push
+    lane = TestMovedTests.lane
 
     def setUp(self):
         super().setUp()
-        self.body = "Files area: lane/, extra/"
-        self.put(MOVE_FROM, RENAMED_TESTS)
-        self.put("lane/lane.py", "def lane():\n    return 1\n")
-        self.push()
+        self.lane(RENAMED_TESTS)
 
     def move(self, files, module="extra/track.py", keep=None):
         """The refusal of a commit that renames the lane's module to `module`, writes `files` and deletes the old test file, or leaves `keep` in it."""
@@ -1374,6 +1360,17 @@ class TestMovedWithRenamedModule(Base):
                                         edited: RENAMED_TESTS.replace('"lane", lane', '"road", lane') + KEPT_TEST}, keep=keep))
 
 
+class CommitCheck(Base):
+    def commits(self, before, after):
+        """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
+        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
+        for files, message in ((before, "base"), (after, "change")):
+            for path, text in files.items():
+                self.put(path, text)
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "--allow-empty", "-m", f"{message} (#9)")
+        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
+
+
 def _gated(module, reason="'needs the tool'", indent="    "):
     return indent + "@" + "unittest.skip" + f"Unless({module}.have(), {reason})\n"
 
@@ -1388,19 +1385,12 @@ SUITE = "tests/test_gate.py"
 REPO = {SUITE: _suite(), "lib/old.py": "from new import have\n", "lib/new.py": "def have():\n    return True\n"}
 
 
-class TestSkipFollowsAReExport(Base):
+class TestSkipFollowsAReExport(CommitCheck):
     """A skip decorator that only follows a removed re-export is not a new skip (#1625)."""
-
-    put = TestMovedTests.put
 
     def check(self, after=None, before=None):
         """The refusal of a commit that writes `after` over a base holding REPO, changed by `before`."""
-        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
-        for files, message in (({**REPO, **(before or {})}, "base"), ({SUITE: NEW_SUITE, "lib/old.py": "", **(after or {})}, "change")):
-            for path, text in files.items():
-                self.put(path, text)
-            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", f"{message} (#9)")
-        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
+        return self.commits({**REPO, **(before or {})}, {SUITE: NEW_SUITE, "lib/old.py": "", **(after or {})})
 
     def test_a_skip_that_follows_a_removed_re_export_lands(self):
         for path, text in REPO.items():
@@ -1480,19 +1470,6 @@ GUARDS = SHELL + FREEZE + END + STOP
 
 def _stop(*body, opener="stop() {", closer="}"):
     return "\n".join([opener, *(f"  {line}" for line in body), closer]) + "\n"
-
-
-class CommitCheck(Base):
-    put = TestMovedTests.put
-
-    def commits(self, before, after):
-        """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
-        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
-        for files, message in ((before, "base"), (after, "change")):
-            for path, text in files.items():
-                self.put(path, text)
-            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "--allow-empty", "-m", f"{message} (#9)")
-        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
 
 
 class TestStopGuards(CommitCheck):
@@ -1834,7 +1811,6 @@ class PromoteBase(Base):
 
     def setUp(self):
         super().setUp()
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.root / "home")}); p.start(); self.addCleanup(p.stop)
         git(self.main, "push", "-q", "origin", "main:staging")
         git(self.main, "checkout", "-q", "-b", "stg", "origin/staging")
         for n in ("5", "6"):
