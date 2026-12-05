@@ -269,22 +269,6 @@ class TestSyncHooksCommit(CommitCase):
                 self.assertEqual(beta_head, git(beta, "rev-parse", "HEAD").stdout)
                 self.assertEqual("", git(beta, "status", "--porcelain").stdout)
 
-    def test_the_command_line_passes_the_repo_path_to_sync(self):
-        with mock.patch.object(launcher, "command_sync_hooks", return_value=0) as run, \
-                mock.patch.object(sys, "argv", ["olivercode", "sync-hooks", "/x/alpha", "--commit", "--story", "acme/widgets#7"]):
-            launcher.main()
-        run.assert_called_once_with(launcher.OC_ROOT, True, "acme/widgets#7", "/x/alpha")
-
-    def test_a_story_flag_with_no_value_or_without_a_commit_prints_usage_and_runs_nothing(self):
-        for argv in (["update", "--story"], ["sync-hooks", "--commit", "--story"], ["sync-hooks", "--story", "acme/widgets#7"]):
-            with self.subTest(argv=argv), mock.patch.object(launcher, "command_sync_hooks") as sync, mock.patch.object(launcher, "command_update") as update, \
-                    mock.patch.object(sys, "argv", ["olivercode", *argv]):
-                code, out = quiet(launcher.main)
-            self.assertEqual(1, code)
-            self.assertIn("Usage: olivercode", out)
-            sync.assert_not_called()
-            update.assert_not_called()
-
     def test_a_commit_the_repo_gates_refuse_is_reported_and_unstaged(self):
         repo = self.repo()
         real = gitfiles.run

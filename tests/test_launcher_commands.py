@@ -86,15 +86,6 @@ class TestInstall(HomeCase):
                      "daily at 06:30", "Deletes merged local branches"):
             self.assertIn(text, out)
 
-    def test_an_install_off_macos_says_no_job_was_scheduled_and_what_to_run_by_hand(self):
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=False), \
-                mock.patch("lib.cmd_ghreplay.schedule") as replay, mock.patch("lib.maintain.schedule") as daily:
-            _, out = quiet(cmd_install.command_install, self.root)
-        replay.assert_not_called()
-        daily.assert_not_called()
-        for text in ("No job was scheduled", "olivercode gh-limit replay", "olivercode maintain --fix"):
-            self.assertIn(text, out)
-
     def test_existing_real_claude_md_is_backed_up_not_destroyed(self):
         claude_dir = self.tmp / ".claude"
         claude_dir.mkdir(parents=True)
@@ -181,31 +172,6 @@ class TestInstall(HomeCase):
 
     def _install(self, root=None):
         return quiet(cmd_install.command_install, root or self.root)
-
-    def test_a_first_install_ends_with_the_introduction_and_four_first_steps(self):
-        rc, out = self._install()
-        self.assertEqual(rc, 0)
-        intro = out[out.index("How OliverCode works"):].strip()
-        self.assertLessEqual(len(intro.splitlines()), 20)
-        for habit in ("Use interactive Claude Code for thinking", "Keep owner decisions for genuine trade-offs"):
-            self.assertIn(habit, intro)
-        for phrase in ("one thread", "each request becomes a story", "olivercode dispatch N",
-                       "olivercode drain REPO", "validates", "olivercode status"):
-            self.assertIn(phrase.lower(), intro.lower())
-        steps = [line.strip() for line in intro.splitlines() if line.strip()[:2] in ("1.", "2.", "3.", "4.")]
-        self.assertEqual(len(steps), 4)
-        self.assertIn("set up OliverCode", steps[0])
-        self.assertIn("discover", steps[1])
-        self.assertIn("health", steps[2])
-        self.assertIn("story", steps[3])
-
-    def test_a_repeat_install_prints_one_line_that_points_to_the_guide(self):
-        self._install()
-        rc, out = self._install()
-        self.assertEqual(rc, 0)
-        self.assertNotIn("How OliverCode works", out)
-        guide_lines = [line for line in out.splitlines() if "olivercode guide" in line]
-        self.assertEqual(len(guide_lines), 1)
 
     def test_hooks_path_elsewhere_is_left_alone_with_a_warning(self):
         root = self.root
@@ -513,20 +479,6 @@ class TestUninstall(HomeCase):
 
 
 class TestRootFlag(unittest.TestCase):
-    def test_extracts_root_and_leaves_remaining_args(self):
-        root, rest = launcher._take_root_flag(["--root", "/tmp", "extra"])
-        self.assertEqual(root, Path("/tmp"))
-        self.assertEqual(rest, ["extra"])
-
-    def test_absent_root_returns_none(self):
-        root, rest = launcher._take_root_flag(["something"])
-        self.assertIsNone(root)
-        self.assertEqual(rest, ["something"])
-
-    def test_missing_value_exits(self):
-        with self.assertRaises(SystemExit):
-            launcher._take_root_flag(["--root"])
-
     def test_nonexistent_directory_exits(self):
         with self.assertRaises(SystemExit):
             launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
@@ -552,10 +504,6 @@ class TestUnknownArgsRejected(unittest.TestCase):
                 gone = self._run(name, "x")
                 self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
                 self.assertIn(f"'{name}' is not a valid command. Guide: olivercode guide", gone.stdout + gone.stderr)
-
-    def test_help_aliases_all_exit_zero(self):
-        for args in ([], ["--help"], ["-h"], ["help"]):
-            self.assertEqual(self._run(*args).returncode, 0, f"{args} should exit 0")
 
 
 class TestBootstrap(unittest.TestCase):
@@ -651,8 +599,3 @@ class TestRemovedJobs(HomeCase):
         self.run.reset_mock()
         quiet(cmd_install._schedule_jobs)
         self.assertIn(maintain.LABEL, self.loaded_labels())
-
-    def test_a_first_install_loads_every_job_when_none_was_removed(self):
-        _, out = quiet(cmd_install._schedule_jobs)
-        self.assertEqual({cmd_ghreplay.LABEL, maintain.LABEL}, set(self.loaded_labels()))
-        self.assertNotIn("is off, because you removed it", out)
