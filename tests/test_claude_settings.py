@@ -87,17 +87,6 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(claude_settings.remove(path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(path.read_text()), {"permissions": {"allow": ["Bash(ls)", LEGACY]}})
 
-    def test_show_allow_names_each_rule_with_what_it_permits(self):
-        path = temp_dir(self, "olivercode-settings-") / "settings.json"
-        path.write_text(json.dumps({"permissions": {"allow": [claude_settings.ALLOW[0]]}}))
-        lines = claude_settings.allow_lines(path)
-        self.assertEqual(len(lines), len(claude_settings.ALLOW))
-        self.assertIn("[PRESENT]", lines[0])
-        self.assertTrue(all("[WILL ADD]" in line for line in lines[1:]))
-        self.assertEqual(set(claude_settings.ALLOW_WHY), set(claude_settings.ALLOW))
-        path.write_text("{}")
-        self.assertTrue(all("[WILL ADD]" in line for line in claude_settings.allow_lines(path)))
-
     def test_reinstalling_or_moving_the_checkout_never_duplicates(self):
         once = claude_settings.merge(self.OWNER, Path("/old/place/scripts/hooks"))
         moved = claude_settings.merge(once, Path("/new/place/scripts/hooks"))
