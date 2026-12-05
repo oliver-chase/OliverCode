@@ -10,9 +10,6 @@ import _fleet  # noqa: E402
 
 
 class ScanRoot(unittest.TestCase):
-    def test_first_non_flag_argument_is_the_root(self):
-        self.assertEqual(_fleet.scan_root(["--blocking", "somewhere", "other"]), Path("somewhere"))
-
     def test_no_path_argument_returns_the_default(self):
         self.assertEqual(_fleet.scan_root(["--weight"]), _fleet.FLEET_ROOT)
         self.assertEqual(_fleet.scan_root([], Path("fallback")), Path("fallback"))

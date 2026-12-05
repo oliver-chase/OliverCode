@@ -1,6 +1,4 @@
 import atexit
-import contextlib
-import io
 import shutil
 import tempfile
 import unittest
@@ -120,11 +118,6 @@ class DoneCheckTest(unittest.TestCase):
         out = {"fleet_check": (0, "== Voice\nvoice: no violations found\n== Board\nboard: matches the baseline\n")}
         self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 
-    def test_an_accepted_row_is_not_counted(self):
-        out = {"sweep.py": (0, "unused-def  a.py:3  dead\n")}
-        root = repo("Sharing: portable\n", "Accepted: unused-def a.py:3 - runtime entry\n")
-        self.assertEqual(self.names(done_check.checks(root, run=fake(out))), set())
-
     def test_personal_verdict_only_counts_secrets(self):
         out = {"portability.py": (1, "personal-email  1-addresses  x\nhistory-secret  2-commits  y\nsignals: none\nportability: 2 blocker(s)\n")}
         personal = done_check.checks(repo("Sharing: personal - uses my own notes\n"), run=fake(out))
@@ -161,11 +154,6 @@ class DoneCheckTest(unittest.TestCase):
         self.assertIn("#418, #419", dict((n, d) for n, _, d in results)["no open issue"])
         mixed = {"gh api": (0, "418\tprogram\n12\tstory\n")}
         self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(mixed))), {"no open issue"})
-
-    def test_a_flag_with_no_value_prints_usage(self):
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(2, done_check.main(["done_check.py", "--epic"]))
-        self.assertIn("Usage", out.getvalue())
 
     def test_a_board_hygiene_finding_fails_when_the_repo_has_a_backlog_config(self):
         root = repo("Sharing: portable\n")

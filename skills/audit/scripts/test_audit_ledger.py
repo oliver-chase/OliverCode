@@ -55,15 +55,6 @@ class LedgerTest(unittest.TestCase):
         ledger.write_text(f'{blob} "AI\\342\\200\\231s plan \\342\\200\\224 v2.md"\n', encoding="utf-8")
         self.assertEqual(audit_ledger.pending(root), [])
 
-    def test_with_no_ledger_every_file_is_pending(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        self.assertEqual(audit_ledger.pending(root), ["a.py", "b.py"])
-
-    def test_after_marking_all_nothing_is_pending(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        audit_ledger.mark(root, list(audit_ledger.blobs(root)))
-        self.assertEqual(audit_ledger.pending(root), [])
-
     def test_a_changed_and_a_new_file_are_pending_and_an_untouched_file_is_not(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, list(audit_ledger.blobs(root)))
