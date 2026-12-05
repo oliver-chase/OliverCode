@@ -584,9 +584,9 @@ def depends(fresh: dict, start: int, target: int, slug: str) -> bool:
     return False
 
 
-def scenario_steps(body: str) -> list[str]:
-    """Each scenario of a body as one text: its title line and the Given, When, Then and And lines under it, with whitespace joined."""
-    lines = body.replace("\r\n", "\n").splitlines()
+def same_work(dup: str, kept: str) -> bool:
+    """True when every scenario, Files area path and Removes tests, Creates and Renames line of `dup` already stands word for word in `kept` (#1667)."""
+    lines = dup.replace("\r\n", "\n").splitlines()  # each scenario as one text: its title line and the Given, When, Then and And lines under it
     steps = []
     for i, line in enumerate(lines):
         if re.match(r"\s*Scenario(?: Outline)?:", line):
@@ -596,12 +596,6 @@ def scenario_steps(body: str) -> list[str]:
                     break
                 block.append(step)
             steps.append(" ".join(" ".join(block).split()))
-    return steps
-
-
-def same_work(dup: str, kept: str) -> bool:
-    """True when every scenario, Files area path and Removes tests, Creates and Renames line of `dup` already stands word for word in `kept` (#1667)."""
-    steps = scenario_steps(dup)
     if not steps or not all(step in " ".join(kept.split()) for step in steps):
         return False
     if set(intake.files_area(dup)) - set(intake.files_area(kept)):
@@ -632,7 +626,6 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
     if why := unsafe(f"{question} {recommend}", repo):
         return f"Not asked about #{n}, since {why}."
     queue(io, "groom", n, f"Story #{n} needs your decision: {question}", recommend=recommend, waits=f"#{n}")
-    repo.setdefault("asked", []).append({"story": n, "question": question})
     return f"Asked the owner about #{n}: {question}"
 
 
