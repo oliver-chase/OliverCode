@@ -62,6 +62,7 @@ def repeated_blockers(repeats=None) -> list[str]:
 # Split open stories by files area so non-overlapping stories go to builders in parallel.
 AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator skips spaces and bold marks, never a leading dot
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
+BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 WAIT_LINE = re.compile(r"\b(?:wait\w*|until|after|once|data|window)\b", re.I)
 WAIT_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")

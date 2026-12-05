@@ -19,7 +19,7 @@ from lib import backlog_setup, intake  # noqa: E402  the origin slug and the ope
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
-BLOCKER_LINE = re.compile(r"^\s*(?:[-*]\s*)?Blocked by:\s*(?:none\b|(?:[\w.-]+/[\w.-]+)?#\d+)", re.I | re.M)
+BLOCKER_VALUE = re.compile(r"(?:none\b|(?:[\w.-]+/[\w.-]+)?#\d+)", re.I)  # what a Blocked by line must start with
 FENCE = re.compile(r"^\s*```.*?^\s*```", re.M | re.S)
 LINE_NUMBER = re.compile(r"\blines? \d+\b|[\w/.-]+\.(?:py|sh|md|js|ts|tsx|jsx|json|ya?ml|go|rb|rs|java|c|h|cpp|txt):\d+\b", re.I)
 PRIORITY = re.compile(r"\bPriority:\s*(\S+?)[.,;\s]", re.I)
@@ -61,7 +61,6 @@ SHRINK = re.compile(
     r"\s+(?:removed|cut|merged|consolidated|shrunk|shrinks?)" + NOUN_ENDS, re.I)
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
 GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit (#1828)
-REMOVES_TESTS = re.compile(r"^\W*Removes tests:", re.I | re.M)
 REMOVES_ASSERTIONS = re.compile(r"^\W*Removes assertions:", re.I | re.M)
 # shortcut: a bullet that names any assert word, so a cut that only mentions one is refused too; tighten when one is filed.
 CUTS_ASSERTION = re.compile(r"^\s*[-*]\s*(?i:remove|delete|cut|drop)\b[^\n]*?\bassert\w*", re.M)
@@ -194,7 +193,7 @@ def size_problems(body, size, title=""):
     if size == "M" and any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else "")):
         problems.append(("Size M for a story that shrinks or removes code", "file one S story per module"))
     do = DO_LIST.search(body)
-    if do and DELETES_TEST.search(do.group(1)) and not REMOVES_TESTS.search(body):
+    if do and DELETES_TEST.search(do.group(1)) and not intake.REMOVES.search(body):
         problems.append(("Removes tests line for the tests the Do list deletes",
                          "write `Removes tests: tests/test_x.py::test_a_thing, or tests/test_x.py::Class::test_a_thing` above "
                          "`Files area:`, naming each test it deletes, as in " + TEMPLATE))
@@ -235,7 +234,7 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
     if kind == "Story" and not EPIC_LINE.search(body):
         problems.append(("Epic link", "add a line `Epic: #<number>` naming the epic this story belongs to; "
                                       "pick or create one first"))
-    if blocker and kind == "Story" and not BLOCKER_LINE.search(body):
+    if blocker and kind == "Story" and not any(BLOCKER_VALUE.match(v) for v in intake.BLOCKED_BY.findall(body)):
         problems.append(("Blocked by line", "add `Blocked by: none.` or `Blocked by: #<number>` naming the story "
                                             "that must land first, as in " + TEMPLATE))
     if coverage and kind == "Story" and not COVERAGE_LINE.search(body):

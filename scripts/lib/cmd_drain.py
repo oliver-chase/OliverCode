@@ -39,7 +39,7 @@ RECHECK = 240  # seconds between picks while stories build or land, so a newly R
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
 HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
-BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires
+BLOCKED_BY = intake.BLOCKED_BY
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
