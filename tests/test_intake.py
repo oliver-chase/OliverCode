@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, access, git, git_env, recorded_writes, scheduled_runs, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, cmd_owner, intake  # noqa: E402
+from lib import backlog_setup, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
+from check_story_format import check_body  # noqa: E402
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -171,13 +172,10 @@ class TestRepeatedBlockers(unittest.TestCase):
 
     def setUp(self):
         home = temp_dir(self)
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log")})
-        p.start()
-        self.addCleanup(p.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log")}))
         self.home = home
 
     def test_three_entries_are_reported_and_two_are_not(self):
-        from lib import failure_log
         for _ in range(2):
             failure_log.record("gate 4", "land interrupted", "r")
         self.assertEqual([], intake.repeated_blockers())
@@ -203,17 +201,18 @@ BODY = ("Title: Fix the crash\n**As the owner**, I want the crash fixed, so that
 
 class TestBugIntake(unittest.TestCase):
     def setUp(self):
-        from lib import failure_log
         self.log = failure_log
         self.home, self.settings = _maintainer_home(self)  # a test of a user's install rewrites the settings
         _own_origin(self)
-        self.calls = []
-        self.prompts = []
-        self.bodies = []
+        self.calls, self.prompts, self.bodies = [], [], []
 
     def stop(self, reason, at="2999-01-01T00:00:00Z", stage="stopped", repo=""):
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"story": "story-9", "repo": repo, "stage": stage, "reason": reason, "at": at}) + "\n")
+
+    def prime(self, reason="Close refused: no commit"):
+        self.run_bugs("")
+        self.stop(reason)
 
     def gh(self, args):
         if reply := access(args):
@@ -287,8 +286,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(1, len(intake.hook_candidates()))
 
     def test_a_bug_is_filed_once_and_its_signature_is_never_read_again(self):
-        self.run_bugs("")  # makes bug-seen.json, so older rows are not read
-        self.stop("Close refused: no commit")
+        self.prime()  # makes bug-seen.json, so older rows are not read
         self.assertEqual(1, self.run_bugs("BUG\n" + BODY))
         self.assertIn("The open stories", self.prompts[0][0])
         self.assertEqual(0, self.run_bugs("BUG\n" + BODY))
@@ -325,8 +323,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertNotIn("story", saved["gone"])
 
     def test_a_bug_is_held_and_the_owner_is_told_the_key_when_its_errorEpic_is_deleted(self):  # #1567, #1694
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         for reply in (mock.Mock(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)"),
                       mock.Mock(returncode=1, stdout="", stderr="gh: This issue was deleted (HTTP 410)")):
             said = []
@@ -337,8 +334,7 @@ class TestBugIntake(unittest.TestCase):
             self.assertIn("docs/backlog-config", said[0])
 
     def test_a_bug_is_filed_under_a_closed_errorEpic_and_the_epic_is_not_reopened(self):  # #1694
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
         said, reads = [], []
         def gh(args):
@@ -363,22 +359,19 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
 
     def test_a_bug_is_held_silently_when_its_errorEpic_cannot_be_read(self):  # #1567
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         said = []
         self.assertEqual(0, self.run_bugs("BUG\n" + BODY, gh=self.epic_gh(mock.Mock(returncode=1, stdout="", stderr="gh: Server Error (HTTP 500)")), say=said.append))
         self.assertEqual([], self.bodies)
         self.assertEqual([], said)
 
     def test_not_a_bug_is_recorded_and_files_nothing(self):
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         self.assertEqual(0, self.run_bugs("NOT A BUG\nIt is a feature."))
         self.assertEqual("not a bug", json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]["verdict"])
 
     def test_a_bug_after_a_progress_note_is_filed(self):  # #1477
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         self.assertEqual(1, self.run_bugs("I've opened the files and I'm about to answer.\n\nBUG\n" + BODY))
         self.assertEqual("bug", json.loads((self.home / "bug-seen.json").read_text())["seen"][intake.signature("drain", "Close refused: no commit")]["verdict"])
 
@@ -390,8 +383,7 @@ class TestBugIntake(unittest.TestCase):
                 self.assertEqual(answer, intake.parse(text)[0])
 
     def test_a_covered_failure_comments_on_the_open_story(self):
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         self.run_bugs("COVERED #12\nOpen story 12 covers it.", opened=[{"number": 12, "title": "t"}])
         self.assertIn(["-X", "POST", "repos/o/r/issues/12/comments"], [c[:3] for c in self.calls])
         self.stop("Close refused: other")
@@ -426,8 +418,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(4, filed.call_count)
 
     def test_a_bug_story_that_fails_the_format_check_keeps_the_verdict_and_queues_one_line(self):  # #1813
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         bad = "BUG\n" + BODY.replace("    Then c\n", "")
         self.assertEqual(0, self.run_bugs(bad))
         self.assertEqual(0, self.run_bugs(bad))  # a later run does not read it again
@@ -439,8 +430,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("Root cause: scripts/lib/a.py:1", line)
 
     def test_an_unjudged_reply_is_not_recorded_and_the_next_run_reads_it_again(self):  # #1483
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         self.assertEqual(0, self.run_bugs("I could not tell from the files I read."))
         self.assertNotIn(intake.signature("drain", "Close refused: no commit"), json.loads((self.home / "bug-seen.json").read_text())["seen"])
         self.run_bugs("NOT A BUG\nIt is a feature.")
@@ -479,7 +469,6 @@ class TestBugIntake(unittest.TestCase):
                 posted.append(args)
                 return mock.Mock(returncode=0, stdout=json.dumps({"number": 51}), stderr="")
             return self.gh(args)
-        from lib import cmd_dispatch
         with mock.patch.object(cmd_dispatch.batch_project, "with_queue"), mock.patch.object(intake.open_issues, "fetch", return_value=[]), \
                 mock.patch.object(intake, "backlog_config", return_value={"repoOwner": "o", "repoName": "r", "errorEpic": 5}), \
                 mock.patch.object(intake, "has_backlog_config", return_value=True), mock.patch.object(intake, "ci_candidate", return_value=None):
@@ -490,8 +479,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertNotIn("story", saved[sig[1]])
 
     def test_an_outside_issue_title_is_left_out_of_the_readers_question(self):  # #1630
-        self.run_bugs("")
-        self.stop("Close refused: no commit")
+        self.prime()
         opened = [{"number": n, "title": f"title of {who}", "author_association": who} for n, who in enumerate(("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"), 20)]
         self.run_bugs("NOT A BUG\nx", opened=opened)
         task = self.prompts[0][0]
@@ -538,7 +526,6 @@ class TestBugIntake(unittest.TestCase):
                 self.assertIsNone(failed([(event, "failure")], 1))
 
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
-        from check_story_format import check_body
         for reply in (BODY, BODY.replace("Fit: reuses.\n\n", "")):
             body = intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
             self.assertEqual([], check_body(body, files=True, blocker=True, fit=True))
@@ -557,12 +544,8 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""})
-        p.start()
-        self.addCleanup(p.stop)
-        p = mock.patch.object(intake.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr=""))
-        self.sent = p.start()
-        self.addCleanup(p.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""}))
+        self.sent = self.enterContext(mock.patch.object(intake.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr="")))
 
     def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
         self.assertEqual("open", intake.epic_state("o/r", 5))
@@ -597,9 +580,7 @@ class TestSlowValidation(unittest.TestCase):
         self.timings = {"tests/test_a.py": 12.34, "tests/test_b.py": 40.0}
         self.calls, self.queued = [], []
         self.replies = {"repos/o/r/issues/5": mock.Mock(returncode=0, stdout=json.dumps({"state": "open"}), stderr="")}
-        q = mock.patch.object(intake.smoke_runner, "load_timings", side_effect=lambda root: self.timings)
-        q.start()
-        self.addCleanup(q.stop)
+        self.enterContext(mock.patch.object(intake.smoke_runner, "load_timings", side_effect=lambda root: self.timings))
 
     @staticmethod
     def drain(n, seconds, repo="r"):
@@ -648,7 +629,6 @@ class TestSlowValidation(unittest.TestCase):
                           "slowest": ["tests/test_b.py at 40.0s", "tests/test_a.py at 12.3s"]}, self.slow(rows))
 
     def test_over_budget_files_one_story_with_its_card_and_starts_no_model_session(self):  # over budget
-        from check_story_format import check_body
         self.keep()
         filed, said, err = self.bugs()
         self.assertEqual((1, 1, ""), (filed, len(said), err))
@@ -670,7 +650,6 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual((77, True), (record["story"], bool(record["filed_on"])))
 
     def test_the_card_update_sends_against_a_config_with_or_without_work_type(self):  # over budget
-        from lib import cmd_dispatch
         self.keep()
         field = lambda *options: {"id": "F", "options": {o: o for o in options}}
         base = {"status": field("Ready"), "priority": field("P1"), "size": field("S")}
@@ -957,7 +936,6 @@ class TestSlowdowns(unittest.TestCase):  # #1695
             self.prompts.append((task, k["brief"]))
             return {"verdict": verdict, "text": answer}
 
-        from lib import cmd_dispatch
         with mock.patch.object(intake.open_issues, "fetch", return_value=None if opened is None else list(opened)), \
                 mock.patch.object(intake, "backlog_config", return_value=self.cfg), mock.patch.object(intake, "has_backlog_config", return_value=True), \
                 mock.patch.object(intake, "ci_candidate", return_value=None), \
