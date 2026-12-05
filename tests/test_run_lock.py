@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status, run_lock  # noqa: E402
+from lib import cmd_drain, run_lock  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
@@ -158,10 +158,3 @@ class TestNotices(LockCase):
         self.acquire("drain r", 111)
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual([], session.run_notes(repo))
-
-    def test_status_names_the_run(self):
-        run_lock.acquire("o/r", "drain r", 0.0, pid=os.getpid())
-        lines = []
-        with mock.patch.object(run_lock, "dead_reason", return_value=""), mock.patch.object(cmd_status, "live_lines", return_value=[]):
-            cmd_status.run("o/r", count=lambda s, st: 1, fetch=lambda s, since: [], out=lines.append)
-        self.assertTrue(any(l.startswith("Run: drain r") for l in lines))

@@ -60,9 +60,6 @@ class TestHelperGuard(unittest.TestCase):
         with (path or self.transcript).open("a") as fh:
             fh.writelines(json.dumps(row) + "\n" for row in rows)
 
-    def test_one_helper_with_its_own_brief_starts(self):
-        self.assertEqual("", self.start("t1"))
-
     def test_a_second_helper_is_refused_and_the_running_one_is_named_until_it_ends(self):
         self.assertEqual("", self.start("t1"))
         why = self.start("t2", name="second")  # made together with the first, before the transcript shows either

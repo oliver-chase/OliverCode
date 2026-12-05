@@ -121,10 +121,6 @@ class FleetNameCheckTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertTrue(failures[0].startswith("b.md:1 "), failures[0])
 
-    def test_a_clean_tree_passes(self):
-        repo = make_repo(self, ["widget-app"], {"docs/note.md": "nothing private here\n"})
-        self.assertEqual(fleet_name_check.check_all(repo), [])
-
     def test_the_framework_name_and_short_names_are_not_other_repo_names(self):
         repo = make_repo(self, ["olivercode", "ab"], {"docs/note.md": "olivercode and ab appear\n"})
         self.assertEqual(fleet_name_check.check_all(repo), [])

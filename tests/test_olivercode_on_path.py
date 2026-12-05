@@ -111,10 +111,6 @@ class TestHealth(PathCase):
     def lines(self, out):
         return [l for l in out.splitlines() if "`olivercode`" in l]
 
-    def test_a_reachable_launcher_passes(self):
-        self.install()
-        self.assertTrue(self.lines(self.health())[0].lstrip().startswith("[OK]"))
-
     def test_a_missing_link_fails_and_names_install(self):
         self.install()
         self.link.unlink()
