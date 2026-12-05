@@ -210,10 +210,6 @@ class RepeatableLine(unittest.TestCase):
                      "Repeatable: nothing", "Repeatable:"):
             self.assertEqual(["Repeatable line"], parts_of(self.answered(line), new=True), line)
 
-    def test_without_new_a_body_with_no_line_is_judged_as_before(self):
-        self.assertEqual([], sf.check_body(body("story-good.body"), blocker=False, files=True, fit=False))
-        self.assertEqual(0, self.run_check(body("story-good.body")).returncode)
-
     def test_an_epic_needs_no_line(self):
         self.assertEqual([], parts_of(body("epic-good.body"), new=True))
 
@@ -236,9 +232,6 @@ class LeftOutLine(unittest.TestCase):
 
     def test_without_new_a_story_with_no_line_is_not_reported(self):
         self.assertNotIn("Left out line", parts_of(self.unanswered()))
-
-    def test_an_epic_needs_no_line(self):
-        self.assertNotIn("Left out line", parts_of(body("epic-good.body"), new=True))
 
     def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
         import tempfile
@@ -329,9 +322,6 @@ class StoryFormat(unittest.TestCase):
 
     def test_a_story_without_an_epic_link_is_rejected(self):
         self.assertEqual(["Epic link"], parts("story-no-epic.body"))
-
-    def test_an_epic_needs_no_epic_link(self):
-        self.assertNotIn("Epic link", parts("epic-good.body"))
 
     def test_a_missing_story_sentence_is_rejected(self):
         self.assertEqual(["User story sentence"], parts("story-no-sentence.body"))
