@@ -1,7 +1,7 @@
 """What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
 `prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, bar the dated backups past the owner's keep rule (#2002), and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`. maintain.check_state calls all three. A drain
+`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain.check_state calls all three. A drain
 calls `clear_leftovers`, which clears no tool cache.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -28,6 +29,7 @@ BASE_SECONDS = 3 * 86400  # and a base worktree this long
 LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")  # land-REPO-STORY.log, and landSTORY.log. Lock files stay: removing one lets two lands of a story run
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name cmd_drain gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
+DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
 CLEAN_SECONDS = 900
 CLEANUPS = {"npm": ["npm", "cache", "clean", "--force"], "pip": ["python3", "-m", "pip", "cache", "purge"], "brew": ["brew", "cleanup"]}
 
@@ -63,6 +65,15 @@ def readable(size: int | None) -> str:
         if size >= scale:
             return f"{size / scale:.1f} {unit}"
     return f"{size} B"
+
+
+def free_bytes() -> int | None:
+    """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read."""
+    folder = placement.config().worktrees
+    try:  # before the first worktree the folder is missing, so its nearest parent names the disk
+        return shutil.disk_usage(next((p for p in (folder, *folder.parents) if p.exists()), folder)).free
+    except OSError:
+        return None
 
 
 def _old_land_log(path: Path) -> bool:
@@ -152,7 +163,7 @@ def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
 
 def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
     """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups the owner's standing rule
-    names with `fix` (#2002)."""
+    names with `fix` (#2002). Under DISK_FLOOR after the cleanups, one more line says builders cannot start and names the three largest (#2153)."""
     home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
     caches = [home / ".npm", tool_cache("pip"), tool_cache("brew"), home / "Library" / "pnpm" / "store", home / ".cargo" / "registry",
               home / ".gradle" / "caches", home / "go" / "pkg" / "mod"]
@@ -161,7 +172,7 @@ def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
                ("chat transcripts", local_config.claude_dir() / "projects"), ("chat side notes", support / "side-session-notes"),
                ("kept log backups", failure_log.home() / "backups")]
     present = [(what, folder) for what, folder in folders if os.path.lexists(folder)]
-    found = [_report(f"{what}: {folder} holds {readable(measure(folder))}") for what, folder in present  # a folder inside a listed one is in its total
+    sized = [(f"{what}: {folder}", measure(folder)) for what, folder in present  # a folder inside a listed one is in its total
              if not any(folder != other and folder.is_relative_to(other) for _, other in present)]
     compiled, unread = [], []
     for here, dirs, _ in os.walk(repo_root, onerror=unread.append) if repo_root.is_dir() else ():
@@ -170,10 +181,17 @@ def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
             if not os.path.islink(os.path.join(here, "__pycache__")):
                 compiled.append(Path(here) / "__pycache__")
     denied = any(not isinstance(error, FileNotFoundError) for error in unread)  # a folder removed during the walk is no failed read
+    found = [_report(f"{name} holds {readable(size)}") for name, size in sized]
     if compiled or denied:
-        total = None if denied else _size(compiled)
-        found.append(_report(f"Python cache folders: {len(compiled)} under {repo_root} hold {readable(total)}"))
+        total, name = None if denied else _size(compiled), f"Python cache folders: {len(compiled)} under {repo_root}"
+        found.append(_report(f"{name} hold {readable(total)}"))
+        sized.append((name, total))
     found += _retention(fix, failure_log.home() / "backups")
+    free = free_bytes()
+    if free is not None and free < DISK_FLOOR:
+        largest = sorted(sized, key=lambda item: item[1] or 0, reverse=True)[:3]
+        found.append(_report(f"Builders cannot start: the disk that holds the worktrees has {readable(free)} free, under {readable(DISK_FLOOR)}. "
+                             f"Largest measured: {'; '.join(f'{name} {readable(size)}' for name, size in largest)}"))
     return found
 
 
@@ -194,8 +212,8 @@ def _running_work() -> str:
 
 
 def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
-    """With `fix`, run the cleanup command of each tool named in clearToolCaches whose cache is over CACHE_BYTES, while no OliverCode or test run is
-    in progress. OliverCode deletes no file of a cache itself."""
+    """With `fix`, run the cleanup command of each tool named in clearToolCaches whose cache is over CACHE_BYTES, or of any size while the free
+    space is under DISK_FLOOR (#2153), while no OliverCode or test run is in progress. OliverCode deletes no file of a cache itself."""
     chosen = local_config.setting("clearToolCaches")
     if not fix or not isinstance(chosen, list):
         return []
@@ -204,11 +222,12 @@ def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
         folder = tool_cache(tool)
         if tool not in chosen or not os.path.lexists(folder):
             continue
-        before, shown = measure(folder), " ".join(command)
+        before, shown, free = measure(folder), " ".join(command), free_bytes()
+        low = free is not None and free < DISK_FLOOR  # read for each tool, since an earlier cleanup may have freed room
         if before is None:
             found.append(_report(f"{tool} cache not cleared: the size of {folder} is unknown"))
             continue
-        if before <= CACHE_BYTES:
+        if before <= CACHE_BYTES and not low:
             continue
         if why := _running_work():  # read again for each tool, since a cleanup takes minutes
             found.append(_report(f"{tool} cache of {readable(before)} not cleared, because {why}"))
@@ -219,6 +238,8 @@ def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
         except (OSError, subprocess.SubprocessError) as exc:
             failed = str(exc)
         text = f"{tool} cache: {readable(before)} before and {readable(measure(folder))} after `{shown}`"
+        if low:
+            text += f"; free space {readable(free)} before and {readable(free_bytes())} after"
         found.append(maintain.Problem(maintain.STORAGE_STEP, text, fixable=not failed, fixed=not failed, removed="" if failed else text))
         if failed:
             found.append(maintain.Problem(CACHE_STEP, f"`{shown}` failed: {failed}", fixable=True))
