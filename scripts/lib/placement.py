@@ -260,8 +260,7 @@ def worktrees(cfg: Config | None = None) -> list[Worktree]:
         seen.add(repo.resolve())
         try:
             dirty = uncommitted(repo)
-            head = gitfiles.run(repo, "rev-parse", "--abbrev-ref", "origin/HEAD", timeout=30)
-            default = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() != "origin/HEAD" else "origin/main"
+            default = _default_ref(repo)  # the engineBranch for an OliverCode checkout, else origin's HEAD
             merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
             common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
             branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)

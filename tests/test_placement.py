@@ -188,10 +188,10 @@ class TestClean(unittest.TestCase):
 
     def test_a_landed_story_is_removed_though_its_commits_are_no_ancestor_and_unlanded_work_stays(self):
         landed, open_ = self.add("story-90", branch="story/90"), self.add("story-91", branch="story/91")
-        for path in (landed, open_):
-            git(path, "commit", "--allow-empty", "-q", "-m", "work")
+        [git(path, "commit", "--allow-empty", "-q", "-m", "work") for path in (landed, open_)]
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "Landed (#90)")  # the squash: a new hash, not the branch's
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")  # origin/main stays behind: the engine branch is the landing branch
+        self.enterContext(mock.patch("lib.agent_loop.default_branch", return_value="staging"))
         self.assertIn(f"REMOVE {landed}", " ".join(placement.clean(self.cfg)))
         self.assertIn(f"KEEP   {open_}", " ".join(placement.clean(self.cfg)))
         self.assertTrue(placement.remove_landed(landed))
