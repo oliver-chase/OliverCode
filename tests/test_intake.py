@@ -57,6 +57,16 @@ def _origin_and_clone(case, files, branch="main"):
     return origin, seed, base / "clone"
 
 
+def _maintainer_home(case):
+    """A temporary OliverCode home whose local settings name a staging engine branch, so nothing else keeps a fork out (#1744): (home, settings)."""
+    home = temp_dir(case)
+    settings = home / "local.json"
+    settings.write_text('{"engineBranch": "staging"}')
+    case.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
+                                                   "OLIVERCODE_LOCAL_CONFIG": str(settings)}))
+    return home, settings
+
+
 class TestRunner(unittest.TestCase):
     def test_a_row_with_no_runner_reads_as_drain(self):
         self.assertEqual("drain", intake.runner({"story": "story-1"}))
@@ -196,15 +206,8 @@ class TestBugIntake(unittest.TestCase):
     def setUp(self):
         from lib import failure_log
         self.log = failure_log
-        home = temp_dir(self)
-        self.settings = home / "local.json"
-        self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install; a test of a user's rewrites it
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
-                                         "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
-        p.start()
-        self.addCleanup(p.stop)
+        self.home, self.settings = _maintainer_home(self)  # a test of a user's install rewrites the settings
         _own_origin(self)
-        self.home = home
         self.calls = []
         self.prompts = []
         self.bodies = []
@@ -314,14 +317,10 @@ class TestBugIntake(unittest.TestCase):
 
     def test_a_held_bug_whose_repo_is_gone_is_skipped_and_the_others_still_file(self):  # #1511
         root = temp_dir(self)
-        (root / "docs").mkdir()
-        (root / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
         held = {"verdict": "bug", "title": "t", "body": BODY}
         seen = {"gone": {**held, "repo": str(root / "gone")}, "here": {**held, "repo": str(root)}}
         intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": seen}))
-        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(intake, "ci_candidate", return_value=None), \
-                mock.patch.object(intake, "file_story", return_value=77):
-            self.assertEqual(1, intake.bugs(root, gh=self.gh, say=lambda *_: None))
+        self.assertEqual(1, self.run_bugs("", root=root))
         saved = json.loads(intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["here"]["story"])
         self.assertNotIn("story", saved["gone"])
@@ -356,16 +355,10 @@ class TestBugIntake(unittest.TestCase):
 
     def test_a_bug_held_before_its_errorEpic_closed_is_filed_on_the_next_run(self):  # #1694
         root = temp_dir(self)
-        (root / "docs").mkdir()
-        (root / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
         held = {"verdict": "bug", "title": "t", "body": BODY + "\n\nEpic: #0\n", "repo": str(root)}
         intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {"held": held}}))
         closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
-        def gh(args):
-            return closed if args[0] == "repos/o/r/issues/5" else self.gh(args)
-        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(intake, "ci_candidate", return_value=None), \
-                mock.patch.object(intake, "file_story", return_value=77):
-            self.assertEqual(1, intake.bugs(root, gh=gh, say=lambda *_: None))
+        self.assertEqual(1, self.run_bugs("", root=root, gh=self.epic_gh(closed)))
         saved = json.loads(intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["held"]["story"])
         self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
@@ -594,15 +587,8 @@ class TestSlowValidation(unittest.TestCase):
     """A repo whose newest 3 counted drain validations each run past its budget gets one speed story for that budget, with no model call (#1640, #1718)."""
 
     def setUp(self):
-        home = temp_dir(self)
-        self.settings = home / "local.json"
-        self.settings.write_text('{"engineBranch": "staging"}')
-        p = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
-                                         "OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
-        p.start()
-        self.addCleanup(p.stop)
+        self.home, self.settings = _maintainer_home(self)
         _own_origin(self)
-        self.home = home
         self.root = temp_dir(self) / "r"  # the run log names the repo by its folder's name
         self.root.mkdir()
         self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
@@ -843,11 +829,7 @@ class TestOwnRepoOnly(unittest.TestCase):
     """Bug intake sends an issue or a comment only to the repo its checkout comes from and the account can push to (#1744)."""
 
     def setUp(self):
-        home = temp_dir(self)
-        settings = home / "local.json"
-        settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install, so nothing else keeps a fork out
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log"),
-                                                       "OLIVERCODE_LOCAL_CONFIG": str(settings)}))
+        home, _ = _maintainer_home(self)
         self.root = temp_dir(self, resolve=True) / "r"
         (self.root / "docs").mkdir(parents=True)
         self.config = self.root / "docs" / "backlog-config.json"
@@ -928,11 +910,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     SIG = "slowdown:o/r:S:building minutes"
 
     def setUp(self):
-        self.home = temp_dir(self)
-        self.settings = self.home / "local.json"
-        self.settings.write_text('{"engineBranch": "staging"}')
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log"),
-                                                       "OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
+        self.home, self.settings = _maintainer_home(self)
         _, self.seed, self.root = _origin_and_clone(self, ["scripts/lib/a.py"])
         _own_origin(self)
         self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
