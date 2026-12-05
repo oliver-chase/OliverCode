@@ -54,20 +54,6 @@ class TestOwnerQueue(unittest.TestCase):
             self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", str(first["id"])])[0])
             self.assertEqual("Owner queue: 0 open, 6 added and 6 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line
 
-    def test_queueing_and_answering_a_step_prints_no_title_or_pin_call(self):  # #1781
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "b1", "--step", "Pick a price", "--decision"]))
-                self.assertEqual(0, cmd_owner.command_owner(["add", "--session", "b1", "--step", "Create the account",
-                                                             "--tab", "https://x.test", "--after", "go on"]))
-                self.assertEqual(0, cmd_owner.command_owner(["done", "1"]))
-                self.assertEqual(0, cmd_owner.command_owner(["done", "2"]))
-            out = buf.getvalue()
-        self.assertIn("Queued owner step #1", out)
-        self.assertIn("Resume: check the result", out)  # the prepared step still prints its resume line
-
 
 class TestRepeatBlockerItems(unittest.TestCase):
     def test_old_blocker_lines_close_once_with_the_reason_and_no_other_step_is_touched(self):

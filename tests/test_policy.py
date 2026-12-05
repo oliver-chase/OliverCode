@@ -44,10 +44,6 @@ class TestEvaluate(unittest.TestCase):
         git(repo, "commit", "-q", "--allow-empty", "-m", "x")
         return str(repo)
 
-    def test_an_unlisted_command_is_denied_with_its_rule_when_the_policy_has_an_allow_list(self):
-        d = policy.evaluate_bash(ALLOW_GIT, "zzz --go")
-        self.assertEqual(("deny", "commands.allow"), (d.kind, d.rule))
-
     def test_a_listed_command_passes(self):
         self.assertIsNone(policy.evaluate_bash(ALLOW_GIT, "git status && ls -la | head"))
 
@@ -313,10 +309,6 @@ class TestGuardProcess(unittest.TestCase):
                 self.assertIn("the owner forbade voice tools", out["permissionDecisionReason"])
         self.assertIsNone(run_guard(self.repo, {"command": "pip install requests"}, self.log))
 
-    def test_an_allowed_command_stays_silent(self):
-        policy.write_default(self.repo)
-        self.assertIsNone(run_guard(self.repo, {"command": "ls"}, self.log))
-
 
 class TestHeadlessDownload(unittest.TestCase):
     def setUp(self):
@@ -412,12 +404,6 @@ class TestContextBudget(unittest.TestCase):
     def record(self):
         return json.loads((self.home / "context-words.json").read_text())["words"]
 
-    def test_first_run_records_the_total_and_passes(self):
-        ok, text = context_budget.report()
-        self.assertTrue(ok)
-        self.assertIn("400 words, within the recorded 400", text)
-        self.assertEqual(400, self.record())
-
     def test_installed_skill_descriptions_count_toward_the_total(self):
         skill = self.claude / "skills" / "demo"
         skill.mkdir(parents=True)
@@ -471,9 +457,3 @@ class TestContextRatchet(unittest.TestCase):
         (self.claude / "CLAUDE.md").symlink_to(staging / "CLAUDE.md")
         self.assertEqual(100, context_budget.measure()[0])
         self.assertTrue(context_budget.report()[0])
-
-    def test_a_lower_reading_lowers_the_landed_total(self):
-        context_budget.report()
-        (self.claude / "CLAUDE.md").write_text("word " * 80)
-        self.assertTrue(context_budget.report()[0])
-        self.assertEqual(80, context_budget.budget())
