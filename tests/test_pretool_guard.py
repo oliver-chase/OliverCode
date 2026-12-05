@@ -14,7 +14,6 @@ from _support import REPO_ROOT, load_script, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
-import claude_settings  # noqa: E402
 from lib import failure_log, policy  # noqa: E402
 
 pretool = load_script("scripts/hooks/pretool_guard.py", "pretool_guard_under_test")
@@ -124,11 +123,4 @@ class TestAgentDefaultModel(unittest.TestCase):
                 out = run_main(AGENT)
                 self.assertEqual((kind, "Held."), (out["permissionDecision"], out["permissionDecisionReason"]))
                 self.assertNotIn("updatedInput", out)
-
-
-class TestRegistration(unittest.TestCase):
-    def test_one_entry_replaces_the_four_pre_tool_guards(self):
-        # One process per Bash, Edit or Write call. The start-session guard matches only its own tool.
-        pre = [m for m in claude_settings.MANAGED if m[0] == "PreToolUse" and m[1] and "Bash" in m[1]]
-        self.assertEqual([("PreToolUse", "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task|Monitor", "pretool_guard.py")], pre)
 

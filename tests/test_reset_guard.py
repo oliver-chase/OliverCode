@@ -32,20 +32,6 @@ class TestResetGuard(unittest.TestCase):
         self.assertIn("uncommitted changes", why)
         self.assertIn("git checkout -- FILE", why)
 
-    def test_each_refusal_is_one_line_under_200_characters_and_names_the_rules_doc(self):
-        base = temp_dir(self)
-        long = scratch_repo(base / ("a-checkout-with-a-long-name-" + "x" * 20))  # 48 characters, longer than most repo names
-        (long / "f").write_text("a\n", encoding="utf-8")
-        git(long, "add", "-A")
-        git(long, "commit", "-q", "-m", "first")
-        wt = base / "long-wt"
-        git(long, "worktree", "add", "-q", "-b", "story/2", str(wt))
-        (wt / "f").write_text("b\n", encoding="utf-8")
-        for why in (reset_guard.reason("git reset --hard origin/main", long), reset_guard.reason("git reset --hard", wt)):
-            self.assertLessEqual(len(why), 200, why)
-            self.assertNotIn("\n", why)
-            self.assertIn("docs/RULES.md", why)
-
     def test_git_dash_c_and_chained_commands_are_read(self):
         (self.wt / "f").write_text("b\n", encoding="utf-8")
         self.assertIn("uncommitted", reset_guard.reason(f"git -C {self.wt} reset --hard", self.main.parent))

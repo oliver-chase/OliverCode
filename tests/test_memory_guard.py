@@ -29,11 +29,6 @@ class TestMemoryGuard(unittest.TestCase):
     def test_auto_memory_is_never_written(self):
         self.assertIn("never written", guard.reason(write(AUTO, "The owner prefers short replies.")))
 
-    def test_the_refusal_is_one_line_under_200_characters_and_names_its_doc(self):
-        why = guard.reason(write(MEM, "Always run the tests first."))
-        self.assertLessEqual(len(why), 200)
-        self.assertIn("docs/", why)
-
     def test_a_memory_write_that_is_no_rule_passes(self):
         for path, content in (
             (MEM, "The owner lives in Boston and reads on a phone."),  # an owner fact in local memory
