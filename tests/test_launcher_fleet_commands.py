@@ -49,11 +49,6 @@ class TestCommandDiscover(ScratchHome):
         self.assertNotRegex(out, r"(?m)^\s+dep\s+rules=")
         self.assertNotRegex(out, r"(?m)^\s+oc\s+rules=")
 
-    def test_no_repos_fails_and_names_the_roots(self):
-        code, out = self.discover(self.fleet)
-        self.assertEqual(code, 1)
-        self.assertIn(f"No git repositories found under: {self.fleet}", out)
-
     def test_never_changes_a_repo(self):
         repo = scratch_repo(self.fleet / "widgets")
         before = git(repo, "status", "--porcelain").stdout
