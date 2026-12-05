@@ -465,7 +465,7 @@ def refused(slug: str, where: Path, gh, asked: dict) -> bool:
     return bool(asked[slug, where])
 
 
-def epic_of(where: Path, root: Path, gh=gh_api, asked: dict | None = None) -> tuple[str, int, str] | None:
+def epic_of(where: Path, root: Path, gh=gh_api, *, asked: dict) -> tuple[str, int, str] | None:
     """(repo slug, error epic, state) a story files under: ROOT's own repo, or the origin of the user's OliverCode checkout for a fault in
     OliverCode's code. The state is epic_state's, or 'refused' when nothing may be written there. None when no epic is named."""
     cfg = backlog_config(where)
@@ -473,15 +473,8 @@ def epic_of(where: Path, root: Path, gh=gh_api, asked: dict | None = None) -> tu
     slug = agent_loop.origin_of(where) if where != root else f"{cfg['repoOwner']}/{cfg['repoName']}"
     if not (slug and isinstance(epic, int)):
         return None
-    state = "refused" if refused(slug, where, gh, {} if asked is None else asked) else epic_state(slug, int(epic), gh)
+    state = "refused" if refused(slug, where, gh, asked) else epic_state(slug, int(epic), gh)
     return slug, int(epic), state
-
-
-def destination(where: Path, root: Path, gh=gh_api) -> tuple[str, int] | None:
-    """(repo slug, error epic) a story files under, while that epic is open or closed. None when no epic is named, it is deleted or
-    unreadable, or nothing may be written there."""
-    found = epic_of(where, root, gh)
-    return (found[0], found[1]) if found and found[2] in ("open", "closed") else None
 
 
 def run_rows() -> list[dict]:
@@ -558,16 +551,16 @@ def validation_budget(root: Path, cfg: dict, counted: list[int]) -> tuple[float,
     return budget, f"1.25 times the usual {usual}s on this computer; validationBudgetSeconds in the backlog config overrides it"
 
 
-def slow_validation(root: Path, rows: list[dict] | None = None) -> dict | None:
+def slow_validation(root: Path, rows: list[dict]) -> dict | None:
     """{"repo", "times", "budget", "budget_from", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None.
     `times` are those 3, oldest first, `budget_from` is validation_budget's source and `slowest` is slowest_modules.
-    It reads the run log and the repo's files, and it makes no model call."""
+    It reads ROWS (the run log) and the repo's files, and it makes no model call."""
     try:
         cfg = backlog_config(root)
     except (OSError, ValueError):
         return None
     slug = f"{cfg.get('repoOwner')}/{cfg.get('repoName')}"
-    counted = counted_validations(run_rows() if rows is None else rows, root.name, slug)
+    counted = counted_validations(rows, root.name, slug)
     budget, source = validation_budget(root, cfg, counted)
     newest = counted[-SLOW_RUNS:]
     if len(newest) < SLOW_RUNS or min(newest) <= budget:
@@ -627,7 +620,7 @@ def file_base_story(root: Path, line: str, output: str, gh, write) -> tuple[int 
     if why := gh_budget.refusal("rest"):
         return None, why
     cfg, asked = backlog_config(root), {}
-    found = epic_of(root, root, gh, asked)
+    found = epic_of(root, root, gh, asked=asked)
     if not found:
         return None, "the backlog config names no errorEpic to file it under"
     slug, epic, state = found
@@ -847,7 +840,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             return f"{where} has no backlog config"  # a held bug whose repo was deleted or moved waits and never stops the run
         if not maintainer and engine_checkout(where):
             return "this install files nothing for OliverCode's own code"  # held from before this install was a user's, so it waits
-        found = epic_of(where, root, gh, asked)
+        found = epic_of(where, root, gh, asked=asked)
         if not found or found[2] not in ("open", "closed"):  # held: a deleted epic is said once per repo, an unreadable one is held silently
             deleted = bool(found) and found[2] == "deleted"
             if not deleted and isinstance(backlog_config(where).get("errorEpic"), int):
@@ -870,7 +863,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
 
     def draft(c: dict, rest: str, where: Path) -> dict:
         """The entry fields of the reader's story for repo WHERE, whose epic is #0 until that repo names an errorEpic."""
-        found = epic_of(where, root, gh, asked)
+        found = epic_of(where, root, gh, asked=asked)
         title, body = story_text(rest, c, found[1] if found and found[2] in ("open", "closed") else 0)
         return {"repo": str(where), "title": title, "body": body}
 

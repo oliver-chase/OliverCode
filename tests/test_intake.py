@@ -909,12 +909,12 @@ class TestOwnRepoOnly(unittest.TestCase):
         self.assertEqual((1, "", 1), (filed, err, len(sent)))
         self.assertEqual(1, self.calls.count(["repos/o/r"]))
 
-    def test_a_repair_story_or_first_run_gap_has_no_destination_without_push_access(self):
+    def test_a_repair_story_or_first_run_gap_is_refused_without_push_access(self):
         self.origin("https://github.com/o/r.git")
-        for push, expected in ((False, None), (True, ("o/r", 5))):
+        for push, expected in ((False, ("o/r", 5, "refused")), (True, ("o/r", 5, "open"))):
             gh = lambda args, push=push: access(args, push) or mock.Mock(returncode=0, stdout='{"state": "open"}', stderr="")
             with self.subTest(push=push), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err:
-                self.assertEqual(expected, intake.destination(self.root, self.root, gh))
+                self.assertEqual(expected, intake.epic_of(self.root, self.root, gh, asked={}))
                 self.assertEqual(not push, "cannot push" in err.getvalue())
 
 
