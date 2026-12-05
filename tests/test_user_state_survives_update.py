@@ -99,8 +99,7 @@ class TrackedConfigIsNotUserConfig(unittest.TestCase):
 
     def test_no_tracked_config_holds_a_user_value(self):
         example = json.loads((REPO_ROOT / "olivercode.local.example.json").read_text())
-        paths = [example["skillsRoot"], *example["privateRepos"].values(),
-                 *example["liveCopies"].keys(), *example["liveCopies"].values()]
+        paths = [example["skillsRoot"], *example["privateRepos"].values()]
         self.assertTrue(all("path/" in p for p in paths), paths)
         backlog = json.loads((REPO_ROOT / "shared" / "backlog-config.example.json").read_text())
         self.assertEqual(backlog["repoOwner"], "your-github-org-or-user")

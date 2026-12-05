@@ -90,7 +90,6 @@ SETTING_LINES = {
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
     "engineBranch": "Makes this install a maintainer of OliverCode, whose stories start from and land on this branch",
     "fleetRegistry": "An older release's repo list, which sync-hooks reads to name the repos it no longer reaches",
-    "liveCopies": "Folders a running bot reads, each with the copy that install and update must run from",
     "maxBuilders": "How many builder sessions run at once on this machine",
     "maxHelpers": "How many helpers one chat runs at once",
     "otherDeviceOwners": "GitHub accounts whose repos belong on another device, so cloning one here is refused",
