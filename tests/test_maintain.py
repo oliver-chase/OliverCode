@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -117,6 +117,13 @@ class TestMemory(Base):
             self.assertIn("steps: memory pressure warning", texts[0])
             self.levels = [1]
             self.assertEqual([], maintain.run(False, health=False))
+
+    def test_the_daily_run_with_its_health_run_calls_memory_report_once(self):
+        others = {n: mock.Mock(return_value=(0, 0, 0)) for n in dir(cmd_health) if n.startswith("_check_") and n != "_check_pressure"}
+        with mock.patch.multiple(cmd_health, **others), mock.patch.object(health_checks, "memory_report", return_value=([], [])) as report:
+            maintain.check_health()
+            maintain.check_memory()
+        self.assertEqual(1, report.call_count)
 
 
 class TestPullRequests(Base):
@@ -460,7 +467,7 @@ class TestDailyRow(unittest.TestCase):
         settings.write_text('{"engineBranch": "staging"}')
         record = maintain.suite_record(1, SUITE_FAIL)
 
-        def health():
+        def health(**_):
             print(self.HEALTH)
             return 1
 
@@ -810,7 +817,7 @@ class TestSetupRepair(RepoRepairCase):
     def test_a_health_failure_for_a_repaired_gap_queues_no_owner_line(self):
         lines = [f"mine: {requirement}: short. Fix: x" for requirement in ("managed-files", "permission-policy", "ignore")]
 
-        def health():
+        def health(**_):
             print("\n".join(f"  [FAIL] {line}" for line in [*lines, "mine: hooks: core.hooksPath is unset. Fix: x"]))
             return 1
 
@@ -1321,6 +1328,8 @@ class TestStateFolder(Base):
         self.assertEqual((1, 0, 0), under)
         self.assertIn("[FAIL]", out.getvalue())
         self.assertIn("maintain --fix", out.getvalue())
+        daily = quiet(health_checks._check_state_folder, self.home, {**self.LIMITS, "stateEntries": 2}, False)[1]
+        self.assertNotIn("maintain --fix", daily)
 
 
 class TestRunFolders(Base):
@@ -1371,7 +1380,7 @@ class TestRunFolders(Base):
     def test_the_daily_report_lists_a_temp_warning_with_no_owner_line_and_no_failure(self):
         (self.tmp / "one").write_text("x")
 
-        def health():
+        def health(**_):
             print("  [WARN] gh is signed out")
             health_checks._check_temp_folder(str(self.tmp))
             return 0

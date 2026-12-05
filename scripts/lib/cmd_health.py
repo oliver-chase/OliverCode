@@ -69,8 +69,10 @@ class _HealthTally:
         return f"HEALTHY — {self.passed} checks passed"
 
 
-def command_health() -> int:
-    """Run health checks on this machine's setup: Claude Code hooks, placement, policy, memory, activation links, schedules and remotes."""
+def command_health(daily_run: bool = False) -> int:
+    """Run health checks on this machine's setup: Claude Code hooks, placement, policy, memory, activation links, schedules and remotes.
+    The daily run passes `daily_run`: maintain's own steps already report the memory pressure and the state folder, so health skips
+    the pressure reading and names no command for the state folder."""
     print("OliverCode Health Check")
     print("=" * 40)
     print(f"  [INFO] {role_line()}")
@@ -162,7 +164,7 @@ def command_health() -> int:
     t.add(*_check_commits_behind(OC_ROOT))
     t.add(*_check_clean_clone_suite())
     t.add(*_check_standards(OC_ROOT, _private_repos()))
-    t.add(*_check_state_folder())
+    t.add(*_check_state_folder(hint=not daily_run))
     t.add(*_check_temp_folder())
 
     print("\nActivation links:")
@@ -181,7 +183,8 @@ def command_health() -> int:
 
     # Claude processes of this user that have run for a day or more (#1618), then low memory and any process over the limit (#1637). Reads only; ends nothing.
     t.add(*_check_long_claude())
-    t.add(*_check_pressure())
+    if not daily_run:  # check_memory reads the same pressure in the daily run, once
+        t.add(*_check_pressure())
 
     # Repos to check for remote reachability and oversized files: the private repos,
     # and this framework repo.

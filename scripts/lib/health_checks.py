@@ -767,9 +767,9 @@ def folder_bytes(home: Path) -> int:
     return total
 
 
-def _check_state_folder(home: Path | None = None, limits: dict | None = None) -> tuple[int, int, int]:
+def _check_state_folder(home: Path | None = None, limits: dict | None = None, hint: bool = True) -> tuple[int, int, int]:
     """The OliverCode home holds no more entries or bytes than docs/LIMITS.json allows (#997). Over a limit it fails and names the
-    nightly job, `maintain --fix`, which clears the locks, dead output and oversized logs that grow the folder."""
+    nightly job, `maintain --fix`, which clears the locks, dead output and oversized logs that grow the folder. The daily run is that job, so it passes `hint` False."""
     print("\nState folder:")
     home = home or failure_log.home()
     limits = state_limits() if limits is None else limits
@@ -782,7 +782,8 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None) ->
     if limits["stateBytes"] is not None and size > limits["stateBytes"]:
         over.append(f"{size / MIB:.1f} MB against a limit of {limits['stateBytes'] / MIB:.1f} MB")
     if over:
-        print(f"  [FAIL] {text}, over the limit in docs/LIMITS.json: {'; '.join(over)}. Run `olivercode maintain --fix` to clear what is not live")
+        print(f"  [FAIL] {text}, over the limit in docs/LIMITS.json: {'; '.join(over)}"
+              + (". Run `olivercode maintain --fix` to clear what is not live" if hint else "."))
         return 0, 1, 0
     print(f"  [OK] {text}, within the limit in docs/LIMITS.json")
     return 1, 0, 0

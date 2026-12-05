@@ -191,7 +191,7 @@ class TestOwnerLines(Base):
 
     def test_several_repos_failing_hooks_hold_one_question_that_names_the_rest_once_one_is_fixed(self):  # #1841
         def health(lines):
-            def run():
+            def run(**_):
                 print("\n".join(f"  [FAIL] {line}" for line in lines))
                 return 1
             return run
