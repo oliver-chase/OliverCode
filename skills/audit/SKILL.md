@@ -63,7 +63,7 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 
 8. **System map.** A whole-repo audit also rewrites `docs/SYSTEM-MAP.md` in the audit's worktree, per "The system map" in `references/system.md`. Run it before step 7, so the ledger and the map land in one commit
 
-Fix nothing during the audit itself. The exceptions: the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. The audit stops at the report and the filed issues unless the owner says "audit and fix" or sets `auditMode` to full. A request to report only skips the to-done phase. Once the report and every issue are filed, `python3 $OC/skills/audit/scripts/audit_mode.py next` (add `--fix` for "audit and fix") says whether the to-done phase starts (`references/done.md`).
+Fix nothing during the audit itself. The exceptions: the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. The audit stops at the report and the filed issues unless the owner says "audit and fix". A request to report only skips the to-done phase. Once the report and every issue are filed, the to-done phase starts only on "audit and fix" (`references/done.md`).
 
 ## The report
 
