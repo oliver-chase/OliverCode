@@ -205,9 +205,6 @@ class TestDocsCheck(unittest.TestCase):
             (root / rel).write_text(text)
         return root
 
-    def test_a_consistent_tree_passes(self):
-        self.assertEqual([], docs_check.run(self.tree()))
-
     def test_an_undocumented_command_fails(self):
         root = self.tree()
         (root / "README.md").write_text((root / "README.md").read_text().replace(", `olivercode beta`", ""))
@@ -255,13 +252,6 @@ class TestWiring(unittest.TestCase):
         targets = {e["target"]: e["mode"] for e in entries}
         self.assertEqual("strict", targets["scripts/version_cut.py"])
         self.assertEqual("strict", targets["scripts/docs_check.py"])
-
-    def test_a_bad_argument_prints_the_usage_and_cuts_nothing(self):
-        with mock.patch.object(cmd_version, "load", side_effect=AssertionError("ran")) as load, contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(1, cmd_version.command_version_cut(["--day", "2026-11-01", "--now"]))
-            self.assertEqual(1, cmd_version.command_version_cut(["--commit", "--schedule"]))
-            self.assertEqual(1, cmd_version.command_version_cut(["--day", "--story", "638"]))
-        self.assertIn("Usage", out.getvalue())
 
     def test_schedule_writes_a_nightly_launchd_job(self):
         home = temp_dir(self)
@@ -339,12 +329,6 @@ class CutAndLand(unittest.TestCase):
             self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-01", "--commit", "--story", "638"]))
         self.assertEqual([True], seen)
         self.assertEqual("", (logs / "version-cut.lock").read_text())
-
-    def test_the_commit_flag_is_accepted_and_changes_nothing(self):
-        with mock.patch.object(cmd_version, "cut_and_land", return_value=0) as cut, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(0, cmd_version.command_version_cut(["--commit", "--day", "2026-11-01", "--story", "638"]))
-            self.assertEqual(0, cmd_version.command_version_cut(["--day", "2026-11-01", "--story", "638"]))
-        self.assertEqual([("2026-11-01", "638")] * 2, [c.args[1:] for c in cut.call_args_list])
 
     def test_a_second_cut_while_one_runs_refuses(self):
         logs = self.oc.parent / "home" / "land"

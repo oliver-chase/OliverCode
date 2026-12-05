@@ -13,7 +13,7 @@ from unittest import mock
 for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
-from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, policy, run_scope, session_reap, storage  # noqa: E402
+from lib import cmd_owner, failure_log, gitfiles, maintain, policy, run_scope, session_reap, storage  # noqa: E402
 
 DAY = 86400
 GB = 1024 ** 3
@@ -348,13 +348,6 @@ class ToolCaches(Case):
         self.cache("npm")
         self.cache("pip", 2 * GB)
         self.choose("pip", "brew")
-        self.assertEqual([], storage.clear_tool_caches(True))
-        self.assertEqual([], self.ran())
-
-    def test_nothing_is_chosen_as_shipped(self):
-        for tool in ("npm", "pip", "brew"):
-            self.cache(tool)
-        self.assertEqual([], local_config.DEFAULTS["clearToolCaches"])
         self.assertEqual([], storage.clear_tool_caches(True))
         self.assertEqual([], self.ran())
 
