@@ -40,7 +40,6 @@ TAIL_LINES = 60
 TAIL_CHARS = 6000
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
-DEFAULT_MODEL = "sonnet"  # builders run on Sonnet; Opus is for design judgment and cold review
 LADDER = ("haiku", "sonnet", "opus")
 BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts: three times the old M ceiling
 COST_CEILING = {"XS": 1.00, "S": 2.00, "M": 4.00}  # the per-size cost status measures landed stories against; it stops no build
@@ -607,24 +606,6 @@ def passed_before(story: str, key: str) -> bool:
     return last == "pass"
 
 
-def start_size(session_id: str, projects: Path | None = None) -> int | None:
-    """The context size of a session's first call: the input, cache read and cache write tokens on the first assistant line of its transcript.
-    Only that line is read, so the start size costs no pass over the whole session. None when the transcript or its usage is not there."""
-    path = usage_sessions.transcript(session_id, projects)
-    if path is None:
-        return None
-    try:
-        with path.open(encoding="utf-8", errors="replace") as fh:
-            for row in json_objects(fh):
-                message = row.get("message") or {}
-                usage = message.get("usage") or {}
-                if message.get("role") == "assistant" and usage:
-                    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-    except OSError:
-        return None
-    return None
-
-
 def timed_out(exc: model.ModelTimeout, began: float) -> dict:
     """The reply of a run stopped at its time limit. The CLI printed no usage, so it is summed from the session's transcript, from BEGAN to now, which leaves
     a resumed session's other runs out. 'usage_unknown' marks a run whose transcript gives no assistant message to sum."""
@@ -633,16 +614,15 @@ def timed_out(exc: model.ModelTimeout, began: float) -> dict:
     return {"session_id": exc.session_id, "stop": "timeout", "stderr": str(exc), "usage": used, "usage_unknown": not used.get("model")}
 
 
-def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: int | None = None, why: str = "", reader_failed: bool = False,
+def log_round(story: str, n: int, model_name: str, reply: dict, why: str = "", reader_failed: bool = False,
               kind: str = "overhead") -> None:
-    """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time, and on a session's first round the tokens it started with.
+    """Append one JSON line for a model call to the run log in the OliverCode home folder: the CLI's own usage, cost, stop reason and write time.
     `kind` is 'build', 'read', or 'overhead' for every other call, and `session` is the call's Claude Code session id, left out when none is known, as on an older row.
     A log that cannot be written never stops a loop."""
     usage = reply.get("usage") or {}
     row = {"story": story, "round": n, "kind": kind, "model": model_name, "input": usage.get("input", 0), "output": usage.get("output", 0),
            "cache_read": usage.get("cache_read", 0), "cache_write": usage.get("cache_write", 0), "cost_usd": reply.get("cost_usd"),
            "stop": reply.get("stop", ""), "stderr_tail": reply.get("stderr", ""), "resumed": bool(reply.get("resumed")),
-           "settings": reply.get("settings", ""),  # which setup ran, so the two start sizes can be compared
            "at": failure_log.stamp()}  # when the row was written, so a stall shows as no newer row
     if reply.get("session_id"):
         row["session"] = reply["session_id"]
@@ -657,8 +637,6 @@ def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: in
         SPEND[owner] = SPEND.get(owner, 0.0) + float(reply.get("cost_usd") or 0)
     if reply.get("usage_unknown"):
         row["usage_unknown"] = True  # its 0 tokens are a gap, not a count
-    if start_tokens is not None:
-        row["start_tokens"] = start_tokens
     if why:
         row["route"] = why  # the rule that chose the model the build started on
     append_run_log(row)
@@ -699,7 +677,7 @@ def exit_reason(reply: dict, n: int, resumed: bool = False, unit: str = "round")
     return why + (f" stderr: {tail[-300:]}" if tail else "")
 
 
-def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, model_name: str = "",
+def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
              run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first, and a reader that gave
@@ -710,7 +688,6 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
     change a risky path.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
-    model_name = model_name or os.environ.get("OLIVERCODE_MODEL") or DEFAULT_MODEL
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
@@ -746,7 +723,7 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
                 reply["cost_usd"] -= earlier
             tokens += reply["tokens"]
             claude_session = reply["session_id"] or claude_session
-            log_round(session, n, model_name, reply, start_size(reply["session_id"]) if n == 1 and not resumed else None, why=why, kind="build")
+            log_round(session, n, model_name, reply, why=why, kind="build")
             summary = reply["text"]
             tell(f"Round {n}: {summary.strip()[:300]}")
             if limit := usage_limit(reply):  # a restart would hit the same limit
