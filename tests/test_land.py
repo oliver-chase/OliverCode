@@ -883,7 +883,7 @@ class TestCutStoryGrowth(Base):
         base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
         (self.wt / "grow.txt").write_text("a\nb\nc\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow (#2118)")
-        for body, grows in (("Deletes: none", False), ("Deletes: old.py", True), ("Removes tests: a.py::t", True), ("Files area: x", False)):
+        for body, grows in (("Deletes: none", False), ("Deletes: nothing, because the view is new.", False),("Deletes: old.py", True), ("Removes tests: a.py::t", True), ("Files area: x", False)):
             with self.subTest(body=body):
                 refused = cmd_land.growth(self.wt, base, body)
                 self.assertEqual(grows, bool(refused))
