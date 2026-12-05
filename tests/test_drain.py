@@ -659,6 +659,22 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([1], st["blocked"])
         self.assertIn("Fix the thing (#976)", io.comments[0][1])
 
+    def test_a_required_restart_stops_every_start_says_so_once_and_the_owner_line_follows_it(self):  # #2157
+        need, said, state = "A restart of the computer is required: WindowServer (process 10) holds 5.0 GB", [], {}
+        with mock.patch("lib.health_checks.memory_pressure", return_value=(2, "2.8 GB", 0)), \
+                mock.patch("lib.health_checks.memory_report", return_value=([need], [])), mock.patch("lib.maintain.sync_restart") as sync:
+            self.assertEqual([need, need], [cmd_drain.restart_hold(None, state, said.append) for _ in range(2)])
+            sync.assert_called_once_with(need)
+        self.assertEqual([f"No builder starts: {need}"], said)
+        with mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)), mock.patch("lib.maintain.sync_restart") as sync:
+            self.assertEqual("", cmd_drain.restart_hold(None, state, said.append))
+            sync.assert_called_once_with("")
+        self.assertEqual(1, len(said))
+        io = FakeIo([issue(1)], cap=4)  # a drain that reads a required restart starts no builder
+        with mock.patch.object(cmd_drain, "restart_hold", return_value=need):
+            self.run_drain(io)
+        self.assertEqual([], io.started)
+
     def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
         """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
         for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (cmd_drain.local_config, "max_builders", 4)):

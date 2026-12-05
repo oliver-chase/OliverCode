@@ -1287,6 +1287,8 @@ PROCESS_LIMIT_KB = 4 * 1024 ** 2  # shortcut: a large program on a large compute
 LARGEST = 5
 SERVICE_FOLDERS = ("/System/Library/", "/usr/libexec/", "/usr/sbin/", "/sbin/")
 RESTART = "restart the computer, which also ends a heads down run"
+RESTART_REQUIRED = "A restart of the computer is required"  # starts the one warning of memory_report that a restart cannot be avoided (#2157)
+SWAP_FULL = 0.9  # a restart is required once swap is used past this share
 
 
 def _sysctl_text() -> str:
@@ -1295,17 +1297,29 @@ def _sysctl_text() -> str:
                           capture_output=True, text=True, timeout=15, check=True).stdout
 
 
-def memory_pressure(runner=None) -> tuple[int | None, str, int]:
-    """(pressure level, swap in use, the computer's memory in KB). What cannot be read is None, "" or 0."""
+def _read_memory(runner=None) -> tuple[int | None, str, int, float]:
+    """(pressure level, swap in use, the computer's memory in KB, the share of swap used). What cannot be read is None, "", 0 or 0.0."""
     try:
         text = (runner or _sysctl_text)()
     except (OSError, subprocess.SubprocessError):
-        return None, "", 0
+        return None, "", 0, 0.0
     level = re.search(r"^kern\.memorystatus_vm_pressure_level:\s*(\d+)", text, re.M)
-    swap = re.search(r"^vm\.swapusage:.*?used = (\d+(?:\.\d+)?)([KMGT])", text, re.M)
+    swap = re.search(r"^vm\.swapusage:.*?total = (\d+(?:\.\d+)?)([KMGT]).*?used = (\d+(?:\.\d+)?)([KMGT])", text, re.M)
     size = re.search(r"^hw\.memsize:\s*(\d+)", text, re.M)
-    return (int(level[1]) if level else None, _memory(int(float(swap[1]) * UNIT_KB[swap[2]])) if swap else "",
-            int(size[1]) // 1024 if size else 0)
+    used = float(swap[3]) * UNIT_KB[swap[4]] if swap else 0
+    whole = float(swap[1]) * UNIT_KB[swap[2]] if swap else 0
+    return (int(level[1]) if level else None, _memory(int(used)) if swap else "", int(size[1]) // 1024 if size else 0,
+            used / whole if whole else 0.0)
+
+
+def memory_pressure(runner=None) -> tuple[int | None, str, int]:
+    """(pressure level, swap in use, the computer's memory in KB). What cannot be read is None, "" or 0."""
+    return _read_memory(runner)[:3]
+
+
+def restart_text(warnings: list[str]) -> str:
+    """The warning that says a restart is required, or "" when `warnings` has none."""
+    return next((w for w in warnings if w.startswith(RESTART_REQUIRED)), "")
 
 
 def pressure_text(level: int | None, swap: str) -> str:
@@ -1372,7 +1386,7 @@ def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> 
     line. Empty off macOS. `sysctl`, `top` and `ps` stand in for those commands in tests (#1637)."""
     if (system or sys.platform) != "darwin":
         return [], []
-    level, swap, total = memory_pressure(sysctl)
+    level, swap, total, used = _read_memory(sysctl)
     sizes = footprints(top)
     try:
         listed = [line.split(None, 2) for line in (ps or _names_text)().splitlines()]
@@ -1396,6 +1410,7 @@ def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> 
         comm = listed.get(pid, (0, ""))[1]
         return not pid or (comm if comm.startswith("/") else _pid_path(pid)).startswith(SERVICE_FOLDERS)
 
+    bound = f"half of the computer's {_memory(total)}" if half else _memory(PROCESS_LIMIT_KB)
     work = _work_in_progress() if low or over else None
     if not listed:
         work = None
@@ -1429,8 +1444,10 @@ def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> 
             fix = f"It is {mark}, so leave it running until its work ends"
         else:
             fix = "Fix: quit and reopen it"
-        bound = f"half of the computer's {_memory(total)}" if half else _memory(PROCESS_LIMIT_KB)
         warnings.append(f"{label(pid)} holds {_memory(kb)} by {measure}, more than {bound}. {fix}. OliverCode ends no process")
+    if low and used > SWAP_FULL and (big := next(((pid, kb) for pid, kb in over if service(pid)), None)):
+        warnings.insert(0, f"{RESTART_REQUIRED}: {label(big[0])}, a system service, holds {_memory(big[1])} by {measure}, more than {bound}, and swap in use "
+                           f"is {swap}, {used:.0%} of it. Stop any run first, since a restart ends it. OliverCode ends no process")
     notes = []
     if level is None:
         notes.append("memory pressure could not be read")

@@ -886,6 +886,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
                *check_pull_requests(cfg), *check_queues(fix), *check_suite(fix, daily=daily), *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
+    if fix and fleet is None:
+        sync_restart(health_checks.restart_text([p.text for p in problems if p.step == "memory"]))
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
@@ -919,6 +921,21 @@ def _hooks_step(problems: list[Problem]) -> str:
         return ""
     return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than origin/main: {', '.join(places)}. "
             "Rebase each with `git -C \"<path>\" rebase origin/main`, then run `olivercode worktree fix \"<path>\"` on each")
+
+
+RESTART_STEP = "maintain restart:"
+
+
+def sync_restart(text: str) -> None:
+    """The one owner line that says a restart is required: added when `text` is not empty and none is open, closed when it is empty. Its figures are
+    not compared, so a second reading while it is open adds none (#2157)."""
+    from lib import cmd_owner
+    opened = [i for i in cmd_owner.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
+    if text and not opened:
+        with contextlib.suppress(ValueError):
+            cmd_owner.add("maintain", f"{RESTART_STEP} {text}")
+    for item in opened if not text else []:
+        cmd_owner.close(item["id"], GONE_REASON)
 
 
 def _queue_decision(step: str) -> None:

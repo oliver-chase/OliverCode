@@ -1039,6 +1039,20 @@ def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
     return True
 
 
+def restart_hold(io, state: dict, say) -> str:
+    """The warning that a restart of the computer is required, or "" when it is not. It is read only while memory pressure is at warning or worse,
+    said once and kept as the one owner line until a reading is clear (#2157)."""
+    from lib import health_checks, maintain
+    low = (health_checks.memory_pressure()[0] or 0) >= health_checks.LOW
+    need = health_checks.restart_text(health_checks.memory_report()[0]) if low else ""
+    if state.get("restart_on") is not bool(need):
+        state["restart_on"] = bool(need)
+        maintain.sync_restart(need)
+        if need:
+            say(f"No builder starts: {need}")
+    return need
+
+
 def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     With `queue`, the builder's slot ends at its commit: the story is handed to the landing queue, closed comes back None and the claim stays until the queue settles it."""
@@ -1550,9 +1564,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         state["red"] = red
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
             busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
+            stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit or once the run is halted
+                if low or stopped_for_restart or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -1576,7 +1591,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             start_batch()
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
-                if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not state.get("limited"):
+                if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not stopped_for_restart and not state.get("limited"):
                     if not waits:  # said once, since `waits` never resets
                         why = (f"for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
                                else f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes")
