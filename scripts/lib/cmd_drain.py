@@ -119,12 +119,6 @@ def drain_env() -> dict:
     return {**os.environ, gh_budget.LANE_ENV: "drain"}
 
 
-def stop_if_gone(tail: str) -> None:
-    """Raise CommandGone with the line of a failed validation's tail that says a command is gone."""
-    if line := next((line.strip() for line in tail.splitlines() if GONE in line), ""):
-        raise CommandGone(line)
-
-
 def validate_twice(cwd: str | Path, story: int = 0) -> tuple[int, str]:
     """agent_loop.validate_code, run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
     code, tail = agent_loop.validate_code(cwd)
@@ -688,7 +682,8 @@ class Io:
     def blame(self, tail: str, n: int = 0) -> None:
         """Raise when a failed validation is not the story's own: it calls a command that is gone, or the base, validated now, fails with the same
         failing line. A story that carries that line is there to fix it, so the failure is its own."""
-        stop_if_gone(tail)
+        if gone := next((x.strip() for x in tail.splitlines() if GONE in x), ""):
+            raise CommandGone(gone)
         line = failing_line(tail)
         if self.fixes.get(n) != line and self.base_failure(fresh=True, story=n) == line:
             raise BaseFails(line)
