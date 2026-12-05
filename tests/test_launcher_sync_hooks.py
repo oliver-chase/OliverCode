@@ -35,19 +35,25 @@ launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, gitfiles, local_config  # noqa: E402  (load_script put scripts/ on the path)
 
 
-class TestCommandSyncHooks(ScratchHome):
+def commit_paths(repo, message, *paths):
+    git(repo, "add", *paths)
+    git(repo, "commit", "-q", "--no-verify", "-m", message)
+
+
+class FleetCase(ScratchHome):
     def setUp(self):
         super().setUp()
         (self.oc / "core" / "templates").mkdir(parents=True)
         shutil.copytree(TEMPLATES, self.oc / "core" / "templates" / "project")
         self.fleet = self.tmp / "fleet"
         self.fleet.mkdir()
-        self.private = {}
 
-    def sync(self, private=None, repo=None):
-        with mock.patch.object(cmd_fleet, "_private_repos", return_value=private if private is not None else self.private):
-            return quiet(launcher.command_sync_hooks, self.oc, repo=repo)
+    def sync(self, private=None, **kwargs):
+        with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {}):
+            return quiet(launcher.command_sync_hooks, self.oc, **kwargs)
 
+
+class TestCommandSyncHooks(FleetCase):
     def test_a_private_repo_gets_the_private_variant_as_its_live_hook_and_a_hooks_path(self):
         repo = scratch_repo(self.tmp / "vault")
         (repo / ".githooks").mkdir()
@@ -113,15 +119,11 @@ class TestCommandSyncHooks(ScratchHome):
         self.assertIsNone(cmd_fleet._without_queue_block(b"# managed:validate-queue block\nif x; then\n  echo\n"))
 
 
-class CommitCase(ScratchHome):
+class CommitCase(FleetCase):
     """One private repo named alpha, and a sync of it that commits unless told otherwise."""
 
     def setUp(self):
         super().setUp()
-        (self.oc / "core" / "templates").mkdir(parents=True)
-        shutil.copytree(TEMPLATES, self.oc / "core" / "templates" / "project")
-        self.fleet = self.tmp / "fleet"
-        self.fleet.mkdir()
         env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp / "ochome")})
         env.start()
         self.addCleanup(env.stop)
@@ -129,8 +131,7 @@ class CommitCase(ScratchHome):
     def repo(self, name="alpha"):
         repo = scratch_repo(self.fleet / name)
         (repo / "README").write_text("hello\n")
-        git(repo, "add", "README")
-        git(repo, "commit", "-q", "--no-verify", "-m", "First commit")
+        commit_paths(repo, "First commit", "README")
         return repo
 
     def sync(self, *, commit=True, story="acme/widgets#7", archived=None, private=None, repo=None):
@@ -162,8 +163,7 @@ class TestSyncHooksCommit(CommitCase):
         repo = self.repo()
         (repo / "scripts").mkdir()
         (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
-        git(repo, "add", "scripts/validate.sh")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add validate")
+        commit_paths(repo, "Add validate", "scripts/validate.sh")
         code, out = self.sync()
         self.assertEqual(0, code, out)
         self.assertIn("scripts/validate.sh", git(repo, "show", "--name-only", "--format=", "HEAD").stdout.split())
@@ -174,8 +174,7 @@ class TestSyncHooksCommit(CommitCase):
         repo = self.repo()
         (repo / "scripts").mkdir()
         (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK)
-        git(repo, "add", "scripts/validate.sh")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add validate")
+        commit_paths(repo, "Add validate", "scripts/validate.sh")
         (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK + b"echo the owner's own edit\n")
         code, out = self.sync()
         self.assertEqual(0, code, out)
@@ -208,8 +207,7 @@ class TestSyncHooksCommit(CommitCase):
         (repo / "scripts" / "smoke_runner.py").unlink()  # bootstrap added it, and this scratch OliverCode ships none
         path.rename(repo / "mine")
         path.symlink_to(repo / "mine")
-        git(repo, "add", ".githooks/pre-push", "mine")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Link the hook")
+        commit_paths(repo, "Link the hook", ".githooks/pre-push", "mine")
         _, out = self.sync()
         self.assertIn("To discard it, delete the link, then run the command again", out)
 
@@ -295,8 +293,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
         path.chmod(0o755)
         git(repo, "config", "core.hooksPath", ".githooks")
         if commit:
-            git(repo, "add", f".githooks/{name}")
-            git(repo, "commit", "-q", "--no-verify", "-m", f"Add {name}")
+            commit_paths(repo, f"Add {name}", f".githooks/{name}")
         return path
 
     def state(self, repo):
@@ -365,8 +362,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
         (repo / "scripts").mkdir()
         (repo / "scripts" / "smoke_runner.py").write_text("# older\n")
         (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
-        git(repo, "add", "scripts")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add scripts")
+        commit_paths(repo, "Add scripts", "scripts")
         self.hook(repo, extra='GATE_NAME="Size ratchet"\n')
         self.hook(repo, "pre-push", commit=False)  # uncommitted and equal to the template, which a sync would commit
         out = self.assert_kept(repo, 'the check "Size ratchet" would go')
@@ -426,8 +422,7 @@ class TestSyncHooksKeepsChecks(CommitCase):
                     self.assertEqual("", git(repo, "status", "--porcelain").stdout)
                 else:
                     self.assertEqual(head, git(repo, "rev-parse", "HEAD").stdout)
-                    git(repo, "add", "-A")
-                    git(repo, "commit", "-q", "--no-verify", "-m", "Take the new hooks")
+                    commit_paths(repo, "Take the new hooks", "-A")
 
     def test_bootstrap_updates_an_earlier_shipped_copy_and_keeps_work_made_by_hand(self):
         repo = self.repo()
@@ -438,12 +433,10 @@ class TestSyncHooksKeepsChecks(CommitCase):
             {"templatedFiles": [{"source": "source.md", "target": name, "mode": "strict"} for name in names]}))
         for text in ("first\n", "second\n"):
             (self.oc / "source.md").write_text(text)
-            git(self.oc, "add", "source.md")
-            git(self.oc, "commit", "-q", "--no-verify", "-m", "Ship a version")
+            commit_paths(self.oc, "Ship a version", "source.md")
         (repo / "edited.md").write_text("mine\n")
         (repo / "older.md").write_text("first\n")
-        git(repo, "add", "edited.md", "older.md")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add managed files")
+        commit_paths(repo, "Add managed files", "edited.md", "older.md")
         (repo / "uncommitted.md").write_text("first\n")
         code, out = quiet(launcher.command_bootstrap, self.oc, repo, False)
         self.assertEqual(0, code, out)
@@ -466,14 +459,12 @@ class TestSyncHooksKeepsChecks(CommitCase):
         first, second = (f"# Generated from a shared hook source\n# {word}\n" for word in ("first", "second"))
         for text in (first, second):
             source.write_text(text)
-            git(self.oc, "add", "core/hooks", "scripts")
-            git(self.oc, "commit", "-q", "--no-verify", "-m", "Ship a hook")
+            commit_paths(self.oc, "Ship a hook", "core/hooks", "scripts")
         for held, left in ((first, second), (first + "true\n", first + "true\n")):
             with self.subTest(held=held):
                 path = self.hook(repo, "pre-push", commit=False)
                 path.write_text(held)
-                git(repo, "add", ".githooks")
-                git(repo, "commit", "-q", "--no-verify", "-m", "Hold a hook")
+                commit_paths(repo, "Hold a hook", ".githooks")
                 code, out = quiet(launcher.command_bootstrap, self.oc, repo, False)
                 self.assertEqual(0, code, out)
                 self.assertEqual(left, path.read_text())
@@ -537,15 +528,11 @@ esac
 FAKE_KEY = "ghp_" + "a" * 36
 
 
-class TestSyncHooksAdopted(ScratchHome):
+class TestSyncHooksAdopted(FleetCase):
     """Every repo under repoRoot that holds QUALITY_BASELINE.md is synced, with no list naming it (#1599)."""
 
     def setUp(self):
         super().setUp()
-        (self.oc / "core" / "templates").mkdir(parents=True)
-        shutil.copytree(TEMPLATES, self.oc / "core" / "templates" / "project")
-        self.fleet = self.tmp / "fleet"
-        self.fleet.mkdir()
         config = self.tmp / "olivercode.local.json"
         config.write_text(json.dumps({"repoRoot": str(self.fleet), "otherDeviceRepos": ["elsewhere"], "otherDeviceOwners": ["otherco"]}))
         bin_dir = self.tmp / "bin"
@@ -567,14 +554,9 @@ class TestSyncHooksAdopted(ScratchHome):
         (repo / "README").write_text("hello\n")
         if adopted:
             (repo / "QUALITY_BASELINE.md").write_text("baseline\n")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-q", "--no-verify", "-m", "First commit")
+        commit_paths(repo, "First commit", "-A")
         git(repo, "remote", "add", "origin", f"https://github.com/{slug or 'acme/' + name}.git")
         return repo
-
-    def sync(self, private=None, **kwargs):
-        with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {}):
-            return quiet(launcher.command_sync_hooks, self.oc, **kwargs)
 
     def files(self, repo):
         """Every file in the checkout, .git included, with its bytes."""
@@ -661,15 +643,13 @@ class TestSyncHooksAdopted(ScratchHome):
         copy = repo / "scripts" / "smoke_runner.py"
         copy.parent.mkdir(exist_ok=True)
         copy.write_text(text)
-        git(repo, "add", "scripts/smoke_runner.py")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add the runner")
+        commit_paths(repo, "Add the runner", "scripts/smoke_runner.py")
         return copy
 
     def test_an_older_runner_is_updated_named_and_committed(self):
         repo = self.repo("open")
         cmd_fleet._install_hook_pair(repo, TEMPLATES, private_repo=False)
-        git(repo, "add", ".githooks")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add hooks")
+        commit_paths(repo, "Add hooks", ".githooks")
         copy = self.with_runner(repo)
         code, out = self.sync(commit=True, story="acme/widgets#7")
         self.assertEqual(0, code, out)
@@ -706,8 +686,7 @@ class TestSyncHooksAdopted(ScratchHome):
         (repo / "scripts").mkdir()
         copy = repo / "scripts" / "smoke_runner.py"
         copy.write_text("# an earlier runner\n")
-        git(repo, "add", "scripts/smoke_runner.py")
-        git(repo, "commit", "-q", "--no-verify", "-m", "Add the runner")
+        commit_paths(repo, "Add the runner", "scripts/smoke_runner.py")
         code, out = self.sync(commit=True, story="acme/widgets#7")
         self.assertEqual(0, code, out)
         self.assertIn(f"[NOT SYNCED] open: scripts/smoke_runner.py in {repo} matches no shipped copy, so it is left unchanged", out)
@@ -784,8 +763,7 @@ class TestSyncHooksAdopted(ScratchHome):
         origin = scratch_repo(self.tmp / "origin.git", bare=True)
         # An old commit that today's gates would refuse: a push check that read it again would block.
         (repo / "old.txt").write_text(f"token={FAKE_KEY}\n")
-        git(repo, "add", "old.txt")
-        git(repo, "commit", "-q", "--no-verify", "-m", "WIP old work")
+        commit_paths(repo, "WIP old work", "old.txt")
         git(repo, "remote", "set-url", "origin", str(origin))
         git(repo, "push", "-q", "origin", "main")
         past = git(repo, "log", "--format=%H").stdout.split()
