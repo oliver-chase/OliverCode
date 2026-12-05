@@ -36,7 +36,8 @@ root, found = Path(sys.argv[1]), sys.argv[2:]
 sys.path.insert(0, str(root / "scripts"))
 from lib import intake, cmd_dispatch
 from lib.local_config import backlog_config
-dest = intake.destination(root, root)
+found_epic = intake.epic_of(root, root, asked={})
+dest = found_epic[:2] if found_epic and found_epic[2] in ("open", "closed") else None
 if not dest:
     sys.exit("No gap was filed: a line above says why nothing is written there, or this checkout's backlog config names no errorEpic that can be read.")
 slug, epic = dest
