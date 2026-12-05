@@ -380,7 +380,7 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = command_health()
+        code = command_health(daily_run=True)
     printed = [l.strip() for l in out.getvalue().splitlines()]
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
