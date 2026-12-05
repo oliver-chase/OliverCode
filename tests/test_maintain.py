@@ -20,6 +20,14 @@ from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
 from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
 
 
+def committed_repo(path):
+    """A scratch repo at PATH whose one commit holds a.txt."""
+    repo = scratch_repo(path)
+    (repo / "a.txt").write_text("a")
+    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+    return repo
+
+
 class TestEpicsAndJobPython(Base):
     def test_a_finished_epic_closes_with_fix_and_a_check_only_run_closes_nothing(self):  # #2048
         board = {"repoOwner": "o", "repoName": "r"}
@@ -145,9 +153,7 @@ class TestMemory(Base):
         self.assertNotIn("still running", problem.text)
 
     def test_steps_that_only_checked_removed_nothing(self):
-        repo = scratch_repo(self.root / "app")
-        (repo / "a.txt").write_text("a")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        repo = committed_repo(self.root / "app")
         (repo / "a 2.txt").write_text("a")
         self.levels = [1, 1]
         [problem] = maintain.check_memory((2, "", 0), maintain.check_copies(self.cfg, False))
@@ -284,10 +290,7 @@ class TestLinks(Base):
 
 class TestWorktrees(Base):
     def make(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        (repo / "a.txt").write_text("a")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        repo = committed_repo(self.root / "app")
         wt = temp_dir(self) / "wt"
         git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
         shutil.rmtree(wt)
@@ -304,10 +307,7 @@ class TestWorktrees(Base):
 
 class TestBranches(Base):
     def make(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        (repo / "a.txt").write_text("a")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
+        repo = committed_repo(self.root / "app")
         git(repo, "branch", "-M", "main")
         git(repo, "branch", "done")  # at main's tip, so merged
         git(repo, "checkout", "-q", "-b", "old")
@@ -381,11 +381,7 @@ class TestIcloud(Base):
 
 class TestCopies(Base):
     def make(self):
-        repo = self.root / "app"
-        scratch_repo(repo)
-        (repo / "a.txt").write_text("a")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
-        return repo
+        return committed_repo(self.root / "app")
 
     def test_identical_copy_is_deleted_and_older_copy_is_archived(self):
         repo = self.make()
