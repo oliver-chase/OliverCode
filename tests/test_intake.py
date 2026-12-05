@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -542,6 +543,9 @@ class TestBugIntake(unittest.TestCase):
             body = intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
             self.assertEqual([], check_body(body, files=True, blocker=True, fit=True))
             self.assertEqual(1, body.count("Fit:"))
+        for form in ("**Blocked by:** #12", "- Blocked by: #12", "Blocked by: none."):  # #2148: the drain's pattern reads the same lines
+            with self.subTest(form=form):
+                self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, blocker=True, fit=True))
 
     def test_a_staging_ci_story_is_p1_and_others_p2(self):
         self.assertIn("Priority: P1.", intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])
