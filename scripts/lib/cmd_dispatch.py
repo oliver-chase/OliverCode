@@ -40,6 +40,7 @@ HEADLESS_RULES = """Builder rules:
 - Extend the function or file the story names, and add no module, command, file or config the story does not ask for
 - Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
 - Test each behavior once: where an existing test reaches it, add the assertion or a subTest row to that test and write no new test function. Where an assertion already proves a scenario, add no test and name that assertion in your summary
+- A scenario that changes a message or a document or removes code is proven by a command's real output, such as a search that finds no trace, so write no test for it. A story that only deletes, merges or audits adds no test, and its report needs only that search plus the passing suite. Write a test only for logic a later change could break
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 - Land lean. Avoid: {bloat}. The reader names each added line that matches\n{check}- Report the branch and the commits
