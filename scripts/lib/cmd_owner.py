@@ -131,30 +131,9 @@ def mark_gone(item_id: int) -> None:
     _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
 
 
-# A repeat gate block is reported by maintain and never queued for the owner, since no owner decision settles it (#1569).
-REPORT_ONLY_STEPS = ("maintain blocker:",)
-REPORT_ONLY_REASON = "a repeat gate block stays in the maintenance report (#1569)"
-
-
-def _retire_reason(item: dict) -> str:
-    """Why an open item is closed without the owner's answer, or "" when it is still the owner's to act on."""
-    step = str(item.get("step", ""))
-    if step.startswith(REPORT_ONLY_STEPS):
-        return REPORT_ONLY_REASON
-    return ""
-
-
 def open_items() -> list[dict]:
-    """The open steps the owner still has to act on. An item retired by _retire_reason is left out even before retire_removed closes it."""
-    return [i for i in items() if i["status"] == "open" and not _retire_reason(i)]
-
-
-def retire_removed() -> int:
-    """Close each open item that no longer belongs in the queue, once, with the reason it was closed. Returns how many it closed (#1569)."""
-    gone = [(i, _retire_reason(i)) for i in items() if i["status"] == "open" and _retire_reason(i)]
-    for item, reason in gone:
-        close(item["id"], reason)
-    return len(gone)
+    """The open steps the owner still has to act on."""
+    return [i for i in items() if i["status"] == "open"]
 
 
 def queue_denied(session: str, key: str, step: str, command: str, error: str, resolve: dict) -> dict | None:

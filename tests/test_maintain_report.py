@@ -63,7 +63,6 @@ class TestOwnerLines(Base):
     def test_a_line_stays_while_its_problem_is_reported_and_closes_once_when_it_is_gone(self):
         for step in ("health", "tidy", "branches"):
             self.daily(**{step: [maintain.Problem(step, "still there")]})
-            self.assertEqual(0, cmd_owner.retire_removed())
             self.assertEqual([f"maintain {step}: still there"], [i["step"] for i in cmd_owner.open_items()])
             self.daily()
             self.assertEqual([], self.lines(), step)
