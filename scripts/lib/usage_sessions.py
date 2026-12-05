@@ -1,7 +1,6 @@
 """Finds the transcripts under ~/.claude/projects, for the scheduled-task spend report (#782), and sums one inside a time window for a chat landing (#1533) and a timed-out headless run (#1553),
-or all of them inside each of several windows for `status usage` (#1608). For a window's split it prices chat replies from RATES and times each session (#1661).
-It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815), and counts each window's chat steps
-and summaries for `status usage` (#1817)."""
+or splits them by window for the heads down report (#1608). For a window's split it prices chat replies from RATES and times each session (#1661).
+It also prices each session's replies since midnight for the daily spend warning, reading only what is new (#1815)."""
 
 from __future__ import annotations
 
@@ -117,56 +116,9 @@ def _recent(projects: Path, oldest: float, earliest: list, failed: list):
                 yield path
 
 
-def summaries(path: Path) -> list[float]:
-    """The time of each summary Claude Code wrote into a transcript in place of older messages: its compact boundary lines (#1817). Raises OSError."""
-    times = []
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if '"compact_boundary"' in line:
-                try:
-                    times.append(iso_epoch(json.loads(line)["timestamp"]))
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
-    return times
-
-
 def _window_of(windows: list[tuple[float, float]], at: float) -> int | None:
     """The index of the (start, end) window holding AT, start included and end not, or None."""
     return next((i for i, (start, end) in enumerate(windows) if start <= at < end), None)
-
-
-def usage_in(windows: list[tuple[float, float]], projects: Path | None = None, logged: set | frozenset = frozenset()) -> tuple[list[dict], list[dict], float | None, int]:
-    """Every transcript on this computer summed inside each (start, end) window, start included and end not: the four token counts, each message id once across
-    all files, since a resumed session copies earlier messages into its own. Also each window's chat figures, for the sessions not in LOGGED (the builders):
-    {"steps": replies that record tokens, "priced": those with a rate, "dollars": their API-price dollars, "summaries": compact boundaries (#1817)}. Also the
-    earliest time the transcripts cover, None when there are none, and how many files or folders could not be read. A file last written before every window
-    is not opened. A builder's copy of a message is counted first, so a chat holding the same message adds nothing."""
-    projects = projects or claude_dir() / "projects"
-    totals = [dict.fromkeys(TOKENS, 0) for _ in windows]
-    chats = [{"steps": 0, "priced": 0, "dollars": 0.0, "summaries": 0} for _ in windows]
-    seen, earliest, failed = set(), [float("inf")], []
-    for path in sorted(_recent(projects, min(start for start, _ in windows), earliest, failed), key=lambda p: _session(p) not in logged):
-        builder = _session(path) in logged
-        try:
-            for at, message, _ in messages(path):
-                earliest[0] = min(earliest[0], at)
-                i = _window_of(windows, at)
-                if i is None or (message.get("id") and message["id"] in seen):
-                    continue
-                seen.add(message.get("id"))
-                _add(totals[i], message)
-                if not builder and any(message["usage"].get(field) for field in TOKENS.values()):  # a reply with no token is one the CLI wrote itself
-                    chat, dollars = chats[i], price(message)
-                    chat["steps"] += 1
-                    if dollars is not None:
-                        chat["priced"], chat["dollars"] = chat["priced"] + 1, chat["dollars"] + dollars
-            for at in () if builder else summaries(path):
-                i = _window_of(windows, at)
-                if i is not None:
-                    chats[i]["summaries"] += 1
-        except OSError as err:
-            failed.append(err)
-    return totals, chats, earliest[0] if earliest[0] < float("inf") else None, len(failed)
 
 
 def _session(path: Path) -> str:
@@ -179,8 +131,7 @@ def split_in(windows: list[tuple[float, float]], logged: set[str], repo_of, proj
     LOGGED, its subagents included. Each of its replies counts under REPO_OF(its folder), and one in no repo is left out; a reply with no rate adds None to
     dollars. A LOGGED session gives its seconds only, since the run log holds its tokens and cost. Seconds are the gaps between a transcript's replies up to
     IDLE_SECONDS. A message counts once, under a LOGGED session when one holds it. Also the sessions with a transcript written since the first window began, then
-    the time and failures
-    that usage_in returns."""
+    the earliest time the transcripts cover (None when there are none) and how many files or folders could not be read."""
     projects = projects or claude_dir() / "projects"
     found = [{"chats": {}, "seconds": {}} for _ in windows]
     owner, earliest, failed = {}, [float("inf")], []
