@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import launchd
-from lib import live_copy as _live_copy
 from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, setting, voice_file
 
@@ -633,7 +632,7 @@ def command_install(oc_root: Path) -> int:
     Every exit writes one `install` row to the run log with the exit code and, on a failure, a fixed word for the step: the one
     that raised or stopped install, else the first that failed while install went on.
     """
-    at, failed = ["live-copy"], []  # the step in progress, and each step that failed while install went on
+    at, failed = ["python"], []  # the step in progress, and each step that failed while install went on
     code = None  # stays None when a step raises
     try:
         code = _install(oc_root, at, failed)
@@ -646,10 +645,6 @@ def command_install(oc_root: Path) -> int:
 
 def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     """The steps of command_install. Each names itself in at[0] as it starts, and adds its word to `failed` when it fails and install goes on."""
-    live = _live_copy.problem(oc_root)
-    if live:
-        print(f"  [FAIL] {live}")
-        return 1
     from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem
     at[0] = "python"
     if sys.version_info[:2] < MIN_PYTHON:

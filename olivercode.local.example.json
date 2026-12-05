@@ -9,9 +9,6 @@
   "designFile": null,
   "engineBranch": null,
   "fleetRegistry": null,
-  "liveCopies": {
-    "~/path/a-running-bot-reads": "~/path/to/its-agent-copy"
-  },
   "maxBuilders": null,
   "maxHelpers": null,
   "otherDeviceOwners": ["another-devices-github-org"],
