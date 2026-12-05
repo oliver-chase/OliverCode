@@ -5,14 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from lib import claude_settings as _claude_settings
-from lib.cmd_guide import SETTING_LINES
 from lib import launcher as _launcher
 from lib.health_checks import (
     _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_standards, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
     _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder, _check_temp_folder,
     _check_memory_link, role_line, _check_long_claude, _check_pressure, _check_auto_compact, _check_chat_start,
 )
-from lib.local_config import OC_ROOT, claude_dir as _claude_dir, load_local as _load_local
+from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 from lib.local_config import private_repos as _private_repos
 from lib.local_config import skills_root as _skills_root
 from lib import repo_state as _repo_state
@@ -23,13 +22,6 @@ def spent_worktree_lines() -> list[str]:
     from lib import placement
     return [f"spent worktree {w.path} is clean and its commits are on main. Remove it with `git -C {w.common} worktree remove {w.path}`; `olivercode maintain --fix` removes it nightly"
             for w in placement.worktrees() if w.merged and not w.dirty]
-
-
-def left_off_line() -> str:
-    """One line that names each feature setting with no saved value and what it would do, or "" when both are saved (#1674)."""
-    saved = _load_local()
-    left = [f"{key} ({SETTING_LINES[key]})" for key in ("allowedAuthors", "auditMode") if key not in saved]
-    return f"Left off: {'; '.join(left)}. `olivercode guide tour` lists every feature and setting" if left else ""
 
 
 class _HealthTally:
@@ -82,8 +74,6 @@ def command_health() -> int:
     print("OliverCode Health Check")
     print("=" * 40)
     print(f"  [INFO] {role_line()}")
-    if left_off := left_off_line():
-        print(f"  [INFO] {left_off}")
     t = _HealthTally()
 
     t.add(*_check_python())
