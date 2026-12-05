@@ -637,7 +637,7 @@ def check_suite(fix: bool, root: Path | None = None, record: Path | None = None,
 
 
 def check_failure_gaps(fix: bool) -> list[Problem]:
-    """A gate blocked 3 or more times is reported with its reason and latest time. It files no story and writes no list. A stale worktree's
+    """A gate blocked 3 or more times, latest within 24 hours, is reported with its reason and latest time. It files no story and writes no list. A stale worktree's
     hooks are the hooks step's alone (check_worktree_hooks), so this step does not repeat them. A read that fails is reported."""
     if not fix:
         return []
