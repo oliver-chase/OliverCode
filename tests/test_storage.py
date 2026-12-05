@@ -32,6 +32,7 @@ class Case(unittest.TestCase):
         self.patch(mock.patch.dict(os.environ, git_env(HOME=str(self.user), OLIVERCODE_HOME=str(self.home), OLIVERCODE_LOCAL_CONFIG=str(self.settings),
                                                        OLIVERCODE_FAILURE_LOG=str(self.home / "failures.log")), clear=True))
         self.held = self.patch(mock.patch.object(run_scope, "held", return_value=set()))
+        self.free = self.patch(mock.patch.object(storage, "free_bytes", return_value=100 * GB))  # room by default, so no test reads the real disk
 
     def patch(self, patcher):
         started = patcher.start()
@@ -256,6 +257,18 @@ class Sizes(Case):
         self.assertTrue(all(p.exists() for p in new))
         self.assertFalse(any(p.exists() for p in old))
 
+    def test_under_the_floor_after_the_cleanups_one_line_says_builders_cannot_start_and_names_the_three_largest(self):
+        self.free.return_value = 9 * GB
+        self.file(self.user / ".npm" / "a", "x" * 5000)
+        scratch = self.file(self.base / f"claude-{os.getuid()}" / "a", "x" * 3000).parent
+        self.file(self.user / ".cache" / "a", "x" * 1000)  # the smallest of four, so it is not named
+        self.file(self.repos / "shop" / "__pycache__" / "a.pyc", "x" * 2000)
+        [cannot] = [p.text for p in storage.sizes(self.repos) if p.text.startswith("Builders cannot start")]
+        self.assertEqual(f"Builders cannot start: the disk that holds the worktrees has 9.0 GB free, under 10.0 GB. Largest measured: "
+                         f"package or tool cache: {self.user / '.npm'} 4.9 KB; Claude Code scratchpads: {scratch} 2.9 KB; "
+                         f"Python cache folders: 1 under {self.repos} 2.0 KB",
+                         cannot)
+
     def test_nothing_that_exists_means_no_line(self):
         self.home.rmdir()
         self.assertEqual([], storage.sizes(self.repos))
@@ -322,6 +335,14 @@ class ToolCaches(Case):
         self.assertEqual(found[0].text, found[0].removed)
         self.assertTrue((storage.tool_cache("pip") / "big").exists())  # only the tool deletes: the fake pip left its file
         self.assertEqual(0, quiet(maintain.report, found, True)[0])
+
+    def test_under_the_floor_a_chosen_cache_is_cleared_whatever_its_size_and_the_line_gives_the_free_space(self):
+        self.cache("npm", 1024)
+        self.choose("npm")
+        self.free.side_effect = [9 * GB, 14 * GB]  # read before the cleanup, then after it
+        [found] = storage.clear_tool_caches(True)
+        self.assertEqual(["npm cache clean --force"], self.ran())
+        self.assertEqual("npm cache: 1.0 KB before and 0 B after `npm cache clean --force`; free space 9.0 GB before and 14.0 GB after", found.text)
 
     def test_only_a_chosen_tool_over_2_gb_is_cleared(self):
         self.cache("npm")

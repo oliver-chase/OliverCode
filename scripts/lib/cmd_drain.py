@@ -38,7 +38,6 @@ FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder be
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
 HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
-DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
@@ -221,11 +220,11 @@ def low_disk(io, state: dict, say=print) -> str:
     """The free space, such as '4.2 GB', while it is under DISK_FLOOR, else "". The first time a run finds it so, the removals run once and the space
     is read again. A read that fails counts as room."""
     free = io.free_space()
-    if free is not None and free < DISK_FLOOR and not state.get("disk_cleared"):
+    if free is not None and free < storage.DISK_FLOOR and not state.get("disk_cleared"):
         state["disk_cleared"] = True
         clear_leftovers(io, say)
         free = io.free_space()
-    return storage.readable(free) if free is not None and free < DISK_FLOOR else ""
+    return storage.readable(free) if free is not None and free < storage.DISK_FLOOR else ""
 
 
 def limit_stop(state: dict) -> str:
@@ -512,11 +511,7 @@ class Io:
 
     def free_space(self) -> int | None:
         """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read."""
-        folder = placement_config().worktrees
-        try:  # before the first worktree the folder is missing, so its nearest parent names the disk
-            return shutil.disk_usage(next((p for p in (folder, *folder.parents) if p.exists()), folder)).free
-        except OSError:
-            return None
+        return storage.free_bytes()
 
     def clear_leftovers(self) -> list:
         """Remove what runs leave on the disk, and return storage's problem lines."""
@@ -1529,7 +1524,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if (todo or held_since) and (free := low_disk(io, state, say)):
                 state["disk"] = free
                 if not low:
-                    say(f"No builder starts: the disk that holds the worktrees has {free} free, under {storage.readable(DISK_FLOOR)}.")
+                    say(f"No builder starts: the disk that holds the worktrees has {free} free, under {storage.readable(storage.DISK_FLOOR)}.")
             low = state.get("disk", "")
             if (todo or held_since) and not low:  # a base check writes a worktree, so a nearly full disk gets none
                 counts = len(state["closed"]), len(state.get("base", ()))

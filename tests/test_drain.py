@@ -2839,7 +2839,7 @@ class DiskAndLeftovers(unittest.TestCase):
         free, short_reads, seen, build = [20 * GB], [], {}, io.build
 
         def read():
-            if free[0] < cmd_drain.DISK_FLOOR:
+            if free[0] < storage.DISK_FLOOR:
                 short_reads.append(1)
             return free[0]
 
