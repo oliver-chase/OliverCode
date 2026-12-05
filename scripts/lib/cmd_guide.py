@@ -83,7 +83,6 @@ JOBS = {
 SETTING_LINES = {
     "addAllowRules": "False keeps install from adding the session tools to permissions.allow; rules an earlier install added stay",
     "allowOutside": "Checkouts that `olivercode place` allows to stay outside repoRoot",
-    "auditMode": "Lets an audit fix what it finds: full runs with no prompt and gated asks once first",
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
