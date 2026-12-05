@@ -125,13 +125,6 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
     return False
 
 
-def _gaps(path: Path) -> list:
-    """The repo's setup gaps, without skipped checks and those its contract records an unexpired exception for."""
-    from lib import health_checks
-    granted = health_checks.contract_exceptions(path)
-    return [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
-
-
 def _body(path: Path, gaps: list, epic: int) -> str:
     lines = [f"- {gap.requirement}: {gap.why}. Fix: `{gap.fix}`" for gap in gaps]
     return (f"Daily maintenance finds {path} short of the repo standards in docs/CONTRACT.md, so its repair needs a story to cite:\n\n"
@@ -142,11 +135,10 @@ def _body(path: Path, gaps: list, epic: int) -> str:
 def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | None:
     """File one repair story for the setup gaps, under the repo's errorEpic, and return the number of the filed or already open one.
     A missing epic is named by its config key, and a repo OliverCode may not write in by the reason (#1744)."""
-    from lib.local_config import OC_ROOT
     if not gaps:
         return None
     asked: dict = {}
-    found = intake.epic_of(path, OC_ROOT, asked=asked) if intake.has_backlog_config(path) else None
+    found = intake.epic_of(path, local_config.OC_ROOT, asked=asked) if intake.has_backlog_config(path) else None
     if found and found[2] == "refused":
         problems.append(_problem(f"{path.name}: {len(gaps)} setup gap(s) and no repair story is filed: {asked[found[0], path]}"))
         return None
@@ -293,17 +285,17 @@ def _problem(text: str, fixable: bool = False, fixed: bool = False):
 def check(cfg, fix: bool) -> list:
     """The daily repair of every adopted repo: its fast-forward, its repair story, its setup files, then its hook files and runner copy.
     Each repo is reported as fixed or reported."""
-    from lib import cmd_fleet
-    from lib.health_checks import Gap
+    from lib import cmd_fleet, health_checks
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
     templates = repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
     for path in adopted(cfg):
         held = _fast_forward(path, fix, problems)
-        gaps = _gaps(path)
+        granted = health_checks.contract_exceptions(path)  # the setup gaps without skipped checks and those with an unexpired exception
+        gaps = [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
         plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
         if plan.due:
-            gaps.append(Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
+            gaps.append(health_checks.Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)
         if not held:  # a commit would stop the accepting pull from fast-forwarding
             _repair(path, gaps, story, fix, problems)
