@@ -47,7 +47,7 @@ Every claim is checked against the code, and the code wins.
 - **Protections are never cut.** A finding that would delete trust-boundary validation, data-loss error handling, a security check or an accessibility attribute is dropped as a protection and never filed
 - **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `python3 $OC/skills/audit/scripts/sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
 
-**Usage evidence.** For each command, scheduler, gate, flag, setting or skill ask "has it ever run?" and record evidence a person could check: an installed job (`ls ~/Library/LaunchAgents`, `crontab -l`), a state or log file, a registered repo, a commit or release that used it, or a nonzero count in a log. A part referenced only by docs, its own tests or an unfilled registry entry counts as unused. Then check these:
+**Usage evidence.** A named cut request runs `cut.md`. For each command, scheduler, gate, flag, setting or skill ask "has it ever run?" and record evidence a person could check: an installed job (`ls ~/Library/LaunchAgents`, `crontab -l`), a state or log file, a registered repo, a commit or release that used it, or a nonzero count in a log. A part referenced only by docs, its own tests or an unfilled registry entry counts as unused. Then check these:
 
 - **Setting no machine has on.** A settings file leaves a setting at its default and code runs only when it is set: report the setting, the lines of code and tests behind it, and the owner's question, turn it on or remove it
 - **Job that runs and changes nothing.** For each cleanup or repair step, count its logged runs and the runs that changed something. A step that ran while what it cleans kept growing is a finding: name the step, how often it ran, how often it changed something and what it left behind
@@ -110,7 +110,7 @@ Decide first whether the target should be shareable, from what it is, and record
 
 ## 11. Leftovers: old versions
 
-Code, config, docs and tests that still serve a replaced version. The scan and the six kinds are in `leftovers.md`.
+Code, config, docs and tests that still serve a replaced version. The scan and the six kinds are in `leftovers.md`, and a path a later story took over is read in `cut.md`.
 
 - Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal
 - A fallback for a record a user may still hold, or a mode a live caller still selects, is dropped and the report names what kept it

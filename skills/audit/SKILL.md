@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files every fix with a priority, and fixes them only when asked to audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable', 'pressure test this plan', 'find leftovers', 'what's outdated' or 'remove old versions'."
+description: "The one audit for anything: a repo, suite, skill family, docs, commit range or plan. Verifies each finding against the code, files every fix with a priority, and fixes them only when asked to audit and fix. Trigger on 'audit this', 'QA this', 'review tonight's work', 'are the docs accurate', 'audit my skills', 'audit my Claude config', 'is this over-engineered', 'is this shareable', 'pressure test this plan', 'find leftovers', 'what's outdated', 'remove old versions', 'do a cut', 'what can we cut' or 'audit for cuts'."
 ---
 
 # Audit
@@ -32,6 +32,7 @@ Load the file of the route the request names. A request that fits two routes run
 | This session's work, a commit range, "QA this" | Changes | `references/changes.md` |
 | A plan file, or a plan about to run | Plan | `references/plan.md` |
 | "Find leftovers", "what's outdated" or "remove old versions" | Leftovers: old versions and script candidates | `references/leftovers.md` |
+| "Do a cut", "what can we cut" or "audit for cuts" | Cut pass, in any git repo | `references/cut.md` |
 | "Security audit" | Security: proven boundary crossings only | `references/security.md` |
 
 The whole-target, skills, docs, changes and leftovers routes also load `references/lenses.md`, and the whole-target route also loads `references/leftovers.md`. The plan and security routes load neither. A target with a user interface also loads `references/frontend-ux.md`.
