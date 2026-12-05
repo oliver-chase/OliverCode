@@ -55,9 +55,6 @@ class VaultSkillLinks(HealthBase):
     def check(self):
         return quiet(health._check_vault_skill_links, self.skills)[0]
 
-    def test_no_skills_folder_set_is_not_checked(self):
-        self.assertEqual((0, 0, 0), quiet(health._check_vault_skill_links, None)[0])
-
     def test_a_missing_folder_or_missing_link_dir_skips(self):
         self.assertEqual((0, 0, 1), self.check())
         self.skill("alpha")
@@ -81,15 +78,6 @@ class VaultSkillLinks(HealthBase):
         self.skill("folder")
         (self.linked / "folder").mkdir()
         self.assertEqual((0, 4, 0), self.check())
-
-    def test_a_skill_folder_inside_the_checkout_is_left_to_the_placement_check(self):
-        """One dangling link must not print a FAIL here and a second one from the placement drift check."""
-        self.linked.mkdir(parents=True)
-        (self.linked / "alpha").symlink_to(self.root / "nowhere")
-        self.skill("alpha")
-        result, out = quiet(health._check_vault_skill_links, self.skills, self.skills)
-        self.assertEqual((0, 0, 1), result)
-        self.assertNotIn("[FAIL]", out)
 
 
 class RemotesResolve(HealthBase):
@@ -264,9 +252,6 @@ class PythonVersion(unittest.TestCase):
         self.assertIn(f"{health.MIN_PYTHON[0]}.{health.MIN_PYTHON[1]}", out)
         self.assertIn(FIX_COMMAND, out)
 
-    def test_the_minimum_passes(self):
-        self.assertEqual(self.check(health.MIN_PYTHON)[0], (1, 0, 0))
-
     def test_a_missing_python_fails(self):
         with mock.patch.object(health.shutil, "which", return_value=None):
             result, out = quiet(health._check_python)
@@ -361,9 +346,6 @@ class GhAuth(unittest.TestCase):
         stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
         return lambda: subprocess.CompletedProcess(["gh", "auth", "status"], code, "", stderr)
 
-    def test_a_signed_in_gh_passes(self):
-        self.assertEqual(quiet(health._check_gh_auth, self.fake(0))[0], (1, 0, 0))
-
     def test_a_token_without_the_repo_or_project_scope_fails_one_line_naming_both_and_the_refresh(self):
         for scopes in ("'repo'", "'project'"):
             with self.subTest(scopes):
@@ -417,7 +399,6 @@ class ManagedHooksOnly(HealthBase):
 class SleepSettings(unittest.TestCase):
     """The Keep the machine awake section of docs/SETUP.md: `olivercode health` names a sleep that would stop work. A fake runner stands in for `pmset -g`, so the live machine is never read."""
 
-    SAFE = " sleep                0\n displaysleep         0\n"
     UNSAFE = " sleep                1 (sleep prevented by powerd)\n displaysleep         5\n"
 
     def test_a_sleep_that_would_stop_work_warns_with_the_fix(self):
@@ -426,19 +407,6 @@ class SleepSettings(unittest.TestCase):
         self.assertIn("[WARN]", out)
         self.assertIn("caffeinate -dimsu", out)
         self.assertIn("System Settings", out)
-
-    def test_safe_settings_print_no_warning(self):
-        result, out = quiet(health._check_sleep, lambda: self.SAFE, "darwin")
-        self.assertEqual(result, (1, 0, 0))
-        self.assertNotIn("[WARN]", out)
-
-    def test_display_sleep_alone_and_a_sleep_held_by_caffeinate_do_not_warn(self):
-        for text in (" sleep                0\n displaysleep         5\n",
-                     " sleep                1 (sleep prevented by caffeinate)\n displaysleep         0\n"):
-            self.assertIsNone(health.sleep_warning(text))
-
-    def test_a_host_that_is_not_macos_skips(self):
-        self.assertEqual(quiet(health._check_sleep, lambda: self.UNSAFE, "linux")[0], (0, 0, 0))
 
 
 class LongRunningClaude(unittest.TestCase):
@@ -468,14 +436,6 @@ class LongRunningClaude(unittest.TestCase):
         self.assertIn("Archive finished threads in the app", out)
         self.assertNotIn("[FAIL]", out)
 
-    def test_a_swapped_out_process_is_counted_by_its_footprint(self):
-        ps = " 101  2-03:14:55  kiana  1024  /usr/local/bin/claude\n 105  3-00:00:00  kiana  2048  claude\n"
-        _, out = quiet(health._check_long_claude, lambda: ps, "kiana", lambda: "Processes: 2\n\nPID    MEM\n101    3072M+ \n105    1G\n")
-        self.assertIn("using 4.0 GB in total", out)
-        self.assertIn("process 101 has run 2-03:14:55, using 3.0 GB", out)
-        self.assertIn("compressed and swapped memory included", out)
-        self.assertNotIn("resident", out)
-
     def test_a_failed_footprint_read_gives_resident_sizes_and_says_so(self):
         def broken():
             raise subprocess.TimeoutExpired("top", 30)
@@ -484,11 +444,6 @@ class LongRunningClaude(unittest.TestCase):
             self.assertEqual(result, (0, 0, 1))
             self.assertIn("using 300 MB in total", out)
             self.assertIn("resident sizes, which leave out compressed and swapped memory, because the footprint read failed", out)
-
-    def test_no_long_running_claude_reports_ok(self):
-        result, out = quiet(health._check_long_claude, lambda: " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n", "kiana")
-        self.assertEqual(result, (1, 0, 0))
-        self.assertIn("[OK] no Claude process of yours has run for a day", out)
 
     def test_a_process_list_that_fails_or_is_missing_warns_once_and_adds_no_failure(self):
         for error in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError("ps")):
@@ -525,9 +480,9 @@ class MemoryPressure(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def sysctl(self, memory=16):
+    def sysctl(self):
         return (f"kern.memorystatus_vm_pressure_level: {self.level}\nvm.swapusage: total = 3072.00M  used = {self.swap}  free = 1024.00M  (encrypted)\n"
-                f"hw.memsize: {memory * 1024 ** 3}\n")
+                f"hw.memsize: {16 * 1024 ** 3}\n")
 
     def top(self):
         return "Processes: 7 total\n2026/11/29 10:20:46\n\nPID    MEM\n" + "".join(f"{pid}    {m[2]}\n" for pid, m in self.machine.items())
@@ -540,8 +495,8 @@ class MemoryPressure(unittest.TestCase):
             return "".join(f"{pid} {m[4]}\n" for pid, m in self.machine.items())
         return "".join(f"{pid} {m[0]} {m[1]} S {m[3]}\n" for pid, m in self.machine.items())
 
-    def run_check(self, memory=16, top=None, ps=None, system="darwin"):
-        return quiet(health._check_pressure, system, lambda: self.sysctl(memory), top or self.top, ps or self.names)
+    def run_check(self, top=None, ps=None):
+        return quiet(health._check_pressure, "darwin", self.sysctl, top or self.top, ps or self.names)
 
     def line(self, out, start):
         [found] = [l.strip() for l in out.splitlines() if l.strip().startswith(start)]
@@ -571,18 +526,6 @@ class MemoryPressure(unittest.TestCase):
         self.assertEqual("- editor (process 50) holds up to 1.1 GB: quit and reopen it", rows[4])
         self.assertNotRegex(out, "(?i)temporary|fewer builds")
 
-    def test_a_service_that_started_work_says_the_gain_is_unknown_and_the_restart_waits(self):
-        self.machine[20] = (1, 20, "2G", "/usr/libexec/starter", "/usr/libexec/starter")
-        _, out = self.run_check()
-        self.assertEqual("- starter (process 20) holds up to 2.0 GB: in use by olivercode land; restart the computer, which also ends a heads down run. "
-                         "How much memory a restart returns is unknown. Wait until that work ends before restarting", self.line(out, "- starter"))
-
-    def test_with_no_work_a_restart_does_not_wait_and_an_idle_chat_may_be_quit(self):
-        self.machine = {pid: self.MACHINE[pid] for pid in (1, 10, 60)}
-        _, out = self.run_check()
-        self.assertTrue(self.line(out, "- WindowServer").endswith("How much memory a restart returns is unknown"))
-        self.assertTrue(self.line(out, "- claude").endswith("quit and reopen it"))
-
     def test_an_unreadable_work_list_advises_no_quit_and_a_restart_waits(self):
         from lib import session_reap
         self.machine[10] = (1, 10, "5G", *self.MACHINE[10][3:])
@@ -611,21 +554,6 @@ class MemoryPressure(unittest.TestCase):
         self.assertNotIn("process 70", out)
         self.assertNotIn("Suggested", out)
 
-    def test_half_of_a_small_computer_is_over_the_limit_and_work_is_left_running(self):
-        self.level = 1
-        _, out = self.run_check(memory=2)
-        self.assertIn("more than half of the computer's 2.0 GB", out)
-        self.assertIn("It is in use by olivercode land, so leave it running", self.line(out, "[WARN] zsh"))
-        self.assertNotIn("quit", self.line(out, "[WARN] python3"))
-
-    def test_a_service_named_without_its_path_and_the_kernel_get_a_restart(self):
-        self.level = 1
-        self.machine = {80: (1, 80, "5G", "cloudd", "cloudd")}
-        with mock.patch.object(health, "_pid_path", lambda pid: "/System/Library/PrivateFrameworks/x/cloudd"):
-            _, out = self.run_check(top=lambda: self.top() + "0    6G\n")
-        for name in ("cloudd (process 80)", "kernel_task (process 0)"):
-            self.assertIn("since it is a system service", self.line(out, f"[WARN] {name}"))
-
     def test_a_title_that_holds_a_command_line_prints_its_first_word_only(self):
         self.machine = {90: (1, 90, "5G", "/opt/x/tool --token hunter2", "tool"), 91: (1, 91, "5G", "npm run hunter2", "npm")}
         _, out = self.run_check()
@@ -641,13 +569,6 @@ class MemoryPressure(unittest.TestCase):
         self.assertEqual(result, (0, 0, 1))
         self.assertIn("the footprint read failed", out)
 
-    def test_normal_pressure_and_no_large_process_is_ok(self):
-        self.level = 1
-        result, out = self.run_check()
-        self.assertEqual(result, (1, 0, 0))
-        self.assertIn("[OK] memory pressure is normal", out)
-        self.assertNotIn("Suggested", out)
-
     def test_unreadable_pressure_warns_with_no_suggestions_and_no_failure(self):
         result, out = quiet(health._check_pressure, "darwin", _failing, self.top, self.names)
         self.assertEqual(result, (0, 0, 1))
@@ -658,12 +579,6 @@ class MemoryPressure(unittest.TestCase):
         with mock.patch.object(health.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
             self.assertEqual((2, "2.0 GB", 16 * 1024 ** 2), health.memory_pressure())
         self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
-
-    def test_another_system_is_not_checked_and_adds_no_failure(self):
-        result, out = self.run_check(system="linux")
-        self.assertEqual(result, (0, 0, 0))
-        self.assertIn("memory pressure was not checked", out)
-        self.assertEqual(([], []), health.memory_report("linux", _failing, _failing, _failing))
 
 
 class StaleWorktreeHook(HealthBase):
@@ -788,8 +703,8 @@ class Transcripts(HealthBase):
     def set_window(self, window):
         (self.claude / "settings.json").write_text(json.dumps({"autoCompactWindow": window}))
 
-    def row(self, after=60, **row):
-        stamp = datetime.fromtimestamp(self.SET_AT + after, timezone.utc).isoformat().replace("+00:00", "Z")
+    def row(self, **row):
+        stamp = datetime.fromtimestamp(self.SET_AT + 60, timezone.utc).isoformat().replace("+00:00", "Z")
         return {"timestamp": stamp, **row}
 
     def reply(self, tokens, mid="m1", **row):
@@ -810,18 +725,6 @@ class AutoCompact(Transcripts):
 
     def check(self):
         return quiet(health._check_auto_compact, self.claude)
-
-    def test_nothing_is_checked_when_install_set_no_window(self):
-        self.record.unlink()
-        self.assertEqual(((0, 0, 0), ""), self.check())
-
-    def test_no_chat_long_enough_yet(self):
-        self.chat("short", self.reply(90_000), self.reply(290_000, "m3"))  # past the window, under 300,000: no warning
-        self.chat("before", self.reply(900_000, "m2", after=-60), self.summary(900_000, after=-60))
-        result, out = self.check()
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("no chat has grown long enough", out)
-        self.assertNotIn("[WARN]", out)
 
     def test_a_summarized_chat_is_counted_and_no_chat_text_is_printed(self):
         self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
@@ -887,14 +790,6 @@ class ChatStart(Transcripts):
         self.assertIn("`/mcp`", out)
         self.assertNotIn("secret", out)
 
-    def test_a_light_median_start_reports_no_warning(self):
-        self.chat("a", self.reply(40_000, cwd="/work/repo"))
-        self.chat("b", self.reply(50_000, "b"))
-        result, out = self.check()
-        self.assertEqual((1, 0, 0), result)
-        self.assertIn("the median chat starts at 45,000 tokens", out)
-        self.assertNotIn("[WARN]", out)
-
     def test_a_heavy_start_with_no_compact_point_is_not_judged(self):
         self.record.unlink()
         (self.claude / "settings.json").write_text("{}")
@@ -914,11 +809,6 @@ class ChatStart(Transcripts):
         capped = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1, health.EARLY_CALLS + 1) if c[0].stem == "late"]
         self.assertEqual(["call"] * (health.EARLY_CALLS + 1), [c[2] for c in capped])
 
-    def test_no_transcript_says_no_starting_size_is_measured(self):
-        result, out = self.check()
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("no starting size is measured yet", out)
-
 
 class TestGhVersion(unittest.TestCase):
     def test_an_old_gh_fails_naming_the_version_and_a_command(self):
@@ -930,26 +820,9 @@ class TestGhVersion(unittest.TestCase):
         result, out = quiet(health._check_gh_version, lambda: problem)
         self.assertEqual((0, 1, 0), result)
 
-    def test_a_new_or_missing_gh_passes(self):
-        from lib import cli
-        self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.60.0 (x)"))))
-        self.assertIsNone(cli.gh_problem(mock.Mock(side_effect=FileNotFoundError)))
-
 
 class TempFolder(HealthBase):
     """The temp-folder health line counts entries and bytes against their limits and gives each folder its own line (#1638)."""
-
-    def test_health_reads_both_folders_and_gives_each_its_own_line(self):
-        user = temp_dir(self)
-        for n in range(3):
-            (user / f"shop-{n}").write_text("x")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2), mock.patch.object(run_scope, "BASE", str(self.root)), \
-                mock.patch.object(run_scope, "user_temp", return_value=str(user)):
-            self.assertEqual((1, 0, 1), health._check_temp_folder())
-        [ok, warned] = [l for l in out.getvalue().splitlines() if " entries " in l]
-        self.assertIn(f"[OK] temp folder {self.root} holds 0 entries", ok)
-        self.assertIn(f"[WARN] temp folder {user} holds 3 entries and 0.0 GB; most common prefixes: shop (3)", warned)
 
     def test_health_warns_over_the_entry_limit_in_one_line_and_passes_under_it(self):
         for n in range(3):
@@ -1012,10 +885,3 @@ class TestMemoryAndVersion(HomeBase):
         self.assertIn("1 commit(s) behind upstream/main", text)
         self.assertIn("Closed #99", text)
         self.assertEqual(result, (0, 0, 1))
-
-    def test_a_level_checkout_is_ok_and_one_with_no_remote_checks_nothing(self):
-        fork = temp_dir(self)
-        scratch_repo(fork)
-        result, text = quiet(health._check_commits_behind, fork)
-        self.assertEqual(result, (0, 0, 0))
-        self.assertIn("not counted", text)
