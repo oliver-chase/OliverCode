@@ -103,15 +103,17 @@ class FakeGitHub:
         except KeyError as exc:
             return 1, json.dumps({"errors": [{"message": f"not found: {exc}"}]}), ""
 
+    def add_issue(self, title, body="", state="open", association="OWNER", **extra):
+        self.issues.append({"number": next(self.issue_numbers), "title": title, "body": body, "state": state,
+                            "author_association": association, "labels": [], **extra})
+        return self.issues[-1]["number"]
+
     def rest(self, args, stdin):
         if "POST" in args:
             if self.create_fails:
                 return 1, "", "HTTP 500: server error"
             body = json.loads(stdin)
-            number = next(self.issue_numbers)
-            self.issues.append({"number": number, "title": body["title"], "body": body["body"], "state": "open",
-                                "author_association": "OWNER", "labels": []})
-            return 0, json.dumps({"number": number}), ""
+            return 0, json.dumps({"number": self.add_issue(body["title"], body["body"])}), ""
         if self.rest_fails:
             return 1, "", "HTTP 503: unavailable"
         path = args[-1]
@@ -214,17 +216,14 @@ class SetupCase(unittest.TestCase):
         self.repo = scratch_repo(self.tmp / "widgets")
         git(self.repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
         self.fake = FakeGitHub()
-        self.lines = []
         # The card send checks GitHub's saved rate reading; no test reads the live one.
         patch = mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"})
         patch.start()
         self.addCleanup(patch.stop)
 
     def run_setup(self, apply=True, fake=None, **kw):
-        fake = fake or self.fake
         self.lines = []
-        code = backlog_setup.run_setup(self.repo, apply, backlog_setup.Api(fake.runner), out=self.lines.append, **kw)
-        return code
+        return backlog_setup.run_setup(self.repo, apply, backlog_setup.Api((fake or self.fake).runner), out=self.lines.append, **kw)
 
     @property
     def text(self):
@@ -253,10 +252,15 @@ class SetupCase(unittest.TestCase):
         self.fake.add_item(project, "two", Status="In Progress", Priority="P1", Size="S", Work_Type="Story")
         self.fake.add_item(project, "three", Status="Done", Priority="P2", Size="M", Work_Type="Story")
         self.fake.add_item(project, "four", Status="Todo")
-        (self.repo / "docs").mkdir()
         backlog_setup.write_config(self.repo / "docs" / "backlog-config.json",
-                                   backlog_setup.config_from_board(self.fake.projects[project["id"]] | {"owner": "acme"}, "acme", "widgets", None))
+                                   backlog_setup.config_from_board(project, "acme", "widgets", None))
         return project
+
+    def write_inherited_config(self, **extra):
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
+            {"repoOwner": "other-owner", "repoName": "other-repo", "projectOwner": "other-owner", "projectNumber": 15,
+             "projectId": "PVT_x", "fields": {}, **extra}))
 
 
 class TestNewRepo(SetupCase):
@@ -400,12 +404,6 @@ class TestExistingBoard(SetupCase):
         self.assertIn("In Review", self.text)
         self.assertEqual("In Review", self.fake.value_names(project)["five"]["Status"])
 
-    def write_inherited_config(self):
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
-            {"repoOwner": "other-owner", "repoName": "other-repo", "projectOwner": "other-owner", "projectNumber": 15,
-             "projectId": "PVT_x", "fields": {}}))
-
     def test_an_inherited_config_is_never_read_and_a_dry_run_says_apply_replaces_it(self):
         self.write_inherited_config()
         self.run_setup(apply=False)
@@ -530,17 +528,8 @@ class TestErrorEpic(SetupCase):
     TITLE = backlog_setup.ERROR_EPIC_TITLE
     HAND_BODY = "Priority: P1. Size: L. Work type: Epic.\n"
 
-    def add_issue(self, title, state="open", association="OWNER", body="", pull=False):
-        issue = {"number": next(self.fake.issue_numbers), "title": title, "body": body, "state": state,
-                 "author_association": association, "labels": []}
-        if pull:
-            issue["pull_request"] = {}
-        self.fake.issues.append(issue)
-        return issue["number"]
-
     def queued_card(self, number):
-        project = next(iter(self.fake.projects.values()))
-        return self.fake.value_names(project).get(f"issue {number}")
+        return self.fake.value_names(next(iter(self.fake.projects.values()))).get(f"issue {number}")
 
     def test_no_epic_creates_one_whose_body_passes_the_epic_check_and_queues_its_card(self):
         self.assertEqual(0, self.run_setup())
@@ -553,9 +542,7 @@ class TestErrorEpic(SetupCase):
 
     def test_an_existing_key_in_the_tracked_or_local_config_is_kept_and_no_epic_is_looked_up(self):
         self.seed_existing_board()
-        config = self.config()
-        config["errorEpic"] = 42
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(config))
+        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(self.config() | {"errorEpic": 42}))
         self.assertEqual(0, self.run_setup())
         self.assertEqual(42, self.config()["errorEpic"])
         self.assertEqual([], self.fake.issues)
@@ -565,8 +552,8 @@ class TestErrorEpic(SetupCase):
         self.assertEqual([], self.fake.issues)
 
     def test_the_lowest_own_issue_with_the_exact_title_is_reused_open_or_closed(self):
-        self.add_issue(self.TITLE, state="closed")
-        later = self.add_issue(self.TITLE, state="open")
+        self.fake.add_issue(self.TITLE, state="closed")
+        later = self.fake.add_issue(self.TITLE, state="open")
         self.assertEqual(0, self.run_setup())
         self.assertEqual(self.fake.issues[0]["number"], self.config()["errorEpic"])
         self.assertEqual(["closed", "open"], [i["state"] for i in self.fake.issues])
@@ -575,19 +562,19 @@ class TestErrorEpic(SetupCase):
         self.assertIsNone(self.queued_card(self.fake.issues[0]["number"]))
 
     def test_an_outsiders_issue_with_the_title_is_neither_reused_nor_named(self):
-        outsider = self.add_issue(self.TITLE, association="NONE")
+        outsider = self.fake.add_issue(self.TITLE, association="NONE")
         self.assertEqual(0, self.run_setup())
         self.assertNotEqual(outsider, self.config()["errorEpic"])
         self.assertEqual(2, len(self.fake.issues))
         self.assertEqual("open", self.fake.issues[0]["state"])
 
     def test_a_pull_request_with_the_title_is_not_reused(self):
-        pull = self.add_issue(self.TITLE, pull=True)
+        pull = self.fake.add_issue(self.TITLE, pull_request={})
         self.assertEqual(0, self.run_setup())
         self.assertNotEqual(pull, self.config()["errorEpic"])
 
     def test_a_hand_made_open_epic_is_named_and_no_second_one_is_created(self):
-        epic = self.add_issue("Epic: Bugs to fix", body=self.HAND_BODY)
+        epic = self.fake.add_issue("Epic: Bugs to fix", body=self.HAND_BODY)
         self.assertEqual(0, self.run_setup())
         self.assertNotIn("errorEpic", self.config())
         self.assertEqual(1, len(self.fake.issues))
@@ -595,8 +582,8 @@ class TestErrorEpic(SetupCase):
         self.assertIn("docs/backlog-config.json", self.text)
 
     def test_an_outsiders_or_closed_hand_made_epic_is_not_named(self):
-        self.add_issue("Epic: Defects", association="NONE", body=self.HAND_BODY)
-        self.add_issue("Epic: Errors", state="closed", body=self.HAND_BODY)
+        self.fake.add_issue("Epic: Defects", association="NONE", body=self.HAND_BODY)
+        self.fake.add_issue("Epic: Errors", state="closed", body=self.HAND_BODY)
         self.assertEqual(0, self.run_setup())
         self.assertEqual(3, len(self.fake.issues))
         self.assertIn("errorEpic", self.config())
@@ -609,16 +596,13 @@ class TestErrorEpic(SetupCase):
         self.assertIn("cannot push to acme/widgets", self.text)
 
     def test_an_inherited_config_errorEpic_is_not_carried_over(self):
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps(
-            {"repoOwner": "other-owner", "repoName": "other-repo", "projectOwner": "other-owner", "projectNumber": 15,
-             "projectId": "PVT_x", "fields": {}, "errorEpic": 7}))
+        self.write_inherited_config(errorEpic=7)
         self.assertEqual(0, self.run_setup())
         self.assertNotEqual(7, self.config()["errorEpic"])
         self.assertEqual(1, len(self.fake.issues))
 
     def test_a_dry_run_with_an_existing_epic_names_its_number(self):
-        number = self.add_issue(self.TITLE)
+        number = self.fake.add_issue(self.TITLE)
         self.assertEqual(0, self.run_setup(apply=False))
         self.assertIn(f"errorEpic #{number}", self.text)
         self.assertEqual(1, len(self.fake.issues))
