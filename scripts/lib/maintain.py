@@ -192,7 +192,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
-        rule = policy.standing(OC_ROOT, "maintain-branches")
+        rule = policy.standing("maintain-branches")
         open_now = _open_story_numbers(repo) if any(STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
         waiting = sorted(n for n in stale if open_now is not None and (m := STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed

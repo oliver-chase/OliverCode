@@ -150,7 +150,7 @@ def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
     old = [p for p in entries[KEEP_NEWEST:] if maintain.unchanged_since(p, time.time() - KEEP_SECONDS)]
     if not old:
         return []
-    rule = policy.standing(local_config.OC_ROOT, "maintain-backups")
+    rule = policy.standing("maintain-backups")
     if rule and rule["action"] == BACKUP_ACTION:
         names = {p.name for p in old}
         return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain._remove_temp, BACKUP_STEP,
