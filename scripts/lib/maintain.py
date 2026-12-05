@@ -612,13 +612,13 @@ AUDIT_WEEKDAY = 0  # Monday, the one day the daily run files each repo's test au
 AUDIT_TITLE = "Audit the tests of {name}"
 AUDIT_BODY = """Weekly maintenance files this audit because {name} may keep tests that repeat a covered test.
 
-Run the audit's test-necessity lens (skills/audit/references/lenses.md) on {name}, and remove each test it names as overlapping, naming each one FILE::test in the commit message. Each behavior keeps one test that asserts it.
+Run the audit's test-necessity lens (skills/audit/references/lenses.md) on {name}. On each test module of {name}, run the overlap screen `python3 skills/audit/scripts/test_overlap.py MODULE`, which lists each test whose covered lines every other test also covers. Give each listed test a keep, merge or cut verdict: a merge names the test it folds into as FILE::test, and a cut is removed. Name each merge and cut as FILE::test in the commit message. Each behavior keeps one test that asserts it.
 
 ```gherkin
 Feature: The overlapping tests of {name} are removed
-  Scenario: Each overlapping test named as FILE::test is removed
-    Given the audit's overlapping tests named as FILE::test
-    When the builder removes each one
+  Scenario: Each listed test gets a verdict and each cut test is removed
+    Given the overlap screen's listed tests, each with a keep, merge or cut verdict
+    When the builder removes each cut test and folds each merge into the test it names
     Then every behavior it covered still has a test
 ```
 
