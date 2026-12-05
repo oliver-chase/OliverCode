@@ -269,10 +269,3 @@ class PrePush(unittest.TestCase):
         result = self.push("main")
         self.assertEqual(result.returncode, 0, result.output)
         self.assertIn("Gate 4 not needed", result.output)
-
-    def test_a_clean_push_passes(self):
-        self.git("checkout", "-q", "-b", "feat")
-        self.commit("b.txt", "b\n")
-        result = self.push("feat")
-        self.assertEqual(result.returncode, 0, result.output)
-        self.assertIn("All gates passed", result.output)

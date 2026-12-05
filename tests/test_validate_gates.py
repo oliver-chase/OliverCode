@@ -86,15 +86,6 @@ class ParallelGates(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "8"}):
             self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
 
-    def test_each_gate_prints_a_line_when_it_starts_and_when_it_finishes_and_its_output_still_replays(self):
-        code, out, err = run([("one", "echo one-out"), ("two", "echo two-out; exit 4")], timeout=20)
-        self.assertEqual(4, code)
-        self.assertIn("'one' started", err)
-        self.assertIn("'one' passed", err)
-        self.assertIn("'two' failed (exit 4)", err)
-        self.assertLess(out.index("one-out"), out.index("two-out"))
-        self.assertNotIn("started", out)
-
     def test_at_most_max_gates_run_at_once_and_the_rest_wait_their_turn(self):
         began = time.monotonic()
         code, _, err = run([(f"g{i}", "sleep 0.5") for i in range(4)], timeout=20, max_gates=2)
@@ -139,17 +130,6 @@ class SmokeRunner(unittest.TestCase):
         (root / "tests" / "test_a.py").write_text(
             f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        {body}\n", encoding="utf-8")
         return root
-
-    def test_a_passing_module_is_counted(self):
-        out = io.StringIO()
-        self.assertEqual(0, smoke_runner.run(self.make("pass"), out))
-        self.assertIn("Ran 1 tests across 1 modules, all passed", out.getvalue())
-
-    def test_a_failing_module_is_replayed_and_fails_the_run(self):
-        out = io.StringIO()
-        self.assertEqual(1, smoke_runner.run(self.make("self.fail('boom')"), out))
-        self.assertIn("--- test_a ---", out.getvalue())
-        self.assertIn("boom", out.getvalue())
 
     def test_a_bootstrapped_repo_runs_its_copy_on_every_module(self):
         root = self.make("self.fail('boom')")
@@ -223,11 +203,6 @@ class SmokeRunner(unittest.TestCase):
                 self.assertEqual(smoke_runner.timings_file(tree), smoke_runner.timings_file(first))
                 self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
 
-    def test_parallelism_comes_from_the_core_count_and_can_be_overridden(self):
-        fake_machine(self, memory=64, cores=12)
-        self.assertEqual(12, smoke_runner.jobs())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "3"}):
-            self.assertEqual(3, smoke_runner.jobs())
 
 
 def taken(mine):

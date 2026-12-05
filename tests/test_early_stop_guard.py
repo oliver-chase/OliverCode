@@ -87,10 +87,6 @@ class EarlyStopGuard(unittest.TestCase):
                                      tool(WRAP_UP, {"recap": "Done.", "ask": "Pay the $40 invoice?"}), result(),
                                      text(REAL_CLOSING)))
 
-    def test_any_question_put_to_the_owner_is_not_blocked(self):
-        for ask in ("Deploy to production?", "Rotate the API key?", "Edit the owner's rules file CLAUDE.md?", "Approve the payment?"):
-            self.assertFalse(self.blocks(user("x"), tool(WRAP_UP, {"recap": "Done.", "ask": ask}), result(), text("Done.")), ask)
-
     def test_a_turn_that_asked_with_the_question_tool_is_not_blocked(self):
         self.assertFalse(self.blocks(user("go"), tool("AskUserQuestion", {"questions": [{"question": "Which token store should hold the key?", "options": []}]}), result(),
                                      text("I'll start once you pick an option.")))

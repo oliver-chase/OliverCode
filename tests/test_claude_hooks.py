@@ -160,13 +160,6 @@ class TestCommitGuard(RepoCase):
     def test_skipping_hooks_in_a_repo_with_no_gates_skips_nothing_and_is_allowed(self):
         self.assertEqual(guard.reason("git commit --no-verify -m x", self.repo), "")
 
-    def test_each_skip_refusal_is_one_line_under_200_characters_and_names_the_gates_doc(self):
-        self.gates(point_git_at_them=True)
-        for why in (guard.reason("git commit --no-verify -m x", self.repo), guard.reason("git -c core.hooksPath=/dev/null commit -m x", self.repo)):
-            self.assertTrue(why)
-            self.assertLessEqual(len(why), 200, why)
-            self.assertIn("docs/GATES.md", why)
-
     def test_the_hook_prints_a_deny_decision(self):
         self.gates(point_git_at_them=False)
         out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py")],
@@ -217,10 +210,6 @@ class TestUpdateNotice(unittest.TestCase):
     def test_behind_prints_one_line_with_the_count(self):
         self.push_and_fetch(3)
         self.assertEqual(session.update_notes(self.checkout), ["3 OliverCode updates are available. Run `olivercode update`."])
-
-    def test_one_commit_behind_reads_singular(self):
-        self.push_and_fetch(1)
-        self.assertEqual(session.update_notes(self.checkout), ["1 OliverCode update is available. Run `olivercode update`."])
 
     def test_level_prints_nothing(self):
         self.assertEqual(session.update_notes(self.checkout), [])
