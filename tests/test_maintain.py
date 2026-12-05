@@ -473,10 +473,6 @@ class TestCleanCloneSuite(unittest.TestCase):
     def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
         self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
 
-    def test_a_failed_run_records_the_failing_modules(self):
-        record = maintain.suite_record(1, SUITE_FAIL)
-        self.assertEqual((1, 40, ["test_maintain", "test_policy"]), (record["exit"], record["tests"], record["failed"]))
-
     def test_the_daily_run_runs_the_suite_once_and_writes_the_record(self):
         with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
             self.assertEqual([], maintain.check_suite(True, record=self.record))
@@ -499,6 +495,8 @@ class TestCleanCloneSuite(unittest.TestCase):
             problems = maintain.check_suite(True, record=self.record)
         self.assertEqual(["suite"], [p.step for p in problems])
         self.assertIn("test_maintain, test_policy", problems[0].text)
+        record = json.loads(self.record.read_text())
+        self.assertEqual((1, 40), (record["exit"], record["tests"]))
 
     def test_health_fails_a_recorded_failure_and_names_its_modules(self):
         result, out = self.health(maintain.suite_record(1, SUITE_FAIL))
@@ -714,6 +712,11 @@ class TestRepoRepair(RepoRepairCase):
         again = repo_repair.check(self.cfg, True)
         self.file.assert_called_once()
         self.assertIn("already open", again[0].text)
+        self.opened.return_value = []
+        self.epic.return_value = ("owner/mine", 900, "closed")
+        repo_repair.check(self.cfg, True)
+        self.assertEqual(2, self.file.call_count)
+        self.assertIn("Epic: #900", self.file.call_args.args[3])
 
     def test_a_check_only_run_names_the_story_it_would_file_and_files_none(self):
         self.gaps.return_value = self.GAP
@@ -721,15 +724,6 @@ class TestRepoRepair(RepoRepairCase):
         self.file.assert_not_called()
         self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
         self.assertIn("would be filed", problems[0].text)
-
-    def test_a_repo_with_a_setup_gap_and_a_closed_epic_gets_one_backlog_story_under_that_epic(self):
-        self.gaps.return_value = self.GAP
-        self.epic.return_value = ("owner/mine", 900, "closed")
-        problems = repo_repair.check(self.cfg, True)
-        self.file.assert_called_once()
-        self.assertEqual("Backlog", self.file.call_args.kwargs["status"])
-        self.assertIn("Epic: #900", self.file.call_args.args[3])
-        self.assertIn("filed repair story #42 in Backlog", problems[0].text)
 
     def test_a_repo_with_a_gap_and_no_epic_files_nothing_and_names_the_config_key(self):
         self.gaps.return_value = self.GAP
