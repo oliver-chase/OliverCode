@@ -909,6 +909,22 @@ NAMED_TEST = GUIDE_TESTS[GUIDE_TESTS.index("    def test_the_guide_names"):GUIDE
 OPENS_ASSERTS = "        self.assertTrue(True)\n        self.assertIsNone(None)\n"
 
 
+class TestCutStoryGrowth(Base):
+    def test_a_story_with_a_cut_line_lands_only_when_it_adds_no_net_lines(self):  # #2118
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        (self.wt / "grow.txt").write_text("a\nb\nc\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Grow (#2118)")
+        for body, grows in (("Deletes: none", False), ("Deletes: old.py", True), ("Removes tests: a.py::t", True), ("Files area: x", False)):
+            with self.subTest(body=body):
+                refused = cmd_land.growth(self.wt, base, body)
+                self.assertEqual(grows, bool(refused))
+                if grows:
+                    self.assertIn("adds 3 net line(s)", refused)
+                    self.assertIn("grow.txt (+3)", refused)
+        git(self.wt, "rm", "-q", "grow.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#2118)")
+        self.assertEqual("", cmd_land.growth(self.wt, base, "Deletes: old.py"))
+
+
 class TestLandKeepsItsCheck(Base):
     def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):  # #1551
         with mock.patch.object(cmd_land, "weakening", return_value=("Refused: weak.", [])) as check:

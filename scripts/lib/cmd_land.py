@@ -866,6 +866,22 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
+CUT_LINE = re.compile(r"^\W*(?:Deletes|Removes[^:\n]*):[ \t]*(?!none\b)\S", re.I | re.M)
+
+
+def growth(wt: Path, since: str, body: str) -> str:
+    """The refusal of a story with a Deletes or Removes line whose commits add more lines than they remove in all tracked files, or "" (#2118)."""
+    if not CUT_LINE.search(body or ""):
+        return ""
+    rows = [line.split("\t") for line in gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout.splitlines()]
+    rows = [(int(a), int(d), p) for a, d, p in rows if a.isdigit() and d.isdigit()]
+    net = sum(a - d for a, d, _ in rows)
+    if net <= 0:
+        return ""
+    grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
+    return f"Refused: this story declares a Deletes or Removes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
+
+
 def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
     """Run the landing recipe in wt, writing to log. Returns (result word, short sha). A caller that already read the story body passes it."""
     word, why = refusal(wt)
@@ -903,6 +919,10 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
         if refused:
             log.write(refused + "\n")
             raise _Stop("weakened-test")
+        grown = growth(wt, f"origin/{base}", body)
+        if grown:
+            log.write(grown + "\n")
+            raise _Stop("cut-grew")
         if gone:
             names = ", ".join(gone)
             log.write(f"Removed tests that story #{story} names: {names}.\n")
