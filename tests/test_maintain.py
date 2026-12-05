@@ -32,7 +32,6 @@ class TestEpicsAndJobPython(Base):
         board = {"repoOwner": "o", "repoName": "r"}
         close = mock.Mock()
         with mock.patch.dict(sys.modules, {"complete_story": mock.Mock(close_epics=close)}), \
-                mock.patch.object(maintain.local_config, "daily_repo_changes", return_value=True), \
                 mock.patch.object(maintain.local_config, "has_backlog_config", return_value=True), \
                 mock.patch.object(maintain.local_config, "backlog_config", return_value=board), \
                 mock.patch.object(maintain.intake, "engine_checkout", return_value=False), \
@@ -608,7 +607,7 @@ class TestRepoRepair(RepoRepairCase):
                         self.assertEqual(0, code)
                         self.assertIn("[REPORTED] held:", out)  # the held line prints (#2047)
                         for words in ("behind origin/main and clean", "a repair story would be filed in Backlog. To turn this on",
-                                      "bug intake did not run", "no finished epic was closed", "set dailyRepoChanges to true"):
+                                      "bug intake did not run", "set dailyRepoChanges to true"):
                             self.assertIn(words, report)
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)

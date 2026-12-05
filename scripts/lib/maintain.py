@@ -15,12 +15,12 @@ Each problem that needs a decision gets one owner queue line, and a run with --f
 With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
 other large folders without counting that as a failure (storage).
 Each adopted repo is fetched, whether the setting below is on or off.
-The daily job fast-forwards and commits in adopted repos, files their repair stories, closes epics and runs bug intake only when dailyRepoChanges is true in
+With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
+The daily job fast-forwards and commits in adopted repos, files their repair stories and runs bug intake only when dailyRepoChanges is true in
 olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure.
 With it on:
 With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included.
-With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
 """
 
 from __future__ import annotations
@@ -589,10 +589,10 @@ def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix and dailyRepoChanges, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
+    """With --fix, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
     returns no problem, since each close and failed check prints its own line and the next run tries again."""
-    if not fix or not local_config.daily_repo_changes():
+    if not fix:
         return []
     import complete_story  # intake puts the backlog skill's scripts on the path
     for repo, board, slug in _backlog_repos(cfg):
@@ -1021,7 +1021,7 @@ def command_maintain(argv: list[str]) -> int:
     fix = argv == ["--fix"]
     changes = local_config.daily_repo_changes()
     write = changes and fix  # a check only run writes nothing, so bug intake waits for --fix
-    held = [] if write else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened, and no finished epic was closed. {TURN_ON if not changes else 'Run with --fix to let it run.'}")]
+    held = [] if write else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened. {TURN_ON if not changes else 'Run with --fix to let it run.'}")]
     for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if write else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader
         try:
             with contextlib.redirect_stdout(io.StringIO()):  # a clean daily run prints nothing, and a failure still reaches stderr
