@@ -21,7 +21,6 @@ With it on:
 With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair).
 With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included.
 With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
-On Mondays, with dailyRepoChanges on, each adopted repo with no open or recently closed test audit story gets one under its errorEpic, asking for the audit's overlapping tests (check_test_audit).
 """
 
 from __future__ import annotations
@@ -44,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, newer_python
-from lib import agent_loop, failure_log, hygiene, intake, launchd, open_issues, placement, repo_gates, repo_repair, repo_state, run_scope
+from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
 from lib import local_config, policy
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
@@ -57,8 +56,7 @@ HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no f
 TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
 IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
-TEST_AUDIT_STEP = "test audit"  # the Monday story per repo that asks for the audit's overlapping tests
-REPORT_ONLY = {"blocker", "memory", "repair", TEST_AUDIT_STEP, *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
+REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks", "backups")
@@ -608,86 +606,6 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-AUDIT_WEEKDAY = 0  # Monday, the one day the daily run files each repo's test audit story
-AUDIT_TITLE = "Audit the tests of {name}"
-AUDIT_BODY = """Weekly maintenance files this audit because {name} may keep tests that repeat a covered test.
-
-Run the audit's test-necessity lens (skills/audit/references/lenses.md) on {name}. On each test module of {name}, run the overlap screen `python3 skills/audit/scripts/test_overlap.py MODULE`, which lists each test whose covered lines every other test also covers. Give each listed test a keep, merge or cut verdict: a merge names the test it folds into as FILE::test, and a cut is removed. Name each merge and cut as FILE::test in the commit message. Each behavior keeps one test that asserts it.
-
-```gherkin
-Feature: The overlapping tests of {name} are removed
-  Scenario: Each listed test gets a verdict and each cut test is removed
-    Given the overlap screen's listed tests, each with a keep, merge or cut verdict
-    When the builder removes each cut test and folds each merge into the test it names
-    Then every behavior it covered still has a test
-```
-
-Existing coverage checked: the weekly job found no open or recently closed test audit story for {name}.
-
-Fit: removes tests that repeat a covered test, so the suite runs each behavior once; adds no file.
-
-Repeatable: yes, once a week while the audit names overlapping tests.
-
-Left out: the audit's other lenses and any test whose behavior no other test covers.
-
-Epic: #{epic}
-Blocked by: none.
-Priority: P2. Size: S. Work type: Story.
-"""
-
-
-AUDIT_QUIET_SECONDS = 7 * 86400  # a test audit story closed this recently blocks a new one
-
-
-def _audit_closed_recently(slug: str, title: str) -> bool:
-    """True when a story with the audit's title closed in the last seven days. An unreadable list counts as none.
-    shortcut: reads the 100 stories updated last, which holds every story closed this week unless 100 others changed since, upgrade to paging."""
-    done = intake.gh_api(["-X", "GET", f"repos/{slug}/issues", "-f", "state=closed", "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=100"])
-    try:
-        rows = json.loads(done.stdout or "[]") if done.returncode == 0 else []
-    except ValueError:
-        rows = []
-    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - AUDIT_QUIET_SECONDS))  # GitHub's stamps sort as text
-    return any(str(r.get("title", "")).startswith(title) and str(r.get("closed_at") or "") >= cutoff for r in rows if isinstance(r, dict))
-
-
-def check_test_audit(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """On Mondays with dailyRepoChanges on, file one test audit story in each repo with a backlog config that has none open or closed in the last
-    seven days, under its errorEpic. The repos are each adopted repo and, on a maintainer's install, OliverCode's own checkout.
-    A check-only run names each story it would file.
-    shortcut: a machine asleep on Monday files that week's stories on its next Monday run, upgrade to a stored last-filed date."""
-    if not local_config.daily_repo_changes() or datetime.now().weekday() != AUDIT_WEEKDAY:
-        return []
-    maintainer = bool(local_config.setting("engineBranch"))
-    problems = []
-    for repo in [local_config.OC_ROOT, *repo_repair.adopted(cfg)]:
-        if (repo == local_config.OC_ROOT and not maintainer) or not intake.has_backlog_config(repo):
-            continue
-        name = repo.name
-        asked: dict = {}
-        found = intake.epic_of(repo, local_config.OC_ROOT, asked=asked)
-        if found and found[2] == "refused":
-            problems.append(Problem(TEST_AUDIT_STEP, f"{name}: no test audit story is filed: {asked[found[0], repo]}"))
-            continue
-        if not found or found[2] not in ("open", "closed"):
-            problems.append(Problem(TEST_AUDIT_STEP, f"{name}: no errorEpic to file a test audit story under: set the errorEpic key to an epic's issue number"))
-            continue
-        slug, epic, _ = found
-        opened = open_issues.fetch(slug)
-        title = AUDIT_TITLE.format(name=name)
-        if opened is None:
-            problems.append(Problem(TEST_AUDIT_STEP, f"{name}: the open issues of {slug} could not be read, so no test audit story was filed", fixable=True))
-        elif any(str(issue.get("title", "")).startswith(title) for issue in opened) or _audit_closed_recently(slug, title):
-            continue
-        elif not fix:
-            problems.append(Problem(TEST_AUDIT_STEP, f"{name}: a test audit story would be filed in Ready (run with --fix)", fixable=True))
-        else:
-            number = intake.file_story(slug, repo, title, AUDIT_BODY.format(name=name, epic=epic), intake.gh_api, status="Ready")
-            problems.append(Problem(TEST_AUDIT_STEP, f"{name}: filed test audit story #{number} in Ready" if number
-                                    else f"{name}: the test audit story could not be filed", fixable=True, fixed=bool(number)))
-    return problems
-
-
 def suite_record(code: int, out: str) -> dict:
     """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
     The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""
@@ -964,7 +882,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
-    machine = [*check_repos(cfg, fix), *check_main_checkout(fix), *check_epics(cfg, fix), *check_test_audit(cfg, fix), *check_outsiders(fix),
+    machine = [*check_repos(cfg, fix), *check_main_checkout(fix), *check_epics(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg), *check_queues(fix), *check_suite(fix, daily=daily), *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
