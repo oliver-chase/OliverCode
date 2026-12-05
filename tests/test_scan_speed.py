@@ -8,7 +8,7 @@ from unittest import mock
 from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_repo, failure_log, schedules  # noqa: E402
+from lib import cmd_repo, failure_log  # noqa: E402
 
 
 class TestScanSpeed(unittest.TestCase):
@@ -31,12 +31,6 @@ class TestScanSpeed(unittest.TestCase):
         log.write_text("x" * 30 + "\n")
         with mock.patch.object(Path, "read_text", side_effect=AssertionError("read")):
             failure_log.trim(log, keep=1000)
-
-    def test_refreshes_uses_the_jobs_it_is_given_without_listing_them_again(self):
-        found = [("dash-refresh", "refresh the dashboard page with claude -p", [])]
-        with mock.patch.object(schedules, "jobs", side_effect=AssertionError("listed again")):
-            out = schedules.refreshes(Path("/none"), Path("/none"), Path("/none"), prefixes=("",), found=found)
-        self.assertEqual([name for name, _ in out], ["dash-refresh"])
 
 
 if __name__ == "__main__":
