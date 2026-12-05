@@ -257,15 +257,13 @@ def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
 
     The registry is the first of these that exists, in the order that release read them.
 
-    The fleet folder named by fleetRegistry, else ~/.olivercode/fleet, is named with its archive command when it has a GitHub origin (#1804)."""
-    named = os.environ.get("OLIVERCODE_FLEET_REGISTRY") or load_local().get("fleetRegistry")
-    fleet = Path(named or "~/.olivercode/fleet").expanduser()
-    fleet = fleet.parent if fleet.is_file() else fleet  # shortcut: a registry file named as fleetRegistry means its folder, upgrade when fleetRegistry names only folders
+    The fleet folder, ~/.olivercode/fleet, is named with its archive command when it has a GitHub origin (#1804)."""
+    fleet = Path("~/.olivercode/fleet").expanduser()
     origin = _repo_state.origin(fleet) if (fleet / ".git").exists() else None
     if origin:
         print(f"  {fleet} is a fleet repo from an earlier release. To archive it on GitHub, run: gh repo archive {origin}")
     private = _private_repos().values()
-    candidates = [Path(named or "~/.olivercode/fleet/repo-profiles.json").expanduser(),
+    candidates = [fleet / "repo-profiles.json",
                   *(root / "olivercode" / "repo-profiles.json" for root in private),
                   oc_root / "shared" / "repo-profiles.local.json"]
     registry = next((path for path in candidates if path.is_file()), None)
