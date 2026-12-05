@@ -188,6 +188,10 @@ class TestRepeatedBlockers(unittest.TestCase):
         gh.assert_not_called()
         self.assertFalse((self.home / "blocker-seen.json").exists())
 
+    def test_a_repeat_whose_latest_block_is_a_day_old_is_quiet(self):
+        old = (datetime.now(timezone.utc) - timedelta(days=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual([], intake.repeated_blockers({("gate 4", "land interrupted"): [old] * 8}))
+
     def test_a_refusal_from_a_guard_the_tree_no_longer_has_is_not_reported(self):
         self.assertEqual([], intake.repeated_blockers({("gone_guard", "x"): ["t1", "t2", "t3"]}))
 
