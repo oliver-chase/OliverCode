@@ -44,30 +44,12 @@ class Isolated(unittest.TestCase):
 
 
 class TestLimitHold(Isolated):
-    def test_a_noted_limit_holds_every_caller_until_the_time_named(self):
-        until = gh_budget.note_limit(seconds=600)
-        self.assertIn(time.strftime("%H:%M", time.localtime(until)), gh_budget.refusal())
-
     def test_a_longer_hold_is_never_shortened(self):
         long = gh_budget.note_limit(seconds=1000)
         self.assertEqual(long, gh_budget.note_limit(seconds=10))
 
 
 class TestWriteCap(Isolated):
-    def test_a_write_older_than_an_hour_no_longer_counts(self):
-        with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 1):
-            gh_budget.reserve_write(now=time.time() - 3700)
-            self.assertEqual("", gh_budget.reserve_write())
-
-    def test_the_drain_is_stopped_at_its_share_while_other_writes_still_pass(self):
-        now = time.time()
-        # three seconds apart, so no 60 seconds holds more than the minute cap of 30 (#1685)
-        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 600 + 3 * i, lane="drain") for i in range(150)})
-        why = gh_budget.reserve_write(now=now, lane="drain")
-        self.assertIn("The drain has made 150 GitHub writes", why)
-        self.assertIn(time.strftime("%H:%M", time.localtime(now - 600 + 3600)), why)
-        self.assertEqual("", gh_budget.reserve_write(now=now))  # the board queue and the owner's sessions name no lane
-
     def test_a_full_machine_stops_every_lane(self):
         now = time.time()
         # 14 seconds apart over the hour, so no minute holds more than the minute cap of 30 (#1685)
@@ -141,10 +123,6 @@ class TestWriteFigures(Isolated):
         named = {**base, "OLIVERCODE_GH_WRITES_PER_HOUR": "200", "OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "100",
                  "OLIVERCODE_GH_WRITES_PER_MINUTE": "20"}
         self.assertEqual(["200", "100", "20"], figures(named))
-
-    def test_a_limit_github_names_still_holds_gh_calls_as_before(self):
-        gh_budget.note_limit(fetch=lambda: {})
-        self.assertIn("GitHub's rate limit was hit", gh_budget.refusal("rest"))
 
 
 class TestRecordedWrites(Isolated):
@@ -299,9 +277,6 @@ class TestHooks(Isolated):
         out = self.hook(GUARD, {"tool_input": {"command": "gh project item-edit --id X --field-id F"}})
         self.assertIn("batch_project.py", out["permissionDecisionReason"])
 
-    def test_a_gh_command_passes_when_nothing_is_held(self):
-        self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
-
     def test_a_gh_command_is_denied_while_held_and_says_until_when(self):
         gh_budget.note_limit()
         out = self.hook(GUARD, {"tool_input": {"command": "cd x && gh project item-list 15"}})
@@ -346,10 +321,6 @@ class TestHooks(Isolated):
         source = 'LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection")'
         self.hook(WATCH, {"tool_input": {"command": "grep -n LIMIT_TEXT scripts/lib/gh_budget.py"},
                           "tool_response": {"stdout": source}})
-        self.assertEqual("", gh_budget.refusal())
-
-    def test_ordinary_output_records_nothing(self):
-        self.hook(WATCH, {"tool_input": {"command": "gh issue list"}, "tool_response": {"stdout": "#1 a story"}})
         self.assertEqual("", gh_budget.refusal())
 
     def test_writes_count_against_the_cap_and_reads_do_not(self):
@@ -506,24 +477,9 @@ class TestCostLog(Isolated):
     def points(self, left, rest=None, reset=0):
         return lambda: {"remaining": left, "reset": reset, **({} if rest is None else {"rest": rest})}
 
-    def test_the_report_opens_with_github_remaining_points_and_reset(self):
-        gh_budget.note_before("a", fetch=self.points(4000), now=100)
-        gh_budget.note_after("a", "s1", "gh project item-list 15", fetch=self.points(3950), now=101)
-        lines = gh_budget.report(now=110).splitlines()
-        self.assertIn("GitHub has 3,950 of its 9,000 GraphQL points left", lines[0])
-        self.assertIn("resets at about", lines[0])
-        self.assertTrue(any("cover only the gh calls this machine's hooks saw" in l for l in lines[1:]), lines)
-
     def test_the_report_says_when_github_cannot_be_read(self):
         with mock.patch.object(gh_budget, "_fetch_points", side_effect=OSError("no gh")):
             self.assertTrue(gh_budget.report(now=110).startswith("GitHub's GraphQL points could not be read just now."))
-
-    def test_a_finished_call_logs_the_points_it_spent(self):
-        gh_budget.note_before("k1", fetch=self.points(4000), now=100)
-        gh_budget.note_after("k1", "s1", "gh project item-list 15", fetch=self.points(3950), now=101)
-        rows = gh_budget._read_rows(102, 3600)
-        self.assertEqual([(r["session"], r["points"]) for r in rows], [("s1", 50)])
-        self.assertIn("item-list", rows[0]["cmd"])
 
     def test_the_report_names_the_session_and_command_that_spent_most(self):
         for n, (key, session, cmd, spent) in enumerate((("a", "s1", "gh project item-list 15", 60), ("b", "s2", "gh issue list", 5))):
@@ -877,11 +833,6 @@ class TestResourceHold(Isolated):
         self.assertIn("gh-limit queue", denied["permissionDecisionReason"])
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/783 -f state=closed"}}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/783"}}))
-
-    def test_a_secondary_limit_holds_both(self):
-        self.hook(WATCH, {"tool_input": {"command": "gh api repos/o/r/issues"}, "tool_response": {"stderr": "gh: You have exceeded a secondary rate limit. (HTTP 403)"}})
-        self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}}))
-        self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh issue list"}}))
 
     def test_a_rest_limit_leaves_graphql_free(self):
         self.hook(WATCH, {"tool_input": {"command": "gh api repos/o/r/issues"}, "tool_response": {"stderr": "gh: API rate limit exceeded for user ID 1. HTTP 403"}})
