@@ -18,16 +18,16 @@ HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
     "The one-story rule is stated in `CLAUDE.md`. For unattended execution today, explicitly delegated work is represented by a story on the repo's board; the owner may need to create or choose that story before it can run.",
     "The current queue entry points, `olivercode dispatch N` and `olivercode drain REPO`, start isolated Claude Code worktrees, run validation and safely land or report blocked work.",
-    "`olivercode status` shows the open count, each run's state and what is next.",
+    "`olivercode watch` shows what is building, the last landings and the next story.",
 )
 
-THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode status` answers status from any thread or terminal at no token cost."
+THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost."
 
 # How the work is split today, printed after how work runs.
 ARCHITECTURE = (
     "Claude Code — you think, plan and debug together in the chat. Nothing is queued until you hand it over.",
     "Dispatch and drain — `olivercode dispatch N` and `olivercode drain REPO` build queued stories in isolated worktrees, run the repo's validation and land the commit or report why it is blocked.",
-    "Status and watch — `olivercode status` and `olivercode watch REPO` show each run's progress at no token cost.",
+    "Watch — `olivercode watch REPO` shows each run's progress at no token cost.",
     "Owner list — `olivercode owner list` shows the steps that need you.",
 )
 
@@ -41,7 +41,7 @@ USING_IT_WELL = (
     "Use interactive Claude Code for thinking and collaboration; delegate explicitly when you want OliverCode to take responsibility for execution.",
     "Describe the outcome, constraints and what done looks like; OliverCode builds from that without needing the steps.",
     "Say what the story depends on; OliverCode builds only the stories on its board that are Ready.",
-    "Use `olivercode status` to see progress, blockers, completed work and decisions that need you.",
+    "Use `olivercode watch` to see progress and completed work, and `olivercode owner list` for decisions that need you.",
     "Keep owner decisions for genuine trade-offs, permissions, production actions and ambiguous requirements.",
     "Use `olivercode dispatch N` and `olivercode drain REPO` to run queued stories.",
     HEADS_DOWN,
@@ -52,7 +52,7 @@ EXAMPLE = (
     "1. You tell Claude Code: \"The export button times out on large reports.\" You talk it through in chat; nothing is queued.",
     "2. You decide to hand it over. File the story on the repo's board and note its number, say 42.",
     "3. olivercode dispatch 42: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
-    "4. olivercode status shows it building, then landed. A step only you can take appears in olivercode owner list.",
+    "4. olivercode watch shows it building, then landed. A step only you can take appears in olivercode owner list.",
     "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is back on Ready.",
 )
 
@@ -62,7 +62,7 @@ COMMAND_SETS = (
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "status · status digest · owner"),
+    ("Keep track of work", "owner"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
 )
 WHEN_TO_USE = (
@@ -70,7 +70,7 @@ WHEN_TO_USE = (
     ("Planning or debugging together", "Claude Code"),
     ("Handing off a task", "`dispatch`"),
     ("Running a repo's queue", "`drain`"),
-    ("Checking progress", "`status`"),
+    ("Checking progress", "`watch`"),
     ("Finding decisions or blockers", "`owner list`"),
 )
 # The scheduled jobs as the README names them, each with the command `--schedule` goes on, with any argument it needs, and what it does.
@@ -107,8 +107,6 @@ SETTING_LINES = {
 MODE_LINES = {
     "heads down": HEADS_DOWN,
     "audit and fix": "Say audit and fix to have an audit fix what it files, where an audit of a whole repo otherwise stops at the report and the filed issues",
-    "ask:": "Start a message with `ask:` to send a status question to the model, where a message that is only a status question is otherwise "
-            "answered from the status file with no model turn",
     "stop": "Say stop with a request made in the middle of a task to change the order of work, which a new request otherwise joins without reordering",
     "do this first": "Say do this first with a mid-task request to move it ahead of the other work",
     "drop that": "Say drop that in the middle of a task to take that work out of the order",
@@ -189,10 +187,8 @@ def status_steps(oc_root: Path) -> list[str]:
     """How to follow a run from a terminal, at no token cost. Install's closing lines, the adoption skill and `olivercode guide status` all print these."""
     return [
         "1. In the Terminal app, run `olivercode watch REPO`. It prints a line as each story is claimed, builds, validates, lands or stops, with its time, tokens and API-price equivalent.",
-        "2. Run `olivercode status`. It shows the open count, the landing pace and what is next.",
-        f"3. From any folder, run `olivercode status --root {oc_root}` for this OliverCode checkout.",
-        "Builds run on the signed-in Claude subscription, and watch and status show tokens with an API-price equivalent that is not billed.",
-        "Watch and status cost no model turn, so run them as often as you like.",
+        "Builds run on the signed-in Claude subscription, and watch shows tokens with an API-price equivalent that is not billed.",
+        "Watch costs no model turn, so run it as often as you like.",
     ]
 
 
@@ -213,7 +209,7 @@ def plain_guide(oc_root: Path) -> list[str]:
     out += [f"  {n}. {step}" for n, step in enumerate((
         "Work through an idea with Claude Code.", "When you are ready to hand it off, put it on your repo's board.", "Run `olivercode dispatch 42`.",
         "OliverCode builds it in its own workspace, runs the checks and lands it if everything passes.",
-        "Check `olivercode status` to see how it went. If something needs you, OliverCode says so."), 1)]
+        "Check `olivercode watch` to see how it went. If something needs you, OliverCode says so."), 1)]
     out += ["", "An example"] + [f"  {line}" for line in EXAMPLE] + ["", "Using it well"] + [f"  {habit}" for habit in USING_IT_WELL]
     out += ["", "What to use when"] + [f"  {task:<32} {tool}" for task, tool in WHEN_TO_USE] + ["", "Commands"]
     for title, cmds in COMMAND_SETS:

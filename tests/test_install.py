@@ -169,14 +169,14 @@ class InstallAsksNothing(unittest.TestCase):
         path = self.claude / cmd_install.INSTALL_RECORD
         record = json.loads(path.read_text())
         skill = next(iter(record["shipped"]["skills"]))
-        record["shipped"]["commands"].remove("status")
+        record["shipped"]["commands"].remove("watch")
         record["shipped"]["skills"].remove(skill)
-        record["shipped"]["modes"].remove("ask")
+        record["shipped"]["modes"].remove("stop")
         path.write_text(json.dumps(record))
         out = self.install()
-        self.assertIn("    status: ", out)
+        self.assertIn("    watch: ", out)
         self.assertIn(f"    {skill}: ", out)
-        self.assertIn("    ask: ", out)
+        self.assertIn("    stop: ", out)
         self.assertNotIn("    heads down: ", out)
         self.assertNotIn("New in this OliverCode", self.install())
 

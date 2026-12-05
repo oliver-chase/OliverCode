@@ -18,9 +18,6 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 A run in this repo that is active adds one line naming its story, since a request is filed as a story and joins the queue (#992).
 The first session that is not headless after a heads down run ends shows the user the run's report, once (#1662).
 
-In a repo that has commit gates, a session that is not headless also refreshes the status digest with no model call and prints three lines: the open
-count, the last story landed and the digest to read before acting (#985).
-
 It prints nothing else when nothing is wrong, so a healthy session pays no context for it.
 """
 
@@ -97,26 +94,6 @@ def failed_open(what: str, exc: Exception) -> None:
 def headless() -> bool:
     """True inside a session that run_cli started. A builder starts near its token budget, so it skips the placement scan (#911)."""
     return os.environ.get("OLIVERCODE_HEADLESS") == "1"  # model.HEADLESS_ENV
-
-
-def digest_notes(cwd: Path) -> list[str]:
-    """The three session-start lines from the last status digest, or nothing in a headless builder, an ungoverned folder or a failed read (#985).
-    The digest's GitHub reads take seconds, so a detached `olivercode status digest` rewrites it and the hook never waits on it."""
-    if headless():
-        return []
-    try:
-        root = repo_gates.repo_root(cwd)
-        if not root or not repo_gates.has_gates(root):
-            return []
-        from lib import cmd_status, repo_state
-        slug, path = repo_state.origin(root), cmd_status.digest_path()
-        board = next((line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("Board: ")), "") if path.is_file() else ""
-        detach([sys.executable, str(Path(__file__).resolve().parent.parent / "olivercode"), "status", "digest", "--root", str(root)])
-        open_now = board.removeprefix(f"Board: {slug}: ").split(" open", 1)[0]  # a digest of another repo names another slug, so it gives no count
-        return cmd_status.session_lines(slug, int(open_now), cmd_status.run_log(), path) if open_now.isdigit() else []
-    except Exception as exc:  # noqa: BLE001 -- a digest bug never blocks a session
-        failed_open("session_check: status digest", exc)
-        return []
 
 
 def run_notes(cwd: Path) -> list[str]:
@@ -271,7 +248,7 @@ def main() -> int:
     cwd = Path(data.get("cwd") or ".")
     found = notes(cwd, Path.home() / ".claude")
     report, told = run_report()
-    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + digest_notes(cwd) + told
+    parts = (["OliverCode session check: " + " ".join(found)] if found else []) + run_notes(cwd) + told
     if parts:
         print(json.dumps(payload(parts, found, report)))
     return 0

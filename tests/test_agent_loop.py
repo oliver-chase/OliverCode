@@ -153,7 +153,7 @@ class TestValidationRow(unittest.TestCase):
         before = read()
         self.validate(code=1)
         self.assertEqual(4, len(self.rows()))
-        self.assertEqual(before, read())  # the status digest reads cmd_status.run_log too
+        self.assertEqual(before, read())
 
     def test_a_run_log_that_cannot_be_written_leaves_the_result_unchanged(self):
         (self.home / "run-log.jsonl").mkdir()

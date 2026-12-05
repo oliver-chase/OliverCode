@@ -293,7 +293,7 @@ BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it ag
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
              "already covers it), or NOT A BUG. A feature, cleanup, refactor or new gate is NOT A BUG. For BUG or REGRESSION write the story after the first line: " + STORY_ASK
              + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
-# A slowdown: a rise the status digest confirms is read once, after the failures, and reaches the owner with a proposed fix.
+# A slowdown: a rise the kept rows confirm is read once, after the failures, and reaches the owner with a proposed fix.
 RISE_BRIEF = ("You are a fresh reader of one confirmed slowdown in a repo's run log: a rise in time or token use, or a fall in first-time passes. Read it against this checkout "
               "with Read, Grep and Glob, and change nothing. You run no git command, so the commits and their changed-line counts are given. Rule each of these in or out "
               "before you decide: the recent stories were harder or did more work, a model changed, the computer was busier, or a change meant to do this. Reply with the "

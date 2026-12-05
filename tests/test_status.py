@@ -1,6 +1,5 @@
-"""`olivercode status`: open count, landing rate and projected zero date from gh REST, with no model call."""
+"""The figures cmd_status shares with watch, the drain and the hooks."""
 
-import io
 import os
 import re
 import sys
@@ -11,107 +10,19 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status` finds _support
-from _support import NOW, REPO_ROOT, issue, queue, stage, temp_dir
+from _support import REPO_ROOT, queue, stage, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_owner, cmd_status  # noqa: E402
+from lib import cmd_drain, cmd_status  # noqa: E402
 
 
-class TestStatus(unittest.TestCase):
-    def status(self, open_now, rows, slug="o/r"):
-        out = io.StringIO()
-        code = cmd_status.run(slug, count=lambda s, state: open_now, fetch=lambda s, since: rows, now=NOW, out=lambda t: out.write(t + "\n"),
-                              waiting=lambda: [])
-        return code, out.getvalue()
-
-    def test_an_unreadable_run_log_is_named_as_unknown_and_no_figure_is_guessed(self):
-        out = io.StringIO()
-        with mock.patch.object(cmd_status, "run_log", side_effect=OSError("Permission denied")):
-            code = cmd_status.run("o/r", count=lambda s, state: 2, fetch=lambda s, since: [issue("2026-11-20")], now=NOW,
-                                  out=lambda t: out.write(t + "\n"), waiting=lambda: [])
-        text = out.getvalue()
-        self.assertEqual(0, code)
-        self.assertIn("Building and landed today: unknown", text)
-        self.assertIn("Tokens and sizes: unknown", text)
-        self.assertNotIn("Runner idle", text)
-
-    def test_an_issue_closed_as_not_planned_is_not_counted_as_landed(self):
-        rows = [issue("2026-11-01", "2026-11-20"), issue("2026-11-01", "2026-11-21", reason="not_planned")]
-        _, text = self.status(5, rows)
-        self.assertIn("0.1 stories landed per day", text)
-
-    def test_status_prints_the_open_count_the_rate_the_tokens_and_the_zero_date(self):
-        rows = [dict(issue("2026-11-01", "2026-11-20"), number=n) for n in range(1, 15)] + [issue("2026-11-20")] * 7
-        out = io.StringIO()
-        with mock.patch.object(cmd_status, "run_log", return_value=[{"story": "story-1", "round": 1, "input": 100, "output": 50}]), \
-                mock.patch.object(cmd_status, "live_claims", return_value={}), mock.patch.object(cmd_status, "runner_alive", return_value=False):
-            cmd_status.run("o/r", count=lambda s, state: 14, fetch=lambda s, since: rows, now=NOW, out=lambda t: out.write(t + "\n"))
-        text = out.getvalue()
-        for want in ("14 open", "2.0 stories landed per day", "Tokens per closed story: 150", "reaches zero on 2026-12-06"):
-            self.assertIn(want, text)
-
-    def test_a_failed_read_prints_the_figures_as_unknown_and_exits_one(self):
-        code, text = self.status(None, [])
-        self.assertEqual(1, code)
-        self.assertIn("were not read from GitHub", text)
-        code, text = self.status(1, None)
-        self.assertEqual(1, code)
-        self.assertIn("Tokens per closed story: unknown", text)
-
-
-class TestWaitingLines(unittest.TestCase):
-    def test_waiting_lists_every_open_line_and_closes_nothing_but_a_repeat_gate_block(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            cmd_owner.add("maintain", "maintain health: docs failed")
-            cmd_owner.add("fleet-sync", "Bring my-repo level with origin: 2 uncommitted file(s)", "git status --porcelain", "dirty")
-            cmd_owner.add("s1", "Sign in to the mail host", "gh auth login", "refused")
-            listed = ["- #1 maintain health: docs failed", "- #2 Bring my-repo level with origin: 2 uncommitted file(s)", "- #3 Sign in to the mail host"]
-            self.assertEqual(listed, cmd_status.waiting_lines())
-            self.assertEqual(0, cmd_owner.retire_removed())
-            self.assertEqual(listed, cmd_status.waiting_lines())
-
-
-def round_row(n: int) -> dict:
-    return {"story": f"#{n}", "round": 1, "model": "claude-haiku-5-5", "input": 1200, "output": 300, "cache_read": 0, "cache_write": 0, "cost_usd": 0.012}
-
-
-class TestDigest(unittest.TestCase):
-    def write(self, runs, rows=None, open_now=14, slug="o/r", opened=None, waiting=None):
-        out = io.StringIO()
-        target = Path(self.tmp.name) / "status-digest.md"
-        code = cmd_status.digest(slug, count=lambda s, state: open_now, fetch=lambda s, since: rows or [issue("2026-11-20")] * 3, now=NOW,
-                                 out=lambda t: out.write(t + "\n"), runs=lambda: runs, target=target,
-                                 opened=lambda slug: opened if opened is not None else [], waiting=lambda: waiting or [])
-        return code, out.getvalue(), target
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": self.tmp.name}))  # the rises read the kept rows under it (#1691)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_the_board_line_and_the_run_log_appear_and_no_decisions_section(self):
-        _, _, target = self.write([round_row(7), {"story": "#8", "stage": "built"}])  # a stage row is not shown, so it is not counted (#2076)
-        body = target.read_text(encoding="utf-8")
-        self.assertIn("o/r: 14 open.", body)
-        self.assertIn("## Run log", body)
-        self.assertIn("- #7 round 1 on claude-haiku-5-5", body)
-
-    def test_no_origin_or_a_failed_read_writes_nothing_and_exits_one(self):
-        for kwargs, said in (({"slug": None}, "no GitHub origin"), ({"open_now": None}, "were not read")):
-            with self.subTest(said):
-                code, text, target = self.write([], **kwargs)
-                self.assertEqual(1, code)
-                self.assertIn(said, text)
-                self.assertFalse(target.exists())
-
+class TestRunLog(unittest.TestCase):
     def test_a_run_log_row_carries_the_time_it_was_written(self):
         """#987: each row says when it was written, so the status line can tell a stalled builder from a slow one."""
         from lib import agent_loop
-        agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
-        row = cmd_status.run_log()[-1]
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home}):
+            agent_loop.log_round("story-7", 1, "m", {"stop": "end_turn"})
+            row = cmd_status.run_log()[-1]
         self.assertRegex(row["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
 

@@ -53,7 +53,7 @@ INSTALL_RECORD = ".olivercode-install.json"
 INTRODUCTION = """How OliverCode works
   You work in one thread and say what you want. Each request becomes a story on the repo's board.
   `olivercode dispatch N` or `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
-  The thread that started a run is the one to steer it. `olivercode status` answers status from any thread or terminal at no token cost.
+  The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost.
 
 First steps, in order
   1. Set up your repos: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it

@@ -1642,15 +1642,6 @@ def resolve_repo(name: str) -> Path | None:
     return None
 
 
-def status_page() -> str:
-    """The page the run lock names for watching a run: the status digest until the status page lands. "" when it cannot be read."""
-    try:
-        from lib import cmd_status
-        return str(cmd_status.digest_path())
-    except Exception:  # noqa: BLE001 -- a missing page never stops a run
-        return ""
-
-
 def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
     behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
@@ -1669,7 +1660,7 @@ def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) 
         say(f"Refused: no run starts for {slug}: {why}.")
         return None
     now = time.time()
-    held, taken, why = run_lock.acquire(slug, who, now, page=status_page(), want=want)
+    held, taken, why = run_lock.acquire(slug, who, now, want=want)
     if held:
         join = (f"Story #{want[0]} joins its queue." if want else "It reads the board each pass, so every open story joins its queue in priority order.")
         say(f"No second run starts for {slug}: {run_lock.describe(held, now)} {join}")
@@ -1823,11 +1814,6 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
-            try:
-                from lib import cmd_status
-                cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends
-            except Exception as exc:  # noqa: BLE001 -- a digest bug never hides the run's end
-                print(f"drain: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
             if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both
                 try:
                     io.find_bugs()
