@@ -187,9 +187,8 @@ def state():
 
 class DrainCase(unittest.TestCase):
     def setUp(self):
-        patch = mock.patch.object(cmd_drain.placement, "remove_landed")  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
-        self.removed = patch.start()
-        self.addCleanup(patch.stop)
+        self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
+        self.notify = self.enterContext(mock.patch.object(cmd_drain, "notify"))
 
     def run_drain(self, io, st=None):
         st = st or state()
@@ -199,41 +198,37 @@ class DrainCase(unittest.TestCase):
     def test_a_red_base_builds_only_p0_stories_and_posts_one_notification(self):  # #1431
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
         io.red = ["FAIL: tests/test_x.py"] * 3
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            _, _, st = self.run_drain(io)
+        _, _, st = self.run_drain(io)
         self.assertEqual([2], io.started)
         self.assertEqual([2], st["closed"])
         self.removed.assert_called_once_with(Path("/wt/2"))  # landing removes the worktree (#2092)
         self.assertEqual("FAIL: tests/test_x.py", st["red"])  # story 1 still waits, so the run-end row says why (#1490)
-        notify.assert_called_once()
-        self.assertIn("FAIL: tests/test_x.py", notify.call_args.args[0])
-        self.assertIn("wait until staging passes", notify.call_args.args[0])
+        self.notify.assert_called_once()
+        self.assertIn("FAIL: tests/test_x.py", self.notify.call_args.args[0])
+        self.assertIn("wait until staging passes", self.notify.call_args.args[0])
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")
         for filed, built in ((fix, [9]), (RuntimeError("boom"), [])):
             io = FakeIo([issue(1, "Priority: P1")], cap=1, builds={9: [{"done": False, "fatal": True, "reason": "x"}]})
             io.red, io.fix = ["FAIL: gate"] * 3, filed
-            with mock.patch.object(cmd_drain, "notify"):
-                code, out, _ = self.run_drain(io)
+            code, out, _ = self.run_drain(io)
             self.assertEqual((0, built, "FAIL: gate"), (code, io.started, io.asked_fix[0]))
         self.assertIn("No fix story was filed for the failing base: RuntimeError: boom.", out)
 
     def test_a_failed_ci_run_builds_only_p0_stories_and_logs_the_run(self):  # #1482
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
         io.ci = ["CI run https://ci.test/9 failed"] * 3
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            _, out, st = self.run_drain(io)
+        _, out, st = self.run_drain(io)
         self.assertEqual([2], io.started)
         self.assertEqual([2], st["closed"])
         self.assertEqual(1, out.count("https://ci.test/9"))
-        notify.assert_called_once()
+        self.notify.assert_called_once()
 
     def test_a_passing_ci_run_restores_the_usual_order_without_a_landing(self):  # #1482
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1, builds={2: [{"done": False, "fatal": True, "reason": "x"}]})
         io.ci = ["CI run https://ci.test/9 failed"]  # failed on the first pick, passed on the next
-        with mock.patch.object(cmd_drain, "notify"):
-            _, _, st = self.run_drain(io)
+        _, _, st = self.run_drain(io)
         self.assertEqual([2, 1], io.started)
         self.assertEqual([1], st["closed"])
 
@@ -250,8 +245,7 @@ class DrainCase(unittest.TestCase):
     def test_every_priority_builds_again_once_the_base_passes_after_a_landing(self):  # #1431
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
         io.red = ["FAIL: gate"]  # red at the start, green on the check after story 2 lands
-        with mock.patch.object(cmd_drain, "notify"):
-            _, _, st = self.run_drain(io)
+        _, _, st = self.run_drain(io)
         self.assertEqual([2, 1], io.started)
         self.assertEqual([2, 1], st["closed"])
         self.assertNotIn("red", st)
@@ -371,20 +365,18 @@ class DrainCase(unittest.TestCase):
                 gate.wait(0.3)
             return real_build(i, wt, note)
         io.build = build
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            _, _, st = self.run_drain(io)
+        _, _, st = self.run_drain(io)
         self.assertEqual(([1], [2], [1, 2]), (st["closed"], st["blocked"], sorted(io.started)))
         self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
         self.assertEqual([(2, "Drain blocked: Landing failed: RESULT validate-failed")], io.comments)
-        notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
+        self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
 
     def test_a_refused_landing_comments_its_refusal_and_promises_no_retry(self):  # #1539
         io = FakeIo([issue(1)])
         io.land = lambda wt, n: io.saved.add(n) or (False, f"{cmd_drain.REFUSED} rebase-conflict")
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            self.run_drain(io)
+        self.run_drain(io)
         self.assertEqual(([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
-        notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
+        self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
@@ -392,12 +384,11 @@ class DrainCase(unittest.TestCase):
         io.land = lambda wt, n: self.fail("a refused commit reached the landing")
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-        with mock.patch.object(cmd_drain, "notify") as notify:
-            _, _, st = self.run_drain(io)
+        _, _, st = self.run_drain(io)
         self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and both ways out
         self.assertEqual([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\n{weak}")], io.comments)
         self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
-        notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
+        self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal_and_the_story_lands(self):  # #1957
         refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."
@@ -613,14 +604,13 @@ class DrainCase(unittest.TestCase):
             io = FakeIo([issue(1)], builds={1: [dict(b) for b in builds]}, stops=stops)
             io.commit_count = 0
             io.save_work = lambda wt, n: self.fail("a story whose rounds changed nothing saved its work")
-            with mock.patch.object(cmd_drain, "notify") as notify:
-                _, _, st = self.run_drain(io)
+            _, _, st = self.run_drain(io)
             self.assertEqual((len(builds), {1}, [1], [1]), (len(io.started), io.saved, io.kept, st["blocked"]))
             self.assertEqual(1, len(io.comments))
             self.assertTrue(io.comments[0][1].startswith(cmd_drain.IDLE))
             self.assertIn("I cannot meet scenario 2.", io.comments[0][1])
             self.assertEqual([1], [n for n, _ in io.owner])
-            notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
+            self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_crashed_or_timed_out_builder_restarts_once_on_the_same_worktree_then_lands(self):  # #1515
         for reason in ("claude exited 1 in round 1.", "claude -p ran past 1800 seconds and was stopped."):
@@ -676,12 +666,8 @@ class DrainCase(unittest.TestCase):
     def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
         """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
         for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (cmd_drain.local_config, "max_builders", 4)):
-            patcher = mock.patch.object(target, name, return_value=value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        calm = mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0))
-        calm.start()
-        self.addCleanup(calm.stop)
+            self.enterContext(mock.patch.object(target, name, return_value=value))
+        self.enterContext(mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
             self.assertEqual(1, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
             self.assertEqual(3, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
@@ -802,8 +788,7 @@ class DrainCase(unittest.TestCase):
                 io.verdict, io.refuse_close = verdict, refuse
                 notes, build = [], io.build
                 io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-                with mock.patch.object(cmd_drain, "notify"):
-                    self.run_drain(io)
+                self.run_drain(io)
                 if verdict["verdict"] == "findings":
                     self.assertEqual(["", f"{cmd_drain.UNPROVEN}\n\n{verdict['text']}"], notes)
                 self.assertEqual(([1, 1] if verdict["verdict"] == "findings" else [1], closed, saved, cards), (io.started, io.closed, io.saved, getattr(io, "cards", None)))
@@ -1152,8 +1137,7 @@ class BuilderCount(unittest.TestCase):
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
                         mock.patch("lib.health_checks._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            self.enterContext(patcher)
 
     def allowed(self, held, since=10_000, parallel=None):
         """What a drain that holds `held` builders and last started one `since` seconds ago may hold."""
@@ -1242,9 +1226,7 @@ class TestRealIo(unittest.TestCase):
     """How a headless builder finishes a story (docs/REFERENCE.md), #877: the real Io builds the real brief, makes a prepared worktree and reads the landing from git."""
 
     def setUp(self):
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         self.repo = self.scratch()
         self.io = cmd_drain.Io(self.repo, "o/r")
 
@@ -1844,9 +1826,7 @@ class RunnerWrites(unittest.TestCase):
 
     def setUp(self):
         self.home, self.repo = temp_dir(self), temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.sent = []
         self.io = cmd_drain.Io(self.repo, "o/r", runner=self.gh)
 
@@ -1949,9 +1929,7 @@ class Held(FakeIo):
 
 class StoppedRun(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()  # a stopped run refuses later runs for the life of its process (#1615)
         self.addCleanup(mock.patch.stopall)
 
@@ -2028,24 +2006,35 @@ END = "2026-11-29T18:00+00:00"
 END_AT = datetime.fromisoformat(END).timestamp()
 
 
-class EndTime(unittest.TestCase):
-    """#1650: a drain starts no new story once the time in its end-time file has passed. The clock is FakeIo's."""
+class DrainStubs(unittest.TestCase):
+    """What each drain test case shares: a home of its own, the repo o/r, the notify it reads, and no end-time file."""
 
     def setUp(self):
         self.home = temp_dir(self)
-        self.file = self.home / "end"
-        self.file.write_text(END + "\n")
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), cmd_drain.END_ENV: str(self.file)}).start()
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
+        os.environ.pop(cmd_drain.END_ENV, None)
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
-        mock.patch.object(cmd_drain, "notify").start()
+        self.notify = mock.patch.object(cmd_drain, "notify").start()
         self.addCleanup(mock.patch.stopall)
+
+    def rows(self):
+        return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+
+
+class EndTime(DrainStubs):
+    """#1650: a drain starts no new story once the time in its end-time file has passed. The clock is FakeIo's."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = self.home / "end"
+        self.file.write_text(END + "\n")
+        mock.patch.dict(os.environ, {cmd_drain.END_ENV: str(self.file)}).start()
 
     def command(self, io, *argv):
         spawned = []
         code, out = quiet(cmd_drain.command_drain, ["r", "--foreground", *argv], lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: spawned.append(kw))
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
-        return code, out, spawned, rows
+        return code, out, spawned, self.rows()
 
     def passes_during_the_build(self, io):
         build = io.build
@@ -2121,19 +2110,10 @@ class EndTime(unittest.TestCase):
         self.assertEqual(1, len(said_lines))
 
 
-class SpendCap(unittest.TestCase):
+class SpendCap(DrainStubs):
     """#1844: a plain drain starts no new story or restart once the spend recorded since it started reaches its cap."""
 
     command = EndTime.command
-
-    def setUp(self):
-        self.home = temp_dir(self)
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        os.environ.pop(cmd_drain.END_ENV, None)
-        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
-        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
-        self.addCleanup(mock.patch.stopall)
 
     def spending(self, io, dollars):
         """`io`, whose every build records `dollars` of spend in the run log."""
@@ -2621,22 +2601,13 @@ class SettleStopped(unittest.TestCase):
         self.assertIn("boom", "".join(c.args[0] for c in err.write.call_args_list))
 
 
-class StaleCode(unittest.TestCase):
+class StaleCode(DrainStubs):
     """#1480: a drain runs the code on staging, and stops when its validation calls a command that is gone."""
-
-    def setUp(self):
-        self.home = temp_dir(self)
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
-        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
-        self.addCleanup(mock.patch.stopall)
 
     def command(self, io, argv):
         spawned = []
         code, out = quiet(cmd_drain.command_drain, argv, lambda repo, slug, parallel=None: io, spawn=lambda cmd, **kw: spawned.append((cmd, run_lock.path("o/r").exists())))
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
-        return code, spawned, [r for r in rows if r["stage"] == "restarting"]
+        return code, spawned, [r for r in self.rows() if r["stage"] == "restarting"]
 
     def test_a_moved_head_starts_no_new_story_and_restarts_the_drain_once_with_the_same_flags(self):
         io = FakeIo([issue(1, SHARED), issue(2, SHARED)], cap=1)  # story 2 shares a file, so it cannot start before story 1 lands
@@ -2746,24 +2717,18 @@ class StaleCode(unittest.TestCase):
 GB = 1024 ** 3
 
 
-class DiskAndLeftovers(unittest.TestCase):
+class DiskAndLeftovers(DrainStubs):
     """#1712: a drain starts no builder while the disk is nearly full, and clears what runs leave when it ends. The disk and the removals are faked."""
 
     def setUp(self):
-        self.home = temp_dir(self)
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
-        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        super().setUp()
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
-        self.addCleanup(mock.patch.stopall)
         self.naps, self.spawned = [], []
 
     def command(self, io):
         code, out = quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: io, self.naps.append,
                           exit_now=lambda code: None, spawn=lambda cmd, **kw: self.spawned.append(cmd))
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
-        return code, out, rows[-1]
+        return code, out, self.rows()[-1]
 
     def test_a_restart_reads_no_bugs_and_removes_nothing_and_the_drain_that_ends_does_both(self):
         first = FakeIo([issue(1)])
@@ -2863,14 +2828,11 @@ class DiskAndLeftovers(unittest.TestCase):
 BROKEN = "FAIL: tests/test_machine.py"
 
 
-class NotTheStorysFailure(unittest.TestCase):
+class NotTheStorysFailure(DrainStubs):
     """#1481: a failure the base shares costs the story nothing, and its backstop covers what earlier drains spent."""
 
     def setUp(self):
-        self.home = temp_dir(self)
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
-        self.addCleanup(mock.patch.stopall)
+        super().setUp()
         for table in (cmd_drain.agent_loop.STORY_SIZE, cmd_drain.agent_loop.STORY_SLUG, cmd_drain.agent_loop.SPEND):
             mock.patch.dict(table).start()
         self.repo = temp_dir(self)
@@ -3156,9 +3118,7 @@ class CurrentBase(unittest.TestCase):
     """#1689: the runner validates a story on the landing branch as it is now, so the landing reuses the pass."""
 
     def setUp(self):
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         self.origin = scratch_repo(temp_dir(self), bare=True, branch="main")
         self.repo = scratch_repo(temp_dir(self), branch="main")
         git(self.repo, "remote", "add", "origin", str(self.origin))
@@ -3363,18 +3323,12 @@ class CurrentBase(unittest.TestCase):
             self.check()
 
 
-class UsageLimitStop(unittest.TestCase):
+class UsageLimitStop(DrainStubs):
     """#1677: a crash after another session met the usage limit restarts nothing and counts no failure."""
 
     def setUp(self):
-        self.home = temp_dir(self)
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        os.environ.pop(cmd_drain.END_ENV, None)
-        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
-        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        super().setUp()
         mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")).start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
-        self.addCleanup(mock.patch.stopall)
 
     def texts(self):
         return [c.args[0] for c in self.notify.call_args_list]
@@ -3388,26 +3342,13 @@ class UsageLimitStop(unittest.TestCase):
         self.assertEqual([], self.texts())
 
 
-class DetachedRun(unittest.TestCase):
+class DetachedRun(DrainStubs):
     """#1276: a drain starts as its own process, logs how it ended and can be watched."""
 
     def setUp(self):
-        home = temp_dir(self)
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.home = home
-        self.addCleanup(mock.patch.stopall)
-        for target, value in (("resolve_repo", Path("/x/r")), ("backlog_config", {"repoOwner": "o", "repoName": "r"})):
-            p = mock.patch.object(cmd_drain, target, return_value=value)
-            p.start()
-            self.addCleanup(p.stop)
-        p = mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r")
-        p.start()
-        self.addCleanup(p.stop)
-
-    def rows(self):
-        return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        super().setUp()
+        self.enterContext(mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}))
+        self.enterContext(mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"))
 
     def test_a_story_another_session_claims_is_not_one_the_drain_can_start(self):  # #1570
         io = FakeIo([issue(1)])
