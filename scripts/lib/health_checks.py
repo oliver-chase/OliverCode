@@ -27,6 +27,7 @@ from lib.local_config import claude_dir as _claude_dir
 from lib.limits import LIMITS_FILE
 from lib.usage_sessions import TOKENS
 from lib import repo_gates, repo_profiles, repo_state, run_scope
+from lib.cmd_repo import wanted
 from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
@@ -963,6 +964,7 @@ def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
     changed = [(entry["target"], entry["source"]) for entry in manifest["templatedFiles"]
                if entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
+               and wanted(repo, entry)  # a file the repo cannot use is not asked for
                and not ((repo / entry["target"]).is_file() and (repo / entry["target"]).read_bytes() == (oc_root / entry["source"]).read_bytes())]
     if changed:
         targets, sources = zip(*changed)
