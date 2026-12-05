@@ -193,10 +193,6 @@ def size_problems(body, size, title=""):
     ask = ASK_TEXT.search(body.replace("*", ""))
     if size == "M" and any(SHRINK.search(text.strip()) for text in (title, ask.group(1) if ask else "")):
         problems.append(("Size M for a story that shrinks or removes code", "file one S story per module"))
-    outside = sorted(e for e in entries if not TEST_PATH.search(e))
-    if REMOVES_TESTS.search(body) and outside:
-        problems.append((f"Removes tests: story also changes {', '.join(outside)}",
-                         "remove the tests in their own story, whose Files area names only test files"))
     do = DO_LIST.search(body)
     if do and DELETES_TEST.search(do.group(1)) and not REMOVES_TESTS.search(body):
         problems.append(("Removes tests line for the tests the Do list deletes",

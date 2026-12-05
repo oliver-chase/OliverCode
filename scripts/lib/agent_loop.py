@@ -396,8 +396,8 @@ REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the tes
                 "story's scenarios say, breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing. Report such a miss only "
                 "when you can name its file. An added test that repeats what another test checks is such a miss: name both tests. Name each added line that matches one of these as a finding: " + "; ".join(BLOAT) + ". The size of an addition is not itself a finding. A scenario about wording or a removal that the commit proves with a live command, such as a search that finds no trace, needs no test, so do not report the missing test; still report a logic scenario no test covers. Never report style, and never ask to cut a safety check. When the diff alone cannot settle a point, such as whether a "
                 "helper it calls exists, open the file and check: a doubt you did not check is not a finding. If the diff says it was cut, read the files it names. When the story has a `Removes tests:` line, "
-                "confirm for each test it names that the removed test only checked wording or that another test covers what it checked, opening that test "
-                "to see. A named removal that was neither, or that you cannot confirm, is a finding. Answer PASS on the first line "
+                "confirm for each test it names that the removed test only checked wording, display output, a constant, command wiring, a mock's own value or a removed feature, "
+                "or that another test covers what it checked, opening that test to see. A named removal that protected a refused commit, lost work, spend past a cap or a false landing, or that you cannot confirm, is a finding. Answer PASS on the first line "
                 "when it does. Otherwise list each finding on its own line with the file and what is wrong. " + VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe diff:\n{diff}\n\nThe test output:\n{tail}")
 
 

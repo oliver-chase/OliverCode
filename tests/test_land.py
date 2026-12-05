@@ -1649,7 +1649,7 @@ class TestRemovalReader(unittest.TestCase):
             for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
                 agent_loop.run_loop(task, home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
         self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
-        self.assertIn("confirm for each test it names that the removed test only checked wording or that another test covers", briefs[2])
+        self.assertIn("confirm for each test it names that the removed test only checked wording, display output, a constant, command wiring, a mock's own value or a removed feature", briefs[2])
         self.assertIn("is a finding", briefs[2])
         self.assertIn(NAMED, briefs[2])
 

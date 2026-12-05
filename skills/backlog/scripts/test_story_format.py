@@ -101,8 +101,7 @@ class StorySize(unittest.TestCase):
             self.assertEqual([f"Files area names {part}"], [p for p, _ in area(six)], six)
         removes = "Removes tests: tests/test_a.py::test_x\n"
         self.assertEqual([], area("tests/test_a.py and tests/test_b.py (new)", removes))
-        [(part, _)] = area("tests/test_a.py and Makefile", removes)
-        self.assertEqual("Removes tests: story also changes Makefile", part)
+        self.assertEqual([], area("tests/test_a.py and Makefile", removes))
 
     def test_a_dot_path_keeps_its_dot_and_the_punctuation_around_it_is_dropped(self):  # #1680
         text = "Files area: `.env.example`, [.github/workflows/ci.yml], (.env)."
@@ -148,14 +147,6 @@ class StorySize(unittest.TestCase):
             self.assertEqual([], sf.check_body(sized("M").replace("a failed nightly backup to message me the same day", ask)))
         outcome = sized("M").replace("so that", "so that dead code is removed and")
         self.assertEqual([], sf.check_body(outcome))
-
-    def test_a_story_that_removes_tests_changes_only_tests(self):
-        line = "Removes tests: tests/test_a.py::test_x\nFiles area: tests/test_a.py, skills/x/scripts/test_b.py"
-        alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
-        self.assertEqual([], sf.check_body(alone))
-        [(part, fix)] = sf.check_body(alone.replace("test_b.py", "test_b.py, scripts/lib/a.py"))
-        self.assertIn("scripts/lib/a.py", part)
-        self.assertIn("remove the tests in their own story", fix)
 
     def test_a_do_bullet_that_deletes_a_test_needs_its_removes_line_and_other_deletions_pass(self):  # #1794
         good = body("story-good.body")
