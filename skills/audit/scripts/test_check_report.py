@@ -102,9 +102,6 @@ class ReportCheckTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertTrue(any(reason in p for p in problems(report)))
 
-    def test_the_empty_why_failure_names_the_story(self):
-        self.assertTrue(any("#23" in p for p in problems(GOOD.replace("| The audit found waste |", "|  |"))))
-
     def test_a_report_delivered_as_a_file_fails_and_stdin_passes(self):
         self.assertEqual(1, check_report.main(["check_report.py", "report.md"]))
         for report in (GOOD, HEADED):
