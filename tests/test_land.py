@@ -1784,17 +1784,14 @@ class TestWeakenedTests(unittest.TestCase):
         diff += self.diff("scripts/lib/a.py", "@@ -9,1 +9,0 @@", "-def f(): return 1")
         self.assertEqual([], cmd_land.weakened(cmd_land._changed_lines(diff)))
 
-    def test_a_one_line_code_edit_does_not_excuse_assertions_removed_from_a_test(self):
-        diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
-        diff += self.diff("scripts/lib/a.py", "@@ -9,1 +9,1 @@", "-def f(): return 1", "+def f(): return 2")
-        self.assertEqual(["tests/test_a.py:5 removes 1 assertion(s) without removing the code they cover"],
-                         cmd_land.weakened(cmd_land._changed_lines(diff)))
-
-    def test_blank_lines_removed_from_product_code_do_not_excuse_assertions(self):
-        diff = self.diff("tests/test_a.py", "@@ -5,1 +5,0 @@", "-        self.assertTrue(g())")
-        diff += self.diff("scripts/lib/a.py", "@@ -9,2 +9,0 @@", "-", "-   ")
-        self.assertEqual(["tests/test_a.py:5 removes 1 assertion(s) without removing the code they cover"],
-                         cmd_land.weakened(cmd_land._changed_lines(diff)))
+    def test_code_edits_that_remove_no_code_line_do_not_excuse_assertions_removed_from_a_test(self):
+        for name, hunk, code in (("a one-line edit", "@@ -9,1 +9,1 @@", ("-def f(): return 1", "+def f(): return 2")),
+                                 ("blank lines removed", "@@ -9,2 +9,0 @@", ("-", "-   "))):
+            with self.subTest(name):
+                diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
+                diff += self.diff("scripts/lib/a.py", hunk, *code)
+                self.assertEqual(["tests/test_a.py:5 removes 1 assertion(s) without removing the code they cover"],
+                                 cmd_land.weakened(cmd_land._changed_lines(diff)))
 
     def test_an_assertion_moved_to_another_line_is_not_a_loss(self):
         rows = cmd_land._changed_lines(self.diff("tests/test_a.py", "@@ -5,1 +5,1 @@", "-        self.assertEqual(1, f())", "+        self.assertEqual(1, g())"))
