@@ -42,7 +42,7 @@ from lib.cmd_fleet import (  # noqa: E402
 from lib.cmd_dispatch import command_dispatch  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_board import command_board  # noqa: E402
-from lib.cmd_version import command_docs_check, command_version_cut  # noqa: E402
+from lib.cmd_version import command_docs_check  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
 from lib.cmd_limits import command_limits  # noqa: E402
@@ -125,10 +125,6 @@ def main() -> int:
         return command_promote(argv)
     if cmd == "board":
         return command_board(argv)
-    if cmd == "version-cut":
-        return command_version_cut(argv)
-    if cmd == "version" and argv[:1] == ["cut"]:
-        return command_version_cut(["--commit", *argv[1:]])
     if cmd == "docs-check":
         _reject_extra(cmd, argv)
         return command_docs_check()

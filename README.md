@@ -103,13 +103,13 @@ python3 scripts/olivercode health
 | Install and update | `olivercode install`, `olivercode uninstall`, `olivercode update`, `olivercode bootstrap`, `olivercode sync-hooks`, `olivercode place`, `olivercode clean`, `olivercode worktree`, `olivercode commit-check` |
 | Check a machine or a repo | `olivercode health`, `olivercode status`, `olivercode status digest`, `olivercode maintain`, `olivercode limits` |
 | Run and land work | `olivercode dispatch`, `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
-| Version and docs | `olivercode version-cut`, `olivercode docs-check` |
+| Docs | `olivercode docs-check` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
 | Owner and decisions | `olivercode owner` |
 | Fleet and policy | `olivercode discover`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 
-The scheduled jobs (`maintain`, `gh-limit`, `version-cut`) take `--schedule` to install a launchd job and `--unschedule` to remove it.
+The scheduled jobs (`maintain`, `gh-limit`) take `--schedule` to install a launchd job and `--unschedule` to remove it.
 
 Filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, turn on the built-in GitHub workflows "Item closed" and "Auto-add to project", or ask for a board sweep ([setup](docs/SETUP.md#board-workflows-are-set-at-install)).
 
@@ -156,7 +156,7 @@ Four things differ in a fork. This repository is public. Get the code by cloning
 | --- | --- |
 | [`docs/SETUP.md`](docs/SETUP.md) | Setup, restoration, removal, commands and troubleshooting |
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, daily maintenance, what a headless run costs and how a headless builder finishes a story |
-| [`docs/VERSIONING.md`](docs/VERSIONING.md) | What moves MAJOR, MINOR and PATCH, and the rules the daily version cut reads |
+| [`docs/VERSIONING.md`](docs/VERSIONING.md) | What moves MAJOR, MINOR and PATCH, and how a release reaches main |
 | [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape and allowed differences |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
@@ -170,7 +170,7 @@ Four things differ in a fork. This repository is public. Get the code by cloning
 
 ## Status
 
-`VERSION` holds the current version, MAJOR.MINOR.PATCH, cut once per day of activity as [`docs/VERSIONING.md`](docs/VERSIONING.md) describes, and `CHANGELOG.md` lists what each version changed. `olivercode health` still prints how many commits a checkout is behind upstream and what they are, and the `stable` tag marks the last commit the owner confirmed. It runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, and `gh`. `bash scripts/validate.sh` proves the gates, docs, references and tests in one run.
+`VERSION` holds the current version, MAJOR.MINOR.PATCH, moved by hand in the release commit as [`docs/VERSIONING.md`](docs/VERSIONING.md) describes, and `CHANGELOG.md` lists what each version changed. `olivercode health` still prints how many commits a checkout is behind upstream and what they are, and the `stable` tag marks the last commit the owner confirmed. It runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, and `gh`. `bash scripts/validate.sh` proves the gates, docs, references and tests in one run.
 
 ## License
 

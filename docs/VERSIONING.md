@@ -1,21 +1,16 @@
 # Versioning
 
-OliverCode has one version, MAJOR.MINOR.PATCH, held in `VERSION` and described in `CHANGELOG.md`. The version moves at most once per day of activity, and the daily cut decides every bump from this file with no owner step.
+OliverCode has one version, MAJOR.MINOR.PATCH, held in `VERSION` and described in `CHANGELOG.md`. The owner decides every bump.
 
 ## How the version moves
 
-`olivercode version-cut` (a launchd job runs it nightly, and `--schedule` installs the job) reads every commit that reached main since the previous cut and does one of two things:
+The version moves by hand, in the release commit the owner approves. That commit sets `VERSION` to the next number and adds that version's `CHANGELOG.md` section, one paragraph per capability. No job or command writes either file.
 
-- No commit since the previous cut makes no new version
-- Any other run sets `VERSION` to the next number and writes that version's `CHANGELOG.md` section, headed with its date and grouped by story
-
-Each number counts up on its own and never rolls over, so 1.9.0 is followed by 1.10.0. A MAJOR bump zeroes MINOR and PATCH, and a MINOR bump zeroes PATCH. The first cut set 1.0.0, because OliverCode is in daily use.
-
-No ordinary commit edits `VERSION` or `CHANGELOG.md`. The `version-files` commit gate refuses one, and only the cut, which sets `OLIVERCODE_VERSION_CUT=1` for its own commit, may write them.
+Each number counts up on its own and never rolls over, so 1.9.0 is followed by 1.10.0. A MAJOR bump zeroes MINOR and PATCH, and a MINOR bump zeroes PATCH.
 
 ## What each number means
 
-The cut picks the highest level any commit since the previous cut reaches.
+The release takes the highest level any change in it reaches.
 
 | Level | A story did this | Example |
 |---|---|---|
@@ -23,23 +18,7 @@ The cut picks the highest level any commit since the previous cut reaches.
 | MINOR | Added a command, skill, gate or file the reader uses | A story adds `olivercode drain` or a new skill under `skills/` |
 | PATCH | Only fixed or trimmed something that already existed | A story makes `olivercode land` retry a push, or shortens a message |
 
-A change that would move MAJOR is held to the next cut, which batches every breaking change since the previous cut into one MAJOR. The CHANGELOG section names the reason for the MAJOR and holds an upgrade note for each breaking story, taken from the `Upgrade:` line in the commit body when it has one.
-
-## The rules the cut reads
-
-The block below is the only rule list. The cut reads it as JSON, so an edit here changes the next cut. A commit counts as MAJOR only when it deletes or renames a file that matches a `major.paths` pattern, whatever its subject says. It counts as MINOR when its subject holds a `minor.words` entry or when it adds a file that matches a `minor.paths` pattern. Any other commit is PATCH. Patterns use shell wildcards, and a `*` crosses folders.
-
-```cut-rules
-{
-  "major": {
-    "paths": ["skills/*/SKILL.md", "core/hooks/gates/*", "scripts/lib/cmd_*.py", "docs/CONTRACT.md", "shared/*.json"]
-  },
-  "minor": {
-    "words": ["add", "adds", "added", "brings back", "new"],
-    "paths": ["skills/*/SKILL.md", "core/hooks/gates/*", "scripts/lib/cmd_*.py", "core/templates/project/*", "shared/*.json"]
-  }
-}
-```
+The CHANGELOG section for a MAJOR names the reason and holds an upgrade note for each breaking story.
 
 ## How a release to main is cut
 
@@ -54,5 +33,3 @@ To undo one part for a main user, run `git revert <commit>` on main and then `ol
 ## Where the version shows
 
 `olivercode health` keeps printing how many commits a checkout is behind upstream, and the `stable` tag still marks the last commit the owner confirmed. `VERSION` tells a reader which release a checkout holds, and `CHANGELOG.md` tells them what changed and what to do about a MAJOR.
-
-The cut and its docs check ship to fleet repos as managed files (`version_cut.py` and `docs_check.py` in `core/templates/project/scripts/`), so a fleet repo runs the same rules from its own `docs/VERSIONING.md`.

@@ -6,14 +6,14 @@ from _support import REPO_ROOT, load_script, temp_dir
 
 bh = load_script("scripts/build-hooks.py", "build_hooks_docs")
 docs_check = load_script("core/templates/project/scripts/docs_check.py", "docs_check_module")
-ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers", "Version files": "version-files"}
+from lib import cmd_version  # noqa: E402  (load_script put scripts/ on the path)
+ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers"}
 
 
 def expected(variant: str) -> dict:
     """Each gate's printed number, or 'after N' for an unnumbered one, in a variant's built hook order."""
     numbered = [g for g in bh.VARIANTS[variant]["gates"] if g not in bh.UNNUMBERED]
     out = {g: str(i + 1) for i, g in enumerate(numbered)}
-    out["version-files"] = f"after {len(numbered)}"
     return out
 
 
@@ -40,6 +40,8 @@ class TestDocsAccuracy(unittest.TestCase):
         self.assertEqual(1, len(misses))
         self.assertIn("frobnicate-widget", misses[0])
 
+    def test_the_launcher_docs_check_passes_on_this_repo(self):
+        self.assertEqual(0, cmd_version.command_docs_check())
 
 
 if __name__ == "__main__":

@@ -63,7 +63,7 @@ COMMAND_SETS = (
     ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "status · status digest · owner"),
-    ("Releases and documentation", "version-cut · docs-check · commit-check · guide"),
+    ("Releases and documentation", "docs-check · commit-check · guide"),
 )
 WHEN_TO_USE = (
     ("Working through an idea", "Claude Code"),
@@ -77,7 +77,6 @@ WHEN_TO_USE = (
 JOBS = {
     "maintain": ("maintain", "Daily, checks this machine and repairs what is safe"),
     "gh-limit": ("gh-limit", "Every 10 minutes, sends the GitHub writes queued during a rate limit"),
-    "version-cut": ("version-cut --story REF", "Nightly, cuts a version from the new commits on main"),
 }
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {

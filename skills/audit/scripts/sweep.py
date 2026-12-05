@@ -33,7 +33,7 @@ DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
 # Module-level dunders, entry points and the unittest hooks are called by the runtime, never by name. Only top-level defs are scanned.
 RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
-READS = {"scripts/version_cut.py", "docs/repo-structure-contract.md"}
+READS = {"docs/repo-structure-contract.md"}
 LIMIT = 400
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 

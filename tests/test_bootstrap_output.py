@@ -54,15 +54,14 @@ class BootstrapOutput(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.out = done.stdout
 
-    def test_a_repo_with_no_versioning_rules_or_docs_gates_gets_neither_script(self):
+    def test_a_repo_with_no_docs_gates_gets_no_docs_script(self):
         bare = scratch_repo(self.tmp / "bare")
         done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(bare)], env=self.env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        for name in ("version_cut.py", "docs_check.py"):
-            self.assertFalse((bare / "scripts" / name).exists(), name)
+        self.assertFalse((bare / "scripts" / "docs_check.py").exists())
 
-    def test_a_stale_copy_of_either_script_is_removed_by_the_next_bootstrap(self):
-        names = ("version_cut.py", "docs_check.py")
+    def test_a_stale_copy_of_the_script_is_removed_by_the_next_bootstrap(self):
+        names = ("docs_check.py",)
         for name in names:
             shutil.copy(REPO_ROOT / "core" / "templates" / "project" / "scripts" / name, self.repo / "scripts" / name)
         subprocess.run(["git", "-C", str(self.repo), "add", *(f"scripts/{n}" for n in names)], check=True)

@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from lib import cmd_ghreplay, cmd_version, launchd, maintain  # noqa: E402
+from lib import cmd_ghreplay, launchd, maintain  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd exists only on macOS")
@@ -28,7 +28,7 @@ class TestJobPath(unittest.TestCase):
         return plistlib.loads(plist.read_bytes())
 
     def test_every_job_runs_with_the_folder_holding_gh(self):
-        for module in (cmd_version, cmd_ghreplay, maintain):
+        for module in (cmd_ghreplay, maintain):
             self.assertEqual("/opt/homebrew/bin", self.installed(module)["EnvironmentVariables"]["PATH"].split(":")[0])
 
     def test_the_path_names_the_usual_folders_when_gh_is_not_found(self):
