@@ -1,6 +1,6 @@
 """A step the permission classifier denied reaches the owner queue once, with its exact command (#781, #787).
 
-`version-cut` and `maintain` pass a denied command and its output to `record`. A denial of a persistent job
+`maintain` passes a denied command and its output to `record`. A denial of a persistent job
 (a launchd load, `olivercode maintain --schedule`) queues one line with the job label and the command to paste. `resolved`
 is the check that closes a line once the owner ran the command, and `story_closed` closes a question once its story closed (#1797).
 It uses the standard library and two lib modules, cmd_owner and intake, for the owner queue and the story check.

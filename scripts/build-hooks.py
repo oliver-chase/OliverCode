@@ -46,22 +46,21 @@ TITLES = {
     "pii": "PII",
     "owner-identifiers": "Owner identifiers",
     "archive-files": "Archive files",
-    "version-files": "Version files",
     "repo-local": "Repo-local gates",
 }
 # Runs after the numbered gates and prints no "Gate N/M" banner, so it is not counted.
-UNNUMBERED = {"version-files", "repo-local"}
+UNNUMBERED = {"repo-local"}
 
 # The one gate list. Private repos hold personal data by design, so they skip PII and
 # the public-repo checks.
 VARIANTS = {
     "core/templates/project/pre-commit": {
         "variant": "public repos",
-        "gates": ["secrets", "pii", "owner-identifiers", "archive-files", "version-files", "repo-local"],
+        "gates": ["secrets", "pii", "owner-identifiers", "archive-files", "repo-local"],
     },
     "core/templates/project/pre-commit-private": {
         "variant": "private repos",
-        "gates": ["secrets", "owner-identifiers", "archive-files", "version-files", "repo-local"],
+        "gates": ["secrets", "owner-identifiers", "archive-files", "repo-local"],
     },
 }
 

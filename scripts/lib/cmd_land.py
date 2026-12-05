@@ -39,7 +39,6 @@ TRIES = 4
 BUDGET = 600  # seconds a land keeps retrying after TRIES clean rebases while main keeps moving (#784)
 PAUSE = 5
 USAGE = "Usage: olivercode land WORKTREE STORY [--session SESSION_ID]"
-CUT_LOCK = "version-cut.lock"
 # shortcut: only the name both unittest and pytest collect by default; read the runner's config when a repo moves tests to another one
 COLLECTED = re.compile(r"(^|/)test_[^/]*\.py$")
 VALIDATION_FILE = re.compile(r"validat|\.githooks/|\.github/workflows/")
@@ -1036,15 +1035,6 @@ def log_dir() -> Path:
     return failure_log.home() / "land"
 
 
-def cut_running(directory: Path) -> int | None:
-    """The pid the version cut lock names when that process is alive and is not this one."""
-    try:
-        pid = int((directory / CUT_LOCK).read_text().strip())
-    except (OSError, ValueError):
-        return None
-    return pid if pid != os.getpid() and run_lock.pid_alive(pid) else None
-
-
 @contextlib.contextmanager
 def _claim(lock: Path):
     """Hold the story's lock while the block runs (#880). Yields "" once it is held here, else the pid of the land that holds it. The kernel drops a
@@ -1112,8 +1102,6 @@ def command_land(argv: list[str]) -> int:
     wt, story = Path(argv[0]).resolve(), argv[1].lstrip("#")
     folder = log_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    while cut_running(folder):  # a land waits until a running version cut finishes (#789)
-        time.sleep(PAUSE)
     began = _began(wt)
     key = f"{_repo_name(wt)}-{story}"
     path = folder / f"land-{key}.log"

@@ -18,7 +18,6 @@ c612c9c13295af04d30da352d4d587cf083416d5 CHANGELOG.md
 2c28084ccdc625486acfaefc0a5435a5951fdcce core/hooks/gates/pii.sh
 7eaad12219d4a19fe77b6cf858d69e11e64a6015 core/hooks/gates/repo-local.sh
 9098ea754479bed8a7d170bc2821f2f8fbbf2058 core/hooks/gates/secrets.sh
-70fd3ff8678a7017f0d1470f4d36c3ede7d347e6 core/hooks/gates/version-files.sh
 81e53ff02c973fcf905ec4e5d42a6fb5319858d5 core/hooks/header.sh
 dee7894eb4aad17b239b5a10a70b0be17fa7cc9f core/hooks/pre-push.sh
 10b9e3822246eb59d5d12e59030b01218841d3f6 core/hooks/secret-patterns.sh
@@ -33,7 +32,6 @@ ddc8c6dd066f58002e66420e12270f74d9ae0d95 core/templates/project/docs/IDENTIFIER-
 1bf7ed7bd36b543286bdfc67f73a216e3ea272aa core/templates/project/scripts/check-structure-contract.mjs
 308f73042b53d365d49617219473480333f8e18e core/templates/project/scripts/docs_check.py
 0902e771d5a11b10fac5b2323ecb85a8b38bc1b5 core/templates/project/scripts/validate.sh
-f7d7ee2b892fe20d102e8dd19a1545ea69d1176c core/templates/project/scripts/version_cut.py
 0edaf9bd0fd0310085185abdfcbdd066610a6de4 docs/AUDIT-ACCEPTED.md
 9cf14e6f1f10d5b8fdfd434bdaeb1e8255d11c82 docs/BACKLOG.md
 bbeed18f7e1e94ae0d27b5e5744a8dd7ed33d883 docs/CONTRACT.md
@@ -298,6 +296,5 @@ d257cd47389bc5b76a9d85948be05b24869900be tests/test_structure_contract.py
 4117508c4994c3ff1a7a00abb86ff6f1d7d7a4b1 tests/test_validate_checks.py
 425049814d3863ac9b56f517aebd00ceb4a4e3c0 tests/test_validate_gates.py
 791fc9f5a2c649a7b1cf6fe614981b5a0d3ea525 tests/test_validated_push.py
-eade2629faa74d5cf9501e954c881ebda75caf1b tests/test_version_cut.py
 f56aa01ac8dd0d52f2284b489a4605dbee292c6b tests/test_voice_copies.py
 9b184126dd2f501c5ef3e4f95ab7994da56bef14 tests/test_wip.py

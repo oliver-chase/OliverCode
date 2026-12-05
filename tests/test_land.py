@@ -140,29 +140,6 @@ class TestLandResumes(Base):
         code, out = self.land()
         self.assertEqual(0, code, out)
 
-    def test_a_land_waits_for_a_running_version_cut_then_continues(self):
-        logs = self.root / "home" / "land"
-        logs.mkdir(parents=True)
-        lock = logs / cmd_land.CUT_LOCK
-        lock.write_text(str(os.getppid()))
-        sleeps = []
-        def sleep(_):
-            sleeps.append(1)
-            # the cut finishes during the first wait; the patch is the global time.sleep, so a slow
-            # subprocess poll can call it again after the lock is gone
-            lock.unlink(missing_ok=True)
-        with mock.patch.object(cmd_land.time, "sleep", sleep):
-            code, out = self.land()
-        self.assertEqual(0, code, out)
-        self.assertGreaterEqual(len(sleeps), 1)
-        self.assertEqual(1, sleeps[0])
-
-    def test_a_cut_that_is_this_process_does_not_block_its_own_land(self):
-        logs = self.root / "home" / "land"
-        logs.mkdir(parents=True)
-        (logs / cmd_land.CUT_LOCK).write_text(str(os.getpid()))
-        self.assertIsNone(cmd_land.cut_running(logs))
-
     def test_the_log_name_carries_the_repo_so_two_repos_do_not_share_one(self):
         self.land()
         self.assertTrue((self.root / "home" / "land" / "land-main-9.log").is_file())

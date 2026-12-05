@@ -294,13 +294,13 @@ def _schedule_jobs() -> None:
             print(f"        Runs {job.when}. {job.changes}")
 
 
-REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep"))
+REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
 
 
 def _defined_labels() -> list[str]:
     """The labels of the jobs this code creates."""
-    from lib import cmd_ghreplay, cmd_version, maintain
-    return [m.LABEL for m in (cmd_ghreplay, cmd_version, maintain)]
+    from lib import cmd_ghreplay, maintain
+    return [m.LABEL for m in (cmd_ghreplay, maintain)]
 
 
 def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:

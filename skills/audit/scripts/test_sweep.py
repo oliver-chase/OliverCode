@@ -77,21 +77,17 @@ class SweepTest(unittest.TestCase):
 
     def test_shipped_reads_and_quoted_folder_and_name_are_not_orphans_but_other_paths_are(self):
         root = git_repo({
-            "scripts/version_cut.py": "x = 1\n",
             "docs/repo-structure-contract.md": "# Contract\n",
             "scripts/docs_check.py": "x = 1\n",
-            "scripts/old/version_cut.py": "x = 1\n",
             "core/hooks/gates/pii.sh": "x = 1\n",
             "core/hooks/gates/secrets.sh": "x = 1\n",
             "scripts/build.py": 'GATES = "gates"\nfor g in ["pii"]:\n    pass\n',
         })
         orphans = {w for k, w, _ in sweep.sweep(root) if k == "orphan"}
-        self.assertNotIn("scripts/version_cut.py", orphans)
         self.assertNotIn("docs/repo-structure-contract.md", orphans)
         self.assertNotIn("core/hooks/gates/pii.sh", orphans)
         self.assertIn("core/hooks/gates/secrets.sh", orphans)
         self.assertIn("scripts/docs_check.py", orphans)
-        self.assertIn("scripts/old/version_cut.py", orphans)
 
     def test_a_shortcut_comment_is_debt_and_never_a_candidate(self):
         root = git_repo({"scripts/lib/a.py": "# shortcut: 500 rows, move to sqlite\ndef f():\n    pass\n",

@@ -317,9 +317,8 @@ class TestUninstall(HomeCase):
         return path
 
     def test_removes_every_job_this_checkout_creates_and_boots_each_out(self):
-        from lib import cmd_version
-        labels = [m.LABEL for m in (cmd_ghreplay, cmd_version, maintain)]
-        self.assertEqual(3, len(set(labels)))
+        labels = [m.LABEL for m in (cmd_ghreplay, maintain)]
+        self.assertEqual(2, len(set(labels)))
         labels.append("com.olivercode.from-a-newer-version")  # not in this code, but it runs this checkout
         plists = [self._plist(label, self.root) for label in labels]
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
