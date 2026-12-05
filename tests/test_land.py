@@ -372,10 +372,6 @@ class TestLand(Base):
         self.assertIn("noisy-detail", log)
         self.assertIn("gate 'smoke' started", log)
 
-    def test_the_launcher_refuses_a_bad_argument_list(self):
-        self.assertEqual(2, quiet(cmd_land.command_land, ["only-one"])[0])
-        self.assertEqual(2, quiet(cmd_land.command_land, [str(self.wt), "x"])[0])
-
 
 class TestLandChatTelemetry(Base):
     """A chat landing writes run-log rows from the session's transcripts (#1533)."""

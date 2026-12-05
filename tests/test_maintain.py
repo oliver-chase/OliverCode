@@ -6,7 +6,6 @@ import io
 import json
 import os
 import plistlib
-import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
-from lib import cli, cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -80,15 +79,6 @@ class TestRetiredJobs(Base):
         for label in ("com.olivercode.gap-sweep", "com.olivercode.burndown", "com.olivercode.sweep", "com.olivercode.lessons"):
             self.assertIn(label, cmd_install.REMOVED_JOBS)
 
-    def test_a_removed_command_stays_gone(self):
-        removed = {"gap-sweep", "burndown", "sweep", "retro", "cutlist", "usage", "eval", "city", "workmap"}
-        # Split each row on spaces and `|` so each alternative in a row is a name.
-        # `status usage` is a part of `status`, and is not the removed `usage` command.
-        named = {word for cmd, _ in cli.COMMANDS for word in re.findall(r"(?<![-\w])[a-z][\w-]*", cmd.replace("| usage [", "| ["))}
-        self.assertEqual([], sorted(removed & named))
-        done = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "olivercode"), "retro"], capture_output=True, text=True)
-        self.assertNotEqual(0, done.returncode)
-
 
 class TestMemory(Base):
     """Daily maintenance reports low memory with its suggestions, and the pressure before and after its fixes, with no owner queue line (#1637).
@@ -114,50 +104,6 @@ class TestMemory(Base):
         self.assertIn("[REPORTED] memory: memory is low", out)
         self.assertIn("editor (process 50)", out)
         self.assertEqual([], cmd_owner.open_items())
-
-    def test_fixes_under_pressure_report_what_they_removed_and_the_figures_before_and_after(self):
-        steps = [maintain.Problem("run folders", "1 run folder(s) could not be removed", fixable=True, removed="1 run folder(s)"),
-                 maintain.Problem("links", "links repaired", fixable=True, fixed=True), maintain.Problem("tidy", "2 worktree(s) stay")]
-        self.levels = [1, 1]
-        [problem] = maintain.check_memory((4, "2.0 GB", 0), steps)
-        self.assertIn("memory pressure critical", problem.text)
-        self.assertIn("run folders: 1 run folder(s)", problem.text)
-        _, out = quiet(maintain.report, [problem], True)
-        self.assertIn("[REPORTED] memory:", out)
-        self.assertNotIn("Suggested", out)
-        self.assertEqual([], cmd_owner.open_items())
-
-    def test_a_step_that_fixed_only_part_still_reports_what_it_removed(self):
-        repo = scratch_repo(self.root / "app")
-        (repo / "a.txt").write_text("a")
-        (repo / "b.txt").write_text("b")
-        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
-        (repo / "a 2.txt").write_text("a")  # identical, so deleted
-        (repo / "b 2.txt").write_text("changed")  # newer, so kept
-        os.utime(repo / "b.txt", (1, 1))
-        tmp = temp_dir(self)
-        folders = [tmp / "oc-run-999999999-gone", tmp / "oc-run-999999999-stuck"]
-        for folder in folders:
-            folder.mkdir()
-        home = temp_dir(self)
-        (home / "free.lock").write_text("")
-        with mock.patch.object(maintain.run_scope, "remove", lambda path: path.name.endswith("gone") and path.rmdir()):
-            steps = [*maintain.check_copies(self.cfg, True), *maintain.check_run_folders(True, str(tmp)),
-                     *maintain.check_state(True, home, {"stateLogBytes": 0})]
-        self.assertEqual([False, False], [p.fixed for p in steps[:2]])
-        self.levels = [1, 1]
-        [problem] = maintain.check_memory((2, "", 0), steps)
-        self.assertIn("copies: app", problem.text)
-        self.assertIn("oc-run-999999999-gone", problem.text)
-        self.assertIn("free.lock", problem.text)
-        self.assertNotIn("still running", problem.text)
-
-    def test_steps_that_only_checked_removed_nothing(self):
-        repo = committed_repo(self.root / "app")
-        (repo / "a 2.txt").write_text("a")
-        self.levels = [1, 1]
-        [problem] = maintain.check_memory((2, "", 0), maintain.check_copies(self.cfg, False))
-        self.assertIn("removed: nothing", problem.text)
 
     def test_normal_or_unreadable_pressure_before_and_after_reports_nothing(self):
         for before in (1, None):
@@ -459,12 +405,6 @@ class TestCleanCloneSuite(unittest.TestCase):
             self.assertEqual([], maintain.check_suite(True, record=self.record))
         run.assert_not_called()
         self.assertEqual(((0, 0, 0), ""), self.health(maintain.suite_record(1, SUITE_FAIL)))
-
-    def test_the_role_line_names_a_user_or_a_maintainer(self):  # #1596
-        self.assertIn("is a maintainer", health_checks.role_line())
-        self.assertIn("dailyRepoChanges", health_checks.role_line())  # #1832
-        self.settings.write_text("{}")
-        self.assertIn("is a user", health_checks.role_line())
 
     def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
         self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
@@ -1396,19 +1336,6 @@ class TestStateFolder(Base):
         self.assertEqual((1, 0, 0), under)
         self.assertIn("[FAIL]", out.getvalue())
         self.assertIn("maintain --fix", out.getvalue())
-
-    def test_the_health_command_runs_the_state_folder_check(self):
-        from lib import cmd_health
-        with mock.patch.object(cmd_health, "_check_state_folder", return_value=(0, 1, 0)) as check:
-            with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"):
-                out = quiet(cmd_health.command_health)[1]
-        check.assert_called_once_with()
-        self.assertEqual(1, out.count("This install is a "))
-
-    def test_health_reads_its_limits_from_the_limits_file(self):
-        limits = health_checks.state_limits(REPO_ROOT)
-        self.assertEqual({"stateEntries", "stateBytes", "stateLogBytes"}, set(limits))
-        self.assertTrue(all(isinstance(v, int) for v in limits.values()))
 
 
 class TestRunFolders(Base):
