@@ -28,24 +28,24 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 from lib import placement
 from lib.placement import config as placement_config
 
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill (#1014)
+sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill
 
 USAGE = ("Usage: olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
          "| olivercode drain --stop")
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
-HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run (#1314)
-FULL_WAITS = 12 # five-minute waits for another repo's run to free a builder before a full machine ends the drain (#1055)
-RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes (#1583)
-START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds (#1672)
-HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it (#2091)
-DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder (#1712)
-EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields (#1514)
-BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires (#1580)
+HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
+FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder before a full machine ends the drain
+RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
+START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
+HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
+DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder
+EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
+BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the line the story format requires
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
 def notify(text: str) -> None:
-    """One macOS notification for the owner. A missing osascript, or the suite's guard standing in for it, sends nothing and the run goes on (#1308)."""
+    """One macOS notification for the owner. A missing osascript, or the suite's guard standing in for it, sends nothing and the run goes on."""
     script = f'display notification "{text.replace(chr(92), "").replace(chr(34), chr(39))}" with title "OliverCode drain"'
     try:
         subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
@@ -58,7 +58,7 @@ UNREAD = re.compile(r"^Unread:\s*(.*)$", re.I | re.M)  # the last line of a read
 
 
 def is_audit(issue: dict) -> bool:
-    """An audit story: its title starts with Audit and it names the audit skill (#2004)."""
+    """An audit story: its title starts with Audit and it names the audit skill."""
     return (issue.get("title") or "").lower().startswith("audit") and "audit skill" in (issue.get("body") or "").lower()
 
 
@@ -66,33 +66,33 @@ NO_AREA = "it names no Files area"
 LARGE = ("L", "XL")  # the text Sizes one builder cannot take
 PARKED = re.compile(r"shares [^\n]* in its Files area|Size \w+ is too large for one builder", re.I)
 RETURNED = "Back to Ready:"
-HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back (#1474)
+HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back
 FINDING = "\n\nFinding:\n"
-IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts (#1531)
-REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log (#1539)
-JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it (#1655)
-POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts (#1058)
-CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict (#1715)
-SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts (#1328)
-GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has (#1480)
-MET = "the work was already met"  # the run log's reason for a story closed on its builder's report (#1793)
+IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts
+REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log
+JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it
+POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of a story a policy ask stopped starts
+CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict
+SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts
+GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has
+MET = "the work was already met"  # the run log's reason for a story closed on its builder's report
 REPORT_BRIEF = ("You are a fresh reader. A builder made no commit and says the story's work is already met. The story may close on its report below only when "
                 "the report holds, for every scenario of the story, a line starting `Run output:` followed by output of a run that proves that scenario. Read or "
                 "search the worktree to check what the report claims. Answer PASS on the first line when every scenario is proven. Otherwise name each unproven "
                 "scenario on its own line and say why. " + agent_loop.VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe builder's report:\n{tail}")
 WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: restore each removed assertion in the file and test named, or add the "
-            "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round (#1957)
+            "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round
 NO_RUN_OUTPUT = "Your report has no line starting `Run output:`. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
-END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one (#1650)
-END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads (#1650)
-STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark (#1783)
-SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON (#1844)
+END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
+END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
+STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark
+SPEND_ENV = "OLIVERCODE_DRAIN_SPEND"  # hands a restarted drain when the first one started and the spend recorded since, as JSON
 SPEND_LOCK = threading.Lock()  # builder threads and the drain's loop each read the spend, and no row may count twice
-# Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner (#1481)
+# Lines that differ between two runs of one failure or say nothing of it: validate_gates' timings, land's own closing lines and the smoke banner
 NOISE = (PROGRESS, "=== validate: never started", "validate: gates took", "=== validate: python smoke tests FAILED", "--- validate failed", "RESULT ")
 SMOKE_SUMMARY = re.compile(r"Ran \d+ tests across \d+ modules, \d+ failed: (.+)")  # smoke_runner's line naming the failed modules
-UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks (#1602)
+UNITTEST_HEADING = re.compile(r"^={70}\n((?:FAIL|ERROR): .+)$", re.M)  # unittest's heading over a failed or errored test, which a printed line lacks
 
 
 class NotTheStorys(RuntimeError):
@@ -103,30 +103,30 @@ class NotTheStorys(RuntimeError):
 
 
 class CommandGone(NotTheStorys):
-    """A failed validation called a command that no longer exists. The fault is in the code that ran it (#1480)."""
+    """A failed validation called a command that no longer exists. The fault is in the code that ran it."""
 
     key, cause = "gone", "validation calls a command that is gone"
 
 
 class BaseFails(NotTheStorys):
-    """The base branch fails validation with the story's own failing line, so the fault is in the branch or the machine (#1481)."""
+    """The base branch fails validation with the story's own failing line, so the fault is in the branch or the machine."""
 
     key, cause = "base", "the base branch fails validation with the same failing line"
 
 
 def drain_env() -> dict:
-    """The environment of a process the runner starts that writes to GitHub: it names the drain's lane (#1692)."""
+    """The environment of a process the runner starts that writes to GitHub: it names the drain's lane."""
     return {**os.environ, gh_budget.LANE_ENV: "drain"}
 
 
 def stop_if_gone(tail: str) -> None:
-    """Raise CommandGone with the line of a failed validation's tail that says a command is gone (#1480)."""
+    """Raise CommandGone with the line of a failed validation's tail that says a command is gone."""
     if line := next((line.strip() for line in tail.splitlines() if GONE in line), ""):
         raise CommandGone(line)
 
 
 def validate_twice(cwd: str | Path, story: int = 0) -> tuple[int, str]:
-    """agent_loop.validate_code, run once more when it runs out of time, so a busy computer costs one more run (#1436, #1708). The log says so for `story`."""
+    """agent_loop.validate_code, run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
     code, tail = agent_loop.validate_code(cwd)
     if code == agent_loop.TIMED_OUT:
         if story:
@@ -136,8 +136,8 @@ def validate_twice(cwd: str | Path, story: int = 0) -> tuple[int, str]:
 
 
 def failing_line(tail: str) -> str:
-    """The line a story's failed validation and the base's are compared by (#1481): the headings of every test unittest reports failed or errored in the whole
-    output of the last run (#1602). With none, the last line that says FAIL or BLOCKED or names the failed smoke modules, since a gate that passed may print
+    """The line a story's failed validation and the base's are compared by: the headings of every test unittest reports failed or errored in the whole
+    output of the last run. With none, the last line that says FAIL or BLOCKED or names the failed smoke modules, since a gate that passed may print
     after the one that failed, else the last line. Timing lines are left out, and the smoke line loses its counts.
     shortcut: a failure with no heading beside named tests, such as a crashed module, is left out, upgrade when a story is held for one the base lacks."""
     runs = re.split(r"^--- validate failed", getattr(tail, "whole", tail), flags=re.M)  # land's log ends each of its runs with this marker
@@ -154,13 +154,13 @@ def failing_line(tail: str) -> str:
 
 
 def text_mark(issue: dict) -> str:
-    """A digest of the story's title and body, which differs once either is edited (#1783)."""
+    """A digest of the story's title and body, which differs once either is edited."""
     return hashlib.sha256(f"{issue.get('title')}\n{issue.get('body')}".encode()).hexdigest()
 
 
 def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
-    """(kind, why) drain does not start an open story now, or ("", "") when it may. The kind is "size" for a text Size of L or XL, else "other". Only a Ready story of the repo's own people (#1627) with a board Size and a
-    Files area is built (#1014)."""
+    """(kind, why) drain does not start an open story now, or ("", "") when it may. The kind is "size" for a text Size of L or XL, else "other". Only a Ready story of the repo's own people with a board Size and a
+    Files area is built."""
     if not cmd_dispatch.own_people(issue):  # ahead of NO_AREA, so no model reads it to add a Files area
         return "other", cmd_dispatch.OUTSIDER
     if owner_gated(issue):
@@ -168,9 +168,9 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
     needs = [] if issue.get("status") == "Ready" else [f"Status Ready (it is {issue.get('status') or 'empty'})"]
     if not issue.get("size"):
         needs.append("a Size of XS, S or M (it has none)")
-    if needs:  # every missing card field in one line, so one round of edits is enough (#1511)
+    if needs:  # every missing card field in one line, so one round of edits is enough
         return "other", f"it needs {' and '.join(needs)}; set {'both' if len(needs) > 1 else 'it'} on its card in the repo's Project"
-    if (size := intake.size_of(issue)) in LARGE:  # the text's Size routes the builder, so it also decides the refusal (#1342)
+    if (size := intake.size_of(issue)) in LARGE:  # the text's Size routes the builder, so it also decides the refusal
         return "size", f"its Size is {size}, so drain skips it until its Size is XS, S or M"
     area = intake.files_area(issue.get("body") or "")
     if not area:
@@ -181,7 +181,7 @@ def skip_reason(issue: dict, repo: Path | None = None) -> tuple[str, str]:
 
 
 def past_end(io, state: dict, say=print) -> bool:
-    """True once the time in the run's end-time file has passed (#1650). Each call reads the file again, so a moved time counts at the next check. A file
+    """True once the time in the run's end-time file has passed. Each call reads the file again, so a moved time counts at the next check. A file
     that cannot be read or holds no time leaves the last time read in force, and the run says so once. A run with no end-time file never ends this way."""
     if not (path := state.get("end_file")):
         return False
@@ -196,7 +196,7 @@ def past_end(io, state: dict, say=print) -> bool:
 
 
 def clear_leftovers(io, say=print) -> None:
-    """Remove what runs leave, say what was removed, and in one line why a removal failed. A failure changes nothing else about the run (#1712)."""
+    """Remove what runs leave, say what was removed, and in one line why a removal failed. A failure changes nothing else about the run."""
     try:
         problems = io.clear_leftovers()
     except Exception as exc:  # noqa: BLE001 -- a cleanup never changes a run's result
@@ -208,7 +208,7 @@ def clear_leftovers(io, say=print) -> None:
 
 
 def at_cap(state: dict, say=print) -> str:
-    """The sentence that says the drain reached its cap, with the spend recorded since it started, else "" (#1844). The first call that finds it so says
+    """The sentence that says the drain reached its cap, with the spend recorded since it started, else "". The first call that finds it so says
     it. A heads down run's drain holds no spend record, so only the run's cap applies to it."""
     if not (record := state.get("spend")):
         return ""
@@ -225,7 +225,7 @@ def at_cap(state: dict, say=print) -> str:
 
 def low_disk(io, state: dict, say=print) -> str:
     """The free space, such as '4.2 GB', while it is under DISK_FLOOR, else "". The first time a run finds it so, the removals run once and the space
-    is read again. A read that fails counts as room (#1712)."""
+    is read again. A read that fails counts as room."""
     free = io.free_space()
     if free is not None and free < DISK_FLOOR and not state.get("disk_cleared"):
         state["disk_cleared"] = True
@@ -235,7 +235,7 @@ def low_disk(io, state: dict, say=print) -> str:
 
 
 def limit_stop(state: dict) -> str:
-    """The notification's sentence for a drain that stopped at a usage limit, with the reset when one was read. It promises no restart (#1677)."""
+    """The notification's sentence for a drain that stopped at a usage limit, with the reset when one was read. It promises no restart."""
     resets = f", which resets {local_config.local_time(state['reset'], '%b %-d at %-I:%M %p %Z')}" if "reset" in state else ""
     return f"Drain stopped at the Claude usage limit{resets}."
 
@@ -250,7 +250,7 @@ def new_state() -> dict:
 
 
 def skipped_summary(skipped: dict, repo: str) -> str:
-    """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met (#1456, #1510). `skipped` maps a story number to its kind."""
+    """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met. `skipped` maps a story number to its kind."""
     labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "size": "too large to build and not split", "claimed": "already claimed", "other": "not ready to build"}
     counts = [f"{n} {labels[k]}" for k in labels if (n := sum(1 for v in skipped.values() if v == k))]
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
@@ -260,22 +260,22 @@ class Io:
     """Every outside effect of a drain. Tests replace the methods; the defaults use REST, git, the headless loop and `olivercode land`."""
 
     unread = ""  # why the last board read failed, empty when it did not
-    reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old (#1583)
-    hold_since, hold_cause, hold_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT (#2091)
-    last_start = float("-inf")  # the monotonic clock at this run's last builder start (#1672)
-    base_output = ""  # the whole output of the latest failed base check (#1787)
+    reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old
+    hold_since, hold_cause, hold_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT
+    last_start = float("-inf")  # the monotonic clock at this run's last builder start
+    base_output = ""  # the whole output of the latest failed base check
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
-        self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left (#877)
+        self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
-        self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed (#1306)
+        self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
         self.claim_lock = threading.Lock()  # the heartbeat's refresh and a builder's release both write dispatch-claims.json, so a released story is not held again
-        self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records (#1291)
-        self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N (#1328), its rounds changed nothing (#1531), its landing was refused (#1539), or its build ended on a conflict (#1715)
-        self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit (#1058)
-        self.fixes: dict[int, str] = {}  # story number -> the base's failing line it carries, so that failure counts as its own (#1787)
+        self.said: dict[int, str] = {}  # story number -> its last comment, which is the reason a stopped row records
+        self.saved: set[int] = set()  # stories whose card goes to Backlog: a stopped builder's work was committed to story/N, its rounds changed nothing, its landing was refused, or its build ended on a conflict
+        self.built_at: dict[int, str] = {}  # story number -> the stamp its current builder started, which bounds the policy asks it can hit
+        self.fixes: dict[int, str] = {}  # story number -> the base's failing line it carries, so that failure counts as its own
 
     def gh(self, args: list[str]):
         """`gh` through the runner a caller injected, else the shared one that honors the GitHub hold."""
@@ -286,36 +286,36 @@ class Io:
         return self.gh(["api", *args])
 
     def write_refusal(self) -> str:
-        """Why this run may write nothing in its repo, or "" when it may (#1744)."""
+        """Why this run may write nothing in its repo, or "" when it may."""
         return cmd_dispatch.log_action.write_refusal(self.slug, self.repo, self.api)
 
     def write(self, args: list[str]):
         """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
-        story wrong (#1692). While REST is held nothing is sent, so nothing is recorded. A claim or release comment reserves its own write instead."""
+        story wrong. While REST is held nothing is sent, so nothing is recorded. A claim or release comment reserves its own write instead."""
         if not gh_budget.refusal("rest"):
             gh_budget.record_write("drain")
         return self.gh(args)
 
     def branch(self) -> str:
-        """The repo's default branch, which every ancestry and count check reads (#877)."""
+        """The repo's default branch, which every ancestry and count check reads."""
         return agent_loop.default_branch(self.repo)
 
     def now(self) -> float:
-        """The clock a drain's end time is compared with (#1650)."""
+        """The clock a drain's end time is compared with."""
         return time.time()
 
     def code_head(self) -> str:
-        """The commit OliverCode's own checkout is on, which is the code a drain started now would run, or "" when git cannot say (#1480)."""
+        """The commit OliverCode's own checkout is on, which is the code a drain started now would run, or "" when git cannot say."""
         ran = subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
         return ran.stdout.strip() if ran.returncode == 0 else ""
 
     def update_checkout(self) -> bool:
-        """Run `olivercode update` on the installed checkout, True when it succeeded (#2026)."""
+        """Run `olivercode update` on the installed checkout, True when it succeeded."""
         return subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "update"], capture_output=True, text=True).returncode == 0
 
     def checkout_blocker(self) -> str:
         """Why the installed checkout cannot take a landing, or "" when it can. A clean checkout that is behind origin is updated; one with tracked edits, or off main,
-        gets one owner question naming the edited files, since the drain discards nothing (#2026).
+        gets one owner question naming the edited files, since the drain discards nothing.
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
         from lib import maintain
         behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True)
@@ -329,16 +329,16 @@ class Io:
         return ""
 
     def validation(self) -> list[str] | None:
-        """The repo's own validation command, which a story needs before a builder starts (#1012)."""
+        """The repo's own validation command, which a story needs before a builder starts."""
         return agent_loop.validation_command(self.repo)
 
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
-        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "" (#1431). A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now (#1481), and a timeout is rerun once and then read as unknown (#1436). The log says when the validation starts and how it ended, or that a recorded pass answered, and names `story` when its failed validation is what asked (#1552). A failed check saves its whole output to a file the closing line names (#1602).
+        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "". A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now, and a timeout is rerun once and then read as unknown. The log says when the validation starts and how it ended, or that a recorded pass answered, and names `story` when its failed validation is what asked. A failed check saves its whole output to a file the closing line names.
         shortcut: a base that cannot be fetched or checked out counts as passing, upgrade when a drain needs to stop on an unreadable base."""
         git = ["git", "-C", str(self.repo)]
         if subprocess.run([*git, "fetch", "-q", "origin", self.branch()], capture_output=True, text=True).returncode:
             return ""
-        folder = placement_config().worktrees  # under repoRoot/_worktrees, where the temp folder's size slowed the check 12-fold (#1433)
+        folder = placement_config().worktrees  # under repoRoot/_worktrees, where the temp folder's size slowed the check 12-fold
         folder.mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-base-", dir=folder))
         try:
@@ -347,7 +347,7 @@ class Io:
             cmd_land.prepare_worktree(wt, self.repo)
             if agent_loop.validation_command(wt) is None:
                 return ""
-            if not fresh and validated.is_validated(validated.working_tree(wt)):  # land recorded a full pass for this tree, so nothing is learned by running it again (#1436)
+            if not fresh and validated.is_validated(validated.working_tree(wt)):  # land recorded a full pass for this tree, so nothing is learned by running it again
                 print(f"Base validation: the recorded pass for origin/{self.branch()}'s tree was used.")
                 return ""
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
@@ -370,13 +370,13 @@ class Io:
             shutil.rmtree(wt, ignore_errors=True)
 
     def ci_failure(self) -> str:
-        """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "" (#1482). One flaky run is not a red staging (#1492).
+        """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "". One flaky run is not a red staging.
         shortcut: a run that cannot be read counts as passing, upgrade when a story is seen to land on red CI after a failed read."""
         run = intake.failed_ci_run(self.slug, self.api, self.branch(), runs=2)
         return f"CI run {run.get('html_url', '')} failed" if run else ""
 
     def fix_story(self, line: str, issues: list[dict]) -> int | None:
-        """File the story that fixes a base failing on `line`, unless an open story among `issues` carries it (#1787). Returns the new story's number,
+        """File the story that fixes a base failing on `line`, unless an open story among `issues` carries it. Returns the new story's number,
         else None, and says why when none could be filed."""
         covering, number = intake.covering_base(line, issues), None
         if not covering:
@@ -392,7 +392,7 @@ class Io:
         return number
 
     def list_open(self) -> list[dict] | None:
-        """The open stories, each with its board Status and Size attached, or None when either read fails (#1014)."""
+        """The open stories, each with its board Status and Size attached, or None when either read fails."""
         self.unread = ""
         issues = fetch_open(self.slug)
         if issues is None:
@@ -407,12 +407,12 @@ class Io:
 
     def board_cards(self) -> dict[int, dict] | None:
         """The board's card for each story number, from the shared board copy. None when the board cannot be read, so drain stops
-        rather than treat an unread story as Ready (#1014)."""
+        rather than treat an unread story as Ready."""
         import check_board_hygiene
         self.unread = ""
         try:
             items = check_board_hygiene.load_items(backlog_config(self.repo), use_cache=not self.reread)
-        except SystemExit as stop:  # the REST read could not finish, and the drain says so (#1310)
+        except SystemExit as stop:  # the REST read could not finish, and the drain says so
             self.unread = str(stop.code or "")
             return None
         except Exception:
@@ -421,7 +421,7 @@ class Io:
 
     def newly_gated(self, issues: list[dict]) -> list[int]:
         """The owner-gated stories among the open `issues` that the owner was not told about yet. The OliverCode home keeps who was told, so a restarted
-        drain tells nothing twice, and a story read without the label is forgotten, so a label that returns is told again (#1496)."""
+        drain tells nothing twice, and a story read without the label is forgotten, so a label that returns is told again."""
         path = gh_budget.home() / "drain-owner-told.json"
         gated = sorted(i["number"] for i in issues if owner_gated(i))
         with failure_log.locked(path):  # two repos' drains share the file
@@ -435,10 +435,10 @@ class Io:
         return [n for n in gated if n not in before]
 
     def add_files_area(self, issue: dict) -> bool:
-        """Give a Ready story with no Files area one, once, just before it builds (#1316). One call to the smallest model reads the story and the repo's
+        """Give a Ready story with no Files area one, once, just before it builds. One call to the smallest model reads the story and the repo's
         tracked files and names the files it changes. Every named file must be tracked or on a Creates line, else the story stays unchanged.
         On success the story's body gets a `Files area:` line, a comment names the files, and `issue['body']` is updated for this run.
-        The call's run-log row is `story-N-files`, so it counts as drain overhead and never as a build of the story (#1660)."""
+        The call's run-log row is `story-N-files`, so it counts as drain overhead and never as a build of the story."""
         body, n = issue.get("body") or "", issue["number"]
         tracked = gitfiles.tracked_files(self.repo)
         prompt = (f"Story #{n}: {issue.get('title', '')}\n\n{body}\n\nThe repo's tracked files:\n" + "\n".join(tracked) +
@@ -466,7 +466,7 @@ class Io:
         return True
 
     def blockers(self, issue: dict, still_open: set[int]) -> list[int]:
-        """The numbers of the open stories that block this one, through its Blocked by line (#1580) and GitHub's REST dependency link (#1064).
+        """The numbers of the open stories that block this one, through its Blocked by line and GitHub's REST dependency link.
         `still_open` holds this repo's open numbers, so the line costs no call. A line that begins with none, or a number in another repo, holds
         nothing. The list read says how many links are open, so a story with none costs no call. A link read that fails adds nothing.
         shortcut: a Blocked by line quoted at a line's start inside a code fence holds too, skip fences when a story is held that way."""
@@ -489,14 +489,14 @@ class Io:
         return cmd_dispatch.live_claim(self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
-        """The most builders this run may hold: --parallel N, else the machine-wide limit (#1055)."""
+        """The most builders this run may hold: --parallel N, else the machine-wide limit."""
         return self.parallel or local_config.max_builders()
 
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N, else the machine limit less what other repos' runs
         are building. With none held it allows one, however busy the computer is. Otherwise it allows one more only when START_GAP seconds have passed
         since this run last started one, the 1-minute load is at most the core count and memory pressure reads below warning. Pressure that cannot be
-        read counts as normal (#1672)."""
+        read counts as normal."""
         free = self.parallel or max(0, local_config.max_builders() - run_lock.building_elsewhere(self.slug))
         if not held:
             return min(free, 1)
@@ -517,7 +517,7 @@ class Io:
             self.hold_told = f"A start was held for load for {HOLD_REPORT // 60} minutes. Busiest: {self.hold_cause}."
 
     def free_space(self) -> int | None:
-        """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read (#1712)."""
+        """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read."""
         folder = placement_config().worktrees
         try:  # before the first worktree the folder is missing, so its nearest parent names the disk
             return shutil.disk_usage(next((p for p in (folder, *folder.parents) if p.exists()), folder)).free
@@ -525,11 +525,11 @@ class Io:
             return None
 
     def clear_leftovers(self) -> list:
-        """Remove what runs leave on the disk, and return storage's problem lines (#1712)."""
+        """Remove what runs leave on the disk, and return storage's problem lines."""
         return storage.clear_leftovers()
 
     def beat(self, building: list[int]) -> None:
-        """Tell the repo's run lock which stories are building now (#992)."""
+        """Tell the repo's run lock which stories are building now."""
         run_lock.beat(self.slug, os.getpid(), time.time(), building)
 
     def fetch(self, n: int) -> None:
@@ -541,7 +541,7 @@ class Io:
     def worktree(self, n: int) -> Path:
         """Create story/N's worktree from origin's default branch, or reuse the one a restart finds."""
         path = placement_config().worktrees / f"{self.repo.name}-{n}"
-        self.fetch(n)  # a base older than origin repeats landed work (#1011)
+        self.fetch(n)  # a base older than origin repeats landed work
         problems, self.resumed[n] = cmd_land.resume_worktree(self.repo, path, str(n), f"origin/{self.branch()}")
         if problems:
             raise RuntimeError("; ".join(problems))
@@ -550,11 +550,11 @@ class Io:
         return path
 
     def own_comments(self, n: int) -> tuple[list[dict], str]:
-        """(comments, error): story n's comments by the repo's own people, oldest first, from every page (#1627)."""
+        """(comments, error): story n's comments by the repo's own people, oldest first, from every page."""
         return cmd_dispatch.own_comments(self.gh, self.slug, n)
 
     def held_finding(self, n: int) -> str:
-        """The finding in story n's latest held comment, or '' when it has none (#1474). Only the repo's own people are read, since the text goes into a builder's brief.
+        """The finding in story n's latest held comment, or '' when it has none. Only the repo's own people are read, since the text goes into a builder's brief.
         shortcut: a failed read counts as no finding, upgrade when a resumed build is seen to miss one."""
         finding = ""
         for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
@@ -563,7 +563,7 @@ class Io:
         return finding
 
     def read_waves(self, worktree: Path, size: int = 3000, timeout: int = 900) -> tuple[list[str], list[str]]:
-        """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start (#2004). The pending files split with
+        """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start. The pending files split with
         audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows. Each returned batch is marked in the ledger
         minus the files its reader named unread, and a batch whose reader failed, or load_guard refused, stays pending.
         shortcut: a refused load stops the waves instead of waiting five minutes, a later drain reads the rest."""
@@ -618,7 +618,7 @@ class Io:
 
     def build(self, issue: dict, worktree: Path, note: str) -> dict:
         """One headless builder session on the story: the brief holds the code the story names and the comments of the repo's own people, and the
-        model is the one the brief names (#1015). No builder starts when the comments cannot be read (#1627)."""
+        model is the one the brief names. No builder starts when the comments cannot be read."""
         n, size = issue["number"], intake.size_of(issue)
         comments, unread = self.own_comments(n)
         if unread:
@@ -626,7 +626,7 @@ class Io:
             print(f"#{n}: {reason}", flush=True)
             return {"done": False, "fatal": True, "reason": reason}
         extras = "".join(part + "\n" for part in (cmd_dispatch.file_excerpts(issue.get("body") or "", worktree), cmd_dispatch.comment_section(comments)) if part)
-        brief = cmd_dispatch.headless_brief(n, issue, self.agent, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding (#1474)
+        brief = cmd_dispatch.headless_brief(n, issue, self.agent, extras, note="\n".join(filter(None, (note, self.resumed.get(n, "")))))  # a restart keeps the resume note and its finding
         builder, _reader, why = intake.models(issue, f"story-{n}")
         files = intake.files_area(issue.get("body") or "")
         review = agent_loop.review_mode(size, issue.get("labels") or (), files, intake.priority_of(issue))
@@ -635,37 +635,37 @@ class Io:
 
         base, conflicts = f"origin/{self.branch()}", []  # the files the latest check found in conflict
 
-        def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model (#1480)
+        def check(cwd):  # raising here ends the loop before the failed round counts toward a fix round or a larger model
             conflicts[:] = self.onto_base(cwd, n)
-            if conflicts:  # this work cannot land, so no validation or reader is spent on it (#1715)
+            if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
             code, tail = validate_twice(cwd, n)
             if code:
                 self.blame(tail, n)
             return code == 0, tail
 
-        def gate(cwd):  # the landing's weakened-test check against the merge base, since the rebase may not have run (#1551, #1689)
+        def gate(cwd):  # the landing's weakened-test check against the merge base, since the rebase may not have run
             if not (since := gitfiles.out(cwd, "merge-base", f"origin/{self.branch()}", "HEAD").strip()):
                 return ""  # the landing still checks
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             return cmd_land.weakening(worktree, since, issue.get("body") or "" if body is None else body)[0]
 
         out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
-        if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog (#1715)
+        if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
         return out
 
     def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
-        """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario (#1793)."""
+        """A fresh reader's verdict, as agent_loop.review gives it, on whether the report of a builder that made no commit proves every scenario."""
         n = issue["number"]
         task = f"Story #{n}: {issue['title']}\n\n{issue.get('body') or ''}"
         return agent_loop.review(task, worktree, f"story-{n}", report, model_name=intake.models(issue, f"story-{n}")[1], brief=REPORT_BRIEF)
 
     def onto_base(self, worktree: Path, n: int) -> list[str]:
-        """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks (#1689).
+        """Rebase story/N's commits onto the freshly fetched landing branch, so the pass its validation records is for the tree its landing checks.
         A failed fetch, uncommitted changes, a detached HEAD, such as in an unfinished rebase, or a failed rebase leaves the branch and the files as they were.
-        Returns the files in which the branch conflicts with the fetched base after a failed rebase, else none (#1715)."""
+        Returns the files in which the branch conflicts with the fetched base after a failed rebase, else none."""
         base = f"origin/{self.branch()}"
         if gitfiles.run(worktree, "fetch", "-q", "origin", self.branch()).returncode:
             return []
@@ -675,7 +675,7 @@ class Io:
         if not gitfiles.run(worktree, "merge-base", "--is-ancestor", base, "HEAD").returncode:
             return []
         head = gitfiles.out(worktree, "rev-parse", "HEAD").strip()
-        # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does (#1585)
+        # a plain rebase drops what a merge commit resolved or changed, so a branch holding one is squashed first, as the landing does
         if gitfiles.out(worktree, "rev-list", "--merges", f"{base}..HEAD").strip() and not cmd_land.squash(worktree, str(n), sys.stdout):
             return []
         if not gitfiles.run(worktree, "rebase", base).returncode:
@@ -686,19 +686,19 @@ class Io:
         return merged.stdout.splitlines()[1:] if merged.returncode == 1 else []  # 1 means conflicts, and the first line is the tree
 
     def blame(self, tail: str, n: int = 0) -> None:
-        """Raise when a failed validation is not the story's own: it calls a command that is gone (#1480), or the base, validated now, fails with the same
-        failing line (#1481). A story that carries that line is there to fix it, so the failure is its own (#1787)."""
+        """Raise when a failed validation is not the story's own: it calls a command that is gone, or the base, validated now, fails with the same
+        failing line. A story that carries that line is there to fix it, so the failure is its own."""
         stop_if_gone(tail)
         line = failing_line(tail)
         if self.fixes.get(n) != line and self.base_failure(fresh=True, story=n) == line:
             raise BaseFails(line)
 
     def policy_stop(self, n: int, worktree: Path) -> dict | None:
-        """The policy ask that stopped story/N's builder in this run, or None (#1058)."""
+        """The policy ask that stopped story/N's builder in this run, or None."""
         return policy_stop_in(worktree.name, self.built_at.get(n, ""))
 
     def queue_owner(self, n: int, stop: dict) -> None:
-        """One open owner-queue line for a story a policy ask stopped, or for the cause `stop['why']` names (#1531). A story already waiting on the owner gets no second line (#1058)."""
+        """One open owner-queue line for a story a policy ask stopped, or for the cause `stop['why']` names. A story already waiting on the owner gets no second line."""
         key = f"policy-stop:{self.slug}#{n}"
         if any(i["status"] == "open" and i.get("key") == key for i in cmd_owner.items()):
             return
@@ -708,27 +708,27 @@ class Io:
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
-        to it, unless `saved` counts that work too (#1642)."""
+        to it, unless `saved` counts that work too."""
         done = subprocess.run(["git", "-C", str(worktree), "log", "--format=%s", f"origin/{self.branch()}..HEAD"], capture_output=True, text=True)
         subjects = done.stdout.splitlines() if done.returncode == 0 else []
         return 0 if not saved and subjects and subjects[0].startswith(cmd_land.PARTIAL) else len(subjects)
 
     def pending(self, n: int) -> bool:
-        """True when story/N's worktree already holds commits that origin's default branch lacks, so an older commit naming the story is not its finish (#1011)."""
+        """True when story/N's worktree already holds commits that origin's default branch lacks, so an older commit naming the story is not its finish."""
         path = placement_config().worktrees / f"{self.repo.name}-{n}"
         return path.is_dir() and self.commits(path, saved=True) > 0
 
     def since_claim(self, n: int) -> list[str]:
         """The git log filter that keeps only commits made after the drain claimed story n, so an older commit that names it never stands in for
-        the claim's own work (#1306). A story with no claim in this run is not filtered."""
+        the claim's own work. A story with no claim in this run is not filtered."""
         return [f"--since={int(self.claim_start[n])}"] if n in self.claim_start else []
 
     def landing_sha(self, n: int) -> str:
-        """The sha of the newest commit on origin's default branch, made after this claim, that names the story, or '' when there is none (#877, #1306)."""
+        """The sha of the newest commit on origin's default branch, made after this claim, that names the story, or '' when there is none."""
         return placement.landing_sha(self.repo, f"origin/{self.branch()}", n, *self.since_claim(n))
 
     def landed(self, n: int) -> bool:
-        """True when a commit made after this claim that names the story is on origin's default branch (#877, #1306). It reads the main checkout, so a builder that landed and
+        """True when a commit made after this claim that names the story is on origin's default branch. It reads the main checkout, so a builder that landed and
         removed its worktree still counts. It shares the story's one fetch, since a land's push moves origin's ref in this repo."""
         self.fetch(n)
         return bool(self.landing_sha(n))
@@ -736,7 +736,7 @@ class Io:
     def landed_lead(self, issue: dict) -> tuple[str, str] | None:
         """(sha, subject) of the newest commit on origin's default branch that names another story and changed a file in this story's Files area.
         It answers only for a story with no commit of its own, whose close was refused for want of one, so a mate left by a batched build is
-        recognized and is not built again (#988)."""
+        recognized and is not built again."""
         n, area = issue["number"], intake.files_area(issue.get("body") or "")
         if not area:
             return None
@@ -764,12 +764,12 @@ class Io:
     def land(self, worktree: Path, n: int) -> tuple[bool, str]:
         agent_loop.log_stage(f"story-{n}", self.repo.name, "landing")
         out = subprocess.run([sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "land", str(worktree), str(n)], capture_output=True, text=True, env=drain_env())
-        if pending := next((line for line in out.stdout.splitlines() if line.startswith(cmd_land.PENDING)), ""):  # land queued the owner line (#1566)
+        if pending := next((line for line in out.stdout.splitlines() if line.startswith(cmd_land.PENDING)), ""):  # land queued the owner line
             print(pending, flush=True)
             notify(f"#{n} landed. A step after landing is still pending.")
         if out.returncode == 0:
-            self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter (#1306)
-        elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing (#1486)
+            self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter
+        elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
             agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=f"Landing refused: {word}")
             text = ""
@@ -780,7 +780,7 @@ class Io:
                     pass
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
-            if word in ("weakened-test", "rebase-conflict"):  # a retry meets the same refusal; every other result goes back to Ready (#1539)
+            if word in ("weakened-test", "rebase-conflict"):  # a retry meets the same refusal; every other result goes back to Ready
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if word == "weakened-test" and line.startswith("Refused:")]
                 quote = "\n".join(gate) or agent_loop.gate_tail(text) or out.stdout.strip()
@@ -788,17 +788,17 @@ class Io:
         return out.returncode == 0, (out.stdout + out.stderr).strip()[-300:]
 
     def declare(self, n: int, lines: list[str]) -> None:
-        """Append the builder's Removes lines to story n's body, so the landing reads them (#1957)."""
+        """Append the builder's Removes lines to story n's body, so the landing reads them."""
         body = cmd_land.story_body(self.repo, str(n))
         if lines and body is not None:
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "body=" + body.rstrip() + "\n" + "\n".join(lines)])
 
     def stack(self, items: list[tuple[Path, int]]) -> bool:
-        """Validate several committed stories once as a stack, so each one's land reuses the pass (#1317)."""
+        """Validate several committed stories once as a stack, so each one's land reuses the pass."""
         return cmd_land.stack([(wt, str(n)) for wt, n in items])
 
     def comment(self, n: int, body: str) -> bool:
-        """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it (#1603).
+        """Comment on story n over REST. While REST is held, the comment joins the GitHub write queue and the next replay sends it.
         Returns True when it was posted or queued."""
         self.said[n] = body
         post = ["api", "-X", "POST", f"repos/{self.slug}/issues/{n}/comments", "-f", f"body={body}"]
@@ -810,7 +810,7 @@ class Io:
 
     def line_counts(self, sha: str) -> dict:
         """The lines commit `sha` added and removed, in test files (the landing check's pattern) and in all other files, with binary files left out.
-        A renamed file counts only the lines that changed. {} when git cannot say, so the row records no size (#1761)."""
+        A renamed file counts only the lines that changed. {} when git cannot say, so the row records no size."""
         ran = gitfiles.run(self.repo, "diff-tree", "--no-commit-id", "--numstat", "-r", "-M", "-z", sha)
         if ran.returncode:
             return {}
@@ -829,8 +829,8 @@ class Io:
 
     def close_by_script(self, worktree: Path, n: int, why: str, stage: str = "landed") -> tuple[bool, str]:
         """Log the builder entry for the commit that names the story on origin's default branch, then close the story through complete_story.py
-        with the landing's output as its Run output (#912). `stage` is the run log row for the close: "landed" for a build, "closed" for a story already waiting in QA (#1377).
-        With "met" there is no commit and no builder entry: `why` is the report a fresh reader passed, which is the evidence, and the row says "closed" (#1793).
+        with the landing's output as its Run output. `stage` is the run log row for the close: "landed" for a build, "closed" for a story already waiting in QA.
+        With "met" there is no commit and no builder entry: `why` is the report a fresh reader passed, which is the evidence, and the row says "closed".
         Returns (closed, the refusal when the close was not made)."""
         met = stage == "met"
         sha = "" if met else self.landing_sha(n)
@@ -851,49 +851,49 @@ class Io:
         done = subprocess.run([sys.executable, str(scripts / "complete_story.py"), "--story", str(n), "--config", str(config), "--evidence", evidence, *(["--report"] if met else [])],
                               capture_output=True, text=True, cwd=self.repo, env=drain_env())
         if done.returncode == 0:
-            print(done.stdout + done.stderr, end="", flush=True)  # the epic check after the close reports here (#1713)
+            print(done.stdout + done.stderr, end="", flush=True)  # the epic check after the close reports here
             size = self.line_counts(sha) if stage == "landed" else {}
             agent_loop.log_stage(f"story-{n}", self.repo.name, "closed" if met else stage, reason=MET if met else why if stage == "closed" else "", **size)
             return True, ""
         return False, (done.stdout + done.stderr).strip()[-500:]
 
     def staged(self) -> bool:
-        """True when this repo is OliverCode's own and lands on the owner's engineBranch, where a story closes on staging and main is a label (#1330)."""
+        """True when this repo is OliverCode's own and lands on the owner's engineBranch, where a story closes on staging and main is a label."""
         return bool(agent_loop.setting("engineBranch")) and agent_loop.is_engine_repo(self.repo)
 
     def find_bugs(self) -> None:
-        """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code (#1371, #1397).
+        """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code.
         Its writes count in the drain's share."""
         intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
 
     def stopped(self, n: int, reason: str) -> None:
-        """Append the stopped row that says why a story left the status line (#1291)."""
+        """Append the stopped row that says why a story left the status line."""
         agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason)
 
     def set_card(self, n: int, fields: dict) -> None:
-        """Queue a board write of `fields` on story n's card (#1348)."""
+        """Queue a board write of `fields` on story n's card."""
         cfg = backlog_config(self.repo)
         cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": fields}]}]))
 
     def send_cards(self) -> None:
-        """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued (#1655)."""
+        """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued."""
         cmd_dispatch.batch_project.replay(out=sys.stdout, err=sys.stderr)
 
     def parked_for(self, n: int) -> str:
-        """The cause a Backlog story was parked for ('overlap' or 'size'), or '' when its latest comment about it is not a parking or none is (#1348)."""
+        """The cause a Backlog story was parked for ('overlap' or 'size'), or '' when its latest comment about it is not a parking or none is."""
         cause = ""
         for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
-            if body.startswith(JUDGED):  # it parks nothing and ends no parking, whatever words it quotes (#1655)
+            if body.startswith(JUDGED):  # it parks nothing and ends no parking, whatever words it quotes
                 continue
-            if body.startswith(IDLE) or REFUSED in body or CONFLICTED in body or RETURNED in body:  # a stop for rounds that changed nothing (#1531), a refused landing (#1539) or a conflict (#1715) ends any earlier parking, so no drain returns the card to Ready
+            if body.startswith(IDLE) or REFUSED in body or CONFLICTED in body or RETURNED in body:  # a stop for rounds that changed nothing, a refused landing or a conflict ends any earlier parking, so no drain returns the card to Ready
                 cause = ""
             elif m := PARKED.search(body):
                 cause = "overlap" if "Files area" in m.group(0) else "size"
         return cause
 
     def keep_open(self, n: int, reason: str = "") -> None:
-        """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready (#877).
-        An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner (#1496)."""
+        """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready.
+        An owner-gated story's card goes to Backlog, so it never shows as Ready while it waits on the owner."""
         self.stopped(n, reason or self.said.get(n, ""))
         if reason:
             self.comment(n, f"Builder stopped without landing: {reason}")
@@ -904,12 +904,12 @@ class Io:
             story = {}  # shortcut: an unread story counts as open and ungated, upgrade when a gated card is seen on Ready after a failed read
         if story.get("state") == "closed":
             self.write(["api", "-X", "PATCH", f"repos/{self.slug}/issues/{n}", "-f", "state=open"])
-        status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split (#1328), and a refused landing (#1539) or a conflict (#1715) for a fix, not a rebuild
+        status = "Backlog" if n in self.saved or owner_gated(story) else "Ready"  # saved work waits for a split, and a refused landing or a conflict for a fix, not a rebuild
         self.set_card(n, {"status": status})
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
         """Commit and push what a stopped builder left uncommitted in its worktree to story/N, and return the files changed. A clean worktree
-        makes no commit and returns []. The push is the branch only, so nothing lands until a story built from it passes validation and review (#1328).
+        makes no commit and returns []. The push is the branch only, so nothing lands until a story built from it passes validation and review.
         shortcut: --no-verify, since partial work cannot pass the commit hooks, and the landing runs validation and review before anything reaches main."""
         status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True)
         files = [line[3:].strip() for line in status.stdout.splitlines() if line.strip()] if status.returncode == 0 else []
@@ -929,7 +929,7 @@ class Io:
 
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
-        claim window has passed. A run that dies stops renewing, so its claim expires (#1033)."""
+        claim window has passed. A run that dies stops renewing, so its claim expires."""
         now = now or time.time()
         for n, posted in list(self.claimed_at.items()):
             with self.claim_lock:
@@ -942,8 +942,8 @@ class Io:
             self.claimed_at[n] = now
 
     def release(self, n: int) -> bool:
-        """Post the release comment and drop the local claim, so no outcome leaves the story held (#877). When the comment cannot be posted,
-        the local claim stays, one line says why, and the next run that takes the repo posts it (#1603). Returns True when it was posted."""
+        """Post the release comment and drop the local claim, so no outcome leaves the story held. When the comment cannot be posted,
+        the local claim stays, one line says why, and the next run that takes the repo posts it. Returns True when it was posted."""
         with self.claim_lock:
             self.claimed_at.pop(n, None)
         why = gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain")
@@ -969,7 +969,7 @@ class Io:
         if size:
             agent_loop.STORY_SIZE[f"story-{n}"] = size
         agent_loop.STORY_SLUG[f"story-{n}"] = self.slug
-        agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent (#1481)
+        agent_loop.SPEND[f"story-{n}"] = agent_loop.logged_spend(f"story-{n}", self.slug)  # the backstop covers what earlier drains spent
         agent_loop.log_stage(f"story-{n}", self.repo.name, "claimed")
         if gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
             self.set_card(n, {"status": "In Progress"})
@@ -981,47 +981,47 @@ class Io:
 
 
 class CloseRefused(RuntimeError):
-    """complete_story.py refused the close of a landed story. The story stays open with the gate's message on it (#912)."""
+    """complete_story.py refused the close of a landed story. The story stays open with the gate's message on it."""
 
 
 def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
     """The sequence after a passing builder: land the worktree's new commits, or accept an earlier landing when the worktree has none, then close
-    through complete_story.py with no model call. New commits land first, so an older commit on main that names the story never stands in for them (#1011).
-    Returns (landed, why or the blocker). A refused close comments the gate's message on the story and raises CloseRefused (#912)."""
+    through complete_story.py with no model call. New commits land first, so an older commit on main that names the story never stands in for them.
+    Returns (landed, why or the blocker). A refused close comments the gate's message on the story and raises CloseRefused."""
     if io.commits(worktree) > 0:
-        if blocker := io.checkout_blocker():  # the checkout gained an edit since the run began, so nothing lands until the owner clears it (#2094)
+        if blocker := io.checkout_blocker():  # the checkout gained an edit since the run began, so nothing lands until the owner clears it
             return False, blocker
         ok, why = io.land(worktree, n)
         if not ok:
             return False, f"Landing failed: {why}"
-        if not io.landed(n):  # the story closes only on a commit that origin's default branch holds (#877)
+        if not io.landed(n):  # the story closes only on a commit that origin's default branch holds
             return False, f"Landing reported success but no commit for (#{n}) is on the default branch: {why}"
     elif io.landed(n):
         why = "already on the default branch"
     else:
         return False, "The builder finished with no commit on the branch."
     finish(io, worktree, n, why)
-    placement.remove_landed(worktree)  # the story landed, so its clean folder goes in the same step; git refuses the main checkout (#2092)
+    placement.remove_landed(worktree)  # the story landed, so its clean folder goes in the same step; git refuses the main checkout
     return True, why
 
 
 def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
-    """Close a landed story, or with stage "met" one whose report a reader passed, through complete_story.py, which accepts a commit on the engine branch as well as the default branch (#1330).
-    A refused close comments the gate's message, logs its one stopped row and raises CloseRefused (#912, #1291)."""
+    """Close a landed story, or with stage "met" one whose report a reader passed, through complete_story.py, which accepts a commit on the engine branch as well as the default branch.
+    A refused close comments the gate's message, logs its one stopped row and raises CloseRefused."""
     closed, reason = io.close_by_script(worktree, n, why, stage=stage)
-    if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more (#2026)
+    if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more
         closed, reason = io.close_by_script(worktree, n, why, stage=stage)
     if not closed:
         io.comment(n, f"Close refused by complete_story.py: {reason}")
-        io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix (#1291, #1371)
-        # no notification: the gate's message stays in the comment and the stopped row (#1950)
+        io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix
+        # no notification: the gate's message stays in the comment and the stopped row
         raise CloseRefused(reason)
 
 
 def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
     """On an engine repo, close each open story whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
-    a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named (#1330). While the installed checkout is
-    blocked nothing closes, since the close would be refused. Returns False when the board read returned nothing, so the drain tries again on its next read (#1345, #2094)."""
+    a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named. While the installed checkout is
+    blocked nothing closes, since the close would be refused. Returns False when the board read returned nothing, so the drain tries again on its next read."""
     if not io.staged():
         return True
     issues = io.list_open()
@@ -1050,42 +1050,42 @@ def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
 
 
 def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, int]:
-    """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work (#988).
-    With `queue`, the builder's slot ends at its commit: the story is handed to the landing queue, closed comes back None and the claim stays until the queue settles it (#1317)."""
+    """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
+    With `queue`, the builder's slot ends at its commit: the story is handed to the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
     try:
         closed, used = _work_story(io, issue, state, queue)
         handed = closed is None
         if closed is False:
-            io.keep_open(n)  # a story that did not land stays open with its card in Ready (#877)
+            io.keep_open(n)  # a story that did not land stays open with its card in Ready
         return closed, used
     except NotTheStorys as exc:
         put_back(io, state, n, exc)
         return False, 0
-    except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row (#1011)
+    except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row
         return False, 0
     finally:
-        if not handed and not run_scope.stopped():  # a stopped drain has released its claims already (#1615)
+        if not handed and not run_scope.stopped():  # a stopped drain has released its claims already
             io.release(n)
 
 
 def put_back(io, state: dict, n: int, exc: NotTheStorys) -> None:
-    """Record a story whose failed validation it did not cause, comment the reason and the line and put the story back on Ready. No builder restarts for it, and this run does not take it again (#1480, #1481)."""
+    """Record a story whose failed validation it did not cause, comment the reason and the line and put the story back on Ready. No builder restarts for it, and this run does not take it again."""
     state.setdefault(exc.key, {})[n] = str(exc)
     io.comment(n, f"Drain stopped: {exc.cause}, so this story counts no failure. Line: {exc}")
     io.keep_open(n)
 
 
 def held_comment(worktree: Path, finding: str, earlier: str = "") -> str:
-    """The one comment a held story gets: that nothing was pushed, where the branch is kept, and the finding itself (#975). An earlier finding
-    goes ahead of FINDING, so the next build reads back only the latest (#1474, #1548)."""
+    """The one comment a held story gets: that nothing was pushed, where the branch is kept, and the finding itself. An earlier finding
+    goes ahead of FINDING, so the next build reads back only the latest."""
     before = f"\n\nEarlier finding:\n{earlier[:2000]}" if earlier else ""
     return f"{HELD}, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready.{before}{FINDING}{finding[:2000]}"
 
 
 def policy_stop_in(repo: str, start: str) -> dict | None:
     """The policy ask that answered a commit of `repo` since `start`, as {'rule', 'gate', 'finding', 'file'}, or None. The hooks log the ask
-    as a policy line, and the commit-gate block that repeated most in the same window is the gate, its newest line the finding (#1058)."""
+    as a policy line, and the commit-gate block that repeated most in the same window is the gate, its newest line the finding."""
     if not start:
         return None
     rows = failure_log.since(repo, start)
@@ -1098,12 +1098,12 @@ def policy_stop_in(repo: str, start: str) -> dict | None:
         gate = Counter(g for g, _ in blocks).most_common(1)[0][0]
         finding = next(reason for g, reason in reversed(blocks) if g == gate)
     named = re.search(r"[\w.-]+(?:/[\w.-]+)*\.\w+", finding)
-    rule, _, command = asks[-1][len("ask "):].partition(" | ")  # the hooks log the rule, then the command that hit it (#1473)
+    rule, _, command = asks[-1][len("ask "):].partition(" | ")  # the hooks log the rule, then the command that hit it
     return {"rule": rule, "command": command, "gate": gate, "finding": finding, "file": named.group(0) if named else ""}
 
 
 def policy_stop_comment(stop: dict) -> str:
-    """The one comment a policy-stopped story gets: the rule and gate, the last finding, the file it named and the one next action (#1058)."""
+    """The one comment a policy-stopped story gets: the rule and gate, the last finding, the file it named and the one next action."""
     return (f"{POLICY}, so drain starts no restart: {stop['rule']} answered this builder's commit with ask, and a headless session cannot answer it.\n"
             f"- Gate: {stop['gate'] or 'none'}\n"
             f"- Last finding: {stop['finding'] or 'none'}\n"
@@ -1114,8 +1114,8 @@ def policy_stop_comment(stop: dict) -> str:
 
 def policy_stopped(io, n: int, worktree: Path) -> bool:
     """True when a policy ask stopped the builder, after commenting why and queuing the owner: the ask answers a headless builder with no one to
-    answer it, so a restart would hit the same ask (#1058). A builder that got past its ask and committed is not stopped by it: its commit lands,
-    or its landing failure is the reason (#1473)."""
+    answer it, so a restart would hit the same ask. A builder that got past its ask and committed is not stopped by it: its commit lands,
+    or its landing failure is the reason."""
     if io.commits(worktree) > 0:
         return False
     stop = io.policy_stop(n, worktree)
@@ -1129,13 +1129,13 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
 def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, int]:
     n, tokens, note = issue["number"], 0, ""
     lead = io.landed_lead(issue)
-    if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides (#988)
+    if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides
         io.comment(n, f"Not built: commit {lead[0][:12]} ({lead[1]}) on the default branch changed this story's files, so its work most likely landed under that story. The owner decides whether this story closes.")
         return False, 0
-    if not io.pending(n) and io.landed(n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts (#1011)
+    if not io.pending(n) and io.landed(n):  # its commit is on the default branch and no unlanded work waits in its worktree, so it closes through the script and no builder starts
         finish(io, io.repo, n, "already on the default branch")
         return True, 0
-    if io.validation() is None:  # no builder starts in a repo that nothing can validate (#1012)
+    if io.validation() is None:  # no builder starts in a repo that nothing can validate
         io.comment(n, f"Drain blocked: {agent_loop.NO_VALIDATION}")
         return False, 0
     try:
@@ -1143,22 +1143,22 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
     except RuntimeError as exc:
         io.comment(n, f"Drain blocked: the worktree was not created: {exc}")
         return False, 0
-    if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found (#2004)
+    if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
         texts, unread = io.read_waves(worktree)
         note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:6000]
         note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
         if unread:
             io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
             note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
-    fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from (#1957)
+    fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from
     asked = False
-    tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout (#1515), and one fix round after a refusal (#1957)
+    tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout, and one fix round after a refusal
     while tries < 2:
         restart, tries = tries, tries + 1
-        if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it (#1650, #1844)
+        if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it
             io.comment(n, f"Drain stopped: the {over} was reached, so the builder was not restarted. Last reason: {note}")
             return False, tokens
-        if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either (#1677)
+        if restart and state.get("limited"):  # another session met the usage limit, so this story counts no failure either
             state["limited"].append(n)
             io.comment(n, f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}")
             return False, tokens
@@ -1166,9 +1166,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
-        if note.startswith(WAYS_OUT):  # the one body edit of the fix round: the reply's Removes lines join the story (#1957)
+        if note.startswith(WAYS_OUT):  # the one body edit of the fix round: the reply's Removes lines join the story
             io.declare(n, [ln.strip() for ln in out.get("summary", "").splitlines() if re.match(r"\s*Removes (tests|assertions):", ln)])
-        if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report (#1793)
+        if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report
             report = out.get("summary", "").strip()
             verdict = io.read_report(issue, worktree, report)
             if verdict["verdict"] == "pass":
@@ -1189,54 +1189,54 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                 return False, tokens
             out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
                    else {"done": False, "reader_failed": verdict["text"]})
-        if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted (#975, #1548)
+        if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted
             io.comment(n, held_comment(worktree, out["held"], out.get("earlier", "")))
             return False, tokens
-        if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts (#1489)
+        if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts
             io.comment(n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}")
             return False, tokens
-        if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress (#1957)
+        if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress
             fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{out['refused']}"
             continue
-        if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid (#1551)
+        if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
             io.saved.add(n)
             io.comment(n, f"Drain blocked: Landing failed: {REFUSED} weakened-test\n\n{out['refused']}")
             return False, tokens
-        if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder (#1299)
+        if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder
             state.setdefault("limited", []).append(n)
-            if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it (#1677)
+            if "reset" in out:  # the latest reset any session named, since the run cannot carry on before it
                 state["reset"] = max(out["reset"], state.get("reset", 0))
             io.comment(n, f"Drain stopped: {out['reason']}")
             notify(limit_stop(state))
             return False, tokens
-        if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session (#1012)
+        if out.get("fatal"):  # a reason a restart cannot fix blocks the story and starts no new session
             io.comment(n, f"Drain blocked: {out['reason']}")
             return False, tokens
         if out["done"]:
-            if not re.search(r"^\s*Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on (#2025)
+            if not re.search(r"^\s*Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on
                 if not asked:
                     asked, tries, note = True, restart, NO_RUN_OUTPUT
                     continue
                 io.saved.add(n)
                 io.comment(n, f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}")
                 return False, tokens
-            if queue is not None and io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it (#1317)
+            if queue is not None and io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
                 queue(issue, worktree)
                 return None, tokens
             try:
                 closed, note = land_and_close(io, worktree, n)
-            except CloseRefused:  # work_story ends the story and logs no second row (#1297), so the tokens are counted here
+            except CloseRefused:  # work_story ends the story and logs no second row, so the tokens are counted here
                 state["tokens"] += tokens
                 raise
             if closed:
                 return True, tokens
-            if not fixed and f"{REFUSED} weakened-test" in note:  # the gate's text goes back to the builder once (#1957)
+            if not fixed and f"{REFUSED} weakened-test" in note:  # the gate's text goes back to the builder once
                 io.saved.discard(n)
                 fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{note.partition(chr(10) * 2)[2]}"
                 continue
         else:
             note = out["reason"]
-        if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides (#1531)
+        if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides
             io.saved.add(n)
             io.comment(n, f"{IDLE} {note}\n\nThe builder's last reply:\n{out.get('summary', '').strip()[:2000] or 'none'}")
             io.queue_owner(n, {"why": "its builder's rounds changed nothing, so it waits in Backlog. The story comment holds the builder's last reply."})
@@ -1244,14 +1244,14 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if policy_stopped(io, n, worktree):
             return False, tokens
         if out["done"]:  # a failed landing is neither a crash nor a timeout
-            report = "" if io.commits(worktree) else f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished (#1642)
+            report = "" if io.commits(worktree) else f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             io.comment(n, f"Drain blocked: {note}{report}")
             return False, tokens
-        if out.get("stuck") or out.get("capped"):  # the loop's stuck check or backstop decided the story stops (#1513); the stopped row takes this comment as its reason (#1318)
+        if out.get("stuck") or out.get("capped"):  # the loop's stuck check or backstop decided the story stops; the stopped row takes this comment as its reason
             io.comment(n, f"Drain stopped: {note}")
             return False, tokens
     saved = io.save_work(worktree, n)
-    if saved:  # the one comment names where the work is, so a split starts from it (#1328)
+    if saved:  # the one comment names where the work is, so a split starts from it
         io.comment(n, f"{SAVED} story/{n}, which no drain lands by itself.\n- Files changed: {', '.join(saved)}\n- Stop reason: {note}")
     else:
         io.comment(n, f"Drain blocked: the builder crashed or timed out again after its one restart on {worktree}. Last reason: {note}")
@@ -1259,7 +1259,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
 
 
 def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict, str, str]]:
-    """Validate and land the committed stories of one batch, one batch at a time (#1317). Two or more first stack and pass one quick validation, which
+    """Validate and land the committed stories of one batch, one batch at a time. Two or more first stack and pass one quick validation, which
     each story's own land reuses. A batch that fails that validation lands each story on its own, so each is validated alone and only the failing one fails.
     One story lands as it always did. Returns (issue, "closed" | "failed" | "refused" | "blameless", note) per story, where a
     blameless story's note is the NotTheStorys that says why."""
@@ -1279,7 +1279,7 @@ def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict
 
 
 def stop_builders(io, running: dict, reasons: dict) -> None:
-    """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim (#1076). Each effect is tried on its own."""
+    """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
         for effect in (lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n)):
@@ -1290,12 +1290,12 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
 
 
 def _stop_on_term(signum, frame):
-    """SIGTERM ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out (#1076)."""
+    """SIGTERM ends a run the same way Ctrl-C does, so the run releases its claims and lock on the way out."""
     raise KeyboardInterrupt
 
 
 def _hangup_handler():
-    """A SIGHUP, such as a closed terminal, ends a run the same way, because builder and validation sessions do not get the hangup themselves (#1615)."""
+    """A SIGHUP, such as a closed terminal, ends a run the same way, because builder and validation sessions do not get the hangup themselves."""
     terminal = [name for name in ("stdout", "stderr") if getattr(sys, name).isatty()]  # read now: a closed terminal may no longer say it is one
 
     def stop(signum, frame):
@@ -1309,7 +1309,7 @@ def _hangup_handler():
 
 def log_queue(io, state: dict, stories: list[dict]) -> None:
     """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
-    from the latest row, so they never read the board themselves (#1570)."""
+    from the latest row, so they never read the board themselves."""
     from lib import cmd_status
     ready = [[i["number"], cmd_status._story_line(i)[2:]] for i in stories[:cmd_status.OPEN_SHOWN]]  # the digest's own wording for a story
     if ready != state.get("ready"):
@@ -1319,31 +1319,31 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
 
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
-    the claims of the stories it was building and returns to Ready without waiting for their builders (#1076). No new story starts once OliverCode's
-    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone (#1480), once the
-    end time has passed (#1650), or once the spend reached the cap (#1844). None starts while the disk is nearly full, and `state['disk']` then holds the free space (#1712)."""
-    if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing (#2026)
+    the claims of the stories it was building and returns to Ready without waiting for their builders. No new story starts once OliverCode's
+    checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone, once the
+    end time has passed, or once the spend reached the cap. None starts while the disk is nearly full, and `state['disk']` then holds the free space."""
+    if blocker := io.checkout_blocker():  # nothing builds until the checkout can take a landing
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=blocker)
         say(f"Drain stopped: {blocker}.")
         return 1
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
-    lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded (#1317)
+    lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded
     waiting: deque = deque()  # committed stories the queue has not taken yet
     committed: dict = {}  # number -> issue of each story committed and not yet settled by the landing queue
     landing: dict = {}  # the one batch in flight: its future -> its stories
     waits, reported, filled, mismatched, unparked = 0, set(), set(), set(), set()
-    skipped = state.setdefault("skipped", {})  # story number -> the kind of reason the run did not start it (#1456)
-    reasons = state.setdefault("why", {})  # story number -> that reason in words, which the run-end row keeps (#1510)
+    skipped = state.setdefault("skipped", {})  # story number -> the kind of reason the run did not start it
+    reasons = state.setdefault("why", {})  # story number -> that reason in words, which the run-end row keeps
     stopped = False
     hold_waited = False
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
-    low = ""  # the free space at the last pick, when a nearly full disk held it back (#1712)
-    state.setdefault("head", io.code_head())  # the code this run started on (#1480)
+    low = ""  # the free space at the last pick, when a nearly full disk held it back
+    state.setdefault("head", io.code_head())  # the code this run started on
     due = time.monotonic() + RECHECK  # when the next pick during a build or landing reads the board again
 
     def halted() -> bool:
-        """True once no new story may start. The first call that finds a gone command tells the owner (#1480)."""
+        """True once no new story may start. The first call that finds a gone command tells the owner."""
         head = io.code_head()
         if head and state["head"] and head != state["head"]:
             state["moved"] = head
@@ -1371,7 +1371,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         for issue, status, note in rows:
             n = issue["number"]
             committed.pop(n, None)
-            if status == "failed" and f"{REFUSED} weakened-test" in note and n not in state.setdefault("refused", []):  # the first landing refusal goes back to the builder (#1957)
+            if status == "failed" and f"{REFUSED} weakened-test" in note and n not in state.setdefault("refused", []):  # the first landing refusal goes back to the builder
                 state["refused"].append(n)
                 state.setdefault("fix", {})[n] = note.partition("\n\n")[2]
                 io.saved.discard(n)
@@ -1386,7 +1386,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     pass
             else:
                 state["blocked"].append(n)
-            if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason (#1515)
+            if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
                 for effect in (lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n)):
                     try:
@@ -1405,8 +1405,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             landing[lander.submit(land_batch, io, batch, say)] = batch
 
     def step() -> None:
-        """Wait for a builder or the batch to finish, at most until the next recheck is due (#1583) or START_GAP has passed since the last start
-        (#1672), and take in what finished."""
+        """Wait for a builder or the batch to finish, at most until the next recheck is due or START_GAP has passed since the last start
+, and take in what finished."""
         nonlocal due
         now, gap_over = time.monotonic(), io.last_start + START_GAP
         end = min(due, gap_over) if gap_over > now else due
@@ -1424,7 +1424,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             issue = running.pop(fut)
             try:
                 closed, used = fut.result()
-            except Exception as exc:  # one crashed worker blocks its own story and the run goes on (#1011)
+            except Exception as exc:  # one crashed worker blocks its own story and the run goes on
                 closed, used = False, 0
                 n = issue["number"]
                 say(f"Story #{n} crashed: {exc!r}")
@@ -1434,24 +1434,24 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     except Exception:
                         pass
             state["tokens"] += used
-            if closed is None:  # committed: its slot is free and the landing queue has the story (#1317)
+            if closed is None:  # committed: its slot is free and the landing queue has the story
                 continue
             if closed:
                 state["closed"].append(issue["number"])
-            elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base")):  # none of these is a failed round (#1299, #1480, #1481)
+            elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base")):  # none of these is a failed round
                 state["blocked"].append(issue["number"])
         io.beat([i["number"] for i in running.values()])
 
     try:
         while True:
             start_batch()  # before any hold or read failure ends the loop, so a committed story is never left waiting
-            if halted():  # the stories in flight finish, then the run ends (#1480)
+            if halted():  # the stories in flight finish, then the run ends
                 if running or landing:
                     step()
                     continue
                 break
             until = gh_budget.blocked_until()
-            if until and until - time.time() <= HOLD_WAIT_MAX:  # a hold that ends within the hour is waited out, once (#1314)
+            if until and until - time.time() <= HOLD_WAIT_MAX:  # a hold that ends within the hour is waited out, once
                 if running or landing:  # builders and the batch in flight finish first, and their board writes are already queued by the hold
                     step()
                     continue
@@ -1470,7 +1470,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 gh_budget.replay()  # the writes queued during the hold go first
                 continue
             hold_waited = False
-            close_waiting_in_qa(io, say, state["closed"])  # every read, so a close the checkout refused is retried (#2094)
+            close_waiting_in_qa(io, say, state["closed"])  # every read, so a close the checkout refused is retried
             issues = io.list_open()
             if issues is None:
                 if running or landing:  # builders and the batch in flight settle first, so no committed story is left claimed
@@ -1483,16 +1483,16 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 say("Drain stopped: the open stories were not read.")
                 return 1
             titles = {i["number"]: i["title"] for i in issues}
-            for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too (#1496)
-                notify(titles[n])  # the title is the thing to do (#1950)
-            for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again (#1783)
+            for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
+                notify(titles[n])  # the title is the thing to do
+            for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
                     del state["carried"][n]
                     state["blocked"].remove(n)
             skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | {i["number"] for i in running.values()} | set(committed)
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
-                if issue.get("status") == "Backlog" and issue["number"] not in unparked and not owner_gated(issue):  # a story parked for an overlap or a Size returns once that cause is gone (#1348)
+                if issue.get("status") == "Backlog" and issue["number"] not in unparked and not owner_gated(issue):  # a story parked for an overlap or a Size returns once that cause is gone
                     unparked.add(issue["number"])
                     cause = io.parked_for(issue["number"])
                     if cause and not (cause == "size" and intake.size_of(issue) in LARGE):
@@ -1500,13 +1500,13 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                         io.comment(issue["number"], f"{RETURNED} " + ("the drain builds stories that share files one after the other." if cause == "overlap" else f"its text Size {intake.size_of(issue)} fits one builder."))
                         issue["status"] = "Ready"
                 kind, why = skip_reason(issue, io.repo)
-                if why == NO_AREA and issue["number"] not in filled:  # a Ready story gets its Files area once per drain, just before it builds (#1316)
+                if why == NO_AREA and issue["number"] not in filled:  # a Ready story gets its Files area once per drain, just before it builds
                     filled.add(issue["number"])
                     if io.add_files_area(issue):
                         kind, why = skip_reason(issue, io.repo)
                     else:
                         why += " and none could be found"
-                if why:  # each skipped story is named once per drain, with the reason (#1014)
+                if why:  # each skipped story is named once per drain, with the reason
                     skipped[issue["number"]] = "owner" if owner_gated(issue) else kind
                     reasons[issue["number"]] = why
                     if issue["number"] not in reported:
@@ -1517,7 +1517,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     mismatched.add(issue["number"])
                     say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size} (#1342, #1348).")
                     io.set_card(issue["number"], {"size": text_size})
-                if held := io.blockers(issue, still_open):  # a story waits until every blocker is closed, and the skip names the blocker (#1064)
+                if held := io.blockers(issue, still_open):  # a story waits until every blocker is closed, and the skip names the blocker
                     skipped[issue["number"]] = "blocker"
                     reasons[issue["number"]] = f"it is blocked by open {', '.join(f'#{b}' for b in held)}"
                     if (issue["number"], tuple(held)) not in reported:
@@ -1528,9 +1528,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     skipped.pop(issue["number"], None)
                     reasons.pop(issue["number"], None)
                 todo.append(issue)
-            state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so (#1490)
-            state.pop("disk", None)  # and this one while a nearly full disk holds the picks (#1712)
-            held_since = len(state.get("base", ())) > checked[1]  # a held story leaves `todo`, and its base still needs the check and a fix story (#1787)
+            state.pop("red", None)  # set again below while a red staging holds a routine story, so the run-end row can say so
+            state.pop("disk", None)  # and this one while a nearly full disk holds the picks
+            held_since = len(state.get("base", ())) > checked[1]  # a held story leaves `todo`, and its base still needs the check and a fix story
             if (todo or held_since) and (free := low_disk(io, state, say)):
                 state["disk"] = free
                 if not low:
@@ -1538,18 +1538,18 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             low = state.get("disk", "")
             if (todo or held_since) and not low:  # a base check writes a worktree, so a nearly full disk gets none
                 counts = len(state["closed"]), len(state.get("base", ()))
-                if checked != counts:  # the base is checked once per run and again after each landing (#1431) or story it held, then afresh (#1481)
+                if checked != counts:  # the base is checked once per run and again after each landing or story it held, then afresh
                     base_red = io.base_failure(fresh=counts[1] > checked[1])
                     checked = counts
                     try:
                         filed = base_red and io.fix_story(base_red, [i for i in issues if not is_epic(i)])
-                    except Exception as exc:  # noqa: BLE001 -- a filing that breaks never ends the drain (#1787)
+                    except Exception as exc:  # noqa: BLE001 -- a filing that breaks never ends the drain
                         say(f"No fix story was filed for the failing base: {type(exc).__name__}: {exc}.")
                         filed = None
                     if filed:
                         io.reread = True  # the new card is read live, so this pick can take the story
                         continue
-                red = "; ".join(filter(None, (base_red, io.ci_failure())))  # CI ends on its own time, so each batch of picks reads it (#1482)
+                red = "; ".join(filter(None, (base_red, io.ci_failure())))  # CI ends on its own time, so each batch of picks reads it
                 if red and red != told:
                     say(f"Staging fails validation: {red}. Only P0 stories build until it passes.")
                     if not told:
@@ -1559,10 +1559,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     if any(intake.priority_of(i) != "P0" for i in todo):
                         state["red"] = red
                     todo = [i for i in todo if intake.priority_of(i) == "P0"]
-            busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner (#1014)
+            busy = [intake.files_area(i.get("body") or "") for i in [*running.values(), *committed.values()]]  # a story building, validating or landing holds its files; one overlap rule, shared with the planner
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk (#1712), once one has hit the usage limit (#1299) or once the run is halted (#1480)
+                if low or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -1570,7 +1570,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if claim := io.claimed(issue):
                     taken.add(issue["number"])
                     skipped[issue["number"]], reasons[issue["number"]] = "claimed", f"it is {claim}"
-                    if (issue["number"], "claimed") not in reported:  # once per drain, though a renewed claim changes its time (#1603)
+                    if (issue["number"], "claimed") not in reported:  # once per drain, though a renewed claim changes its time
                         reported.add((issue["number"], "claimed"))
                         say(f"Skipped #{issue['number']}: it is {claim}.")
                     continue
@@ -1587,7 +1587,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             io.beat([i["number"] for i in running.values()])
             if not running and not landing:
                 if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not state.get("limited"):
-                    if not waits:  # said once, since `waits` never resets (#1821)
+                    if not waits:  # said once, since `waits` never resets
                         why = (f"for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
                                else f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
@@ -1597,7 +1597,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 break
             step()
-    except BaseException:  # Ctrl-C, SIGTERM or SIGHUP (#1076): the stories in flight go back to Ready and their claims go, then the stop goes on
+    except BaseException:  # Ctrl-C, SIGTERM or SIGHUP: the stories in flight go back to Ready and their claims go, then the stop goes on
         stopped = True
         unfinished = {i["number"]: i for i in [*running.values(), *committed.values()]}
         reasons = {}
@@ -1629,7 +1629,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
 
 
 def resolve_repo(name: str) -> Path | None:
-    """A path, or a repo folder under repoRoot, repoRoot/_worktrees or beside OliverCode, with a readable backlog config (#1298, #1336)."""
+    """A path, or a repo folder under repoRoot, repoRoot/_worktrees or beside OliverCode, with a readable backlog config."""
     root = placement_config().root
     for path in (Path(name).expanduser(), root / name, root / "_worktrees" / name, OC_ROOT.parent / name):
         if has_backlog_config(path):
@@ -1638,7 +1638,7 @@ def resolve_repo(name: str) -> Path | None:
 
 
 def status_page() -> str:
-    """The page the run lock names for watching a run: the status digest until the status page lands (#990). "" when it cannot be read."""
+    """The page the run lock names for watching a run: the status digest until the status page lands. "" when it cannot be read."""
     try:
         from lib import cmd_status
         return str(cmd_status.digest_path())
@@ -1648,8 +1648,8 @@ def status_page() -> str:
 
 def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
-    behind (#1076), or one whose release comment is still to be posted (#1603). Any other claim under another agent is a chat session's, which
-    only ages out (#1536). A dead `dispatch --from` run claims as its session, and the lock's building list names its story."""
+    behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
+    only ages out. A dead `dispatch --from` run claims as its session, and the lock's building list names its story."""
     claims = gh_budget.read_claims()
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.items()
@@ -1657,9 +1657,9 @@ def local_claims(slug: str) -> list[int]:
 
 
 def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool | None:
-    """Take the repo's run lock, or join the run that holds it (#992). True when this process now holds the run. When another run is live, `want` is
+    """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, `want` is
     appended to its queue, the holder is named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
-    None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released (#1744)."""
+    None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
     if why := io.write_refusal():
         say(f"Refused: no run starts for {slug}: {why}.")
         return None
@@ -1671,20 +1671,20 @@ def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) 
         return False
     if taken:
         say(f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board.")
-    stale = sorted(set(taken.get("building") or []) | set(local_claims(slug)))  # no live run holds the repo, so every claim a runner left is stale (#1076)
-    if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself (#1603)
+    stale = sorted(set(taken.get("building") or []) | set(local_claims(slug)))  # no live run holds the repo, so every claim a runner left is stale
+    if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself
         say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
     return True
 
 
 def slug_of(repo: Path) -> str:
     cfg = backlog_config(repo)
-    return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin, as dispatch does (#1012)
+    return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin, as dispatch does
 
 
 def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None = None) -> int:
-    """Start this drain again as its own session with its output in a log, so it outlives the chat or terminal that started it (#1276).
-    Python runs unbuffered, so a line is in the log as soon as the drain says it (#1510)."""
+    """Start this drain again as its own session with its output in a log, so it outlives the chat or terminal that started it.
+    Python runs unbuffered, so a line is in the log as soon as the drain says it."""
     log = failure_log.home() / "logs"
     log.mkdir(mode=0o700, exist_ok=True)
     agent_loop.roll(log / f"drain-{repo.name}.log")
@@ -1696,7 +1696,7 @@ def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None
 
 def parse_args(argv: list[str]) -> dict | None:
     """The options of a `drain` command, or None when it would print its use: a plain drain of one repo, a heads down run of one or more repos with
-    `--hours`, or `--stop` alone (#1652). `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
+    `--hours`, or `--stop` alone. `repos` holds the repos in the order named, and each option given sits under its name without the dashes."""
     if argv == ["--stop"]:
         return {"repos": [], "stop": True}
     args, options = list(argv), {"repos": []}
@@ -1765,12 +1765,12 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
     if "foreground" not in options:
         return detach(argv, repo, spawn)
     io, pid = io_factory(repo, slug, parallel=options.get("parallel")), os.getpid()
-    on_main = threading.current_thread() is threading.main_thread()  # signal handlers can only be set on the main thread (#1076)
+    on_main = threading.current_thread() is threading.main_thread()  # signal handlers can only be set on the main thread
     previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _stop_on_term)} if on_main else {}
     if on_main and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:  # nohup's ignore stays
         previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, _hangup_handler())
     code, state, ran, restart = 0, new_state(), False, False
-    state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it (#1650)
+    state["end_file"] = os.environ.pop(END_ENV, "")  # taken out, so no builder or validation this run starts inherits it
     state["carried"] = {int(n): mark for n, mark in json.loads(os.environ.pop(STOPPED_ENV, "{}")).items()}
     state["blocked"], state["texts"] = list(state["carried"]), dict(state["carried"])
     carried = json.loads(os.environ.pop(SPEND_ENV, "{}"))
@@ -1789,7 +1789,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             while code == 0 and run_lock.release(slug, pid):  # a story another thread queued as this run ended is worked before the lock goes
                 code = drain(io, state, sleep=sleep)
             restart = code == 0 and bool(state.get("moved")) and not state.get("limited") and not past_end(io, state) and not at_cap(state)  # a new run would only meet the usage limit again, or start nothing
-    except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below (#1076)
+    except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below
         code = 130
     finally:
         run_lock.release(slug, pid)
@@ -1806,10 +1806,10 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                    else f"The run stopped: the disk is nearly full, with {state['disk']} free." if state.get("disk")
                    else f"Routine stories wait because staging fails validation: {state['red']}." if state.get("red")
                    else f"Stories wait because the base branch fails validation: {next(iter(state['base'].values()))}." if state.get("base")
-                   else "")  # `watch --until-exit` prints it (#1490)
+                   else "")  # `watch --until-exit` prints it
             if getattr(io, "hold_told", ""):
                 why = f"{why} {io.hold_told}".lstrip()
-            if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again (#1650)
+            if past_end(io, state):  # beside any other reason, so the next step never says to start the drain again
                 why = f"{why} {END_REACHED}".lstrip()
             if at_cap(state):  # first, since the run log cuts a long reason
                 why = f"{state['capped']} {why}".rstrip()
@@ -1820,10 +1820,10 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
             try:
                 from lib import cmd_status
-                cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends (#1313)
+                cmd_status.write_digest(slug, out=lambda _text: None)  # the digest is current when a run ends
             except Exception as exc:  # noqa: BLE001 -- a digest bug never hides the run's end
                 print(f"drain: status digest failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
-            if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both (#1712)
+            if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both
                 try:
                     io.find_bugs()
                 except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
@@ -1838,10 +1838,10 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 ended += f" The disk is nearly full: {state['disk']} free."
             notify(f"{ended}{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
         if code == 130:
-            run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here (#1615)
+            run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here
         for sig, handler in previous.items():  # put back after stop_all, so a second hangup cannot end the process while it works
             signal.signal(sig, handler)
-    if code == 130:  # builder threads would hold the exit until their sessions end, so a stopped run ends the process here (#1076)
+    if code == 130:  # builder threads would hold the exit until their sessions end, so a stopped run ends the process here
         sys.stdout.flush()
         sys.stderr.flush()
         exit_now(130)

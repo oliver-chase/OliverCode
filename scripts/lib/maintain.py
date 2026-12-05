@@ -2,26 +2,26 @@
 
 Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work: it re-points
 a dangling activation link, prunes a worktree whose folder is gone, deletes merged local branches, downloads git files that iCloud evicted
-from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut, and the run folders a crashed run left in the temp folder are removed (#1617). A problem that is not safe to change on its own (hooks
+from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut, and the run folders a crashed run left in the temp folder are removed. A problem that is not safe to change on its own (hooks
 that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
-With --fix the daily run keeps one run-log row with each health failure and warning (#1732). On a maintainer's install (one whose settings name an engineBranch) it also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh, records the commit, exit code and test count for `olivercode health`, and adds them to that row.
+With --fix the daily run keeps one run-log row with each health failure and warning. On a maintainer's install (one whose settings name an engineBranch) it also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh, records the commit, exit code and test count for `olivercode health`, and adds them to that row.
 `--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
-It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days (#1634).
-It gives one owner line to each open pull request of a backlog repo and merges or closes none (#1805).
-It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after (#1637).
+It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days.
+It gives one owner line to each open pull request of a backlog repo and merges or closes none.
+It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after.
 It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
-that no process holds and where nothing changed for 3 days (#1638).
-Each problem that needs a decision gets one owner queue line, and a run with --fix closes the line once no problem carries its text (#1723).
+that no process holds and where nothing changed for 3 days.
+Each problem that needs a decision gets one owner queue line, and a run with --fix closes the line once no problem carries its text.
 With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
-other large folders without counting that as a failure (storage, #1671).
+other large folders without counting that as a failure (storage).
 Each adopted repo is fetched, whether the setting below is on or off.
 The daily job fast-forwards and commits in adopted repos, files their repair stories, closes epics and runs bug intake only when dailyRepoChanges is true in
-olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure (#1832).
+olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure.
 With it on:
-With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair, #1643).
-With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included (#1644).
-With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics, #1713).
-On Mondays, with dailyRepoChanges on, each adopted repo with no open or recently closed test audit story gets one under its errorEpic, asking for the audit's overlapping tests (check_test_audit, #2037, #2067).
+With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair).
+With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included.
+With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
+On Mondays, with dailyRepoChanges on, each adopted repo with no open or recently closed test audit story gets one under its errorEpic, asking for the audit's overlapping tests (check_test_audit).
 """
 
 from __future__ import annotations
@@ -51,15 +51,15 @@ from lib import gitfiles
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
-TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it (#1638)
-STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP (#1671)
-HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP (#1832)
+TEMP_STEP = "temp"  # health's temp folder warning: reported, and neither the exit code nor the failure log counts it
+STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
+HELD_STEP = "held"  # what dailyRepoChanges being off held back: counted as no failure, like TEMP_STEP
 TURN_ON = "To turn this on, set dailyRepoChanges to true in olivercode.local.json"
-IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures (#1840)
+IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the report, never asked about or counted as failures
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
-TEST_AUDIT_STEP = "test audit"  # the Monday story per repo that asks for the audit's overlapping tests (#2037)
-REPORT_ONLY = {"blocker", "memory", "repair", TEST_AUDIT_STEP, *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's (#1643)
-# The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran (#1723).
+TEST_AUDIT_STEP = "test audit"  # the Monday story per repo that asks for the audit's overlapping tests
+REPORT_ONLY = {"blocker", "memory", "repair", TEST_AUDIT_STEP, *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
+# The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks", "backups")
 MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
@@ -73,8 +73,8 @@ class Problem:
     text: str
     fixable: bool = False
     fixed: bool = False
-    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem (#1637)
-    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed (#1723)
+    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem
+    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed
 
 
 def _repos(cfg: placement.Config) -> list[Path]:
@@ -197,11 +197,11 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
         rule = policy.standing(OC_ROOT, "maintain-branches")
         open_now = _open_story_numbers(repo) if any(STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
         waiting = sorted(n for n in stale if open_now is not None and (m := STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
-        if waiting:  # open work is asked about once per repo and never removed (#2003)
+        if waiting:  # open work is asked about once per repo and never removed
             found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
             stale = [n for n in stale if n not in waiting]
         if stale and fix and rule and rule["action"] == "discard-after-snapshot" and open_now is not None:
-            for name in sorted(stale):  # a recoverable ref first, then the branch (#2008)
+            for name in sorted(stale):  # a recoverable ref first, then the branch
                 if not STORY_BRANCH.fullmatch(name) or now - int(gitfiles.run(repo, "log", "-1", "--format=%ct", name, timeout=60).stdout.strip() or 0) < PARKED_BRANCH_DAYS * 86400:
                     continue  # only a branch of a closed story, parked 14 days, is the rule's
                 tip = gitfiles.run(repo, "rev-parse", name, timeout=60).stdout.strip()
@@ -319,7 +319,7 @@ MONTHLY_DAY = 1  # shortcut: a machine off on this day asks next month, when to 
 
 def check_dead_weight(cfg: placement.Config, fix: bool, now: datetime | None = None) -> list[Problem]:
     """On the monthly day of a --fix run, one owner question per repo that names its blank CSV columns, unread files and replaced v1 twins with a
-    recommendation each. Nothing is removed (#2006)."""
+    recommendation each. Nothing is removed."""
     now = now or datetime.now()
     if not fix or now.day != MONTHLY_DAY:
         return []
@@ -376,8 +376,8 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
 
 
 def check_health(daily: dict | None = None) -> list[Problem]:
-    """Anything `olivercode health` fails on that the steps above did not repair, and its temp folder warning (#1638). `daily` is given each failure
-    and warning health printed (#1607)."""
+    """Anything `olivercode health` fails on that the steps above did not repair, and its temp folder warning. `daily` is given each failure
+    and warning health printed."""
     from lib.cmd_health import command_health
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
@@ -391,13 +391,13 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     if code:
         hooks = [l for l in lines if l.split(": ", 2)[1:2] == ["hooks"]]
         failed = [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines if l not in hooks]
-        if hooks:  # every repo whose hooks fail is one owner question, naming each with its fix (#1841)
+        if hooks:  # every repo whose hooks fail is one owner question, naming each with its fix
             failed.append(Problem("health", _hooks_question(hooks)))
     return failed + [Problem(TEMP_STEP, l) for l in warnings if l.startswith(TEMP_LINE)]
 
 
 def _hooks_question(lines: list[str]) -> str:
-    """One line naming each repo whose health check fails on hooks with its fix command, so the owner answers once (#1841)."""
+    """One line naming each repo whose health check fails on hooks with its fix command, so the owner answers once."""
     repos = [f"{l.split(': ', 1)[0]} (`{l.rsplit('. Fix: ', 1)[-1]}`)" for l in lines]
     return f"{len(repos)} repo(s) fail the hooks requirement, each fixed with its command: {'; '.join(repos)}"
 
@@ -434,7 +434,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         removed = [l for l in lines if l.startswith("REMOVE")]
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
-    busy = []  # kept while in use: the report names them, the owner is never asked (#1840)
+    busy = []  # kept while in use: the report names them, the owner is never asked
     for wt in trees:
         if str(wt.path) in gone:
             continue
@@ -491,7 +491,7 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
 
 def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
     """Health's memory warnings. With `before`, the pressure read before the fixes, at warning or worse, also what `steps` ended or removed
-    and the pressure and swap before and after them (#1637)."""
+    and the pressure and swap before and after them."""
     from lib import health_checks
     after = health_checks.memory_pressure() if before else None  # read first, so it is the closest to the steps
     found = [Problem("memory", text) for text in health_checks.memory_report()[0]]
@@ -531,7 +531,7 @@ def check_queues(fix: bool) -> list[Problem]:
 
 def check_outsiders(fix: bool) -> list[Problem]:
     """Queues each issue or pull request by an author outside `allowedAuthors` for the owner once. Each warning of `outsiders.warn` is a
-    fixable problem, so the report lists it and queues no owner line (#1634)."""
+    fixable problem, so the report lists it and queues no owner line."""
     from lib import cmd_sweep, outsiders
     try:
         cfgs = [json.loads(p.read_text()) for _, p in cmd_sweep.boards()] if fix else []
@@ -563,7 +563,7 @@ def _backlog_repos(cfg: placement.Config):
 
 def check_pull_requests(cfg: placement.Config) -> list[Problem]:
     """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
-    merged or closed, and a pull request whose outsider line is already queued stays with that line (#1805)."""
+    merged or closed, and a pull request whose outsider line is already queued stays with that line."""
     from lib import cmd_owner, outsiders
     queued = [i["step"] for i in cmd_owner.items()]
     found: list[Problem] = []
@@ -591,7 +591,7 @@ def check_repos(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """With --fix and dailyRepoChanges, close each finished epic (complete_story.close_epics, #1713) of each repo with a backlog config that bug intake covers and
+    """With --fix and dailyRepoChanges, close each finished epic (complete_story.close_epics) of each repo with a backlog config that bug intake covers and
     each adopted private repo, only where the config names the checkout's origin. A user's install leaves its OliverCode checkout out. It
     returns no problem, since each close and failed check prints its own line and the next run tries again."""
     if not fix or not local_config.daily_repo_changes():
@@ -608,7 +608,7 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
-AUDIT_WEEKDAY = 0  # Monday, the one day the daily run files each repo's test audit story (#2037)
+AUDIT_WEEKDAY = 0  # Monday, the one day the daily run files each repo's test audit story
 AUDIT_TITLE = "Audit the tests of {name}"
 AUDIT_BODY = """Weekly maintenance files this audit because {name} may keep tests that repeat a covered test.
 
@@ -636,11 +636,11 @@ Priority: P2. Size: S. Work type: Story.
 """
 
 
-AUDIT_QUIET_SECONDS = 7 * 86400  # a test audit story closed this recently blocks a new one (#2067)
+AUDIT_QUIET_SECONDS = 7 * 86400  # a test audit story closed this recently blocks a new one
 
 
 def _audit_closed_recently(slug: str, title: str) -> bool:
-    """True when a story with the audit's title closed in the last seven days (#2067). An unreadable list counts as none.
+    """True when a story with the audit's title closed in the last seven days. An unreadable list counts as none.
     shortcut: reads the 100 stories updated last, which holds every story closed this week unless 100 others changed since, upgrade to paging."""
     done = intake.gh_api(["-X", "GET", f"repos/{slug}/issues", "-f", "state=closed", "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=100"])
     try:
@@ -653,7 +653,7 @@ def _audit_closed_recently(slug: str, title: str) -> bool:
 
 def check_test_audit(cfg: placement.Config, fix: bool) -> list[Problem]:
     """On Mondays with dailyRepoChanges on, file one test audit story in each repo with a backlog config that has none open or closed in the last
-    seven days, under its errorEpic (#2037, #2067). The repos are each adopted repo and, on a maintainer's install, OliverCode's own checkout.
+    seven days, under its errorEpic. The repos are each adopted repo and, on a maintainer's install, OliverCode's own checkout.
     A check-only run names each story it would file.
     shortcut: a machine asleep on Monday files that week's stories on its next Monday run, upgrade to a stored last-filed date."""
     if not local_config.daily_repo_changes() or datetime.now().weekday() != AUDIT_WEEKDAY:
@@ -705,8 +705,8 @@ def run_clean_clone_suite(root: Path) -> dict:
 
 def check_suite(fix: bool, root: Path | None = None, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
     """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
-    names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests (#1596). `daily` is given the tested
-    commit, the exit code and the test count (#1607)."""
+    names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests. `daily` is given the tested
+    commit, the exit code and the test count."""
     if not fix or not local_config.setting("engineBranch"):
         return []
     from lib.health_checks import suite_record_path
@@ -741,7 +741,7 @@ OLD_SECONDS = 3 * 86400  # nothing under a temp entry changed for this long befo
 LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characters as tempfile draws them
 BARE_RUN_NAME = re.compile(rf"{run_scope.RUN_PREFIX}[a-z0-9_]{{8}}")
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
-UNREAD_STATE = ("owner-shown-*",)  # root-level markers from before status_hint moved them to marks/ (#1726), which an old install may still hold
+UNREAD_STATE = ("owner-shown-*",)  # root-level markers from before status_hint moved them to marks/, which an old install may still hold
 MARK_DAYS = 30
 PREFIX = "com.olivercode."
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
@@ -777,7 +777,7 @@ def _size_mtime(path: Path) -> tuple[int, float]:
 
 def _cut_log(path: Path, cap: int) -> None:
     """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
-    log's cut lines are saved in its backups folder first (#1622), and a cut that cannot save them leaves the log whole."""
+    log's cut lines are saved in its backups folder first, and a cut that cannot save them leaves the log whole."""
     data = path.read_bytes()
     start = max(len(data) - cap, 0)
     if start and data[start - 1:start] != b"\n":  # the window starts mid-line, so that line is cut too
@@ -799,8 +799,8 @@ def _names(paths: list[Path]) -> str:
 def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
     """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
     each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
-    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders (#1638), prunes what runs
-    leave, clears the chosen tool caches and reports folder sizes (#1671)."""
+    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders, prunes what runs
+    leave, clears the chosen tool caches and reports folder sizes."""
     from lib.health_checks import state_limits
     real = home is None
     home = home or failure_log.home()
@@ -851,7 +851,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
 
 def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
     """A run folder whose runner is gone was left by a crash, and no process holds it. With --fix each is removed and counted. A folder whose
-    runner is alive is never touched, and this step removes nothing else (#1617)."""
+    runner is alive is never touched, and this step removes nothing else."""
     dead = run_scope.leftovers(base)
     if not dead:
         return []
@@ -945,13 +945,13 @@ def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folde
 
 def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     """Each file or folder in `folders` that a test of OliverCode left: this user's, named olivercode-, words and 8 random characters, unchanged
-    for 3 days and held by no process. With --fix each is removed and counted (#1638)."""
+    for 3 days and held by no process. With --fix each is removed and counted."""
     return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
 
 
 def sweep_bare_run_folders(fix: bool, folders: list[str]) -> list[Problem]:
     """Each run folder in `folders` whose name carries no process number, so `check_run_folders` cannot tell whether its runner lives: this user's,
-    unchanged for 3 days and held by no process. With --fix each is removed and counted (#1638)."""
+    unchanged for 3 days and held by no process. With --fix each is removed and counted."""
     return _sweep_old(fix, folders, "old run folder(s) with no process number", BARE_RUN_NAME, folders_only=True)
 
 
@@ -971,7 +971,7 @@ def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> 
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
-        if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install (#1596, #1732)
+        if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
     if fix:
         ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ())}
@@ -994,7 +994,7 @@ def _owner_step(p: Problem) -> str:
 
 
 def _hooks_step(problems: list[Problem]) -> str:
-    """The one owner line for every worktree whose commit hooks predate origin/main, naming each and the fix, so the owner answers once (#1798).
+    """The one owner line for every worktree whose commit hooks predate origin/main, naming each and the fix, so the owner answers once.
     "" when none differs or the read failed."""
     places = [p.text.partition(" runs commit hooks")[0] for p in problems if p.step == "hooks" and not p.unread]
     if not places:
@@ -1016,7 +1016,7 @@ def _queue_decision(step: str) -> None:
 
 def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -> None:
     """Close each open owner line of a step in `ran` whose text no problem carries, and record that on an answered one. A step that reports a
-    failed read keeps its lines, and so does every step when the repo root cannot be listed (#1723)."""
+    failed read keeps its lines, and so does every step when the repo root cannot be listed."""
     from lib import cmd_owner
     try:
         os.listdir(cfg.root)
@@ -1024,7 +1024,7 @@ def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -
         return
     read = tuple(f"maintain {step}:" for step in ran - {p.step for p in problems if p.unread})
     carried = {_same(_owner_step(p)) for p in problems if p.step != "hooks"}
-    if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does (#1798)
+    if hooks := _hooks_step(problems):  # the one hooks line stays while its set of worktrees does
         carried.add(_same(hooks))
     for item in cmd_owner.items():
         step = str(item.get("step", ""))
@@ -1046,12 +1046,12 @@ def report(problems: list[Problem], fix: bool) -> int:
             state = "FIXED"
         elif p.fixable and not fix:
             state = "FIXABLE (run with --fix)"
-        elif p.step in REPORT_ONLY or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block (#1569) or low memory (#1637); a check only run asks nothing about a kept worktree (#1840)
+        elif p.step in REPORT_ONLY or (p.step == "hooks" and p.unread) or (p.step == "tidy" and not fix):  # no owner decision settles a repeat gate block or low memory; a check only run asks nothing about a kept worktree
             state = "REPORTED"
         else:
             state = "NEEDS A DECISION" if not p.fixable else "NOT FIXED"
         lines.append(f"  [{state}] {p.step}: {p.text}")
-        if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below (#1798)
+        if state == "NEEDS A DECISION" and p.step != "hooks":  # the hooks step asks once for all its worktrees, below
             _queue_decision(_owner_step(p))
         if not p.fixed and p.step not in UNCOUNTED:
             left += 1
@@ -1061,7 +1061,7 @@ def report(problems: list[Problem], fix: bool) -> int:
     if not problems:
         lines.append("  [OK] nothing to repair")
     text = "\n".join(lines)
-    if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back (#1832); the log still records it
+    if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back; the log still records it
         print(text)
     log = failure_log.home() / "maintenance.log"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -1102,9 +1102,9 @@ def command_maintain(argv: list[str]) -> int:
         return 1
     fix = argv == ["--fix"]
     changes = local_config.daily_repo_changes()
-    write = changes and fix  # a check only run writes nothing, so bug intake waits for --fix (#1868)
+    write = changes and fix  # a check only run writes nothing, so bug intake waits for --fix
     held = [] if write else [Problem(HELD_STEP, f"bug intake did not run, so no bug story was filed or reopened, and no finished epic was closed. {TURN_ON if not changes else 'Run with --fix to let it run.'}")]
-    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if write else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader (#1371, #1397)
+    for repo in dict.fromkeys([OC_ROOT, *_repos(placement.config())]) if write else ():  # the daily run files the bugs each repo's failure and run logs hold, each read once by a fresh reader
         try:
             with contextlib.redirect_stdout(io.StringIO()):  # a clean daily run prints nothing, and a failure still reaches stderr
                 intake.bugs(repo)
