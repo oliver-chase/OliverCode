@@ -152,6 +152,7 @@ Four things differ in a fork. This repository is public. Get the code by cloning
 | [`docs/SETUP.md`](docs/SETUP.md) | Setup, restoration, removal, commands and troubleshooting |
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, daily maintenance, what a headless run costs and how a headless builder finishes a story |
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | What moves MAJOR, MINOR and PATCH, and how a release reaches main |
+| [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) | Main to staging diff for a promotion: changes, removed commands and files, commits by epic |
 | [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape and allowed differences |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
