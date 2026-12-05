@@ -83,7 +83,7 @@ def automode_rules() -> dict:
     return {
         "environment": (
             "OliverCode runs on this machine as one owner thread. The owner's thread starts headless builder sessions "
-            "through OliverCode's runner (olivercode dispatch and drain), each builder works one backlog story in its own "
+            "through OliverCode's runner (olivercode drain), each builder works one backlog story in its own "
             "worktree and ends with a commit, and the runner validates and lands that commit. The user has approved this standing workflow.",
             f"OliverCode's own repo is {root}. Its pre-push gate requires a passing scripts/validate.sh "
             "run on the exact tree being pushed.",

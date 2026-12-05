@@ -30,13 +30,13 @@ class TestRunnerAlive(unittest.TestCase):
     def test_the_process_table_is_read_with_pgrep_full_command_so_the_caller_can_see_itself(self):
         with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(cmd_status.runner_alive())
-        pattern = "(^|/)olivercode (drain|dispatch)( |$)"
+        pattern = "(^|/)olivercode (drain)( |$)"
         self.assertEqual(["pgrep", "-fa", pattern], run.call_args.args[0])
         for line, drain in (("python3 -u /x/scripts/olivercode drain r --foreground", True), ("python3 -c sleep olivercode drain", False)):  # #1907
             with self.subTest(line=line):
                 self.assertEqual(drain, bool(re.search(pattern, line)))
 
-    def test_no_drain_or_dispatch_process_reads_as_not_alive(self):
+    def test_no_drain_process_reads_as_not_alive(self):
         with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=1)):
             self.assertFalse(cmd_status.runner_alive())
 

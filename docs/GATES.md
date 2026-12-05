@@ -189,7 +189,7 @@ The secret patterns live once in `core/hooks/secret-patterns.sh`, and `scripts/b
 
 ## Writes in your own repo
 
-Bug intake, the daily repair story, `olivercode land`, `drain`, `dispatch`, the heads down run's backlog groom and stopped-story judging, `log_action.py`, `complete_story.py` and the daily epic check (#1744) post an issue or a comment only in a repo the checkout's origin names and your account can push to. Otherwise one line says why and nothing is sent, and the same holds while that access cannot be read. `log_action.py --repo` with no `--config` checks push access only. An issue or comment written by hand or with `gh` is not checked.
+Bug intake, the daily repair story, `olivercode land`, `drain`, the heads down run's backlog groom and stopped-story judging, `log_action.py`, `complete_story.py` and the daily epic check (#1744) post an issue or a comment only in a repo the checkout's origin names and your account can push to. Otherwise one line says why and nothing is sent, and the same holds while that access cannot be read. `log_action.py --repo` with no `--config` checks push access only. An issue or comment written by hand or with `gh` is not checked.
 
 ## Engine-only check
 
@@ -211,7 +211,7 @@ A maintainer releases with `olivercode promote`, which fast-forwards main to sta
 | Install rehearsal | `bash scripts/qa/rehearse-install.sh`. CI runs it on staging's head, and promote requires CI to pass | yes (through CI) |
 | Upgrade rehearsal | `bash scripts/qa/rehearse-upgrade.sh REPO REF`, where REPO is a clone with origin/main fetched and REF is staging's head. It tests the update a main user runs | yes |
 | Update | Run `olivercode update` on a user install and on a maintainer install, and confirm each finishes with no error | — |
-| Live run | Run `olivercode drain REPO`, `olivercode dispatch N`, `olivercode land` and `olivercode watch REPO` on a real story | — |
+| Live run | Run `olivercode drain REPO`, `olivercode land` and `olivercode watch REPO` on a real story | — |
 | Daily record | Seven daily rows in a row with the suite passing and no OliverCode health failure or warning | — |
 
 If a check in this list stops working or is missing, file a P0 story for it. That story holds the release until it lands.

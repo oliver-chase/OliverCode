@@ -1819,7 +1819,7 @@ class TestRealIo(unittest.TestCase):
 
 
 class OwnRepoOnly(unittest.TestCase):
-    """A drain or dispatch of a repo OliverCode may not write in takes no lock, posts no claim or release and starts no builder (#1744)."""
+    """A drain of a repo OliverCode may not write in takes no lock, posts no claim or release and starts no builder (#1744)."""
 
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
@@ -1841,12 +1841,11 @@ class OwnRepoOnly(unittest.TestCase):
         return gh
 
     def runs(self, reply):
-        """(exit code, output) of a drain, then of a dispatch of story 7."""
+        """(exit code, output) of a drain."""
         no_builder = mock.patch.object(cmd_drain, "work_story", side_effect=AssertionError("a builder started"))
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a run started")), \
                 mock.patch.object(cmd_drain.run_lock, "acquire", side_effect=AssertionError("the lock was taken")), no_builder:
             yield quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: cmd_drain.Io(repo, slug, runner=self.runner(reply)))
-            yield quiet(cmd_drain.cmd_dispatch.command_dispatch, ["7"], runner=self.runner(reply), repo=self.repo)
 
     def refused(self, said, reply=None):
         for code, out in self.runs(reply or access(["repos/o/r"])):

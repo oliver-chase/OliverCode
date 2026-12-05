@@ -17,7 +17,7 @@ from lib.cli import COMMANDS, first_sentence
 HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
     "The one-story rule is stated in `CLAUDE.md`. For unattended execution today, explicitly delegated work is represented by a story on the repo's board; the owner may need to create or choose that story before it can run.",
-    "The current queue entry points, `olivercode dispatch N` and `olivercode drain REPO`, start isolated Claude Code worktrees, run validation and safely land or report blocked work.",
+    "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, run validation and safely land or report blocked work.",
     "`olivercode watch` shows what is building, the last landings and the next story.",
 )
 
@@ -26,7 +26,7 @@ THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode
 # How the work is split today, printed after how work runs.
 ARCHITECTURE = (
     "Claude Code — you think, plan and debug together in the chat. Nothing is queued until you hand it over.",
-    "Dispatch and drain — `olivercode dispatch N` and `olivercode drain REPO` build queued stories in isolated worktrees, run the repo's validation and land the commit or report why it is blocked.",
+    "Drain — `olivercode drain REPO` builds queued stories in isolated worktrees, run the repo's validation and land the commit or report why it is blocked.",
     "Watch — `olivercode watch REPO` shows each run's progress at no token cost.",
     "Owner list — `olivercode owner list` shows the steps that need you.",
 )
@@ -43,7 +43,7 @@ USING_IT_WELL = (
     "Say what the story depends on; OliverCode builds only the stories on its board that are Ready.",
     "Use `olivercode watch` to see progress and completed work, and `olivercode owner list` for decisions that need you.",
     "Keep owner decisions for genuine trade-offs, permissions, production actions and ambiguous requirements.",
-    "Use `olivercode dispatch N` and `olivercode drain REPO` to run queued stories.",
+    "Use `olivercode drain REPO` to run queued stories.",
     HEADS_DOWN,
 )
 
@@ -51,7 +51,7 @@ USING_IT_WELL = (
 EXAMPLE = (
     "1. You tell Claude Code: \"The export button times out on large reports.\" You talk it through in chat; nothing is queued.",
     "2. You decide to hand it over. File the story on the repo's board and note its number, say 42.",
-    "3. olivercode dispatch 42: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
+    "3. olivercode drain REPO: one headless builder claims the story, builds in its own worktree, runs the repo's validation and lands the commit.",
     "4. olivercode watch shows it building, then landed. A step only you can take appears in olivercode owner list.",
     "5. When it lands you get the commit, the checks run and the cost in the story comment. If it stops, the comment says why and the card is back on Ready.",
 )
@@ -60,7 +60,7 @@ EXAMPLE = (
 COMMAND_SETS = (
     ("Install and keep things up to date", "install · uninstall · update · bootstrap · sync-hooks"),
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
-    ("Build and deliver work", "dispatch · drain · watch · land · promote · wip · validated · worktree"),
+    ("Build and deliver work", "drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
     ("Keep track of work", "owner"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
@@ -68,7 +68,6 @@ COMMAND_SETS = (
 WHEN_TO_USE = (
     ("Working through an idea", "Claude Code"),
     ("Planning or debugging together", "Claude Code"),
-    ("Handing off a task", "`dispatch`"),
     ("Running a repo's queue", "`drain`"),
     ("Checking progress", "`watch`"),
     ("Finding decisions or blockers", "`owner list`"),
@@ -204,10 +203,10 @@ def plain_guide(oc_root: Path) -> list[str]:
            "Getting started",
            f"  {count} project{'' if count == 1 else 's'} connected." if count else '  No projects are connected yet. Say "Set up OliverCode" in Claude.',
            "  Run `olivercode health` to check that everything is working.",
-           "  To hand off work, choose a story and run `olivercode dispatch 42`, or run `olivercode drain REPO` to work through a repo's queue.", "",
+           "  To hand off work, run `olivercode drain REPO` to work through a repo's queue.", "",
            "How it works"]
     out += [f"  {n}. {step}" for n, step in enumerate((
-        "Work through an idea with Claude Code.", "When you are ready to hand it off, put it on your repo's board.", "Run `olivercode dispatch 42`.",
+        "Work through an idea with Claude Code.", "When you are ready to hand it off, put it on your repo's board.", "Run `olivercode drain REPO`.",
         "OliverCode builds it in its own workspace, runs the checks and lands it if everything passes.",
         "Check `olivercode watch` to see how it went. If something needs you, OliverCode says so."), 1)]
     out += ["", "An example"] + [f"  {line}" for line in EXAMPLE] + ["", "Using it well"] + [f"  {habit}" for habit in USING_IT_WELL]

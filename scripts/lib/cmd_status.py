@@ -60,11 +60,11 @@ def live_claims(now: float) -> dict:
 
 
 def runner_alive() -> bool:
-    """True when a drain or dispatch process runs on this machine, read from the process table. No model call."""
+    """True when a drain process runs on this machine, read from the process table. No model call."""
     try:
         # -a: on macOS a plain pgrep skips its caller's ancestors, so a drain that rewrites a page never finds itself.
         # The pattern takes `olivercode` as the program's own path, so a process that only names `olivercode drain` in its arguments is not a drain
-        return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain|dispatch)( |$)"], capture_output=True).returncode == 0
+        return subprocess.run(["pgrep", "-fa", "(^|/)olivercode (drain)( |$)"], capture_output=True).returncode == 0
     except OSError:
         return False
 
@@ -111,9 +111,9 @@ def next_line(ready: str | None, slug: str = "") -> str:
 
 def stall_line(n: str, mine: dict, minutes: int, holder: dict | None) -> str:
     """The warning for a claim with no progress for STALL_MINUTES. While a run holds the repo, the warning names that run's process and the kill that
-    stops it, which releases the claim. Dispatch would only join that run's queue, so it is named only when no run holds the repo."""
+    stops it, which releases the claim. A new drain would only join that run's queue, so it is named only when no run holds the repo."""
     if not holder:
-        return f"Warning: the runner has stalled on #{n}. Nothing has moved for {minutes} minutes. Resume it with `olivercode dispatch {n}`."
+        return f"Warning: the runner has stalled on #{n}. Nothing has moved for {minutes} minutes. Resume it with `olivercode drain REPO`."
     pid = holder.get("pid")
     return (f"Warning: #{n} holds a claim by {mine.get('agent')} with no progress for {minutes} minutes, while process {pid} holds the repo. "
             f"Stop that run with `kill {pid}`: its SIGTERM releases the claim and the run lock, and the story goes back to Ready. Then `olivercode drain REPO` builds it again.")
@@ -449,9 +449,9 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, open_
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
         lines.append("The runner is running and no story is building." if alive else idle_text(open_now))
-    if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no dispatch resumes an overhead call
+    if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no drain resumes an overhead call
         story = str(log[-1].get("story", ""))
-        resume = "" if holders.get(slug) else f" Resume it with `olivercode dispatch {story.rsplit('-', 1)[-1]}`."
+        resume = "" if holders.get(slug) else " Resume it with `olivercode drain REPO`."
         warnings.append(f"Warning: the last run on {story} stopped with {log[-1].get('stop')}.{resume}")
     return lines, warnings
 
