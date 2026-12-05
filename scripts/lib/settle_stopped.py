@@ -226,8 +226,7 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
 def queue(io, kind: str, n: int, step: str, **extra) -> None:
     """One open owner-queue line for story n under the key of `kind`."""
     key = f"{kind}:{io.slug}#{n}"
-    if not any(i["status"] == "open" and i.get("key") == key for i in cmd_owner.items()):
-        cmd_owner.add(io.agent, step, extra={"key": key, "story": n, **extra})
+    cmd_owner.add(io.agent, step, extra={"key": key, "story": n, **extra}, key=key)
 
 
 def has_security_label(issue: dict) -> bool:

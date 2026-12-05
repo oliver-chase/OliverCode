@@ -315,7 +315,7 @@ class Io:
         if state == "edited" or (behind and state != "unknown"):
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
-            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", extra={"key": "checkout-blocked"})
+            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", extra={"key": "checkout-blocked"}, key="checkout-blocked")
             return why
         return ""
 
@@ -688,11 +688,9 @@ class Io:
     def queue_owner(self, n: int, stop: dict) -> None:
         """One open owner-queue line for a story a policy ask stopped, or for the cause `stop['why']` names. A story already waiting on the owner gets no second line."""
         key = f"policy-stop:{self.slug}#{n}"
-        if any(i["status"] == "open" and i.get("key") == key for i in cmd_owner.items()):
-            return
         gate = stop.get("gate", "")
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
-        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n})
+        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n}, key=key)
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
