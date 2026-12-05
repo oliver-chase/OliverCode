@@ -48,13 +48,6 @@ def load_local():
         return {}
 
 
-def save_local(values):
-    """Merge `values` into the settings file, keeping every other key."""
-    path = local_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**load_local(), **values}, indent=2) + "\n", encoding="utf-8")
-
-
 def archived_state(repo):
     """"archived" when GitHub says the repo is, else None. It runs OliverCode's scripts/lib/repo_state.py
     as a program when this skill sits in a checkout of it; a copy elsewhere has no lookup and skips nothing."""

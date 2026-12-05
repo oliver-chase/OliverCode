@@ -11,8 +11,6 @@ from _support import REPO_ROOT, temp_dir
 from test_update_keeps_local_learning import Checkout, git, write
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-sys.path.insert(0, str(REPO_ROOT / "skills" / "audit" / "scripts"))
-import audit_mode  # noqa: E402
 from lib import local_config  # noqa: E402
 
 USER_FILES = ("olivercode.local.json", "shared/repo-profiles.local.json", "docs/backlog-config.local.json")
@@ -31,14 +29,6 @@ class WithIgnore(Checkout):
 
 
 class SettingsHaveOnePerUserHome(WithIgnore):
-    def test_a_preference_and_an_audit_mode_leave_every_tracked_file_alone(self):
-        audit_mode.set_mode("full")
-        local_config.save_local({"someSetting": True})
-        write(self.clone, "docs/backlog-config.local.json", '{"repoOwner": "me"}')
-        write(self.clone, "shared/repo-profiles.local.json", '{"profiles": {}}')
-        self.assertEqual(audit_mode.get_mode(), "full")
-        self.assertEqual(git(self.clone, "status", "--porcelain", "--untracked-files=all"), "")
-
     def test_every_per_user_file_is_ignored_and_untracked_in_this_checkout(self):
         for rel in USER_FILES:
             ignored = subprocess.run(["git", "-C", str(self.clone), "check-ignore", "-q", "--no-index", rel])
@@ -49,7 +39,7 @@ class SettingsHaveOnePerUserHome(WithIgnore):
 
 class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
     def test_an_untracked_note_lets_the_update_run(self):
-        write(self.clone, "olivercode.local.json", '{"auditMode": "gated"}')
+        write(self.clone, "olivercode.local.json", '{"allowedAuthors": ["me"]}')
         write(self.clone, "notes.txt", "mine")
         self.release("skills/shipped/SKILL.md", "shipped v2")
         code, calls, out = self.update()
@@ -57,7 +47,7 @@ class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
         self.assertEqual((self.clone / "skills" / "shipped" / "SKILL.md").read_text(), "shipped v2")
         self.assertEqual((self.clone / "notes.txt").read_text(), "mine")
         settings = json.loads((self.clone / "olivercode.local.json").read_text())
-        self.assertEqual(settings, {"auditMode": "gated"})
+        self.assertEqual(settings, {"allowedAuthors": ["me"]})
 
     def test_an_untracked_file_the_release_adds_is_refused_with_a_stash_of_that_file_only(self):
         write(self.clone, "skills/new/SKILL.md", "mine")

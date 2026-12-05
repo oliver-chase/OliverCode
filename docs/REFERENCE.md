@@ -26,7 +26,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `maxHelpers`: how many helpers one chat runs at once. Unset, it is 1. See `docs/GATES.md`, Helper limit
 - `dailyRepoChanges`: off by default, so the daily job fast-forwards and commits in no adopted repo and files no story. Finished epics still close. Set it to `true` to turn on what "What daily maintenance changes when you turn it on" lists
 - `clearToolCaches`: the tool caches the daily job may clear, any of `"npm"`, `"pip"` and `"brew"`, such as `["npm", "brew"]`. It ships empty, so no cache is cleared, because your other work shares them. See "What daily maintenance removes and reports"
-- `auditMode`: `full` or `gated`. Unset, the audit stops at its report and filed issues, and `python3 skills/audit/scripts/audit_mode.py set full|gated` stores the opt-in to fix them too
 - `voiceFile`: the owner's own voice file, which `install` links as `~/.claude/VOICE.md` in place of `docs/VOICE.md`
 - `designFile`: your own design file, which `install` links as `~/.claude/DESIGN.md` in place of `docs/DESIGN.md`. `install` keeps a `~/.claude/VOICE.md` or `DESIGN.md` you already have and prints `[KEPT]`
 
