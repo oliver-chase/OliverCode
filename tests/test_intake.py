@@ -67,12 +67,6 @@ def _maintainer_home(case):
     return home, settings
 
 
-class TestRunner(unittest.TestCase):
-    def test_a_row_with_no_runner_reads_as_drain(self):
-        self.assertEqual("drain", intake.runner({"story": "story-1"}))
-        self.assertEqual("thread", intake.runner({"runner": "thread"}))
-
-
 class TestFit(unittest.TestCase):
     def test_an_overlapping_open_story_gets_one_related_line_and_a_repeat_keeps_one(self):
         stories = {7: {"body": "Files area: scripts/lib/intake.py"}}

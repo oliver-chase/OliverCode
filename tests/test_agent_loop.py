@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittes
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_status, intake, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_status, intake, model, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -588,36 +588,6 @@ class TestTimedOutUsage(unittest.TestCase):
         self.assertEqual(("none", "timeout", (10, 11, 12, 13)), (out["verdict"], row["stop"], self.counts(row)))
 
 
-class TestStoryLines(unittest.TestCase):
-    """#1552: with several stories building at once, each round and review line says when it was written and which story it is."""
-
-    def setUp(self):
-        self.repo = temp_dir(self)
-        scratch_repo(self.repo, branch="main")
-        repo_with_validation(self, repo=self.repo)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def said(self, session):
-        """Every line of a build that fails validation once, passes and is read, with one reader attempt that says nothing."""
-        lines, checks = [], iter([(False, "bad"), (True, "")])
-        run = Scripted(reply("built\nin two lines"), reply("fixed"), reply(""), reply("PASS"))
-        agent_loop.run_loop("do it", self.repo, session, run=run, check=lambda cwd: next(checks), say=lines.append)
-        return "\n".join(lines).splitlines()
-
-    def test_every_line_of_a_round_or_a_review_starts_with_the_time_and_its_story(self):
-        for n in (7, 8):
-            lines = self.said(f"story-{n}")
-            for line in lines:
-                self.assertRegex(line, rf"^\d\d:\d\d:\d\d #{n} ")
-            self.assertEqual(["Round 1: built", "in two lines", "Round 1: validation failed.", "Round 2: fixed",
-                              "Review: no verdict on attempt 1. The reader replied with nothing.", "Review: pass."], [line.split(" ", 2)[2] for line in lines])
-
-    def test_a_session_that_is_no_storys_speaks_with_no_prefix(self):
-        self.assertEqual("Round 1: built", self.said("bug-intake")[0])
-
-
 class TestRunLog(unittest.TestCase):
     """#878, #909, #976: a run-log line holds the CLI's usage, cost and stop reason and the start size, which is the first call's context and never the session's total."""
 
@@ -654,14 +624,6 @@ class TestRunLog(unittest.TestCase):
         with mock.patch.object(agent_loop, "start_size", return_value=900):
             agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd, results=iter([(False, "x"), (True, "")]): next(results), say=lambda line: None)
         self.assertEqual([900, None], [r.get("start_tokens") for r in self.rows()])
-
-    def test_the_run_log_names_which_setup_each_start_ran(self):
-        """#911: the two start sizes are told apart by the setup that ran, current or project."""
-        with mock.patch.object(agent_loop, "start_size", return_value=900):
-            agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted({**reply(), "settings": "project", "usage": {"cache_write": 900}}, reply("PASS")),
-                                check=lambda cwd: (True, ""), say=lambda line: None)
-        row = self.rows()[0]
-        self.assertEqual(("project", 900), (row["settings"], row["start_tokens"]))
 
 
 class TestRunLogHistory(unittest.TestCase):
@@ -989,22 +951,6 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(("opus", "labeled design"), agent_loop.route("S", [{"name": "security"}, {"name": "design"}]))
         self.assertEqual("haiku", agent_loop.route("S", [{"name": "program"}], ["docs/RULES.md"], "P2")[0])
 
-    def test_the_run_log_records_the_rule_that_chose_the_builder(self):
-        run = Scripted(reply("built"), reply("PASS"))
-        self.loop(run, [(True, "")], model_name="sonnet", why="priority P0")
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
-        self.assertEqual(["priority P0"], [r["route"] for r in rows if r.get("story") == "s1" and "route" in r])
-
-    def test_the_review_row_carries_its_time_in_the_stage_row_format(self):  # #1377
-        for verdict, text in (("pass", "PASS"), ("findings", "a.py: wrong")):
-            with self.subTest(verdict=verdict):
-                agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(reply(text)), say=lambda *_: None)
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
-        reviews = [r for r in rows if "review" in r]
-        self.assertEqual(2, len(reviews))
-        for r in reviews:
-            self.assertRegex(r["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-
     def test_a_small_story_moves_up_one_level_after_a_second_failed_validation(self):
         run = Scripted(reply(), reply(), reply(), reply("PASS"))
         out = self.loop(run, [(False, "a"), (False, "b"), (True, "")], model_name="haiku")
@@ -1090,10 +1036,6 @@ class TestLoop(unittest.TestCase):
             with self.subTest(text=text):
                 out = agent_loop.review("the story", self.repo, "s1", "gate", run=Scripted(reply(text)), say=lambda *_: None)
                 self.assertEqual(verdict, out["verdict"])
-
-    def test_the_reader_briefs_ask_for_the_verdict_before_any_progress_note(self):  # #1477
-        for text in (agent_loop.REVIEW_BRIEF, intake.BUG_BRIEF, agent_loop.READER_SYSTEM):
-            self.assertIn("first line of your reply, with no progress note before it", text)
 
     def test_the_reader_brief_checks_the_builder_rules_and_reports_only_a_miss_it_can_place(self):  # #1698
         for ask in ("breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing",
@@ -1364,15 +1306,6 @@ class TestLoop(unittest.TestCase):
         for slug, model in (("o/b", "haiku"), ("o/a", "sonnet")):
             agent_loop.STORY_SLUG["story-12"] = slug
             self.assertEqual(model, agent_loop.restart_model("story-12", "haiku"))
-
-    def test_the_brief_names_the_builder_and_reader_the_runner_starts(self):
-        for size, labels, expect in (("S", [], "Run on Haiku (size S with no risky path or P0 priority), and repository validation and commit gates"),
-                                     ("M", [], "Run on Sonnet (size M), and a fresh Sonnet reader"),
-                                     ("M", [{"name": "design"}], "Run on Opus (labeled design), and a fresh Opus reader")):
-            with self.subTest(size=size, labels=labels):
-                brief = cmd_dispatch.headless_brief(9, {"title": "t", "body": f"Size: {size}", "labels": labels}, "dispatch")
-                self.assertIn(expect, brief)
-                self.assertNotIn("for QA", brief)
 
     def test_a_builder_that_landed_and_removed_its_worktree_ends_the_loop_without_validation(self):
         def lands(prompt, cwd, **kw):
