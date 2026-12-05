@@ -1357,7 +1357,7 @@ class TestRealIo(unittest.TestCase):
 
         story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
-                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None):
+                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
             out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
         return sessions, out
 
@@ -3294,7 +3294,7 @@ class CurrentBase(unittest.TestCase):
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1", "cost_usd": cost}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None), \
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", wraps=cmd_drain.agent_loop.validate_code) as validations, \
                 mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
             out, _ = quiet(self.io.build, story, self.wt, "")
@@ -3387,7 +3387,7 @@ class CurrentBase(unittest.TestCase):
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
         story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "start_size", return_value=None), \
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
                 mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
             out, _ = quiet(self.io.build, story, self.wt, "")
         self.assertEqual((True, True), (out["done"], (self.wt / "tests" / "test_a.py").is_file()))

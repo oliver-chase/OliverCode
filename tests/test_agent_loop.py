@@ -588,44 +588,6 @@ class TestTimedOutUsage(unittest.TestCase):
         self.assertEqual(("none", "timeout", (10, 11, 12, 13)), (out["verdict"], row["stop"], self.counts(row)))
 
 
-class TestRunLog(unittest.TestCase):
-    """#878, #909, #976: a run-log line holds the CLI's usage, cost and stop reason and the start size, which is the first call's context and never the session's total."""
-
-    def setUp(self):
-        self.repo, self.home = repo_with_validation(self), temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        no_transcript = mock.patch.object(agent_loop, "start_size", return_value=None)
-        no_transcript.start()
-        self.addCleanup(no_transcript.stop)
-
-    def rows(self):  # the builder's rounds only, since the reader writes its own rows
-        return [r for r in (json.loads(line) for line in (self.home / "run-log.jsonl").read_text().splitlines()) if "round" in r and not r["story"].endswith("-review")]
-
-    def test_the_first_round_logs_the_first_call_size_and_never_the_session_total(self):
-        said = []
-        usage = {"input": 3, "output": 4, "cache_read": 0, "cache_write": 99_000}
-        with mock.patch.object(agent_loop, "start_size", return_value=31_000) as start:
-            out = agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted({**reply(), "usage": usage}, reply("PASS")), check=lambda cwd: (True, ""), say=said.append)
-        row = self.rows()[0]
-        self.assertEqual(("c1",), start.call_args[0])
-        self.assertEqual((31_000, 99_000, 3, 4), (row["start_tokens"], row["cache_write"], row["input"], row["output"]))
-        self.assertTrue({"cost_usd", "stop"} <= set(row))
-        self.assertNotIn("start_tokens", out)
-        self.assertFalse(any("limit" in line for line in said))
-
-    def test_a_first_round_with_no_transcript_logs_no_start_size_rather_than_a_guess(self):
-        agent_loop.run_loop("do it", self.repo, "story-1", run=Scripted({**reply(), "usage": {"cache_write": 99_000}}, reply("PASS")), check=lambda cwd: (True, ""), say=lambda line: None)
-        self.assertNotIn("start_tokens", self.rows()[0])
-
-    def test_a_later_round_logs_no_start_size(self):
-        run = Scripted({**reply(), "usage": {"cache_write": 900}}, {**reply(), "usage": {"cache_write": 50}}, reply("PASS"))
-        with mock.patch.object(agent_loop, "start_size", return_value=900):
-            agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd, results=iter([(False, "x"), (True, "")]): next(results), say=lambda line: None)
-        self.assertEqual([900, None], [r.get("start_tokens") for r in self.rows()])
-
-
 class TestRunLogHistory(unittest.TestCase):
     """#1607: a roll keeps the older backup, and each new row names the commit that wrote it."""
 
@@ -682,33 +644,6 @@ class TestRunLogHistory(unittest.TestCase):
         text = self.log.read_text()
         self.assertTrue(text.startswith(old))
         self.assertEqual(git(REPO_ROOT, "rev-parse", "HEAD").stdout.strip(), json.loads(text.splitlines()[-1])["commit"])
-
-
-class TestStartSize(unittest.TestCase):
-    """#976: the start size is the context of the session's first call, read from the first assistant line of its transcript and nothing after it."""
-
-    def setUp(self):
-        self.projects = temp_dir(self)
-        (self.projects / "-repo").mkdir()
-        self.path = self.projects / "-repo" / "s9.jsonl"
-
-    def write(self, *lines):
-        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    def test_the_first_assistant_line_gives_the_context_and_later_calls_are_ignored(self):
-        self.write(json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}),
-                   json.dumps({"type": "assistant", "message": {"role": "assistant", "usage": {"input_tokens": 2, "cache_read_input_tokens": 30_000, "cache_creation_input_tokens": 1_000, "output_tokens": 9}}}),
-                   json.dumps({"type": "assistant", "message": {"role": "assistant", "usage": {"input_tokens": 5, "cache_read_input_tokens": 60_000}}}),
-                   "not json at all")
-        self.assertEqual(31_002, agent_loop.start_size("s9", self.projects))
-
-    def test_a_transcript_with_no_assistant_usage_gives_no_start_size(self):
-        self.write(json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}))
-        self.assertIsNone(agent_loop.start_size("s9", self.projects))
-
-    def test_a_session_with_no_transcript_gives_no_start_size(self):
-        self.assertIsNone(agent_loop.start_size("missing", self.projects))
-        self.assertIsNone(agent_loop.start_size("", self.projects))
 
 
 class TestLoop(unittest.TestCase):
@@ -1329,7 +1264,7 @@ class TestLoop(unittest.TestCase):
         out = self.loop(Scripted(reply("All done."), reply("PASS")), [(True, "")])
         self.assertEqual((True, 1, 10, "All done."), (out["done"], out["rounds"], out["tokens"], out["summary"]))
 
-    def test_the_loop_runs_on_sonnet_by_default_and_tells_the_model_not_to_poll(self):
+    def test_the_loop_tells_the_model_not_to_poll(self):
         seen = {}
 
         def run(prompt, cwd, **kw):
@@ -1339,14 +1274,10 @@ class TestLoop(unittest.TestCase):
             return reply()
 
         self.loop(run, [(True, "")])
-        self.assertEqual("sonnet", seen["model"])
         self.assertIn("never poll", seen["system"])
         self.assertIn("run neither", seen["system"])
         self.assertIn("run every test file that imports a module you changed and fix any failure", seen["system"])
         self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
-        with mock.patch.dict(os.environ, {"OLIVERCODE_MODEL": "haiku"}):
-            self.loop(run, [(True, "")])
-        self.assertEqual("haiku", seen["model"])
 
     def test_a_failing_gate_starts_one_short_fix_session_with_the_story_the_diff_and_the_last_60_lines(self):
         run = Scripted(reply(session_id="c1"), reply(session_id="c2"), reply("PASS"))
