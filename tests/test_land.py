@@ -1791,6 +1791,7 @@ class PromoteBase(Base):
             git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", f"Story {n} (#{n})")
         git(self.main, "push", "-q", "origin", "stg:staging")
         self.results, self.labels, self.runs, self.refused = [True], [], [], set()
+        self.open = []  # the open stories (#2184)
         self.unread, self.goal = 0, None  # the audit ledger's unread count and the epic's size goal (#2089)
 
         def validate(wt, started=None):
@@ -1814,6 +1815,7 @@ class PromoteBase(Base):
                   mock.patch.object(cmd_land.agent_loop, "validate", side_effect=validate),
                   mock.patch.object(cmd_land.run_lock, "active", return_value={}),
                   mock.patch.object(cmd_land, "_story_slug", return_value="o/r"),
+                  mock.patch.object(cmd_land.open_issues, "fetch", side_effect=lambda slug: self.open),
                   mock.patch.object(cmd_land, "_unread", side_effect=lambda wt: self.unread),
                   mock.patch.object(cmd_land, "_size_goal", side_effect=lambda slug: self.goal),
                   mock.patch.object(cmd_land, "_rehearse_upgrade", side_effect=lambda *a: self.rehearsal(*a)),
@@ -1908,6 +1910,15 @@ class TestPromote(PromoteBase):
         code, out = self.promote()
         self.assertEqual(1, code)
         self.assertIn("unit is in_progress", out)
+        self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
+
+    def test_an_open_p0_refuses_and_names_it(self):  # #2184
+        main = self.sha("origin/main")
+        self.open = [{"number": 8, "body": "Priority: P1"}, {"number": 9, "body": "Priority: P0"}]
+        code, out = self.promote()
+        self.assertEqual(1, code)
+        self.assertIn("(#9)", out)
+        self.assertNotIn("#8", out)
         self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
     def test_failed_validation_changes_nothing(self):

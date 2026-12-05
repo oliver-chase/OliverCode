@@ -29,7 +29,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, open_issues, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -1157,6 +1157,15 @@ def _ci_refusal(slug: str, sha: str) -> str:
     return "" if runs else f"Refused: CI has no check on {sha[:8]}, so nothing was promoted."
 
 
+def _p0_refusal(slug: str) -> str:
+    """The refusal naming every open P0 story, or when the open stories cannot be read, else "" (#2184)."""
+    issues = open_issues.fetch(slug) if slug else None
+    if issues is None:
+        return "Refused: the open stories could not be read, so nothing was promoted."
+    p0 = [f"#{i['number']}" for i in issues if open_issues.priority(i) == "P0"]
+    return f"Refused: P0 stories are open ({', '.join(p0)}), so nothing was promoted." if p0 else ""
+
+
 def _unread(wt: Path) -> int:
     """How many files the audit ledger has not marked since they changed (#2089). An unreadable ledger counts every file as unread."""
     try:
@@ -1209,7 +1218,7 @@ def promote(repo: Path) -> int:
         print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
     head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
-    why = _ci_refusal(slug, head)
+    why = _p0_refusal(slug) or _ci_refusal(slug, head)
     if why:
         print(why)
         return 1
