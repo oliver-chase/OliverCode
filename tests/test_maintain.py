@@ -1564,10 +1564,11 @@ class TestHealthStep(Base):
         from lib import cmd_health
         finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
         with mock.patch.object(maintain.placement, "findings", return_value=[finding]), \
-                mock.patch.object(maintain.placement, "worktrees", return_value=[]), \
+                mock.patch.object(maintain.placement, "_read_worktrees", return_value=[]) as read, \
                 mock.patch.object(cmd_health, "_claude_dir", lambda: self.claude):
             problems, _ = quiet(maintain.run, False, self.cfg)
-        self.assertEqual(1, sum("checkout out of place: /x/repo" in p.text for p in problems))
+        self.assertEqual([("placement", 1)], [(p.step, 1) for p in problems if "checkout out of place: /x/repo" in p.text])
+        self.assertEqual(1, read.call_count)  # the tidy, the hook checks and health's spent lines share one reading
 
     def test_a_stale_worktree_is_named_once(self):
         repo = scratch_repo(temp_dir(self) / "widget")

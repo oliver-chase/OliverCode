@@ -869,6 +869,11 @@ def sweep_bare_run_folders(fix: bool, folders: list[str]) -> list[Problem]:
 
 
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
+    with placement.one_reading():  # the tidy, the hooks step and health read the worktree list once between them
+        return _run(fix, cfg, health)
+
+
+def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]:
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row

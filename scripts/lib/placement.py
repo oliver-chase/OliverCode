@@ -11,6 +11,7 @@ refuses a new clone or worktree outside the root, and `clean` removes what is re
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -246,9 +247,30 @@ def remove_landed(path: Path) -> bool:
     return gitfiles.run(owner, "worktree", "remove", str(path), timeout=30).returncode == 0
 
 
+_reading: list[list[Worktree] | None] = []  # the list read once inside one_reading, for every step that needs it
+
+
+@contextlib.contextmanager
+def one_reading():
+    """Inside it the first `worktrees` call reads the list and each later call, whatever its config, returns that same list."""
+    _reading.append(None)
+    try:
+        yield
+    finally:
+        _reading.pop()
+
+
 def worktrees(cfg: Config | None = None) -> list[Worktree]:
     """Every linked worktree under the root, the watched folders or _worktrees, with its merge and dirty state."""
-    cfg = cfg or config()
+    if _reading and _reading[-1] is not None:
+        return _reading[-1]
+    found = _read_worktrees(cfg or config())
+    if _reading:
+        _reading[-1] = found
+    return found
+
+
+def _read_worktrees(cfg: Config) -> list[Worktree]:
     found = []
     seen: set[Path] = set()
     candidates = [path for path, _ in linked_worktrees(cfg)]
@@ -331,7 +353,7 @@ def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -
     unless `remote` is False."""
     cfg = cfg or config()
     lines = []
-    for wt in worktrees(cfg):
+    for wt in list(worktrees(cfg)):
         if _runs_olivercode(wt.path):
             lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
         elif wt.dirty:
@@ -343,6 +365,8 @@ def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -
         elif apply:
             done = gitfiles.run(wt.common, "worktree", "remove", str(wt.path), timeout=30)
             lines.append(f"REMOVE {wt.path}" if done.returncode == 0 else f"FAILED {wt.path}: {done.stderr.strip()[:80]}")
+            if done.returncode == 0 and _reading and _reading[-1] is not None:  # the shared list no longer holds it
+                _reading[-1] = [w for w in _reading[-1] if w is not wt]
         else:
             lines.append(f"REMOVE {wt.path} (merged and clean; run with --apply)")
     if remote:

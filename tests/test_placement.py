@@ -118,6 +118,23 @@ class TestFindings(unittest.TestCase):
         git(repo, "worktree", "add", "-q", str(self.root / "_worktrees" / "app-wt"), "-b", "side")
         self.assertEqual([], placement.findings(self.cfg))
 
+    def test_one_reading_reads_the_worktree_list_once_and_outside_it_each_call_reads(self):
+        with mock.patch.object(placement, "_read_worktrees", return_value=[]) as read:
+            with placement.one_reading():
+                placement.worktrees(self.cfg), placement.worktrees(), placement.worktrees(self.cfg)
+            self.assertEqual(1, read.call_count)
+            placement.worktrees(self.cfg)
+            self.assertEqual(2, read.call_count)
+
+    def test_a_worktree_the_clean_removes_leaves_the_shared_list(self):
+        gone, kept = (mock.Mock(path=Path("/x") / n, merged=True, dirty=n == "kept", common=Path("/x")) for n in ("gone", "kept"))
+        with mock.patch.object(placement, "_read_worktrees", return_value=[gone, kept]), \
+                mock.patch.object(placement, "_runs_olivercode", return_value=False), mock.patch.object(placement, "held_reason", return_value=""), \
+                mock.patch.object(placement.gitfiles, "run", return_value=mock.Mock(returncode=0)), \
+                placement.one_reading():
+            placement.clean(self.cfg, apply=True, remote=False)
+            self.assertEqual([kept], placement.worktrees())
+
 
 class TestClean(unittest.TestCase):
     def setUp(self):
