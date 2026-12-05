@@ -1063,41 +1063,37 @@ class DrainCase(unittest.TestCase):
             return time.time() + off if off else 0.0
         return naps, rows, blocked
 
-    def test_a_hold_before_the_board_is_read_waits_for_the_reset_then_builds(self):  # #1314
-        io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock([600, 0])
+    def run_hold(self, io, holds, st=None):
+        """Drain with the hold `holds` (see hold_clock). Returns (exit code, sleeps, logged (stage, reason) rows, replay mock)."""
+        naps, rows, blocked = self.hold_clock(holds)
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay") as replay, \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
-            code, out = quiet(cmd_drain.drain, io, state(), sleep=naps.append)
+            code, _ = quiet(cmd_drain.drain, io, st or state(), sleep=naps.append)
+        return code, naps, rows, replay
+
+    def test_a_hold_before_the_board_is_read_waits_for_the_reset_then_builds(self):  # #1314
+        io = FakeIo([issue(1)])
+        code, naps, rows, replay = self.run_hold(io, [600, 0])
         self.assertEqual((code, io.started, [r[0] for r in rows if r[0] == "waiting"]), (0, [1], ["waiting"]))
         self.assertTrue(590 < naps[0] < 620)
         replay.assert_called_once()
 
     def test_a_hold_that_starts_mid_run_lets_builders_finish_then_waits(self):  # #1314
         io = FakeIo([issue(1), issue(2)], cap=1)
-        naps, rows, blocked = self.hold_clock([0, 600, 0])
-        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
-                mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
-            code, out = quiet(cmd_drain.drain, io, state(), sleep=naps.append)
+        code, naps, _, _ = self.run_hold(io, [0, 600, 0])
         self.assertEqual((code, sorted(io.started), len(naps)), (0, [1, 2], 1))
 
     def test_a_hold_still_on_after_the_wait_stops_the_run_and_names_it(self):  # #1314
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock([600])
         st = state()
-        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
-                mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
-            code, out = quiet(cmd_drain.drain, io, st, sleep=naps.append)
+        code, naps, rows, _ = self.run_hold(io, [600], st)
         self.assertEqual((code, io.started, len(naps), [r[0] for r in rows]), (1, [], 1, ["waiting", "stopped"]))
         self.assertIn("still on after the reset", st["held"])
 
     def test_a_hold_notifies_once_when_the_wait_starts_and_once_when_the_run_quits(self):  # #1325
         io = FakeIo([issue(1)])
-        naps, rows, blocked = self.hold_clock([600])
-        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay"), \
-                mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))), \
-                mock.patch.object(cmd_drain, "notify") as notify:
-            quiet(cmd_drain.drain, io, state(), sleep=naps.append)
+        with mock.patch.object(cmd_drain, "notify") as notify:
+            self.run_hold(io, [600])
         texts = [c.args[0] for c in notify.call_args_list]
         self.assertEqual(len(texts), 2)
         self.assertIn("Paused for GitHub's limit. Back at about", texts[0])
@@ -3110,19 +3106,28 @@ class NotTheStorysFailure(unittest.TestCase):
         mock.patch.object(cmd_drain.agent_loop, "changes_risky", return_value=False).start()  # no landing branch to diff against
         self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
 
+    def build_story(self, validate, base=""):
+        """Story 5's real build with its validations answering `validate(cwd)` and the base check answering `base`.
+        Returns (outcome or error, (prompt, model) per session, base calls, rerun lines)."""
+        sessions, calls = [], []
+        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
+        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda prompt, *a, **k: sessions.append((prompt, k["model"])) or reply), \
+                mock.patch.object(cmd_drain.agent_loop, "validate_code", validate), \
+                mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base), \
+                mock.patch("builtins.print") as printed:
+            try:
+                out = self.io.build(issue(5, "Size: S"), self.repo, "")
+            except cmd_drain.BaseFails as exc:
+                out = exc
+        said = [str(c.args[0]) for c in printed.call_args_list if c.args and "runs again" in str(c.args[0])]
+        return out, sessions, calls, said
+
     def build(self, base):
         """Story 5's real build with each validation failing on BROKEN and the base check answering `base`. The output changes for three rounds and then repeats.
         Returns (outcome or error, models, base calls)."""
-        models, calls, gates = [], [], iter("abcc")
-        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: models.append(k["model"]) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n")), \
-                mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base):
-            try:
-                out, _ = quiet(self.io.build, issue(5, "Size: S"), self.repo, "")
-            except cmd_drain.BaseFails as exc:
-                out = exc
-        return out, models, calls
+        gates = iter("abcc")
+        out, sessions, calls, _ = self.build_story(lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n"), base)
+        return out, [model for _, model in sessions], calls
 
     def test_a_base_that_fails_the_same_way_stops_the_build_before_any_failure_counts(self):
         out, models, calls = self.build(BROKEN)
@@ -3194,19 +3199,10 @@ class NotTheStorysFailure(unittest.TestCase):
     def timed(self, results, base=""):
         """Story 5's real build with its validations answering `results` in turn and the base check answering `base`.
         Returns (outcome or error, prompts, base calls, rerun lines)."""
-        queue, prompts, calls = list(results), [], []
-        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda prompt, *a, **k: prompts.append(prompt) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", lambda cwd: queue.pop(0)), \
-                mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base), \
-                mock.patch("builtins.print") as printed:
-            try:
-                out = self.io.build(issue(5, "Size: S"), self.repo, "")
-            except cmd_drain.BaseFails as exc:
-                out = exc
+        queue = list(results)
+        out, sessions, calls, said = self.build_story(lambda cwd: queue.pop(0), base)
         self.assertEqual([], queue)
-        said = [str(c.args[0]) for c in printed.call_args_list if c.args and "runs again" in str(c.args[0])]
-        return out, prompts, calls, said
+        return out, [prompt for prompt, _ in sessions], calls, said
 
     RERUN = "#5: validation ran out of time and runs again."
 
