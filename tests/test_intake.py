@@ -107,16 +107,14 @@ class TestFit(unittest.TestCase):
         with self.subTest("a line without backticks reads as before"):
             self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
 
-    def test_a_dot_file_on_origin_main_is_not_printed_as_missing(self):  # #1680
-        _, _, clone = _origin_and_clone(self, [".env.example"])
-        _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
-        self.assertEqual([], lines)
-
-    def test_a_dot_file_not_on_origin_main_is_printed_with_its_dot(self):  # #1680
-        _, _, clone = _origin_and_clone(self, ["env.example"])
-        _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
-        self.assertEqual(1, len(lines))
-        self.assertIn("names .env.example", lines[0])
+    def test_a_dot_file_is_printed_with_its_dot_only_when_origin_main_lacks_it(self):  # #1680
+        for held, line in ((".env.example", []), ("env.example", ["names .env.example"])):
+            with self.subTest(held=held):
+                _, _, clone = _origin_and_clone(self, [held])
+                _, lines = intake.fit("Files area: .env.example\n", "New", {}, clone)
+                self.assertEqual(len(line), len(lines))
+                for text in line:
+                    self.assertIn(text, lines[0])
 
     def test_local_main_behind_origin_reads_origin_main(self):  # #1687
         origin, seed, clone = _origin_and_clone(self, ["a.py"])
