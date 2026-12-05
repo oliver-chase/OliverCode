@@ -1077,27 +1077,23 @@ def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) 
     agent_loop.log_stage(key, repo, "claimed", runner="thread", at=_stamp(began), **named)  # the claim is when the window began, so time to land is not zero
     lead = usage_sessions.transcript(session)
     if lead:
+        from lib import cmd_status  # local import: only a chat landing reads the whole history
+
         try:
             with failure_log.locked(failure_log.home() / "chat-tokens"):  # a second landing waits, then reads the rows this one wrote
-                _log_chat_tokens(lead, session, began, {"story": key, "repo": repo, "size": size, **named})
+                # one token row for the lead transcript and each subagent transcript that has messages no earlier row of the session counted. The count starts at the
+                # latest earlier landing, and also takes what lies from BEGAN to the first counted moment, as when this branch is older than the one that landed first.
+                earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
+                counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
+                start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
+                for runner, path in [("thread", lead), *(("subagent", p) for p in sorted((lead.parent / session / "subagents").rglob("*.jsonl")))]:  # a workflow's agents sit a folder deeper
+                    tokens = usage_sessions.usage_between(path, start, end, counted, seen)
+                    if tokens["model"]:
+                        agent_loop.append_run_log({"story": key, "repo": repo, "size": size, **named, "runner": runner, "session": session, "round": 1,
+                                                   "at": _stamp(end), "from": start, "until": end, **tokens})
         except (OSError, ValueError) as err:
             print(f"No token row was written for story #{story}, because the run log could not be read or locked ({err}).")
     agent_loop.log_stage(key, repo, "landed", started_at=began, runner="thread", **named)
-
-
-def _log_chat_tokens(lead: Path, session: str, began: float, row: dict) -> None:
-    """Append one token row for the lead transcript and each subagent transcript of SESSION that has messages no earlier row of the session counted. The count starts at the
-    latest earlier landing, and also takes what lies from BEGAN to the first counted moment, as when this branch is older than the one that landed first.
-    A row's `from` and `until` are the span it covered. Raises OSError or ValueError when the kept rows cannot be read."""
-    from lib import cmd_status  # local import: only a chat landing reads the whole history
-
-    earlier = [r for r in cmd_status.kept_rows() if r.get("session") == session and "from" in r]  # a headless round names its session and covers no span (#1660)
-    counted = (min(r["from"] for r in earlier), max(r["until"] for r in earlier)) if earlier else None
-    start, end, seen = min(began, counted[1]) if counted else began, time.time(), set()
-    for runner, path in [("thread", lead), *(("subagent", p) for p in sorted((lead.parent / session / "subagents").rglob("*.jsonl")))]:  # a workflow's agents sit a folder deeper
-        tokens = usage_sessions.usage_between(path, start, end, counted, seen)
-        if tokens["model"]:
-            agent_loop.append_run_log({**row, "runner": runner, "session": session, "round": 1, "at": _stamp(end), "from": start, "until": end, **tokens})
 
 
 def _began(wt: Path) -> float:
