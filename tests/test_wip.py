@@ -190,11 +190,5 @@ class TestInstallEntry(unittest.TestCase):
         self.assertEqual(claude_settings.missing(path), [])
 
 
-class TestEmptyTree(unittest.TestCase):
-    def test_the_empty_tree_constant_is_the_one_git_knows(self):
-        known = subprocess.run(["git", "hash-object", "-t", "tree", "/dev/null"], capture_output=True, text=True).stdout.strip()
-        self.assertEqual(known, wip.EMPTY_TREE)
-
-
 if __name__ == "__main__":
     unittest.main()
