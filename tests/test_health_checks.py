@@ -554,6 +554,21 @@ class MemoryPressure(unittest.TestCase):
         self.assertNotIn("process 70", out)
         self.assertNotIn("Suggested", out)
 
+    def test_a_restart_is_required_only_for_low_memory_full_swap_and_a_service_over_the_limit(self):  # #2157
+        self.machine[10] = (1, 10, "5G", *self.MACHINE[10][3:])
+        for level, swap, required in ((2, "2900.00M", True), (2, "2048.00M", False), (1, "2900.00M", False)):
+            with self.subTest(level=level, swap=swap):
+                self.level, self.swap = level, swap
+                found = health.restart_text(health.memory_report("darwin", self.sysctl, self.top, self.names)[0])
+                self.assertEqual(required, bool(found))
+        self.level, self.swap = 2, "2900.00M"
+        found = health.restart_text(health.memory_report("darwin", self.sysctl, self.top, self.names)[0])
+        for figure in ("WindowServer (process 10)", "5.0 GB", "2.8 GB", "Stop any run first"):
+            self.assertIn(figure, found)
+        self.machine[10] = (1, 10, "3G", *self.MACHINE[10][3:])  # a service under the limit, and an app over it, need no restart
+        self.machine[50] = (1, 50, "5G", *self.MACHINE[50][3:])
+        self.assertEqual("", health.restart_text(health.memory_report("darwin", self.sysctl, self.top, self.names)[0]))
+
     def test_a_title_that_holds_a_command_line_prints_its_first_word_only(self):
         self.machine = {90: (1, 90, "5G", "/opt/x/tool --token hunter2", "tool"), 91: (1, 91, "5G", "npm run hunter2", "npm")}
         _, out = self.run_check()

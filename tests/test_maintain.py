@@ -104,6 +104,24 @@ class TestMemory(Base):
         self.assertIn("editor (process 50)", out)
         self.assertEqual([], cmd_owner.open_items())
 
+    def test_one_restart_line_is_open_while_a_restart_is_required_and_closes_when_it_is_clear(self):  # #2157
+        maintain.sync_restart("A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB")
+        maintain.sync_restart("A restart of the computer is required: x holds 5.1 GB, swap 2.9 GB")
+        self.assertEqual(["maintain restart: A restart of the computer is required: x holds 5.0 GB, swap 2.8 GB"], [i["step"] for i in cmd_owner.open_items()])
+        maintain.sync_restart("")
+        self.assertEqual([], cmd_owner.open_items())
+
+    def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
+        need = "A restart of the computer is required: x holds 5.0 GB"
+        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_memory",))), mock.patch.object(maintain.placement, "config"), \
+                mock.patch.object(health_checks, "memory_report", return_value=([need], [])), mock.patch.object(maintain, "sync_restart") as sync:
+            self.levels = [1, 1, 1]
+            maintain.run(True, health=False)
+            sync.assert_called_once_with(need)
+            sync.reset_mock()
+            maintain.run(False, health=False)
+            sync.assert_not_called()
+
     def test_normal_or_unreadable_pressure_before_and_after_reports_nothing(self):
         for before in (1, None):
             self.levels = [1, 1]
