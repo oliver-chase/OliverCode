@@ -252,17 +252,6 @@ def only_this_checkout(oc: Path):
         yield popen
 
 
-def digest_text(home: Path) -> str:
-    """The digest cmd_status writes under `home`, for one repo with one open story and nothing else."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from lib import cmd_status
-
-    target = home / "digest.md"
-    cmd_status.digest("o/r", count=lambda s, state: 1, fetch=lambda s, since: [], now=NOW, out=lambda t: None, runs=lambda: [],
-                      target=target, opened=lambda slug: [], waiting=lambda: [])
-    return target.read_text(encoding="utf-8")
-
-
 class HomeCase(unittest.TestCase):
     """A test with its own OLIVERCODE_HOME and no headless flag."""
 

@@ -1,4 +1,4 @@
-"""#1000: a status-only message is blocked with the digest lines as the reason, a mixed one goes through with context, and "ask:" passes unchanged."""
+"""The prompt hook: a handed-back story, a costly day and a new chat's clean start."""
 
 import contextlib
 import io
@@ -17,23 +17,6 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
 from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
-
-DIGEST = """# Status digest
-Written 2026-11-23 13:00 UTC.
-Board: owner/OliverCode: 3 open stories.
-
-## Open, 2 in priority order
-- #991 P1 The guide teaches efficient use
-- #979 P1 Stories build one at a time
-
-## Landed, the last five
-- #985 A new thread starts from the digest
-"""
-
-
-FOLLOW = ("`olivercode watch REPO` prints each story's stage live with its time, tokens and API-price equivalent, at no model cost.\n"
-          "`olivercode status` shows the open count, pace and what is next, at no model cost.")
-
 
 STARTED = "Background (from the session that started this one):\nThe parser fails on an empty file.\n\nfix the parser"
 
@@ -55,63 +38,6 @@ def run_as_process(case, data, **env):
     done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=dict(os.environ, **env))
     case.assertEqual((0, ""), (done.returncode, done.stderr))
     return done.stdout
-
-
-class StatusOnly(unittest.TestCase):
-    def setUp(self):
-        self.tmp = temp_dir(self)
-        self.digest = self.tmp / "status-digest.md"
-        self.digest.write_text(DIGEST, encoding="utf-8")
-
-    def run_hook(self, prompt, process=False, cwd=""):
-        run = run_as_process if process else run_in_process
-        return run(self, {"prompt": prompt, "cwd": cwd or str(REPO_ROOT)}, OLIVERCODE_HOME=str(self.tmp))
-
-    def test_a_status_only_message_is_status_only(self):
-        for prompt in ("what's building right now?", "when will it finish?", "what's the status?", "status?"):
-            self.assertTrue(hint.is_status_only(prompt), prompt)
-        self.assertFalse(hint.is_status_only("what's building and also fix the parser"))
-
-    def test_a_digest_older_than_an_hour_says_how_old_it_is_and_points_to_olivercode_status(self):
-        now = self.digest.stat().st_mtime
-        self.assertEqual("", hint.age_note(self.digest, now + 600))
-        self.assertIn("5 hours old. Run `olivercode status`", hint.age_note(self.digest, now + 5 * 3600 + 60))
-        self.assertIn("3 days old", hint.age_note(self.digest, now + 3 * 86400))
-        os.utime(self.digest, (now - 7200, now - 7200))
-        stale = hint.context("what is building?", self.digest)
-        self.assertIn("2 hours old", stale)
-        self.assertIn("Run `olivercode status` before answering", stale)
-        self.assertNotIn("Board:", stale)
-
-    def test_a_fresh_digest_is_added_with_its_time_and_never_says_to_skip_a_check(self):
-        text = hint.context("what is building?", self.digest)
-        self.assertIn("Board: owner/OliverCode: 3 open stories.", text)
-        self.assertRegex(text, r"written \d{4}-\d\d-\d\d \d\d:\d\d UTC")
-
-    def test_a_status_only_prompt_over_a_stale_digest_goes_through(self):
-        old = self.digest.stat().st_mtime - 7200
-        os.utime(self.digest, (old, old))
-        out = json.loads(self.run_hook("what is building?"))
-        self.assertNotIn("decision", out)
-        self.assertIn("stale", out["hookSpecificOutput"]["additionalContext"])
-        self.assertNotIn("Board:", out["hookSpecificOutput"]["additionalContext"])
-
-    def test_an_ask_prefix_passes_a_status_question_through_unchanged(self):
-        for prompt in ("ask: what is building?", "Ask: status?"):
-            self.assertFalse(hint.is_status_only(prompt), prompt)
-            self.assertEqual("", hint.context(prompt, self.digest), prompt)
-
-    def test_the_hook_blocks_a_status_only_message_and_adds_context_for_a_mixed_one(self):
-        blocked = json.loads(self.run_hook("what is building?", process=True))
-        self.assertEqual("block", blocked["decision"])
-        self.assertIn("Board: owner/OliverCode: 3 open stories.", blocked["reason"])
-        self.assertTrue(blocked["reason"].endswith(f"#979 P1 Stories build one at a time\n{FOLLOW}\nStart your message with `ask:` to send it to the model."), blocked["reason"])
-        self.assertIn("additionalContext", self.run_hook("what is building? and fix the parser", process=True))
-        self.assertEqual("", self.run_hook("ask: what is building?", process=True))
-        self.assertEqual("", self.run_hook("fix the parser bug", process=True))
-        self.assertNotIn("decision", json.loads(self.run_hook("what is building?", cwd=str(self.tmp))))  # outside the digest's repo, it goes to the model
-        self.digest.unlink()
-        self.assertNotIn("decision", json.loads(self.run_hook("what is building?")))  # no digest written
 
 
 class NewThread(unittest.TestCase):
@@ -206,10 +132,9 @@ class DailySpend(unittest.TestCase):
         self.reply("running", "d", 10)
         self.assertEqual("", self.added())  # exactly the cap of 100
         self.reply("chat", "e", 1)
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
         self.assertEqual("Tell the user in one line: today's total on this computer is $101.00, past the daily cap of $100.00. Chats and their "
                          "helpers spent $71.00 and builds $30.00. The figure is at API prices and is not a bill, and nothing is stopped.",
-                         self.added(prompt="status?").split("End your answer with these two lines:\n" + FOLLOW + "\n")[-1])
+                         self.added())
         self.reply("chat", "f", 400)
         for session in ("s1", "s2"):
             self.assertEqual("", self.added(session), session)
@@ -311,12 +236,6 @@ class HandedBack(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual("", self.added())
         self.assertEqual(self.line(7), self.added())
-
-    def test_a_status_only_prompt_goes_through_to_carry_a_new_item_and_is_blocked_after(self):
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        self.hand_back(7)
-        self.assertIn(self.line(7), self.added(prompt="what is building?"))
-        self.assertEqual("block", self.run_hook(prompt="what is building?")["decision"])
 
     def test_a_title_that_cannot_be_read_still_names_the_story(self):
         (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")

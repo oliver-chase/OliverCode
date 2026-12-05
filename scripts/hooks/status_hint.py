@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
-"""Claude Code UserPromptSubmit hook: a status question is answered from the status digest, with no model turn (#991, #1000).
-
-When the owner's prompt asks what is building, what is left or when something finishes, the hook reads the board line and the open stories from
-status-digest.md (cmd_status.digest_path). A message that is only a status question is blocked when the digest is fresh, and those lines are the block reason, so no model
-turn runs and the message never enters the thread. A mixed message goes through with the lines added as context. Every other prompt, a prompt that
-starts with "ask:", and every message from another session or a notification, gets no status lines. The hook fails open on its own error.
+"""Claude Code UserPromptSubmit hook: the owner's next prompt carries what the drain handed back and a day's spend warning.
 
 It names each story the drain handed back (#1532): the owner's next prompt in an interactive chat gets one line per open owner-queue item that
 names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
-the same folder keeps it to once per item, and a status-only prompt that would carry such a line goes through instead of being blocked.
+the same folder keeps it to once per item.
 
 It warns of a costly day (#1815): the first prompt the user types after the sessions on this computer record more than the daily cap at API prices since
-local midnight gets one line with the total and its chat and build parts, once a day. It stops nothing, and a status-only prompt that carries it goes through.
+local midnight gets one line with the total and its chat and build parts, once a day. It stops nothing.
 """
 
 from __future__ import annotations
@@ -21,7 +16,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -30,25 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import failure_log  # noqa: E402
 from lib import cmd_owner, cmd_status, gh_budget  # noqa: E402
 
-STALE_SECONDS = 3600  # a digest older than this is labeled with its age
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
 SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)
-CHARS = 1200 # the board line and the open list, about three hundred tokens, is what a status answer needs
-FOLLOW = ("`olivercode watch REPO` prints each story's stage live with its time, tokens and API-price equivalent, at no model cost.\n"  # how the owner follows a run (#1518)
-          "`olivercode status` shows the open count, pace and what is next, at no model cost.")
-ASK_HINT = "Start your message with `ask:` to send it to the model."  # said by the answer that blocks a status question (#1747)
-# A question about the board only: "status" alone, or "status" in a question or a status-of phrase. "the PR status is red" and "add a status field" are not questions.
-STATUS_RE = re.compile(r"\bwhat(?:'s| is| are)\s+(?:the\s+)?status\b|\bstatus\s+(?:of|on)\b|^\s*(?:any\s+|the\s+)?status\s*\??\s*$"
-                       r"|\bwhat(?:'s| is| are)\s+(?:still\s+)?(?:building|left|running|in progress|open)\b|\bhow far\b"
-                       r"|\bwhen\s+(?:will|is|does)\s+(?:it|this|that|everything|the\s+\w+)\s+(?:finish|land|complete|be\s+done|be\s+ready|done|ready)\b",
-                       re.IGNORECASE | re.MULTILINE)
-ASK_RE = re.compile(r"\s*ask:", re.IGNORECASE)  # the owner's way to force a model turn on a status question
-# Words that may remain once the status phrase is cut out: a message that leaves any other word, such as "and fix the parser", also asks for work.
-FILLER = {"a", "about", "along", "and", "any", "are", "board", "done", "far", "finish", "how", "i", "is", "it", "left", "now", "of", "on", "please",
-          "queue", "ready", "right", "so", "still", "status", "that", "the", "this", "thanks", "what", "when", "whats", "will", "you", "everything"}
-WORD_RE = re.compile(r"[a-z']+")
-
-
 STARTED_PREFIX = "background (from the session that started this one)"  # the app opens a started session's first prompt with this
 # A prompt that starts like this came from another session or the system, so the owner did not type it.
 SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
@@ -63,64 +40,6 @@ def from_owner(prompt: str) -> bool:
     return bool(text) and not text.startswith(SKIP_PREFIXES) and "another claude session sent a message" not in text[:300]
 
 
-def is_status_question(prompt: str) -> bool:
-    return from_owner(prompt) and not ASK_RE.match(prompt) and bool(STATUS_RE.search(prompt))
-
-
-def is_status_only(prompt: str) -> bool:
-    """True when the prompt is a status question and nothing else: every word left after the status phrase is filler."""
-    if not is_status_question(prompt):
-        return False
-    return all(word in FILLER for word in WORD_RE.findall(STATUS_RE.sub(" ", prompt).lower()))
-
-
-def open_part(text: str) -> str:
-    """The digest from its title through the open stories, before the landed section, at most CHARS characters."""
-    head, _, _ = text.partition("\n## Landed")
-    return head.strip()[:CHARS]
-
-
-def age_note(path: Path, now: float | None = None) -> str:
-    """'' for a digest written within the hour, else how old it is and that `olivercode status` gives the current figures (#1313)."""
-    try:
-        age = (now or time.time()) - path.stat().st_mtime
-    except OSError:
-        return ""
-    if age <= STALE_SECONDS:
-        return ""
-    hours = int(age // 3600)
-    old = f"{hours // 24} days" if hours >= 48 else f"{hours} hours"
-    return f"This digest is {old} old. Run `olivercode status` for the current figures.\n"
-
-
-def digest_is_current(data: dict) -> bool:
-    """Whether the digest exists, is fresh and names the Board of the repo the session runs in, so a block never answers from another repo's digest or none."""
-    path = cmd_status.digest_path()
-    try:
-        board = re.search(r"^Board: [\w.-]+/([\w.-]+):", path.read_text(encoding="utf-8"), re.MULTILINE)
-    except OSError:
-        return False
-    return bool(board) and not age_note(path) and board[1] == repo_name(str(data.get("cwd") or ""))
-
-
-def context(prompt: str, path: Path | None = None) -> str:
-    """The digest's board and open lines for a status question, or '' for any other prompt."""
-    if not is_status_question(prompt):
-        return ""
-    path = path or cmd_status.digest_path()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return f"No status digest is written yet at {path}. Say so and offer to write it with `olivercode status digest`."
-    stale = age_note(path)
-    if stale:  # a stale digest gives no figures, so none can be recalled (#1329)
-        return f"The status digest at {path} is stale, so none of its figures are given. {stale}Run `olivercode status` before answering."
-    written = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(path.stat().st_mtime))
-    return (f"Status from the status file {path}, written {written}:\n{open_part(text)}\n"
-            f"Confirm any figure your answer gives with a command before stating it. The full status file is {path}, and the owner can read it there.\n"
-            f"End your answer with these two lines:\n{FOLLOW}")
-
-
 def interactive_session(data: dict) -> str:
     """The session's id, or '' for a headless builder or input with no id."""
     if os.environ.get("OLIVERCODE_HEADLESS") == "1":  # model.HEADLESS_ENV
@@ -133,26 +52,6 @@ def mark_path(name: str) -> Path:
     folder = failure_log.home() / "marks"
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder / name
-
-
-def rev_parse(folder: str, what: str) -> str:
-    """The absolute path `git rev-parse` gives for `what` in `folder`, or '' outside a repo."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # an inherited GIT_DIR would answer for every folder
-    done = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", what], env=env,
-                          capture_output=True, text=True, timeout=3)
-    return done.stdout.strip() if done.returncode == 0 else ""
-
-
-def repo_name(folder: str) -> str:
-    """The repoName in the backlog config of the repo that holds `folder`, or '' when there is none to read."""
-    root = rev_parse(folder, "--show-toplevel") if folder else ""
-    if not root:
-        return ""
-    from lib import local_config
-    try:
-        return str(local_config.backlog_config(Path(root)).get("repoName") or "")
-    except (OSError, ValueError):
-        return ""
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
@@ -233,16 +132,6 @@ def spend_line(data: dict) -> str:
             "and nothing is stopped.")
 
 
-def block_reason(path: Path) -> str:
-    """The reason shown to the owner when a status-only prompt is blocked: the digest's lines and the two commands that follow a run, or a note that none is
-    written yet, then how to send the message to the model."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return f"No status digest is written yet at {path}. Write it with `olivercode status digest`. {ASK_HINT}"
-    return f"Status from the status file {path}:\n{open_part(text)}\n{FOLLOW}\n{ASK_HINT}"
-
-
 def main() -> int:
     try:
         data = json.load(sys.stdin)
@@ -250,18 +139,8 @@ def main() -> int:
         return 0
     if not isinstance(data, dict):
         return 0
-    prompt = str(data.get("prompt") or "")
-    # A status-only prompt over a stale digest goes through to the session instead of being answered from old figures (#1329).
-    # So does one with a handed-back story to name, since a block adds no line to the chat (#1532).
-    status_only = is_status_only(prompt) and digest_is_current(data)
-    spend = spend_line(data)
-    if status_only and not spend and not handed_back(data):
-        # The block ends the turn, so the context beside it is never read; it keeps the #991 output shape for a status-only prompt.
-        print(json.dumps({"decision": "block", "reason": block_reason(cmd_status.digest_path()),
-                          "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context(prompt)}}))
-        return 0
     # stop_note comes last: it marks nothing shown if an earlier part fails.
-    text = "\n".join(part for part in (context(prompt), spend, stop_note(data)) if part)
+    text = "\n".join(part for part in (spend_line(data), stop_note(data)) if part)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     return 0

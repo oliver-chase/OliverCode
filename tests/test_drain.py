@@ -702,8 +702,7 @@ class DrainCase(unittest.TestCase):
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
-                                                                                                             return_value={"repoOwner": "o", "repoName": "r"}), \
-                mock.patch("lib.cmd_status.write_digest"):
+                                                                                                             return_value={"repoOwner": "o", "repoName": "r"}):
             quiet(cmd_drain.command_drain, ["r", "--foreground"], factory, lambda s: None)
             quiet(cmd_drain.command_drain, ["r", "--parallel", "2", "--foreground"], factory, lambda s: None)
             code, _ = quiet(cmd_drain.command_drain, ["r", "--parallel", "0", "--foreground"], factory, lambda s: None)
@@ -1805,8 +1804,7 @@ class TestRealIo(unittest.TestCase):
                 self.assertIn(cause, said)
                 self.assertEqual(f"held by {agent}", claim("o/r", n, time.time()))
                 out = []
-                with mock.patch.object(cmd_drain, "status_page", return_value=""):
-                    self.assertTrue(cmd_drain.take_run(cmd_drain.Io(self.repo, "o/r", runner=ok), "o/r", "drain r", say=out.append))
+                self.assertTrue(cmd_drain.take_run(cmd_drain.Io(self.repo, "o/r", runner=ok), "o/r", "drain r", say=out.append))
                 self.assertIn("body=Claim released\n- Session: drain", " ".join(posted[0]))
                 self.assertIn(f"Released the claims no run holds: #{n}.", out[-1])
                 self.assertEqual("", claim("o/r", n, time.time()))
@@ -1868,8 +1866,7 @@ class OwnRepoOnly(unittest.TestCase):
     def test_the_users_own_repo_takes_its_run_and_releases_the_stale_claim(self):
         git(self.repo, "remote", "add", "origin", "git@github.com:o/r.git")
         io = cmd_drain.Io(self.repo, "o/r", runner=self.runner(access(["repos/o/r"])))
-        with mock.patch.object(cmd_drain, "status_page", return_value=""):
-            self.assertTrue(quiet(cmd_drain.take_run, io, "o/r", "drain r")[0])
+        self.assertTrue(quiet(cmd_drain.take_run, io, "o/r", "drain r")[0])
         self.assertEqual(1, len([a for a in self.sent if any(x.startswith("body=Claim released") for x in a)]))
         cmd_drain.run_lock.release("o/r", os.getpid())
 
@@ -1987,7 +1984,6 @@ class StoppedRun(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
         patcher.start()
         self.addCleanup(patcher.stop)
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()  # a stopped run refuses later runs for the life of its process (#1615)
         self.addCleanup(mock.patch.stopall)
 
@@ -2043,8 +2039,7 @@ class StoppedRun(unittest.TestCase):
         cmd_drain.cmd_dispatch._local_claim("o/r", 9, now, write="dispatch")
         io = FakeIo([])
         out = []
-        with mock.patch.object(cmd_drain, "status_page", return_value=""):
-            self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))
+        self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))
         self.assertEqual([7, 9], io.released)
         self.assertIn("Released the claims no run holds: #7, #9", out[-1])
         self.assertEqual("held by drain", cmd_drain.cmd_dispatch._local_claim("o/s", 8, now))
@@ -2054,8 +2049,7 @@ class StoppedRun(unittest.TestCase):
         now = time.time()
         cmd_drain.cmd_dispatch._local_claim("o/r", 7, now, write="238bb789-a732-4d0d-871f-97cec369e8a4")
         io = FakeIo([])
-        with mock.patch.object(cmd_drain, "status_page", return_value=""):
-            self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=lambda t: None))
+        self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=lambda t: None))
         self.assertEqual([], io.released)
         reader = cmd_drain.Io(Path("/x"), "o/r")
         self.assertTrue(reader.claimed({"number": 7}))
@@ -2074,7 +2068,6 @@ class EndTime(unittest.TestCase):
         self.file = self.home / "end"
         self.file.write_text(END + "\n")
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), cmd_drain.END_ENV: str(self.file)}).start()
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         mock.patch.object(cmd_drain, "notify").start()
@@ -2169,7 +2162,6 @@ class SpendCap(unittest.TestCase):
         self.home = temp_dir(self)
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
         os.environ.pop(cmd_drain.END_ENV, None)
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         self.notify = mock.patch.object(cmd_drain, "notify").start()
@@ -2318,8 +2310,7 @@ class HeadsDown(unittest.TestCase):
             return 0
 
         mine = {cmd_drain.END_ENV: str(cmd_headsdown.end_path())}
-        with mock.patch.dict(os.environ, mine), mock.patch.object(cmd_drain, "drain", side_effect=moved), mock.patch.object(cmd_drain, "notify"), \
-                mock.patch("lib.cmd_status.write_digest"):
+        with mock.patch.dict(os.environ, mine), mock.patch.object(cmd_drain, "drain", side_effect=moved), mock.patch.object(cmd_drain, "notify"):
             self.assertEqual(0, self.command(self.repos[0], "--foreground", factory=lambda *a, **k: FakeIo([]))[0])
         restart = self.spawned[0][1]["env"]
         self.assertEqual(mine[cmd_drain.END_ENV], restart[cmd_drain.END_ENV])
@@ -2672,7 +2663,6 @@ class StaleCode(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         self.notify = mock.patch.object(cmd_drain, "notify").start()
@@ -2798,7 +2788,6 @@ class DiskAndLeftovers(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()
@@ -3419,7 +3408,6 @@ class UsageLimitStop(unittest.TestCase):
         self.home = temp_dir(self)
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
         os.environ.pop(cmd_drain.END_ENV, None)
-        mock.patch("lib.cmd_status.write_digest").start()
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")).start()
@@ -3447,7 +3435,6 @@ class DetachedRun(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.home = home
-        self.digest = mock.patch("lib.cmd_status.write_digest").start()
         self.addCleanup(mock.patch.stopall)
         for target, value in (("resolve_repo", Path("/x/r")), ("backlog_config", {"repoOwner": "o", "repoName": "r"})):
             p = mock.patch.object(cmd_drain, target, return_value=value)

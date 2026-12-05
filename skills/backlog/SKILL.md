@@ -93,7 +93,7 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 
 ## Progress question
 
-For "how's it going", "update", "status" or "progress" in a repo whose CLAUDE.md names a backlog config, run `olivercode status --root ROOT`, with ROOT from `git rev-parse --show-toplevel`. Report its open count, what landed and what needs the owner.
+For "how's it going", "update", "status" or "progress" in a repo whose CLAUDE.md names a backlog config, run `olivercode watch` from ROOT, with ROOT from `git rev-parse --show-toplevel`, read its opening lines and stop it. Report what is building, what landed and the next Ready story, and what needs the owner from `olivercode owner list`.
 
 Offer the watch line only when status names a run holding the repo: a `Run:` line, or a story under Building. Name the repo by its folder name, NAME, and write the line as `cd ROOT && olivercode watch NAME --until-exit`, last and on its own line. A session that runs it does so in the background, as the watch guard requires.
 

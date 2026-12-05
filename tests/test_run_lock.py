@@ -107,15 +107,15 @@ class TestBuildingElsewhere(LockCase):
 
 class TestTakeRun(LockCase):
     def take(self, io, who, want=None, pid=None):
-        with mock.patch.object(run_lock.os, "getpid", return_value=pid), mock.patch.object(cmd_drain, "status_page", return_value="/h/status.md"), \
+        with mock.patch.object(run_lock.os, "getpid", return_value=pid), \
                 mock.patch.object(run_lock, "pid_alive", lambda p: self.alive.get(p, False)), mock.patch.object(cmd_drain.time, "time", return_value=NOW):
             return quiet(cmd_drain.take_run, io, "o/r", who, want)
 
-    def test_the_second_start_names_the_holder_and_the_page(self):
+    def test_the_second_start_names_the_holder(self):
         self.assertEqual(True, self.take(FakeIo(), "drain r", pid=111)[0])
         started, out = self.take(FakeIo(), "dispatch 77", [77], pid=222)
         self.assertEqual(False, started)
-        for part in ("No second run starts", "drain r", "process 111", "/h/status.md", "Story #77 joins its queue"):
+        for part in ("No second run starts", "drain r", "process 111", "Story #77 joins its queue"):
             self.assertIn(part, out)
 
     def test_a_takeover_says_so_and_releases_the_dead_runs_claims(self):

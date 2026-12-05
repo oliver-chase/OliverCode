@@ -41,31 +41,6 @@ class RepoCase(unittest.TestCase):
             git(self.repo, "config", "core.hooksPath", ".githooks")
 
 
-class TestSessionDigest(RepoCase):
-    def digest(self, env=None):
-        (path := self.tmp / "status-digest.md").write_text("# Status digest\nBoard: o/r: 3 open. In the last 7 days 1 closed.\n")
-        self.LINES = ["o/r: 3 open stories.", "No story landing is recorded in the run log yet.", f"Read {path} before acting."]
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), **(env or {})}), mock.patch("lib.repo_state.origin", return_value="o/r"), mock.patch.object(session, "detach") as write:
-            return session.digest_notes(self.repo), write
-
-    def test_a_governed_repo_gets_the_three_lines(self):
-        self.gates(point_git_at_them=True)
-        found, write = self.digest({"OLIVERCODE_HEADLESS": ""})
-        self.assertEqual(self.LINES, found)
-        write.assert_called_once()
-
-    def test_a_headless_builder_gets_none_and_refreshes_nothing(self):
-        self.gates(point_git_at_them=True)
-        found, write = self.digest({"OLIVERCODE_HEADLESS": "1"})
-        self.assertEqual([], found)
-        write.assert_not_called()
-
-    def test_a_repo_without_gates_gets_none(self):
-        found, write = self.digest({"OLIVERCODE_HEADLESS": ""})
-        self.assertEqual([], found)
-        write.assert_not_called()
-
-
 class TestCommitGuard(RepoCase):
     def test_refuses_a_commit_when_the_repo_has_gates_and_git_skips_them(self):
         self.gates(point_git_at_them=False)
@@ -427,62 +402,15 @@ class TestWatchGuard(unittest.TestCase):
         self.assertIn("Monitor", groups[0]["matcher"].split("|"))
 
 
-hint = load_script("scripts/hooks/status_hint.py")
-DIGEST = """# Status digest
-Written 2026-11-23 13:00 UTC.
-Board: owner/repo: 3 open stories.
-
-## Open, 2 in priority order
-- #991 P1 The guide teaches efficient use
-- #979 P1 Stories build one at a time
-
-## Landed, the last five
-- #985 A new thread starts from the digest
-
-## Waits on the owner
-Nothing.
-"""
-
-
 class StatusHint(unittest.TestCase):
-    """#991: a status question is answered from the digest with no tool call, and any other message gets nothing."""
+    """The prompt hook adds nothing to a plain prompt."""
 
     def setUp(self):
         self.tmp = temp_dir(self)
-        self.digest = self.tmp / "status-digest.md"
-        self.digest.write_text(DIGEST, encoding="utf-8")
 
-    def test_a_status_question_gets_the_board_and_open_lines_with_the_path_and_no_landed_section(self):
-        for prompt in ("what's building right now?", "what is left on the board", "when will it finish?", "any status on the queue",
-                       "what's the status?", "status of the queue", "status?"):
-            text = hint.context(prompt, self.digest)
-            self.assertIn("Board: owner/repo: 3 open stories.", text, prompt)
-            self.assertIn("#991 P1", text, prompt)
-            self.assertIn(str(self.digest), text, prompt)
-            self.assertIn("Confirm any figure", text, prompt)
-            self.assertNotIn("## Landed", text, prompt)
-
-    def test_any_other_message_gets_nothing(self):
-        for prompt in ("fix the parser bug in cmd_land", "what does the status code in cmd_land do", "", "Add a status field to the story schema",
-                       "fix the status handling in cmd_land", "the PR status is red", "when the hook is ready to commit, fix the parser"):
-            self.assertEqual("", hint.context(prompt, self.digest), prompt)
-
-    def test_a_message_from_another_session_gets_nothing(self):
-        prompt = "Another Claude session sent a message: what is building?"
-        self.assertEqual("", hint.context(prompt, self.digest))
-
-    def test_a_missing_digest_is_said_and_no_tool_call_is_implied(self):
-        text = hint.context("what's left?", self.tmp / "absent.md")
-        self.assertIn("No status digest is written yet", text)
-        self.assertIn("olivercode status digest", text)
-
-    def test_the_hook_adds_context_only_for_a_status_question_and_fails_open_on_bad_input(self):
+    def test_a_plain_prompt_gets_nothing_and_bad_input_fails_open(self):
         script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
         env = dict(os.environ, OLIVERCODE_HOME=str(self.tmp))
-        (self.tmp / "status-digest.md").write_text(DIGEST, encoding="utf-8")
-        status = subprocess.run([sys.executable, script], input='{"prompt": "what is building?"}', capture_output=True, text=True, env=env)
-        self.assertEqual(0, status.returncode)
-        self.assertIn("additionalContext", status.stdout)
         other = subprocess.run([sys.executable, script], input='{"prompt": "fix the parser bug"}', capture_output=True, text=True, env=env)
         self.assertEqual((0, ""), (other.returncode, other.stdout))
         bad = subprocess.run([sys.executable, script], input="not json", capture_output=True, text=True, env=env)

@@ -211,7 +211,7 @@ A maintainer releases with `olivercode promote`, which fast-forwards main to sta
 | Install rehearsal | `bash scripts/qa/rehearse-install.sh`. CI runs it on staging's head, and promote requires CI to pass | yes (through CI) |
 | Upgrade rehearsal | `bash scripts/qa/rehearse-upgrade.sh REPO REF`, where REPO is a clone with origin/main fetched and REF is staging's head. It tests the update a main user runs | yes |
 | Update | Run `olivercode update` on a user install and on a maintainer install, and confirm each finishes with no error | — |
-| Live run | Run `olivercode drain REPO`, `olivercode dispatch N`, `olivercode land`, `olivercode status` and `olivercode watch REPO` on a real story | — |
+| Live run | Run `olivercode drain REPO`, `olivercode dispatch N`, `olivercode land` and `olivercode watch REPO` on a real story | — |
 | Daily record | Seven daily rows in a row with the suite passing and no OliverCode health failure or warning | — |
 
 If a check in this list stops working or is missing, file a P0 story for it. That story holds the release until it lands.
