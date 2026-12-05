@@ -172,8 +172,6 @@ class FakeIo:
     def checkout_blocker(self): return getattr(self, "blocker", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
-    parks = {}  # story number -> the cause its parking comment names (#1348)
-    def parked_for(self, n): return self.parks.get(n, "")
     def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))
     def save_work(self, wt, n): return self.saves.get(n, [])
     saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
@@ -184,7 +182,7 @@ class FakeIo:
 
 
 def state():
-    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0, "restarts": {}}
+    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0}
 
 
 class DrainCase(unittest.TestCase):
@@ -743,26 +741,12 @@ class DrainCase(unittest.TestCase):
         self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S"))[1])
         self.assertEqual(("", ""), cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
 
-    def test_a_mismatched_card_is_set_from_the_text_and_a_parked_story_returns_when_its_cause_is_gone(self):
-        """#1348: the card follows the text Size; Backlog stories parked for an overlap or a fitting Size go to Ready with one comment; a text Size XL stays."""
+    def test_a_mismatched_card_is_set_from_the_text(self):
+        """#1348: the card follows the text Size."""
         io = FakeIo([issue(1, "Size: S", size="XL"), issue(2, "Size: S", status="Backlog"), issue(3, "Size: XL", status="Backlog")], cap=4)
-        io.parks = {2: "overlap", 3: "size"}
         self.run_drain(io)
         self.assertIn((1, {"size": "S"}), io.cards)
-        self.assertIn((2, {"status": "Ready"}), io.cards)
-        self.assertEqual([2], [n for n, b in io.comments if b.startswith("Back to Ready:")])
-        self.assertNotIn((3, {"status": "Ready"}), io.cards)
         self.assertNotIn(3, io.started)
-
-    def test_the_parking_cause_reads_each_comment_in_order(self):
-        """#1348: a story parked, returned and parked again reads as parked, and a comment's own blank lines do not split it."""
-        def io_for(*bodies):
-            return cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*bodies)))
-        park, back = "#5 shares a.py in its Files area.", "Back to Ready: the drain builds stories that share files one after the other."
-        self.assertEqual("overlap", io_for(park, back, park).parked_for(1))
-        self.assertEqual("", io_for(park, back).parked_for(1))
-        self.assertEqual("size", io_for("Parked.\n\nSize XL is too large for one builder session.").parked_for(1))
-        self.assertEqual("", io_for("Size XL is too large for one builder session.\n\nBack to Ready: its text Size S fits one builder.").parked_for(1))
 
     def test_a_story_from_someone_else_starts_no_builder_and_no_model_reads_it(self):  # #1627
         outside = {**issue(1), "body": "Priority: P0", "author_association": "NONE"}  # no Files area, which a model would add
@@ -772,16 +756,6 @@ class DrainCase(unittest.TestCase):
         for n in (1, 2):
             self.assertIn(f"Skipped #{n}: {cmd_drain.cmd_dispatch.OUTSIDER}.", out)
             self.assertEqual(cmd_drain.cmd_dispatch.OUTSIDER, st["why"][n])
-
-    def test_an_outside_comment_moves_no_card(self):  # #1627
-        park = "#1 shares a.py in its Files area."
-        for rows in (said(park, who="NONE"), said(f"{cmd_drain.REFUSED} rebase-conflict", park, who="NONE")):
-            io = FakeIo([issue(1, status="Backlog")])
-            io.parked_for = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(rows)).parked_for
-            self.run_drain(io)
-            self.assertEqual(([], [], []), (getattr(io, "cards", []), io.comments, io.started))
-        reader = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(park), said(f"{cmd_drain.REFUSED} x", who="NONE")))
-        self.assertEqual("overlap", reader.parked_for(1))  # nor does it end the own people's parking
 
     def test_a_full_machine_waits_for_a_free_builder(self):
         """#1055: no free builder means wait, then start. #1821: the first wait says so, once."""
@@ -949,11 +923,8 @@ class DrainCase(unittest.TestCase):
         self.assertIn("Story #1012 waits on you", open_steps[0]["step"])
         self.assertIn("at the Owner identifiers gate", open_steps[0]["step"])
 
-    def test_a_stop_for_rounds_that_changed_nothing_queues_one_owner_line_and_ends_an_earlier_parking(self):  # #1531
-        parking = "It shares a.py in its Files area with #2."
-        comments = [parking, f"{cmd_drain.IDLE} Stuck.\n\nThe builder's last reply:\n{parking}"]
-        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*comments)))
-        self.assertEqual("", io.parked_for(7))
+    def test_a_stop_for_rounds_that_changed_nothing_queues_one_owner_line(self):  # #1531
+        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads([]))
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
             io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
@@ -1714,7 +1685,6 @@ class TestRealIo(unittest.TestCase):
                 ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Ready", ""),
                 ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Ready", ""),
                 ("pushed", "RESULT pushed abc1234\n", "Ready", ""))
-        parking = "It shares a.py in its Files area with #2."
         for n, (word, text, status, quoted) in enumerate(rows, start=7):
             with self.subTest(word):
                 log.write_text(text)
@@ -1726,8 +1696,6 @@ class TestRealIo(unittest.TestCase):
                 with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
                     self.io.keep_open(n)
                 self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
-                reader = cmd_drain.Io(self.repo, "o/r", runner=reads(said(parking, f"Drain blocked: Landing failed: {why}")))
-                self.assertEqual("" if status == "Backlog" else "overlap", reader.parked_for(n))  # an earlier parking returns no refused story to Ready
 
     def test_a_close_that_succeeds_appends_the_landed_row_and_a_refused_close_does_not(self):
         (self.repo / "tests").mkdir()
@@ -2557,9 +2525,9 @@ class SettleStopped(unittest.TestCase):
             self.stop(n)
         self.assertEqual([3], self.settle(io))  # the question holds no other story back
         (item,) = self.queued()
-        self.assertEqual(("settle:o/r#1", 1, "spending", "Buy the licence.", "#1, #2"),
-                         tuple(item[k] for k in ("key", "story", "category", "recommend", "waits")))
-        self.assertIn("May the run buy the licence? It holds #2.", item["step"])
+        self.assertEqual(("settle:o/r#1", 1, "Buy the licence.", "#1, #2"),
+                         tuple(item[k] for k in ("key", "story", "recommend", "waits")))
+        self.assertIn("(spending): May the run buy the licence? It holds #2.", item["step"])
         self.assertEqual([(3, {"status": "Ready"})], io.cards)
         self.assertIn("Question: May the run buy the licence?", io.comments[0][1])
 
@@ -2569,7 +2537,7 @@ class SettleStopped(unittest.TestCase):
         self.stop(1, cmd_drain.policy_stop_comment({"rule": "triggers.deleteFiles", "gate": "", "finding": "", "file": ""}))
         self.assertEqual([], self.settle(io))
         (item,) = self.queued()
-        self.assertEqual(("settle:o/r#1", "permission", "Build it again."), (item["key"], item["category"], item["recommend"]))
+        self.assertEqual(("settle:o/r#1", "Build it again."), (item["key"], item["recommend"]))
         self.assertEqual([], getattr(io, "cards", []))
 
     def test_a_retry_that_names_what_changed_returns_the_story_to_ready_once(self):
@@ -2623,14 +2591,10 @@ class SettleStopped(unittest.TestCase):
         self.assertEqual([], self.settle(io))
         self.assertUntouched(io)
 
-    def test_a_judgement_comment_that_quotes_parking_or_refusal_words_moves_no_card(self):
-        quoted = (f"{cmd_drain.JUDGED}, after a stop.\n\n> Reason: it shares a.py in its Files area, {cmd_drain.RETURNED} "
+    def test_a_judgement_comment_that_quotes_refusal_words_moves_no_card(self):
+        quoted = (f"{cmd_drain.JUDGED}, after a stop.\n\n> Reason: it shares a.py in its Files area, "
                   f"{cmd_drain.REFUSED} no commit for (#7) on main.")
-        parking = "It shares a.py in its Files area with #2."
-        reader = lambda *bodies: cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(*bodies)))
-        self.assertEqual("", reader(quoted).parked_for(7))
-        self.assertEqual("overlap", reader(parking, quoted).parked_for(7))
-        io = reader(quoted)
+        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(quoted)))
         landed = subprocess.CompletedProcess([], 0, "COMMIT\tabc\tOther work (#8)\n\nscripts/story_7.py\n", "")
         with mock.patch.object(io, "branch", return_value="main"), mock.patch.object(cmd_drain.subprocess, "run", return_value=landed):
             self.assertIsNone(io.landed_lead({**issue(7), "comments": 1}))
@@ -2733,7 +2697,7 @@ class StaleCode(unittest.TestCase):
         io.build = mock.Mock(side_effect=cmd_drain.CommandGone(GONE_LINE))
         st = state()
         code, _ = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
-        self.assertEqual((0, 1, [], 0), (code, io.build.call_count, st["blocked"], st["restarts"][1]))
+        self.assertEqual((0, 1, []), (code, io.build.call_count, st["blocked"]))
         self.assertEqual(([1], [1]), (io.kept, io.released))
         self.notify.assert_called_once()
         self.assertIn("no longer exists", self.notify.call_args.args[0])
@@ -3048,7 +3012,7 @@ class NotTheStorysFailure(unittest.TestCase):
         st = state()
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
-        self.assertEqual(([1, 2], [2], [], [1], 0), (io.started, io.closed, st["blocked"], io.kept, st["restarts"][1]))
+        self.assertEqual(([1, 2], [2], [], [1]), (io.started, io.closed, st["blocked"], io.kept))
         self.assertEqual([1], [n for n, _ in io.comments])
         self.notify.assert_not_called()
         self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
@@ -3315,8 +3279,6 @@ class CurrentBase(unittest.TestCase):
         out, prompts, reads_, _ = self.build(lambda: self.commit(self.wt, "more.txt", "again\n", "again (#7)"))
         self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
         self.assertTrue(out["reason"].startswith(f"{cmd_drain.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
-        said = ("Parked.\n\nSize XL is too large for one builder session.", f"Drain stopped: {out['reason']}")
-        self.assertEqual("", cmd_drain.Io(self.repo, "o/r", runner=reads([{"body": body, "author_association": "OWNER"} for body in said])).parked_for(7))
 
     def test_a_story_capped_on_a_conflict_waits_in_backlog_and_names_the_files(self):  # #1715
         with mock.patch.object(cmd_drain.agent_loop, "BACKSTOP", 1.0):
@@ -3458,7 +3420,7 @@ class CloseByScript(unittest.TestCase):
     def test_a_refused_close_leaves_the_story_open_with_one_comment_naming_the_gate(self):
         io = FakeIo([issue(1)])
         io.refuse_close = "complete_story: #1 not completed: the evidence holds no run output."
-        closed, _ = cmd_drain.work_story(io, issue(1), {"sessions": 0, "restarts": {}, "tokens": 0})
+        closed, _ = cmd_drain.work_story(io, issue(1), {"sessions": 0, "tokens": 0})
         self.assertFalse(closed)
         self.assertEqual([], io.closed)
         comments = [body for n, body in io.comments if n == 1]

@@ -63,8 +63,6 @@ def is_audit(issue: dict) -> bool:
 
 NO_AREA = "it names no Files area"
 LARGE = ("L", "XL")  # the text Sizes one builder cannot take
-PARKED = re.compile(r"shares [^\n]* in its Files area|Size \w+ is too large for one builder", re.I)
-RETURNED = "Back to Ready:"
 HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what its finding follows, so the next build can read it back
 FINDING = "\n\nFinding:\n"
 IDLE = "Drain stopped for the owner:"  # how the comment on a story whose rounds changed nothing starts
@@ -239,7 +237,7 @@ def is_epic(issue: dict) -> bool:
 
 
 def new_state() -> dict:
-    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0, "restarts": {}, "skipped": {}, "why": {}}
+    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0, "skipped": {}, "why": {}}
 
 
 def skipped_summary(skipped: dict, repo: str) -> str:
@@ -694,7 +692,7 @@ class Io:
             return
         gate = stop.get("gate", "")
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
-        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n, "gate": gate})
+        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n})
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
@@ -868,18 +866,6 @@ class Io:
     def send_cards(self) -> None:
         """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued."""
         cmd_dispatch.batch_project.replay(out=sys.stdout, err=sys.stderr)
-
-    def parked_for(self, n: int) -> str:
-        """The cause a Backlog story was parked for ('overlap' or 'size'), or '' when its latest comment about it is not a parking or none is."""
-        cause = ""
-        for body in (row.get("body") or "" for row in self.own_comments(n)[0]):
-            if body.startswith(JUDGED):  # it parks nothing and ends no parking, whatever words it quotes
-                continue
-            if body.startswith(IDLE) or REFUSED in body or CONFLICTED in body or RETURNED in body:  # a stop for rounds that changed nothing, a refused landing or a conflict ends any earlier parking, so no drain returns the card to Ready
-                cause = ""
-            elif m := PARKED.search(body):
-                cause = "overlap" if "Files area" in m.group(0) else "size"
-        return cause
 
     def keep_open(self, n: int, reason: str = "") -> None:
         """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready.
@@ -1167,7 +1153,6 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             io.comment(n, f"Drain stopped: {agent_loop.USAGE_LIMIT_REASON} in another session, so the builder was not restarted. Last reason: {note}")
             return False, tokens
         state["sessions"] += 1
-        state["restarts"][n] = restart
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
         if note.startswith(WAYS_OUT):  # the one body edit of the fix round: the reply's Removes lines join the story
@@ -1336,7 +1321,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     waiting: deque = deque()  # committed stories the queue has not taken yet
     committed: dict = {}  # number -> issue of each story committed and not yet settled by the landing queue
     landing: dict = {}  # the one batch in flight: its future -> its stories
-    waits, reported, filled, mismatched, unparked = 0, set(), set(), set(), set()
+    waits, reported, filled, mismatched = 0, set(), set(), set()
     skipped = state.setdefault("skipped", {})  # story number -> the kind of reason the run did not start it
     reasons = state.setdefault("why", {})  # story number -> that reason in words, which the run-end row keeps
     stopped = False
@@ -1496,13 +1481,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | {i["number"] for i in running.values()} | set(committed)
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
-                if issue.get("status") == "Backlog" and issue["number"] not in unparked and not owner_gated(issue):  # a story parked for an overlap or a Size returns once that cause is gone
-                    unparked.add(issue["number"])
-                    cause = io.parked_for(issue["number"])
-                    if cause and not (cause == "size" and intake.size_of(issue) in LARGE):
-                        io.set_card(issue["number"], {"status": "Ready"})
-                        io.comment(issue["number"], f"{RETURNED} " + ("the drain builds stories that share files one after the other." if cause == "overlap" else f"its text Size {intake.size_of(issue)} fits one builder."))
-                        issue["status"] = "Ready"
                 kind, why = skip_reason(issue, io.repo)
                 if why == NO_AREA and issue["number"] not in filled:  # a Ready story gets its Files area once per drain, just before it builds
                     filled.add(issue["number"])
