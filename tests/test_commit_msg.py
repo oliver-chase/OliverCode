@@ -28,9 +28,10 @@ def setUpModule():
     shutil.copy2(HOOK, template / ".githooks" / "commit-msg")
     git(template, "config", "core.hooksPath", ".githooks")
     (template / "a.txt").write_text("a\n")
+    (template / "old.py").write_text("x = 1\ny = 2\nz = 3\n")
     (template / "tests").mkdir()
     (template / "tests" / "test_old.py").write_text("x = 1\n")
-    git(template, "add", "a.txt", "tests")
+    git(template, "add", "a.txt", "old.py", "tests")
     git(template, "commit", "-q", "-m", FIRST)
 
 
@@ -70,6 +71,9 @@ TABLE = [
     ("Add a tool (#5)\n\nNo test: a constant with no behavior", TOOL, 0, []),
     ("Change the tool (#5)", {**TOOL, "tests/test_tool.py": "import tool\n"}, 0, []),
     ("Add a tool (#5)", {**TOOL, "tests/test_old.py": None}, 1, ["no test"]),
+    # A rewrite that removes more code lines than it adds needs no test; one that adds as many as it removes does.
+    ("Shrink the tool (#5)", {"old.py": "x = 1\n"}, 0, []),
+    ("Rewrite the tool (#5)", {"old.py": "x = 1\ny = 3\nz = 3\n"}, 1, ["no test"]),
     *[("Docs only (#5)", {rel: "x\n"}, 0, []) for rel in ("docs/guide.md", "data.csv", "page.html", "LICENSE", "scripts/live-check.mjs")],
     # VOICE-1 warns and never blocks, and only in a repo with docs/VOICE.md.
     *[(m, VOICE, 0, ["WARNING", "voice", "!BLOCKED"]) for m in (
