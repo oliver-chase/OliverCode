@@ -16,7 +16,6 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
 - `schedules.labelPrefixes`: the launchd label prefixes that `olivercode health` treats as yours
 - `timeZone`: the zone times print in, such as `Europe/London`. Unset, or `local`, times show this computer's zone
-- `allowedAuthors`: GitHub logins whose issues and pull requests are kept on your owner list. An issue or pull request by any other author is put on it
 - `engineBranch`: the branch of OliverCode a maintainer's stories start from and land on. Unset, the install is a user's install
 - `otherDeviceRepos` and `otherDeviceOwners`: repo names and GitHub accounts that belong to another of your devices. Every fleet walk skips the repos, `olivercode health` fails for a checkout of either under `repoRoot` and names the fix, and the clone guard refuses to clone them. No agent creates a GitHub repo from a folder that has no origin: it reports the folder to the owner, and [Step 4](SETUP.md#step-4-set-up-each-repo) creates one by name only after their yes
 - `watchRoots` and `allowOutside`: the folders `olivercode place` scans for strays, and checkouts allowed to stay elsewhere

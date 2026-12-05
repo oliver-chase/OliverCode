@@ -169,13 +169,6 @@ class TestPullRequests(Base):
             self.daily(fix=True)
         self.assertEqual([], self.lines())
 
-    def test_a_pull_request_the_outsider_check_queued_is_held_once(self):
-        outsider = "outsider o/r#12 (pull request, open) by stranger: https://github.com/o/r/pull/12"
-        cmd_owner.add("maintain", outsider)
-        with self.backlog_repo([self.pull(12, "stranger")]):
-            self.daily()
-        self.assertEqual([outsider], self.lines())
-
     def test_a_failed_read_is_one_problem_and_closes_no_pull_request_line(self):
         with self.backlog_repo([self.pull(12)]):
             self.daily()

@@ -39,7 +39,7 @@ class SettingsHaveOnePerUserHome(WithIgnore):
 
 class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
     def test_an_untracked_note_lets_the_update_run(self):
-        write(self.clone, "olivercode.local.json", '{"allowedAuthors": ["me"]}')
+        write(self.clone, "olivercode.local.json", '{"timeZone": "Europe/London"}')
         write(self.clone, "notes.txt", "mine")
         self.release("skills/shipped/SKILL.md", "shipped v2")
         code, calls, out = self.update()
@@ -47,7 +47,7 @@ class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
         self.assertEqual((self.clone / "skills" / "shipped" / "SKILL.md").read_text(), "shipped v2")
         self.assertEqual((self.clone / "notes.txt").read_text(), "mine")
         settings = json.loads((self.clone / "olivercode.local.json").read_text())
-        self.assertEqual(settings, {"allowedAuthors": ["me"]})
+        self.assertEqual(settings, {"timeZone": "Europe/London"})
 
     def test_an_untracked_file_the_release_adds_is_refused_with_a_stash_of_that_file_only(self):
         write(self.clone, "skills/new/SKILL.md", "mine")
