@@ -318,7 +318,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             question = found.get("question") or "Will you allow what the policy asked about, or change the story?"
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
-        queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}", category=category,
+        queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}",
               recommend=found["recommended"], waits=", ".join(f"#{i}" for i in [n, *held]))
     if applied:
         if io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={found['body']}\n"]).returncode:

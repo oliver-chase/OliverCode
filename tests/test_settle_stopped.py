@@ -116,7 +116,7 @@ class TestRewrite(unittest.TestCase):
         self.assertEqual(1, len(self.asked))
         self.assertKept(io)
         (item,) = self.queued()
-        self.assertEqual(("settle:o/r#1", "permission", "Name the file."), (item["key"], item["category"], item["recommend"]))
+        self.assertEqual(("settle:o/r#1", "Name the file."), (item["key"], item["recommend"]))
         self.assertIn("labelled security", item["step"])
         self.assertIn("The body is unchanged, since the story is labelled security.", io.comments[0][1])
 
@@ -130,7 +130,7 @@ class TestRewrite(unittest.TestCase):
                 io = RewriteIo()
                 self.assertEqual([], self.judge(io, rewrite(), reply))
                 self.assertKept(io)
-                self.assertEqual([("settle:o/r#1", "permission")], [(i["key"], i["category"]) for i in self.queued()])
+                self.assertEqual(["settle:o/r#1"], [i["key"] for i in self.queued()])
                 self.assertNotIn("hunter2", json.dumps([io.comments, self.queued(), self.repo]))
 
     def test_a_rewrite_that_loosens_a_gate_is_refused_by_code_and_the_comment_says_why(self):
@@ -174,7 +174,7 @@ class TestRewrite(unittest.TestCase):
                 io = RewriteIo()
                 self.assertEqual([], self.judge(io, rewrite(), second_opinion(verdict, "It buys a licence.", category="spending")))
                 self.assertKept(io)
-                self.assertEqual(["spending"], [item["category"] for item in self.queued()])
+                self.assertEqual(1, len(self.queued()))
         for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
             self.assertIn(added, settle_stopped.CHECK_BRIEF)
         self.assertIn("names five code files at most", settle_stopped.JUDGE_BRIEF)
