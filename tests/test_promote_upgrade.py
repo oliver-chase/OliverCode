@@ -63,7 +63,6 @@ class SandboxHome(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self, resolve=True)
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home)}))
-        os.environ.pop("OLIVERCODE_FLEET_REGISTRY", None)
 
 
 class TestOldUpdateFinishes(SandboxHome):

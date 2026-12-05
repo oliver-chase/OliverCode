@@ -148,7 +148,6 @@ class InstallAsksNothing(unittest.TestCase):
     def test_install_with_a_terminal_and_empty_stdin_finishes_and_links_the_shipped_design(self):
         out = self.install()
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
-        self.assertNotIn("fleetRegistry", self.config.read_text() if self.config.is_file() else "")
         self.assertNotIn("autoStartNextChat", out)
         self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
 

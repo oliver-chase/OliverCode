@@ -8,7 +8,6 @@
   "deleteMergedRemoteBranches": false,
   "designFile": null,
   "engineBranch": null,
-  "fleetRegistry": null,
   "maxBuilders": null,
   "maxHelpers": null,
   "otherDeviceOwners": ["another-devices-github-org"],
