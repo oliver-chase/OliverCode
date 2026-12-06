@@ -75,21 +75,24 @@ class TestPlacementDrift(ScratchHome):
         self.assertEqual(failed, 1)
         self.assertIn("pointing elsewhere: beta", out)
 
-    def test_a_dangling_link_to_an_included_skill_fails_once_and_the_all_linked_line_stays_off(self):
-        self.link("alpha")
-        self.link("beta", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(1, failed)
-        self.assertEqual(1, out.count("[FAIL]"))
-        self.assertNotIn("correctly symlinked", out)
-
-    def test_a_broken_link_fails_and_is_named(self):
-        self.link("alpha")
-        self.link("beta")
-        self.link("stale", self.tmp / "moved")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("stale", out)
+    def test_a_drifted_link_fails_once_and_is_named(self):
+        # (case, links, the name the output must carry, whether the all-linked line must stay off)
+        rows = (
+            ("a dangling link", [("alpha", None), ("beta", self.tmp / "moved")], "beta", True),
+            ("a broken link", [("alpha", None), ("beta", None), ("stale", self.tmp / "moved")], "stale", False),
+        )
+        for case, links, named, must_stay_off in rows:
+            with self.subTest(case):
+                for old in self.skills.glob("*"):
+                    old.unlink()
+                for name, target in links:
+                    self.link(name, target)
+                (_, failed, _), out = self.drift()
+                self.assertEqual(1, failed)
+                self.assertEqual(1, out.count("[FAIL]"))
+                self.assertIn(named, out)
+                if must_stay_off:
+                    self.assertNotIn("correctly symlinked", out)
 
 
 class HealthTally(unittest.TestCase):

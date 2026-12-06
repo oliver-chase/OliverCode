@@ -71,15 +71,10 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertNotIn(LEGACY, json.loads(path.read_text())["permissions"]["allow"])
         self.assertNotIn(LEGACY, claude_settings.missing_allow(path))
 
-    def test_an_earlier_install_keeps_the_archive_rule_and_every_other_rule(self):
-        """#1703: install leaves a rule an earlier install wrote, and still adds the rules it is owed."""
-        owner = {"permissions": {"allow": ["Bash(ls)", LEGACY]}, "model": "opus"}
-        merged = claude_settings.merge(owner)
-        self.assertEqual(merged["permissions"]["allow"], ["Bash(ls)", LEGACY, *claude_settings.ALLOW])
-        self.assertEqual(merged["model"], "opus")
-
     def test_uninstall_keeps_the_archive_rule_an_earlier_install_wrote(self):
-        """#1703, #1945: uninstall takes out only the rules install added, so the archive rule an earlier install wrote stays."""
+        """#1703, #1945: install keeps the archive rule an earlier install wrote, ahead of the rules it adds, and uninstall takes out only the rules install added, so the archive rule stays."""
+        owner = {"permissions": {"allow": ["Bash(ls)", LEGACY]}, "model": "opus"}
+        self.assertEqual(claude_settings.merge(owner)["permissions"]["allow"], ["Bash(ls)", LEGACY, *claude_settings.ALLOW])
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
         path.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)", LEGACY]}}))
@@ -98,10 +93,12 @@ class TestSettingsMerge(unittest.TestCase):
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
         for bad in ({"hooks": None}, {"hooks": []}, {"hooks": {"Stop": ["a string"]}}, ["not", "an", "object"]):
-            path.write_text(json.dumps(bad))
-            with self.assertRaises(ValueError):
-                claude_settings.install(path)
-            self.assertEqual(json.loads(path.read_text()), bad)
+            for refuse in (claude_settings.install, claude_settings.remove):
+                with self.subTest(refuse=refuse.__name__, bad=bad):
+                    path.write_text(json.dumps(bad))
+                    with self.assertRaises(ValueError):
+                        refuse(path)
+                    self.assertEqual(json.loads(path.read_text()), bad)
 
     def test_read_gives_an_empty_object_for_an_absent_or_blank_file_and_refuses_a_bad_one(self):
         tmp = temp_dir(self, "olivercode-settings-")
@@ -242,32 +239,25 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual([], claude_settings.missing(settings, hooks))
         self.assertEqual(claude_settings.without(merged).get("hooks"), None)
 
-    def test_dead_names_a_new_form_entry_and_health_reports_it_without_the_instruction_link(self):
-        from lib import cmd_health
-        home = temp_dir(self, "olivercode-deadhome-", resolve=True)
-        (home / ".claude").mkdir()
-        (home / "scripts").mkdir()
-        (home / "scripts" / "olivercode").write_text("")
-        cmd = claude_settings._command("session_check.py", home / "scripts" / "hooks")
-        (home / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": cmd}]}]}}))
-        self.assertEqual([cmd], claude_settings.dead(home / ".claude" / "settings.json"))
-        with mock.patch.object(Path, "home", staticmethod(lambda: home)), mock.patch.dict(os.environ, {"HOME": str(home)}):
-            out = quiet(cmd_health.command_health)[1]
-        self.assertFalse((home / ".claude" / "CLAUDE.md").exists())
-        self.assertRegex(out, r"\[FAIL\].*do not exist.*session_check\.py")
-
     def test_dead_names_a_managed_entry_whose_script_does_not_exist(self):
+        """Health fails on it, and names it, without writing the instruction link."""
+        from lib import cmd_health
         root = temp_dir(self, "olivercode-dead-", resolve=True)
         (root / "scripts" / "hooks").mkdir(parents=True)
         (root / "scripts" / "hooks" / "here.py").write_text("")
         (root / "scripts" / "olivercode").write_text("")
+        (root / ".claude").mkdir()
         cmds = [f'python3 "{root}/scripts/hooks/{n}"' for n in ("session_check.py", "gh_watch.py")]
-        path = root / "settings.json"
+        path = root / ".claude" / "settings.json"
         path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in cmds]}}))
         self.assertEqual(claude_settings.dead(path), cmds)
         (root / "scripts" / "hooks" / "gh_watch.py").write_text("")
         self.assertEqual(claude_settings.dead(path), cmds[:1])
         self.assertEqual(claude_settings.dead(root / "absent.json"), [])
+        with mock.patch.object(Path, "home", staticmethod(lambda: root)), mock.patch.dict(os.environ, {"HOME": str(root)}):
+            out = quiet(cmd_health.command_health)[1]
+        self.assertFalse((root / ".claude" / "CLAUDE.md").exists())
+        self.assertRegex(out, r"\[FAIL\].*do not exist.*session_check\.py")
 
     def test_install_drops_an_entry_whose_script_is_gone_and_keeps_the_rest(self):
         hooks_dir = temp_dir(self, "olivercode-hooksdir-", resolve=True) / "scripts" / "hooks"
@@ -347,10 +337,3 @@ class TestSettingsRemove(unittest.TestCase):
         claude_settings.install(self.path, Path("/oc/scripts/hooks"))
         self.assertEqual(claude_settings.remove(self.path, allow=claude_settings.ALLOW), "removed")
         self.assertEqual(json.loads(real.read_text()), {})
-
-    def test_a_settings_shape_it_would_guess_at_is_refused_and_left_alone(self):
-        for bad in ({"hooks": None}, {"hooks": {"Stop": ["a string"]}}, ["not", "an", "object"]):
-            self.path.write_text(json.dumps(bad))
-            with self.assertRaises(ValueError):
-                claude_settings.remove(self.path)
-            self.assertEqual(json.loads(self.path.read_text()), bad)
