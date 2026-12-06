@@ -24,3 +24,6 @@ class TestTour(unittest.TestCase):
             state = "saved" if key in ("privateRepos", "timeZone", "maxBuilders") else "default"
             self.assertTrue(any(line.startswith(f"  {key} ({state}): ") for line in lines), key)
         self.assertNotRegex("\n".join(lines), "(?i)sentinel")
+        self.assertEqual([], [key for key in local_config.DEFAULTS if not cmd_guide.SETTING_LINES.get(key)])
+        self.assertEqual(16, len(cmd_guide.gate_rows(REPO_ROOT)))
+        self.assertFalse({"Check", "Validation", "Daily record"} & {name for name, _ in cmd_guide.gate_rows(REPO_ROOT)})

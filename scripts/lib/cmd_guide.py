@@ -13,23 +13,15 @@ from pathlib import Path
 from lib import local_config
 from lib.cli import COMMANDS, first_sentence
 
-# How work runs, printed first (#972). cmd_install's introduction and the first install's closing text quote these lines.
+# How work runs, printed first (#972). cmd_install's introduction quotes THREAD_LINE.
 HOW_WORK_RUNS = (
     "You work in Claude Code normally: exploration, strategic conversation, planning, debugging and paired coding remain interactive.",
     "The one-story rule is stated in `CLAUDE.md`. For unattended execution today, explicitly delegated work is represented by a story on the repo's board; the owner may need to create or choose that story before it can run.",
-    "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, run validation and safely land or report blocked work.",
+    "The queue entry point, `olivercode drain REPO`, starts isolated Claude Code worktrees, runs validation and safely lands or reports blocked work.",
     "`olivercode watch` shows what is building, the last landings and the next story.",
 )
 
 THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost."
-
-# How the work is split today, printed after how work runs.
-ARCHITECTURE = (
-    "Claude Code — you think, plan and debug together in the chat. Nothing is queued until you hand it over.",
-    "Drain — `olivercode drain REPO` builds queued stories in isolated worktrees, run the repo's validation and land the commit or report why it is blocked.",
-    "Watch — `olivercode watch REPO` shows each run's progress at no token cost.",
-    "Owner list — `olivercode owner list` shows the steps that need you.",
-)
 
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
@@ -126,10 +118,19 @@ def skill_triggers(oc_root: Path) -> list[tuple[str, str]]:
 
 
 def gate_rows(oc_root: Path) -> list[tuple[str, str]]:
-    """Each (gate, what it blocks) row of the tables in docs/GATES.md, in the order the file lists them."""
+    """Each (gate, what it blocks) row of the tables headed "Gate | What it blocks" in docs/GATES.md, in the order the file lists them."""
     gates = oc_root / "docs" / "GATES.md"
-    rows = re.findall(r"(?m)^\| ([^|]+?) \| ([^|]+?) \|", gates.read_text(encoding="utf-8")) if gates.is_file() else []
-    return [row for row in rows if row[0] != "Gate"]
+    rows: list[tuple[str, str]] = []
+    in_gates = False
+    for line in gates.read_text(encoding="utf-8").splitlines() if gates.is_file() else []:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.startswith("|"):
+            in_gates = False
+        elif cells[:2] == ["Gate", "What it blocks"]:
+            in_gates = True
+        elif in_gates and not set(cells[0]) <= set("-:"):
+            rows.append((cells[0], cells[1]))
+    return rows
 
 
 def guard_rows(oc_root: Path) -> list[tuple[str, str]]:
@@ -182,34 +183,28 @@ def explain(oc_root: Path, name: str) -> list[str]:
     return out
 
 
-def status_steps(oc_root: Path) -> list[str]:
+def status_steps() -> list[str]:
     """How to follow a run from a terminal, at no token cost. Install's closing lines, the adoption skill and `olivercode guide status` all print these."""
     return [
-        "1. In the Terminal app, run `olivercode watch REPO`. It prints a line as each story is claimed, builds, validates, lands or stops, with its time, tokens and API-price equivalent.",
+        "In the Terminal app, run `olivercode watch REPO`. It prints a line as each story is claimed, builds, validates, lands or stops, with its time, tokens and API-price equivalent.",
         "Builds run on the signed-in Claude subscription, and watch shows tokens with an API-price equivalent that is not billed.",
         "Watch costs no model turn, so run it as often as you like.",
     ]
 
 
 def plain_guide(oc_root: Path) -> list[str]:
-    """The guide, short enough to read in under a minute. The long parts live behind `olivercode guide skills` and `guide design`."""
+    """The guide, short enough to read in a few minutes. The long parts live behind `olivercode guide skills` and `guide design`."""
     from lib import cmd_fleet, placement  # loaded here, since no other topic needs the fleet code
     adopted = [p for p in cmd_fleet._repos_under_root(oc_root) if (p / "QUALITY_BASELINE.md").is_file() and not placement.is_worktree(p)]
     count = len({p.resolve() for p in [*local_config.private_repos().values(), *adopted]})  # a listed repo that is also adopted counts once
     out = ["OliverCode", "",
            "OliverCode lets you hand Claude Code work to complete on its own. You keep working normally, and OliverCode runs delegated work, checks it and gets it across the finish line.", "",
            "How work runs"] + [f"  {sentence}" for sentence in HOW_WORK_RUNS] + [f"  {THREAD_LINE}", "",
-           "How the work is split"] + [f"  {part}" for part in ARCHITECTURE] + ["",
            "Getting started",
            f"  {count} project{'' if count == 1 else 's'} connected." if count else '  No projects are connected yet. Say "Set up OliverCode" in Claude.',
            "  Run `olivercode health` to check that everything is working.",
-           "  To hand off work, run `olivercode drain REPO` to work through a repo's queue.", "",
-           "How it works"]
-    out += [f"  {n}. {step}" for n, step in enumerate((
-        "Work through an idea with Claude Code.", "When you are ready to hand it off, put it on your repo's board.", "Run `olivercode drain REPO`.",
-        "OliverCode builds it in its own workspace, runs the checks and lands it if everything passes.",
-        "Check `olivercode watch` to see how it went. If something needs you, OliverCode says so."), 1)]
-    out += ["", "An example"] + [f"  {line}" for line in EXAMPLE] + ["", "Using it well"] + [f"  {habit}" for habit in USING_IT_WELL]
+           "  To hand off work, run `olivercode drain REPO` to work through a repo's queue.", ""]
+    out += ["An example"] + [f"  {line}" for line in EXAMPLE] + ["", "Using it well"] + [f"  {habit}" for habit in USING_IT_WELL]
     out += ["", "What to use when"] + [f"  {task:<32} {tool}" for task, tool in WHEN_TO_USE] + ["", "Commands"]
     for title, cmds in COMMAND_SETS:
         out += [f"  {title}", f"    {cmds}", ""]
@@ -236,7 +231,7 @@ def _tour_topic(oc_root: Path) -> list[str]:
     groups = (
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
-        ("Modes, and how to ask for each", [(name.rstrip(":"), line) for name, line in MODE_LINES.items()]),
+        ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),
         ("Scheduled jobs", [(name, f"{line}. `olivercode {cmd} --schedule` turns it on") for name, (cmd, line) in JOBS.items()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
@@ -262,8 +257,8 @@ def command_guide(oc_root: Path, name: str | None = None) -> int:
             print("\n".join(TOPICS[topic](oc_root)))
             return 0
         found = explain(oc_root, name)
-        if name.lower().removeprefix("olivercode ").strip() == "status":
-            found.append("Status steps\n" + "\n".join(f"  {step}" for step in status_steps(oc_root)))
+        if topic == "status":
+            found.append("Status steps\n" + "\n".join(f"  {step}" for step in status_steps()))
         if not found:
             print(f"Error: nothing named '{name}' is a command, gate, guard, job or skill. Run `olivercode guide` for the list.")
             return 1

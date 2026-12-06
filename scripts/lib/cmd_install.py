@@ -53,7 +53,7 @@ INSTALL_RECORD = ".olivercode-install.json"
 INTRODUCTION = """How OliverCode works
   You work in one thread and say what you want. Each request becomes a story on the repo's board.
   `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
-  The thread that started a run is the one to steer it. `olivercode watch` follows it from any thread or terminal at no token cost.
+  """ + cmd_guide.THREAD_LINE + """
 
 First steps, in order
   1. Set up your repos: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it
@@ -76,7 +76,7 @@ OWNER_STEPS = """Steps only you can take, which install cannot do for you (skip 
 
 def closing_lines(oc_root: Path) -> str:
     """Install's last lines on every install: the status steps from `olivercode guide status` and a pointer to the adoption skill."""
-    steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps(oc_root))
+    steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps())
     return f"""Follow a run from a terminal (`olivercode guide status` prints these steps again)
 {steps}
 
@@ -176,7 +176,7 @@ def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
     for cmd, desc in COMMANDS:
         commands.setdefault(cmd.split()[1], first_sentence(desc))
     return {"commands": commands, "skills": dict(cmd_guide.skill_triggers(oc_root)),
-            "modes": {name.rstrip(":"): line for name, line in cmd_guide.MODE_LINES.items()}}
+            "modes": {name: line for name, line in cmd_guide.MODE_LINES.items()}}
 
 
 def new_features(claude_dir: Path, shipped: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
@@ -385,7 +385,7 @@ def _install_record() -> dict:
     """What install set in ~/.claude/settings.json: `added` True when it set autoMemoryEnabled false, `allow` the ALLOW rules it added."""
     try:
         return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text())
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError):
         return {}
 
 
