@@ -38,6 +38,11 @@ def workflow_triggers(text):
     return keys
 
 
+def run_bootstrap(repo, env, *flags):
+    """Run `olivercode bootstrap` on repo and return the finished process; callers assert the exit code."""
+    return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
+
+
 class BootstrapOutput(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "olivercode-bootout-")
@@ -49,28 +54,24 @@ class BootstrapOutput(unittest.TestCase):
         self.env = git_env(HOME=str(self.home))
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)],
-                              env=self.env, capture_output=True, text=True)
+        done = run_bootstrap(self.repo, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.out = done.stdout
 
     def test_a_repo_with_no_docs_gates_gets_no_docs_script(self):
         bare = scratch_repo(self.tmp / "bare")
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(bare)], env=self.env, capture_output=True, text=True)
+        done = run_bootstrap(bare, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertFalse((bare / "scripts" / "docs_check.py").exists())
 
     def test_a_stale_copy_of_the_script_is_removed_by_the_next_bootstrap(self):
-        names = ("docs_check.py",)
-        for name in names:
-            shutil.copy(REPO_ROOT / "core" / "templates" / "project" / "scripts" / name, self.repo / "scripts" / name)
-        subprocess.run(["git", "-C", str(self.repo), "add", *(f"scripts/{n}" for n in names)], check=True)
+        shutil.copy(REPO_ROOT / "core" / "templates" / "project" / "scripts" / "docs_check.py", self.repo / "scripts" / "docs_check.py")
+        subprocess.run(["git", "-C", str(self.repo), "add", "scripts/docs_check.py"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "--no-verify", "-m", "stale copies"], check=True)
         (self.repo / "docs" / "GATES.md").unlink()
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=self.env, capture_output=True, text=True)
+        done = run_bootstrap(self.repo, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        for name in names:
-            self.assertFalse((self.repo / "scripts" / name).exists(), name)
+        self.assertFalse((self.repo / "scripts" / "docs_check.py").exists())
         self.assertIn("[REMOVED  ] scripts/docs_check.py", done.stdout)
 
     def test_every_file_claude_md_names_exists(self):
@@ -79,8 +80,6 @@ class BootstrapOutput(unittest.TestCase):
         self.assertNotIn("Add this line", self.out)  # the new CLAUDE.md names the command
         self.assertNotIn("public set", self.out)  # the repo has an origin
         claude = (self.repo / "CLAUDE.md").read_text()
-        for rel in ("scripts/validate.sh", "docs/backlog-config.json"):
-            self.assertIn(rel, claude)
         named = set(re.findall(r"`(?:bash )?((?:scripts|docs)/[A-Za-z0-9_./-]+\.(?:sh|json))`", claude))
         self.assertTrue({"scripts/validate.sh", "docs/backlog-config.json"} <= named)
         self.assertIn("\nBacklog config: `docs/backlog-config.json` names this repo's board.", claude)  # the line a session outside the repo reads (#1752)
@@ -137,7 +136,8 @@ class BootstrapOutput(unittest.TestCase):
         mine = {"CLAUDE.md": "MY REPO RULES\n", "docs/backlog-config.json": '{"mine": true}\n', policy.POLICY_FILE: '{"mine": true}\n'}
         for rel, text in mine.items():
             (self.repo / rel).write_text(text)
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=self.env, check=True, capture_output=True, text=True)
+        done = run_bootstrap(self.repo, self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"Add this line to {self.repo / 'CLAUDE.md'}: Run `bash scripts/validate.sh` before every commit.", done.stdout)
         self.assertIn("olivercode backlog-setup", done.stdout)
         for rel, text in mine.items():
@@ -172,14 +172,11 @@ class TestCodeOwnersFile(unittest.TestCase):
         self.repo = temp_dir(self, "olivercode-offered-")
         scratch_repo(self.repo)
 
-    def bootstrap(self):
-        return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(self.repo)], env=git_env(), capture_output=True, text=True)
-
     def test_a_repo_with_its_own_code_owner_file_keeps_it(self):
         (self.repo / ".github").mkdir()
         owners = b"* @maintainer-team\n"
         (self.repo / ".github" / "CODEOWNERS").write_bytes(owners)
-        out = self.bootstrap().stdout
+        out = run_bootstrap(self.repo, git_env()).stdout
         self.assertEqual(owners, (self.repo / ".github" / "CODEOWNERS").read_bytes())
         # #1802: this repo has no origin
         self.assertIn("The hooks written now are the public set, because the repo has no origin remote.", out)
@@ -187,8 +184,7 @@ class TestCodeOwnersFile(unittest.TestCase):
 
     def test_an_npm_validation_command_stays_the_repos_command(self):
         (self.repo / "package.json").write_text(json.dumps({"scripts": {"check": "exit 0"}}))
-        self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))
-        done = self.bootstrap()
+        done = run_bootstrap(self.repo, git_env())
         self.assertEqual(["npm", "run", "check"], agent_loop.validation_command(self.repo))
         self.assertFalse((self.repo / "scripts" / "validate.sh").exists())
         self.assertIn("scripts/validate.sh is not written, because `npm run check` already validates this repo", done.stdout)
@@ -196,7 +192,7 @@ class TestCodeOwnersFile(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_structure_contract_script_passes_in_a_repo_without_github(self):
-        self.bootstrap()
+        run_bootstrap(self.repo, git_env())
         ran = subprocess.run(["node", "scripts/check-structure-contract.mjs"], cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
@@ -218,7 +214,7 @@ class BootstrapVariant(unittest.TestCase):
         repo = scratch_repo(tmp / "repo")
         subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/jane-doe/shop.git"], check=True)
         env = git_env(HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}")
-        done = subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
+        done = run_bootstrap(repo, env, *flags)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.calls = (tmp / "calls").read_text().splitlines()
         hook = repo / ".githooks" / "pre-commit"
@@ -227,20 +223,23 @@ class BootstrapVariant(unittest.TestCase):
     def template(self, name):
         return (REPO_ROOT / "core" / "templates" / "project" / name).read_bytes()
 
-    def test_private_repo_gets_the_private_variant(self):
-        hook, _ = self.bootstrap("private")
-        self.assertEqual(hook, self.template("pre-commit-private"))
-        self.assertNotEqual(hook, self.template("pre-commit"))
-
-    def test_public_repo_gets_the_public_variant(self):
-        hook, out = self.bootstrap("public")
-        self.assertEqual(hook, self.template("pre-commit"))
-        self.assertNotIn("private variant written", out)
-
-    def test_unreadable_visibility_gets_the_public_variant_and_says_why(self):
-        hook, out = self.bootstrap("")
-        self.assertEqual(hook, self.template("pre-commit"))
-        self.assertIn("could not read the repo's visibility", out)
+    def test_the_pre_commit_variant_follows_the_repos_visibility(self):
+        self.assertNotEqual(self.template("pre-commit-private"), self.template("pre-commit"))
+        rows = (
+            # gh's visibility answer, the hook variant it gets, text that must appear, text that must not
+            ("private", "pre-commit-private", (), ()),
+            ("public", "pre-commit", (), ("private variant written",)),
+            ("", "pre-commit", ("could not read the repo's visibility",), ()),
+        )
+        for answer, variant, appears, absent in rows:
+            with self.subTest(answer=answer):
+                hook, out = self.bootstrap(answer)
+                self.assertEqual(hook, self.template(variant))
+                for text in appears:
+                    self.assertIn(text, out)
+                for text in absent:
+                    self.assertNotIn(text, out)
+                self.assert_reads_only()
 
     ADVICE = ("Commits, author addresses, issues and comments are visible to anyone.",
               "Commit with your GitHub noreply address, and keep secrets and personal data out.")
@@ -250,26 +249,21 @@ class BootstrapVariant(unittest.TestCase):
             self.assertEqual("api", call.split()[0], call)
             self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(call.split()), call)
 
-    def test_a_public_repo_is_shown_its_limit_end_date_and_advice_dry_run_included(self):
-        limit = '{"limit": "collaborators_only", "expires_at": "2027-03-04T05:06:07Z"}'
-        for flags in ((), ("--dry-run",)):
-            _, out = self.bootstrap("public", limit, *flags)
-            self.assertIn("Comment limit: collaborators_only, ends on 2027-03-04.", out)
-            for line in self.ADVICE:
-                self.assertIn(line, out)
-            self.assert_reads_only()
-
-    def test_a_public_repo_with_no_limit_is_told_none_is_set(self):
-        for flags in ((), ("--dry-run",)):
-            _, out = self.bootstrap("public", "{}", *flags)
-            self.assertIn("Comment limit: none is set.", out)
-            self.assert_reads_only()
-
-    def test_an_unread_limit_is_reported_unchecked_with_the_advice(self):
-        _, out = self.bootstrap("public", "")
-        self.assertIn("Comment limit: was not checked", out)
-        self.assertIn(self.ADVICE[0], out)
-        self.assert_reads_only()
+    def test_a_public_repos_comment_limit_is_shown_none_or_unchecked_with_the_advice(self):
+        rows = (
+            # the limit gh answers, text that must appear
+            ('{"limit": "collaborators_only", "expires_at": "2027-03-04T05:06:07Z"}',
+             ("Comment limit: collaborators_only, ends on 2027-03-04.", *self.ADVICE)),
+            ("{}", ("Comment limit: none is set.",)),
+            ("", ("Comment limit: was not checked", self.ADVICE[0])),
+        )
+        for limit, appears in rows:
+            for flags in ((), ("--dry-run",)):
+                with self.subTest(limit=limit, flags=flags):
+                    _, out = self.bootstrap("public", limit, *flags)
+                    for text in appears:
+                        self.assertIn(text, out)
+                    self.assert_reads_only()
 
     def test_unread_visibility_says_protections_were_not_checked(self):
         _, out = self.bootstrap("")
