@@ -243,7 +243,11 @@ code=$?
 [ "$code" -eq 0 ] || gap "$DRAIN_PY" "drain exited $code"
 # shortcut: no time limit on the wait, add one when a plain issue is seen to start a builder that hangs.
 [ "$code" -ne 0 ] || newuser "$CLI" watch "$APP" --until-exit 2>&1 | tee "$WORK/watch.log"
-while pgrep -f "$WORK/" >/dev/null; do sleep 1; done  # the drain writes its log and notification after the run-end row `watch` stops on
+waited=0  # shortcut: 600 s wait limit, raise it when a real drain is seen to run longer
+while pgrep -f "$WORK/" >/dev/null; do
+  [ "$waited" -lt 600 ] || { gap "$DRAIN_PY" "the wait for the builders under $WORK ended after 600 s with a process still running"; break; }
+  sleep 1; waited=$((waited + 1))
+done  # the drain writes its log and notification after the run-end row `watch` stops on
 LOG="$H/.olivercode/logs/drain-$NAME.log"
 echo "--- drain log ---"
 cat "$LOG" 2>/dev/null || gap "$DRAIN_PY" "drain wrote no log"
