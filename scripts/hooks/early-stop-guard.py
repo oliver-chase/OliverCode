@@ -5,7 +5,8 @@ The hook is stdlib Python
 and uses a deterministic regex with no model call: it looks at only
 the closing sentence of the last assistant turn for future-intent language
 ("I'll implement X", "let me build Y") with no tool call and no question to the
-user, and asks the session to continue.
+user, and asks the session to continue. It also sends back a turn that hands the owner a step
+no tool call in the session ran and saw refused (HANDOFF_REASON).
 
 Fails open on anything it cannot parse -- a hook that blocks a legitimate stop
 because of its own bug is worse than a missed catch.

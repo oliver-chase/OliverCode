@@ -26,9 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import repo_gates  # noqa: E402
 from lib import policy  # noqa: E402
 
-# The whole command is tokenized once, so a separator inside a quoted message stays part of
-# that message; splitting on the raw text first dropped any commit whose message held a
-# `;`, `|` or `&&`, which is most of them.
 # git's global options whose value is the next word; read as a subcommand, the value hid the commit.
 GLOBAL_VALUE_OPTIONS = {"--git-dir", "--work-tree", "--namespace", "--super-prefix"}
 
