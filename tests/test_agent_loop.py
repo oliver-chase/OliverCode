@@ -379,17 +379,18 @@ class TestExitOne(unittest.TestCase):
         self.loop(Scripted(stopped, {**reply("committed"), "cost_usd": report}), review_mode="none")
         return [r["cost_usd"] for r in self.rows()]
 
-    def test_a_resume_after_the_turn_limit_records_only_what_it_added(self):  # #1759
-        first, second = self.costs(2.00, 2.30)
-        self.assertEqual(2.00, first)
-        self.assertAlmostEqual(0.30, second)
-        self.assertAlmostEqual(2.30, agent_loop.logged_spend("story-1", "o/r"))
-
-    def test_a_resume_after_the_time_limit_records_the_reported_cost(self):  # #1759
-        self.assertEqual([None, 2.30], self.costs(model.ModelTimeout("slow", "c1"), 2.30))
-
-    def test_a_report_below_the_earlier_cost_is_recorded_as_reported(self):  # #1759
-        self.assertEqual([2.00, 0.30], self.costs(2.00, 0.30))
+    def test_a_resume_records_only_what_it_added_or_the_report_as_reported(self):  # #1759
+        cases = (
+            # stopped cost, report, the two rows' costs: a turn limit records what the resume added, a time limit (no cost) the report, a lower report as reported
+            (2.00, 2.30, [2.00, 0.30]),
+            (model.ModelTimeout("slow", "c1"), 2.30, [None, 2.30]),
+            (2.00, 0.30, [2.00, 0.30]),
+        )
+        for stopped, report, expected in cases:
+            with self.subTest(report=report):
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)  # an earlier case's rows would count
+                self.assertEqual(expected, [None if c is None else round(c, 2) for c in self.costs(stopped, report)])
+                self.assertAlmostEqual(2.30, agent_loop.logged_spend("story-1", "o/r"))
 
     def test_a_round_that_resumes_nothing_records_its_cost(self):  # #1759
         capped = {**reply("", code=1), "stop": "max_turns", "cost_usd": 2.00}
@@ -857,13 +858,6 @@ class TestLoop(unittest.TestCase):
             with self.subTest(size=size, labels=labels, files=files, priority=priority):
                 self.assertEqual((model_name, reason), agent_loop.route(size, labels, files, priority))
 
-    def test_a_small_story_touching_landing_claims_gates_or_hooks_or_a_p0_starts_on_the_middle_model(self):
-        for files, priority in ((["scripts/lib/cmd_land.py"], "P2"), (["scripts/lib/cmd_drain.py"], "P2"), (["scripts/lib/agent_loop.py", "docs/RULES.md"], "P2"),
-                                (["scripts/lib/log_action.py"], "P2"), (["skills/backlog/scripts/complete_story.py"], "P2"), (["core/hooks/guard.py"], "P2"),
-                                (["scripts/hooks/gh_guard.py"], "P2"), (["scripts/lib/policy.py"], "P2"), ([], "P0")):
-            with self.subTest(files=files, priority=priority):
-                self.assertEqual("sonnet", agent_loop.route("S", files=files, priority=priority)[0])
-
     def test_only_medium_or_larger_design_p0_or_risky_stories_get_a_fresh_reader(self):
         self.assertEqual("none", agent_loop.review_mode("S", files=["docs/RULES.md"], priority="P2"))
         self.assertEqual("full", agent_loop.review_mode("S", files=["scripts/hooks/gh_guard.py"], priority="P2"))
@@ -871,10 +865,15 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("full", agent_loop.review_mode("M", files=["docs/RULES.md"], priority="P2"))
         for label in ("design", "security"):
             self.assertEqual("full", agent_loop.review_mode("XS", labels=[{"name": label}], priority="P2"))
-        for name in ("policy", "main_checkout", "placement", "repo_gates", "repo_state", "gh_budget"):
-            with self.subTest(name=name):
-                self.assertEqual("full", agent_loop.review_mode("S", files=[f"scripts/lib/{name}.py"], priority="P2"))
         self.assertEqual("none", agent_loop.review_mode("S", files=["skills/x/policy.py"], priority="P2"))
+
+    def test_a_named_risky_path_is_risky_and_a_look_alike_is_not(self):
+        for path in ("scripts/lib/cmd_land.py", "scripts/lib/cmd_drain.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py",
+                     "core/hooks/guard.py", "scripts/hooks/gh_guard.py", "scripts/lib/policy.py", "scripts/lib/main_checkout.py", "scripts/lib/placement.py",
+                     "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py"):
+            with self.subTest(path=path):
+                self.assertEqual([path], agent_loop.risky_paths([path]))
+        self.assertEqual([], agent_loop.risky_paths(["skills/x/policy.py"]))
 
     def test_a_small_story_moves_up_one_level_after_a_second_failed_validation(self):
         run = Scripted(reply(), reply(), reply(), reply("PASS"))
@@ -1083,15 +1082,11 @@ class TestLoop(unittest.TestCase):
         rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
-    def test_the_reader_gets_its_own_system_prompt_and_no_builder_rules(self):
-        run, seen = self.reader_seen()
-        agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
-        self.assertEqual(agent_loop.READER_SYSTEM, seen["system"])
-
     def test_the_reader_can_read_and_search_and_is_told_to_check_a_doubt_first(self):
         """#1079: a one-turn reader with no tool call held #1024 for a helper it could not look up."""
         run, seen = self.reader_seen()
         agent_loop.review("the story", self.repo, "s1", "gate", run=run, say=lambda *_: None)
+        self.assertEqual(agent_loop.READER_SYSTEM, seen["system"])
         self.assertGreaterEqual(seen["max_turns"], 10)
         for tool in ("Read", "Grep", "Glob"):
             self.assertIn(tool, seen["allowed_tools"])
