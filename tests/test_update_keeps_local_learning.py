@@ -26,6 +26,23 @@ def write(root, rel, text):
     (root / rel).write_text(text)
 
 
+def run_update(clone, install=None):
+    """Run `olivercode update` on clone: git runs for real, `install(clone)` runs in-process when given, and every other command is a no-op.
+    Returns (exit code, output, commands run)."""
+    ran, real_run = [], subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if argv[0] == "git":
+            return real_run(argv, **kwargs)
+        ran.append(argv[-1])
+        if install and argv[-1] == "install":
+            install(clone)
+        return mock.Mock(returncode=0)
+    with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
+        code, out = quiet(cmd_fleet.command_update, clone)
+    return code, out, ran
+
+
 class Checkout(unittest.TestCase):
     """An origin with one shipped skill, this device's clone of it, and an isolated home."""
 
@@ -44,8 +61,7 @@ class Checkout(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.ohome)}),
                       mock.patch("lib.repo_gates.hook_templates"),
                       mock.patch("lib.repo_gates.has_gates", return_value=False)):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
 
     def release(self, rel, text):
         """Push a new shipped commit to origin, as a release does."""
@@ -58,18 +74,7 @@ class Checkout(unittest.TestCase):
         return quiet(cmd_install.command_install, self.clone)
 
     def update(self):
-        """Run `olivercode update` on the clone: git runs for real, install runs in-process, sync-hooks is a no-op."""
-        calls, real_run = [], subprocess.run
-
-        def fake_run(argv, **kwargs):
-            if argv[0] == "git":
-                return real_run(argv, **kwargs)
-            calls.append(argv[-1])
-            if argv[-1] == "install":
-                cmd_install.command_install(self.clone)
-            return mock.Mock(returncode=0)
-        with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-            code, out = quiet(cmd_fleet.command_update, self.clone)
+        code, out, calls = run_update(self.clone, cmd_install.command_install)
         return code, calls, out
 
 

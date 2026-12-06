@@ -1,16 +1,14 @@
 """`olivercode update` saves the old main and realigns when origin rewrote its history, and moves a
 steady copy on the stable tag to the tag it names."""
 
-import contextlib
-import io
 import re
 import subprocess
 import unittest
 from unittest import mock
 
 from _support import temp_dir
-from test_update_keeps_local_learning import git  # noqa: E402  (puts scripts/ on the path)
-from lib import cmd_fleet, update_state  # noqa: E402
+from test_update_keeps_local_learning import git, run_update  # noqa: E402  (puts scripts/ on the path)
+from lib import update_state  # noqa: E402
 
 
 class RewrittenRemote(unittest.TestCase):
@@ -62,20 +60,8 @@ class StableCheckout(unittest.TestCase):
         git(self.origin, "tag", "-f", "stable", "main")
 
     def run_update(self):
-        """command_update with install and sync-hooks stubbed; the git calls run for real. Returns (exit code, output, commands run)."""
-        ran, out = [], io.StringIO()
-        real_run = subprocess.run
-
-        def fake_run(argv, **kwargs):
-            if argv[0] == "git":
-                return real_run(argv, **kwargs)
-            ran.append(argv[-1])
-            return mock.Mock(returncode=0)
-        with mock.patch("lib.update_state.rewritten", return_value=False), \
-                mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run), \
-                contextlib.redirect_stdout(out):
-            code = cmd_fleet.command_update(self.clone)
-        return code, out.getvalue(), ran
+        with mock.patch("lib.update_state.rewritten", return_value=False):
+            return run_update(self.clone)
 
     def test_the_tag_moved_checks_out_the_new_commit_runs_install_and_names_both_versions(self):
         self.move_stable_tag_to_main()
