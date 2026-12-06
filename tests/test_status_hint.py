@@ -33,9 +33,11 @@ def run_in_process(case, data, **env):
 
 
 def run_as_process(case, data, **env):
-    """Start the real hook script as its own process on `data` and return its stdout, asserting its exit code and error output."""
+    """Start the real hook script as its own process on `data` (a str is sent as it is, anything else as JSON) and return its stdout,
+    asserting its exit code and error output."""
     script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-    done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=dict(os.environ, **env))
+    text = data if isinstance(data, str) else json.dumps(data)
+    done = subprocess.run([sys.executable, script], input=text, capture_output=True, text=True, env=dict(os.environ, **env))
     case.assertEqual((0, ""), (done.returncode, done.stderr))
     return done.stdout
 
@@ -50,6 +52,7 @@ class NewThread(unittest.TestCase):
             for prompt in ("we need to go back to olivercode", STARTED):
                 data = {"prompt": prompt, "session_id": "B", "cwd": str(REPO_ROOT), "transcript_path": str(home / "absent.jsonl")}
                 self.assertEqual("", run_as_process(self, data, CLAUDE_CODE_HOST_SESSION_ID="app-B"), prompt)
+            self.assertEqual("", run_as_process(self, "not json"), "bad input fails open")
         self.assertEqual([], [p.name for p in home.glob("thread-*")])
 
 

@@ -162,15 +162,6 @@ class TestUpdateNotice(unittest.TestCase):
         self.addCleanup(env.stop)
         os.environ.pop("OLIVERCODE_HEADLESS", None)
 
-    def test_the_update_line_also_reaches_the_user_as_a_system_message(self):
-        line = "3 OliverCode updates are available. Run `olivercode update`."
-        out = session.payload(["OliverCode session check: " + line], [line])
-        self.assertEqual(line, out["systemMessage"])
-        self.assertIn(line, out["hookSpecificOutput"]["additionalContext"])
-        self.assertNotIn("systemMessage", session.payload(["OliverCode session check: other"], ["other"]))
-        inside = "Run `git checkout main`, then run `olivercode update`"  # a note that holds the command in its own text is not the update line
-        self.assertNotIn("systemMessage", session.payload([inside], [inside]))
-
     def commit(self, repo, name):
         (repo / name).write_text(name)
         git(repo, "add", name)
@@ -205,6 +196,9 @@ class TestUpdateNotice(unittest.TestCase):
     def test_stale_fetch_starts_one_background_fetch_a_day(self):
         fetch_head = self.checkout / ".git" / "FETCH_HEAD"
         fetch_head.write_text("")
+        with mock.patch.object(session, "start_fetch") as popen:  # a fresh fetch starts none
+            session.update_notes(self.checkout)
+        popen.assert_not_called()
         old = fetch_head.stat().st_mtime - 2 * 24 * 3600
         os.utime(fetch_head, (old, old))
         with mock.patch.object(session, "start_fetch") as popen:
@@ -218,12 +212,6 @@ class TestUpdateNotice(unittest.TestCase):
             session.start_fetch(self.checkout)
         self.assertEqual(popen.call_args.args[0][-2:], ["fetch", "--quiet"])
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
-
-    def test_fresh_fetch_starts_none(self):
-        (self.checkout / ".git" / "FETCH_HEAD").write_text("")
-        with mock.patch.object(session, "start_fetch") as popen:
-            session.update_notes(self.checkout)
-        popen.assert_not_called()
 
 
 class TestInstallNotice(unittest.TestCase):
@@ -257,6 +245,13 @@ class TestInstallNotice(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual([], self.notes())
         self.assertEqual(self.LINE, session.payload([self.LINE], [self.LINE])["systemMessage"])
+        update = "3 OliverCode updates are available. Run `olivercode update`."
+        out = session.payload(["OliverCode session check: " + update], [update])
+        self.assertEqual(update, out["systemMessage"])
+        self.assertIn(update, out["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("systemMessage", session.payload(["OliverCode session check: other"], ["other"]))
+        inside = "Run `git checkout main`, then run `olivercode update`"  # a note that holds the command in its own text is not the update line
+        self.assertNotIn("systemMessage", session.payload([inside], [inside]))
         for name in (*cmd_install.SETUP_FILES, "skills/two/SKILL.md"):
             with self.subTest(name):
                 cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))
@@ -400,18 +395,3 @@ class TestWatchGuard(unittest.TestCase):
         groups = claude_settings.merge({"hooks": {"PreToolUse": [old]}})["hooks"]["PreToolUse"]
         self.assertEqual(1, len(groups))
         self.assertIn("Monitor", groups[0]["matcher"].split("|"))
-
-
-class StatusHint(unittest.TestCase):
-    """The prompt hook adds nothing to a plain prompt."""
-
-    def setUp(self):
-        self.tmp = temp_dir(self)
-
-    def test_a_plain_prompt_gets_nothing_and_bad_input_fails_open(self):
-        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-        env = dict(os.environ, OLIVERCODE_HOME=str(self.tmp))
-        other = subprocess.run([sys.executable, script], input='{"prompt": "fix the parser bug"}', capture_output=True, text=True, env=env)
-        self.assertEqual((0, ""), (other.returncode, other.stdout))
-        bad = subprocess.run([sys.executable, script], input="not json", capture_output=True, text=True, env=env)
-        self.assertEqual(0, bad.returncode)
