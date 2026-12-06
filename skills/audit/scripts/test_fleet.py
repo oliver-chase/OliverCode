@@ -64,11 +64,9 @@ class FleetRoot(unittest.TestCase):
 
 
 class DescriptionWords(unittest.TestCase):
-    def test_quoted_and_folded_descriptions_count_the_same(self):
+    def test_quoted_folded_and_missing_descriptions_count_their_words(self):
         quoted = "---\nname: x\ndescription: \"One two three.\"\n---\n"
         folded = "---\nname: x\ndescription: >\n  One two three.\n---\n"
         self.assertEqual(_fleet.description_words(folded), 3)
         self.assertEqual(_fleet.description_words(quoted), 3)
-
-    def test_no_description_is_zero(self):
         self.assertEqual(_fleet.description_words("---\nname: x\n---\n"), 0)

@@ -75,19 +75,13 @@ class LedgerTest(unittest.TestCase):
             audit_ledger.main(["audit_ledger.py", str(root), "--mark", str(listing)])
         self.assertEqual(audit_ledger.pending(root), ["b.py"])
 
-    def test_a_ledger_path_deleted_from_head_is_named_as_gone_and_not_pending(self):
+    def test_a_file_deleted_from_head_is_named_as_gone_and_not_pending_and_leaves_the_ledger(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, list(audit_ledger.blobs(root)))
         subprocess.run(["git", "-C", str(root), "rm", "-q", "b.py"], check=True, capture_output=True, env=ENV)
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "rm"], check=True, capture_output=True, env=ENV)
         self.assertEqual(audit_ledger.gone(root), ["b.py"])
         self.assertEqual(audit_ledger.pending(root), [])
-
-    def test_a_deleted_file_leaves_the_ledger(self):
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        audit_ledger.mark(root, list(audit_ledger.blobs(root)))
-        subprocess.run(["git", "-C", str(root), "rm", "-q", "b.py"], check=True, capture_output=True, env=ENV)
-        subprocess.run(["git", "-C", str(root), "commit", "-qm", "rm"], check=True, capture_output=True, env=ENV)
         audit_ledger.mark(root, [])
         self.assertNotIn("b.py", audit_ledger.read_ledger(root))
 

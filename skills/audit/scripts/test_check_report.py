@@ -121,22 +121,16 @@ class ReportCheckTest(unittest.TestCase):
         with mock.patch.object(sys, "stdin", io.StringIO("- a finding\n")):
             self.assertEqual(1, check_report.main(["check_report.py", "-"]))
 
-    def test_a_whole_repo_report_fails_while_files_are_pending(self):
+    def test_pending_files_fail_the_whole_repo_report_unless_a_stopped_audit_defers_them_without_a_full_coverage_claim(self):
         from test_audit_ledger import repo
         import audit_ledger
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
         audit_ledger.mark(root, ["a.py"])
         self.assertTrue(any("1 files (1 lines)" in p for p in check_report.unread(root)))
-        audit_ledger.mark(root, ["b.py"])
-        self.assertEqual(check_report.unread(root), [])
-
-    def test_a_stopped_audit_passes_only_with_every_unread_file_deferred_and_no_full_coverage_claim(self):
-        from test_audit_ledger import repo
-        import audit_ledger
-        root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})
-        audit_ledger.mark(root, ["a.py"])
         self.assertEqual(check_report.unread(root, "Deferred: b.py, out of budget"), [])
         self.assertTrue(check_report.unread(root, "Deferred: c.py"))
         self.assertTrue(check_report.unread(root, "Deferred: b.py. Full coverage."))
         self.assertTrue(check_report.unread(root, "b.py was not read"))
         self.assertTrue(any("b.py" in p for p in check_report.unread(root, "Deferred: ab.py")))
+        audit_ledger.mark(root, ["b.py"])
+        self.assertEqual(check_report.unread(root), [])

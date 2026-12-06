@@ -43,12 +43,13 @@ def fields(lanes):
                        single("Area", ["Core"])]}
 
 
-class Tests(unittest.TestCase):
-    def setUp(self):
-        patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # these tests run the voice scan; the next class covers its absence
-        patcher.start()
-        self.addCleanup(patcher.stop)
+def setUpModule():
+    patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # the voice scan needs a voice file, which a clean home lacks; test_the_scan_is_skipped covers its absence
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
+
+class Tests(unittest.TestCase):
     def test_time_runs_the_repos_validation_once_and_reports_failure(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fleet_check.os, "getloadavg", return_value=(0, 0, 0)):
             repo = make_repo(tmp, {"scripts/validate.sh": "echo run >> ran.txt\n"})
@@ -99,11 +100,6 @@ class AloneBoard(unittest.TestCase):
 
 
 class Voice(unittest.TestCase):
-    def setUp(self):
-        patcher = mock.patch.object(fleet_check, "voice_configured", return_value=True)  # the scan runs only with a voice file, which a clean home lacks
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
     def test_the_scan_is_skipped_when_no_voice_file_is_configured(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp, {"A.md": "It is a guide, not a rule.\n"})
@@ -124,24 +120,21 @@ class Voice(unittest.TestCase):
             self.assertNotIn("docs/A.md:5", out)
 
     def test_a_quoted_phrase_list_is_not_contrast_framing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": 'Never use "not X, but Y" or "rather than" here.\nIt is fast rather than slow.\n'})
-            _, out = run(str(repo))
-            self.assertNotIn("A.md:1", out)
-            self.assertIn("A.md:2: contrast framing", out)
-        # The common forms: ", not a ..." and "not X but Y" without a comma.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": "It is a guide, not a rule.\nIt is not slow but fast.\nIt is fine.\n"})
-            _, out = run(str(repo))
-            self.assertIn("A.md:1: contrast framing", out)
-            self.assertIn("A.md:2: contrast framing", out)
-            self.assertNotIn("A.md:3", out)
-        # "and not the ..." is the same framing without a comma.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = make_repo(tmp, {"A.md": "It reads the scopes and not the remote URL.\nIt runs and nothing else.\n"})
-            _, out = run(str(repo))
-            self.assertIn("A.md:1: contrast framing", out)
-            self.assertNotIn("A.md:2", out)
+        # (text, lines flagged, lines not flagged): a quoted list is skipped; ", not a ...", "not X but Y" without a comma
+        # and "and not the ..." are flagged.
+        cases = (
+            ('Never use "not X, but Y" or "rather than" here.\nIt is fast rather than slow.\n', ["A.md:2: contrast framing"], ["A.md:1"]),
+            ("It is a guide, not a rule.\nIt is not slow but fast.\nIt is fine.\n",
+             ["A.md:1: contrast framing", "A.md:2: contrast framing"], ["A.md:3"]),
+            ("It reads the scopes and not the remote URL.\nIt runs and nothing else.\n", ["A.md:1: contrast framing"], ["A.md:2"]),
+        )
+        for text, flagged, clean in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                _, out = run(str(make_repo(tmp, {"A.md": text})))
+                for line in flagged:
+                    self.assertIn(line, out)
+                for line in clean:
+                    self.assertNotIn(line, out)
 
     def test_flags_title_case_headings_and_curly_quotes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -35,8 +35,10 @@ class DoneCheckTest(unittest.TestCase):
         return {n for n, ok, _ in results if not ok}
 
     def test_all_clear_with_a_recorded_verdict_is_done(self):
-        results = done_check.checks(repo("Sharing: portable\n"), run=fake({}))
-        self.assertEqual(self.names(results), set())
+        clean_voice = {"fleet_check": (0, "== Voice\nvoice: no violations found\n== Board\nboard: matches the baseline\n")}
+        for out in ({}, clean_voice):
+            with self.subTest(out=out):
+                self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 
     def test_missing_verdict_and_a_failing_validation_fail(self):
         results = done_check.checks(repo(), run=fake({"validate": (1, "boom\n")}))
@@ -47,15 +49,18 @@ class DoneCheckTest(unittest.TestCase):
                "sweep.py": (0, "unused-def  a.py:3  dead\n")}
         self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), {"voice and board", "sweep"})
 
-    def test_a_helper_crash_or_an_unread_board_fails_its_check(self):
+    def test_a_crashed_missing_or_traceback_helper_fails_its_check(self):
         trace = "Traceback (most recent call last):\n  File x\nKeyError: 'k'\n"
-        out = {"fleet_check": (1, "board: not checked (gh failed)\n"), "sweep.py": (1, trace), "portability.py": (1, trace)}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))),
-                         {"voice and board", "sweep", "portability"})
-
-    def test_a_sweep_traceback_ending_in_a_bare_exception_name_still_fails(self):
-        out = {"sweep.py": (0, "Traceback (most recent call last):\n  File x\nStopIteration\n")}
-        self.assertIn("sweep", self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))))
+        gone = (2, "python3: can't open file 'x.py'\n")
+        cases = (
+            ({"fleet_check": (1, "board: not checked (gh failed)\n"), "sweep.py": (1, trace), "portability.py": (1, trace)},
+             {"voice and board", "sweep", "portability"}),
+            ({"fleet_check": gone, "sweep.py": gone, "portability.py": gone}, {"voice and board", "sweep", "portability"}),
+            ({"sweep.py": (0, "Traceback (most recent call last):\n  File x\nStopIteration\n")}, {"sweep"}),
+        )
+        for out, failing in cases:
+            with self.subTest(out=out):
+                self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), failing)
 
     def test_a_sweep_row_for_a_path_with_a_space_matches_its_accepted_row(self):
         out = {"sweep.py": (0, 'orphan      "my dir/a.py"  nothing names it\n')}
@@ -76,11 +81,24 @@ class DoneCheckTest(unittest.TestCase):
         with unittest.mock.patch.object(done_check, "HYGIENE", root / "gone.py"):
             self.assertEqual({"board hygiene"}, self.names(done_check.checks(root, run=fake({}))))
 
-    def test_an_issue_with_both_owner_action_and_program_labels_is_listed_once_as_an_owner_action(self):
-        out = {"gh api": (0, "7\towner-action,program\n")}
-        detail = dict((n, d) for n, _, d in done_check.checks(repo("Sharing: portable\n"), run=fake(out)))["no open issue"]
-        self.assertIn("1 owner action(s)", detail)
-        self.assertNotIn("program item", detail)
+    def test_issue_labels_decide_the_no_open_issue_check(self):
+        # (listing, failing names, detail that must appear, detail that must not)
+        cases = (
+            ("12\tstory\n", {"no open issue"}, None, None),
+            ("150\towner-action,story\n", set(), "#150", None),
+            ("7\towner-action,program\n", set(), "1 owner action(s)", "program item"),
+            ("418\tprogram,epic\n419\tprogram\n", set(), "#418, #419", None),
+            ("418\tprogram\n12\tstory\n", {"no open issue"}, None, None),
+        )
+        for listing, failing, shown, hidden in cases:
+            with self.subTest(listing=listing):
+                results = done_check.checks(repo("Sharing: portable\n"), run=fake({"gh api": (0, listing)}))
+                self.assertEqual(self.names(results), failing)
+                detail = dict((n, d) for n, _, d in results)["no open issue"]
+                if shown:
+                    self.assertIn(shown, detail)
+                if hidden:
+                    self.assertNotIn(hidden, detail)
 
     def test_a_path_with_a_space_is_one_row_and_one_accepted_where(self):
         self.assertEqual([("home-path", "my dir/notes.md")], done_check.rows('home-path       "my dir/notes.md"  names x\n'))
@@ -97,12 +115,6 @@ class DoneCheckTest(unittest.TestCase):
     def test_a_prose_line_is_not_a_sharing_verdict(self):
         self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing portable tools are easy to clone.\n"), run=fake({}))))
 
-    def test_a_missing_helper_fails_its_check(self):
-        gone = (2, "python3: can't open file 'x.py'\n")
-        out = {"fleet_check": gone, "sweep.py": gone, "portability.py": gone}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))),
-                         {"voice and board", "sweep", "portability"})
-
     def test_a_personal_verdict_needs_its_reason(self):
         self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing: personal\n"), run=fake({}))))
         self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing: personal -\n- next line\n"), run=fake({}))))
@@ -113,10 +125,6 @@ class DoneCheckTest(unittest.TestCase):
         root = repo("Sharing: portable\n")
         (root / "package.json").write_text('{"scripts": {"check": "x"}}')
         self.assertEqual("npm run check", validation_command(root))
-
-    def test_the_clean_voice_line_that_fleet_check_prints_passes(self):
-        out = {"fleet_check": (0, "== Voice\nvoice: no violations found\n== Board\nboard: matches the baseline\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 
     def test_personal_verdict_only_counts_secrets(self):
         out = {"portability.py": (1, "personal-email  1-addresses  x\nhistory-secret  2-commits  y\nsignals: none\nportability: 2 blocker(s)\n")}
@@ -138,22 +146,6 @@ class DoneCheckTest(unittest.TestCase):
         out = {"issue view": (0, '{"state": "OPEN", "body": ""}'), "issue list": (0, "2\n")}
         results = done_check.checks(repo("Sharing: portable\n"), epics=[5], run=fake(out))
         self.assertEqual(self.names(results), {"epic #5 closed", "no open story under epic #5"})
-
-    def test_an_open_issue_fails_and_an_owner_action_passes_with_its_number(self):
-        open_one = {"gh api": (0, "12\tstory\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(open_one))), {"no open issue"})
-        owner = {"gh api": (0, "150\towner-action,story\n")}
-        results = done_check.checks(repo("Sharing: portable\n"), run=fake(owner))
-        self.assertEqual(self.names(results), set())
-        self.assertIn("#150", dict((n, d) for n, _, d in results)["no open issue"])
-
-    def test_a_program_issue_is_skipped_by_number_and_an_unlabeled_one_still_fails(self):
-        program = {"gh api": (0, "418\tprogram,epic\n419\tprogram\n")}
-        results = done_check.checks(repo("Sharing: portable\n"), run=fake(program))
-        self.assertEqual(self.names(results), set())
-        self.assertIn("#418, #419", dict((n, d) for n, _, d in results)["no open issue"])
-        mixed = {"gh api": (0, "418\tprogram\n12\tstory\n")}
-        self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(mixed))), {"no open issue"})
 
     def test_a_board_hygiene_finding_fails_when_the_repo_has_a_backlog_config(self):
         root = repo("Sharing: portable\n")
