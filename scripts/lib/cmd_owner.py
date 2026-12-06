@@ -136,12 +136,6 @@ def open_items() -> list[dict]:
     return [i for i in items() if i["status"] == "open"]
 
 
-def queue_denied(session: str, key: str, step: str, command: str, error: str, resolve: dict) -> dict | None:
-    """The one writer for a step the permission classifier denied: one open line per key, carrying the exact
-    command and the `resolve` check that closes it. Returns None when the key already has an open line."""
-    return add(session, step, command, error, extra={"key": key, "resolve": resolve}, key=key)
-
-
 def kind(item: dict) -> str:
     """The label before the first colon, e.g. "maintain branches:" is maintain-branches. The owner names a kind in `done KIND` and in standing rules."""
     return str(item.get("step", "")).split(":")[0].replace(" ", "-")
@@ -153,12 +147,6 @@ def _show(item: dict) -> str:
                 f"; session {item['session']}, {item['created'][:10]})")
     how = f"tried `{item['command']}`: {item['error']}" if item.get("command") else "a decision only the owner can make"
     return f"  #{item['id']} {item['step']} ({how}; session {item['session']}, {item['created'][:10]})"
-
-
-def resume_steps(item: dict) -> str:
-    """What the agent does once the owner says a prepared step is done: check the result, then carry on."""
-    check = item.get("check") or "the page in the tab or the service's API"
-    return f"Resume: check the result in {check}, then carry on with the work that waited on it: {item.get('after')}."
 
 
 def summary() -> str:
@@ -226,8 +214,9 @@ def command_owner(argv: list[str]) -> int:
         for item in found:
             close(item["id"], answer=answer or always or "")
             print(f"Closed owner step #{item['id']}")
-            if item.get("tab"):
-                print(resume_steps(item))
+            if item.get("tab"):  # what the agent does once the owner says a prepared step is done: check the result, then carry on
+                check = item.get("check") or "the page in the tab or the service's API"
+                print(f"Resume: check the result in {check}, then carry on with the work that waited on it: {item.get('after')}.")
             if answer:
                 from lib import settle_stopped  # it imports this module
                 settle_stopped.judge_answer({**item, "answer": answer})

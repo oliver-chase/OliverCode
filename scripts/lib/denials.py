@@ -69,7 +69,7 @@ def record(command: str, output: str, session: str = "", cwd: str = "") -> dict 
     key, step, cmd, resolve = found
     error = next((ln.strip() for ln in output.splitlines() if DENIED.search(ln)), "denied by the permission classifier")[:300]
     try:
-        return cmd_owner.queue_denied(session or SESSION, key, step, cmd, error, resolve)
+        return cmd_owner.add(session or SESSION, step, cmd, error, extra={"key": key, "resolve": resolve}, key=key)
     except ValueError:
         return None
 
