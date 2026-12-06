@@ -1,20 +1,17 @@
 """The code a drain shares from cmd_dispatch: the builder brief, the story's own comments, claims and the origin repo. No network."""
 
-import json
 import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_dispatch` finds _support
-from _support import REPO_ROOT, HomeCase, git, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 from lib import cmd_dispatch  # noqa: E402
 
-NOW = 1_800_000_000.0
 STORY = {"number": 77, "title": "Fixture story title", "state": "OPEN", "body": "Do the fixture thing.\nSecond line.\nFiles area: scripts/lib/x.py.",
          "labels": [{"name": "story"}], "comments": []}
 OWN = {"author_association": "OWNER"}
@@ -62,24 +59,10 @@ class TestForkOrigin(unittest.TestCase):
         subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
         return cmd_dispatch.origin_slug(repo, "o/r")
 
-    def test_a_config_naming_another_repo_reads_the_origin_remotes_repo(self):
-        self.assertEqual("me/my-fork", self.slug_for("git@github.com:me/my-fork.git"))
-
-    def test_a_config_matching_origin_is_used_as_before(self):
-        self.assertEqual("o/r", self.slug_for("https://github.com/O/R.git"))
-
-
-class TestOneBuilderPerStory(HomeCase):
-    """#710: a release comment frees a story that a session claimed."""
-    STAMP = "2027-01-15T07:59:00Z"  # inside two hours of NOW
-
-    def claimed(self, who="b1"):
-        return {**STORY, "comments": [{**OWN, "body": f"Claim\n- Session: {who}\n- Time: {self.STAMP}"}]}
-
-    def test_a_claim_released_by_comment_frees_the_story_for_the_next_look(self):
-        release = "Claim released\n- Session: b1\n- Reason: gone\n- Time: 2027-01-15T07:59:30Z"
-        story = {**self.claimed(), "comments": self.claimed()["comments"] + [{**OWN, "body": release}]}
-        self.assertEqual("", cmd_dispatch.live_claim("o/r", 77, story, NOW))
+    def test_the_origin_slug_reads_the_origin_remotes_repo(self):
+        for url, slug in (("git@github.com:me/my-fork.git", "me/my-fork"), ("https://github.com/O/R.git", "o/r")):
+            with self.subTest(url=url):
+                self.assertEqual(slug, self.slug_for(url))
 
 
 class TestFileExcerpts(unittest.TestCase):

@@ -18,8 +18,6 @@ sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from lib import cmd_dispatch, cmd_owner, gh_budget, local_config
 import log_action  # noqa: E402
 
-OWN = {"author_association": "OWNER"}
-
 
 def together(*jobs):
     """Run each job in its own thread and wait for all of them."""
@@ -136,6 +134,10 @@ class ClaimAuthors(StateCase):
             with self.subTest(later=later):
                 for holder in self.holders([self.claim(), self.row(later, "NONE")]):
                     self.assertTrue(holder.startswith("claimed by b1 at "), holder)
+
+    def test_an_own_release_frees_the_claim(self):
+        for holder in self.holders([self.claim(), self.row("Claim released\n- Session: b1")]):
+            self.assertEqual("", holder)
 
     def test_a_claim_past_the_first_page_is_read(self):
         for holder in self.holders([self.row("hello")] * 30, [self.claim()]):

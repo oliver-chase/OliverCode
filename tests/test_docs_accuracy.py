@@ -13,8 +13,7 @@ ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-iden
 def expected(variant: str) -> dict:
     """Each gate's printed number, or 'after N' for an unnumbered one, in a variant's built hook order."""
     numbered = [g for g in bh.VARIANTS[variant]["gates"] if g not in bh.UNNUMBERED]
-    out = {g: str(i + 1) for i, g in enumerate(numbered)}
-    return out
+    return {g: str(i + 1) for i, g in enumerate(numbered)}
 
 
 class TestDocsAccuracy(unittest.TestCase):

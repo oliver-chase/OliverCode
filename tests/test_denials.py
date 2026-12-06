@@ -35,6 +35,5 @@ class TestDeniedJob(HomeCase):
         self.assertEqual([], self.open_lines())
 
 
-
 if __name__ == "__main__":
     unittest.main()
