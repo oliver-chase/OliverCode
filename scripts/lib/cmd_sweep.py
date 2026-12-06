@@ -17,18 +17,13 @@ def _verify(config: Path) -> None:
 
 
 def boards() -> list[tuple[str, Path]]:
-    """(name, backlog config) for OliverCode, when its board has a config, one per Project."""
-    repos = [("OliverCode", OC_ROOT)]
-    found, seen = [], set()
-    for name, path in repos:
-        config = path / "docs" / "backlog-config.json"
-        try:
-            key = tuple(backlog_config(path)[k] for k in ("projectOwner", "projectNumber"))
-            _verify(config)
-        except (OSError, ValueError, KeyError, SystemExit):  # a config that names another repo's Project is never read (#687)
-            continue
-        if key not in seen:
-            seen.add(key)
-            found.append((name, config))
-    return found
+    """[(name, backlog config)] for OliverCode when its board has a config that verifies, else []."""
+    config = OC_ROOT / "docs" / "backlog-config.json"
+    try:
+        if not {"projectOwner", "projectNumber"} <= backlog_config(OC_ROOT).keys():
+            return []
+        _verify(config)  # a config that names another repo's Project is never read (#687)
+    except (OSError, ValueError, KeyError, SystemExit):
+        return []
+    return [("OliverCode", config)]
 

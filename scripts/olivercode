@@ -11,6 +11,7 @@ scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -39,7 +40,6 @@ from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks, command_update,
 )
 from lib.cmd_drain import command_drain  # noqa: E402
-from lib.cmd_version import command_docs_check  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
 from lib.cmd_limits import command_limits  # noqa: E402
@@ -56,6 +56,14 @@ from lib.cmd_repo import (
     command_policy, command_worktree,
 )  # noqa: E402
 from lib.local_config import OC_ROOT  # noqa: E402
+
+
+def command_docs_check() -> int:
+    """Run the managed docs check on this repo, so it cannot drift from the copy fleet repos get."""
+    spec = importlib.util.spec_from_file_location("docs_check", OC_ROOT / "core" / "templates" / "project" / "scripts" / "docs_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.main([str(OC_ROOT)])
 
 
 def main() -> int:

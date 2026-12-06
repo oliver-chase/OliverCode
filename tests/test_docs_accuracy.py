@@ -6,7 +6,7 @@ from _support import REPO_ROOT, load_script, temp_dir
 
 bh = load_script("scripts/build-hooks.py", "build_hooks_docs")
 docs_check = load_script("core/templates/project/scripts/docs_check.py", "docs_check_module")
-from lib import cmd_version  # noqa: E402  (load_script put scripts/ on the path)
+launcher = load_script("scripts/olivercode", "olivercode_launcher")
 ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers"}
 
 
@@ -41,7 +41,7 @@ class TestDocsAccuracy(unittest.TestCase):
         self.assertIn("frobnicate-widget", misses[0])
 
     def test_the_launcher_docs_check_passes_on_this_repo(self):
-        self.assertEqual(0, cmd_version.command_docs_check())
+        self.assertEqual(0, launcher.command_docs_check())
 
 
 if __name__ == "__main__":
