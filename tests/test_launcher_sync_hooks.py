@@ -1,4 +1,5 @@
-"""Direct tests for the launcher commands that had none: sync-hooks, bootstrap, and sync-hooks' commit step.
+"""Tests for the launcher's sync-hooks and bootstrap commands: the hooks and runner copies each writes into a repo, the removal
+of the validate.sh queue block, and the commit step.
 
 Every test runs against a scratch checkout and a scratch HOME. Nothing reaches the network, and
 git reads no machine config (tests/_support.py).
@@ -13,7 +14,7 @@ import unittest
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, quiet
+from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, ship_earlier_runner, quiet
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
@@ -55,24 +56,19 @@ class FleetCase(ScratchHome):
 
 class TestCommandSyncHooks(FleetCase):
     def test_a_private_repo_gets_the_private_variant_as_its_live_hook_and_a_hooks_path(self):
-        repo = scratch_repo(self.tmp / "vault")
-        (repo / ".githooks").mkdir()
-        shutil.copy(TEMPLATES / "pre-commit-private", repo / ".githooks" / "pre-commit-private")  # a leftover copy that holds no other check
-        code, out = self.sync({"vault": repo})
-        self.assertEqual(code, 0)
-        self.assertIn("[OK] vault: private-variant hook synced", out)
-        self.assertEqual(["commit-msg", "pre-commit", "pre-push"], sorted(p.name for p in (repo / ".githooks").iterdir()))
-        self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (TEMPLATES / "pre-commit-private").read_bytes())
-        self.assertTrue(os.access(repo / ".githooks" / "pre-commit", os.X_OK))
-        self.assertEqual(git(repo, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-        self.assertFalse((repo / ".githooks" / "pre-commit-private").exists())
-
-    def test_a_private_repo_outside_repo_root_is_synced_with_the_private_variant(self):
-        repo = scratch_repo(self.tmp / "elsewhere" / "notes")
-        _, out = self.sync({"notes": repo})
-        self.assertIn("[OK] notes", out)
-        self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(),
-                         (TEMPLATES / "pre-commit-private").read_bytes())
+        for name, path in (("vault", self.tmp / "vault"), ("notes", self.tmp / "elsewhere" / "notes")):  # notes sits outside the repo root
+            with self.subTest(name=name):
+                repo = scratch_repo(path)
+                (repo / ".githooks").mkdir()
+                shutil.copy(TEMPLATES / "pre-commit-private", repo / ".githooks" / "pre-commit-private")  # a leftover copy that holds no other check
+                code, out = self.sync({name: repo})
+                self.assertEqual(code, 0)
+                self.assertIn(f"[OK] {name}: private-variant hook synced", out)
+                self.assertEqual(["commit-msg", "pre-commit", "pre-push"], sorted(p.name for p in (repo / ".githooks").iterdir()))
+                self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (TEMPLATES / "pre-commit-private").read_bytes())
+                self.assertTrue(os.access(repo / ".githooks" / "pre-commit", os.X_OK))
+                self.assertEqual(git(repo, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
+                self.assertFalse((repo / ".githooks" / "pre-commit-private").exists())
 
     def test_a_private_repo_with_no_git_folder_is_skipped(self):
         _, out = self.sync({"notes": self.tmp / "nowhere"})
@@ -98,22 +94,17 @@ class TestCommandSyncHooks(FleetCase):
         self.assertFalse((self.fleet / "alpha" / ".githooks").exists())
 
     def test_the_queue_block_is_removed_and_nothing_else_in_validate_sh_changes(self):
-        repo = scratch_repo(self.fleet / "alpha")
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITH_BLOCK)
-        (repo / "scripts" / "validate.sh").chmod(0o755)
-        code, out = self.sync({"alpha": repo})
-        self.assertEqual(code, 0, out)
-        self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
-        self.assertTrue(os.access(repo / "scripts" / "validate.sh", os.X_OK))
-        self.assertNotIn(b"queue", (repo / "scripts" / "validate.sh").read_bytes())
-
-    def test_a_validate_sh_with_no_block_is_left_as_it_is(self):
-        repo = scratch_repo(self.fleet / "alpha")
-        (repo / "scripts").mkdir()
-        (repo / "scripts" / "validate.sh").write_bytes(VALIDATE_WITHOUT_BLOCK)
-        self.sync({"alpha": repo})
-        self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
+        for name, before in (("block", VALIDATE_WITH_BLOCK), ("no-block", VALIDATE_WITHOUT_BLOCK)):  # a file with no block stays as it is
+            with self.subTest(name=name):
+                repo = scratch_repo(self.fleet / name)
+                (repo / "scripts").mkdir()
+                (repo / "scripts" / "validate.sh").write_bytes(before)
+                (repo / "scripts" / "validate.sh").chmod(0o755)
+                code, out = self.sync({"alpha": repo})
+                self.assertEqual(code, 0, out)
+                self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
+                self.assertTrue(os.access(repo / "scripts" / "validate.sh", os.X_OK))
+                self.assertNotIn(b"queue", (repo / "scripts" / "validate.sh").read_bytes())
 
     def test_a_block_with_no_closing_fi_is_left_alone(self):
         self.assertIsNone(cmd_fleet._without_queue_block(b"# managed:validate-queue block\nif x; then\n  echo\n"))
@@ -234,7 +225,7 @@ class TestSyncHooksCommit(CommitCase):
 
     def test_a_repo_with_no_commits_is_skipped(self):
         repo = scratch_repo(self.fleet / "alpha")
-        code, out = self.sync()
+        _, out = self.sync()
         self.assertIn("alpha: not committed, the repo has no commits", out)
         self.assertEqual("", git(repo, "diff", "--cached", "--name-only").stdout)
 
@@ -630,16 +621,11 @@ class TestSyncHooksAdopted(FleetCase):
         self.hook_is(listed, "pre-commit-private")
 
     def with_runner(self, repo, text="# an older runner\n"):
-        """Give the fake OliverCode a history holding `text` as an earlier runner and the real runner as its copy, and the repo a
-        committed copy holding `text`, which is therefore a shipped version (#1645)."""
+        """Ship `text` as an earlier runner from the fake OliverCode, and give the repo a committed copy holding it, which is
+        therefore a shipped version (#1645)."""
         if not (self.oc / ".git").exists():
             scratch_repo(self.oc)
-        path = self.oc / "scripts" / "lib" / "smoke_runner.py"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship an earlier runner")
-        shutil.copy(RUNNER, path)
-        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship the runner")
+        ship_earlier_runner(self.oc, RUNNER, text)
         copy = repo / "scripts" / "smoke_runner.py"
         copy.parent.mkdir(exist_ok=True)
         copy.write_text(text)

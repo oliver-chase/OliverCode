@@ -140,6 +140,16 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True):
     return path
 
 
+def ship_earlier_runner(oc, current, text):
+    """Give the fake OliverCode a history holding TEXT as an earlier runner and CURRENT as its copy (#1645)."""
+    path = oc / "scripts" / "lib" / "smoke_runner.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    git(oc, "add", "-A"); git(oc, "commit", "-q", "--allow-empty", "-m", "Ship an earlier runner")
+    shutil.copy(current, path)
+    git(oc, "add", "-A"); git(oc, "commit", "-q", "--allow-empty", "-m", "Ship the runner")
+
+
 def load_script(relative, name=None):
     """Load a script under the repo root as a module, whether or not it ends in .py.
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, quiet, scratch_repo, ship_earlier_runner, temp_dir
 from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -865,15 +865,6 @@ class TestHookRepair(RepoRepairCase):
         cmd_fleet._install_hook_pair(repo, self.oc / "core" / "templates" / "project", private_repo=True)
         git(repo, "add", ".githooks"); git(repo, "commit", "-q", "--no-verify", "-m", "Add the hooks")
 
-    def ship_runner(self, text):
-        """OliverCode's history holds TEXT as an earlier runner, and the real runner as its current copy."""
-        path = self.oc / "scripts" / "lib" / "smoke_runner.py"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship an earlier runner")
-        shutil.copy(self.CURRENT, path)
-        git(self.oc, "add", "-A"); git(self.oc, "commit", "-q", "--allow-empty", "-m", "Ship the runner")
-
     def commit_runner(self, text):
         copy = self.mine / "scripts" / "smoke_runner.py"
         copy.parent.mkdir(exist_ok=True)
@@ -954,7 +945,7 @@ class TestHookRepair(RepoRepairCase):
 
     def test_an_earlier_shipped_runner_is_updated_and_committed_alone_citing_the_repair_story(self):
         self.install_current(self.mine)
-        self.ship_runner("# an earlier runner\n")
+        ship_earlier_runner(self.oc, self.CURRENT, "# an earlier runner\n")
         self.commit_runner("# an earlier runner\n")
         before = self.head(self.mine)
         text = self.text(repo_repair.check(self.cfg, True))
@@ -968,7 +959,7 @@ class TestHookRepair(RepoRepairCase):
 
     def test_a_runner_copy_that_matches_no_shipped_version_is_left_and_named(self):
         self.install_current(self.mine)
-        self.ship_runner("# an earlier runner\n")
+        ship_earlier_runner(self.oc, self.CURRENT, "# an earlier runner\n")
         self.commit_runner("# the owner's own runner\n")
         self.assertIn("matches no shipped copy", self.text(self.checked_unchanged()))
         self.assertEqual("# the owner's own runner\n", (self.mine / "scripts" / "smoke_runner.py").read_text())
