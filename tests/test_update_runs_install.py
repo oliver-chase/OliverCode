@@ -1,20 +1,13 @@
-"""`olivercode update` re-runs install after the pull.
-
-A pull can add a skill or a Claude Code hook, and only install links those into ~/.claude.
-Before update ran install, a second device pulled four new skills and had no link to them.
-"""
+"""`olivercode update` re-runs install after the pull, because only install links a pulled skill or hook into ~/.claude."""
 
 import json
 import os
 import unittest
 from unittest import mock
 
-from _support import load_script, quiet
-
-launcher = load_script("scripts/olivercode", "olivercode_update")
-
-from lib import agent_loop, cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
-from test_update_keeps_local_learning import Checkout, git, write  # noqa: E402
+from _support import quiet
+from test_update_keeps_local_learning import Checkout, git, write  # noqa: E402  (puts scripts/ on the path)
+from lib import agent_loop, cmd_fleet  # noqa: E402
 
 
 class UpdateRunsInstall(unittest.TestCase):
@@ -39,27 +32,25 @@ class UpdateRunsInstall(unittest.TestCase):
             calls.append("pull" if argv[:2] == ["git", "-C"] else argv[-1])
             return mock.Mock(returncode=codes[len(calls) - 1])
         with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(launcher.subprocess, "run", side_effect=fake_run):
-            return launcher.command_update(), calls
+                mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
+            return cmd_fleet.command_update(), calls
 
     def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
-        self.assertEqual(self.run_update([0, 0, 0, 0]), (0, ["pull", "install", "sync-hooks"]))
+        for codes, expected in (([0, 0, 0, 0], (0, ["pull", "install", "sync-hooks"])),
+                                ([1, 0, 0, 0], (1, ["pull"])),
+                                ([0, 1, 0, 0], (1, ["pull", "install", "sync-hooks"]))):
+            with self.subTest(codes=codes):
+                self.assertEqual(self.run_update(codes), expected)
 
     def test_install_and_sync_run_the_launcher_the_pull_updated_and_a_story_makes_the_hook_sync_commit(self):
         argvs = []
         with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(launcher.subprocess, "run",
+                mock.patch.object(cmd_fleet.subprocess, "run",
                                   side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
-            launcher.command_update(story="848")
+            cmd_fleet.command_update(story="848")
         self.assertTrue(all(a[1].endswith("scripts/olivercode") for a in argvs[1:]), argvs)
         sync = next(a for a in argvs if "sync-hooks" in a)
         self.assertEqual(sync[-3:], ["--commit", "--story", "848"])
-
-    def test_a_failed_pull_installs_nothing(self):
-        self.assertEqual(self.run_update([1, 0, 0, 0]), (1, ["pull"]))
-
-    def test_a_failed_install_fails_the_update_after_hooks_still_sync(self):
-        self.assertEqual(self.run_update([0, 1, 0, 0]), (1, ["pull", "install", "sync-hooks"]))
 
 
 class UpdateLeavesARow(Checkout):

@@ -125,21 +125,22 @@ class ScenarioTwoRefusesADirtyOrDivergedCheckout(Checkout):
         (self.clone / ".git" / "rebase-merge").mkdir()
         self.assertIn("rebase --abort", self.refused(git(self.clone, "rev-parse", "HEAD"), self.update()))
 
-    def test_commits_origin_lacks_are_refused_even_with_nothing_to_pull_and_the_branch_fix_is_named(self):
-        """An installed checkout that holds commits origin lacks is refused, so none of its commits is left on main (#785)."""
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
-        fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
-        self.assertIn("branch olivercode-local", fix)
-        self.assertIn("reset --keep origin/main", fix)
-        self.assertNotIn("push", fix)
-
-    def test_a_diverged_checkout_is_refused_and_a_fix_with_no_push_is_named(self):
-        """A local commit beside an ordinary release is not a rewrite, so it is refused and never moved unasked (#1032)."""
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
-        self.release("skills/shipped/SKILL.md", "shipped v2")
-        fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
-        self.assertIn("branch olivercode-local", fix)
-        self.assertNotIn("push", fix)
+    def test_local_commits_are_refused_with_or_without_a_release_and_the_branch_fix_works(self):
+        """A checkout holding commits origin lacks is refused, so none is left on main (#785), and a local commit beside a release is not a rewrite (#1032)."""
+        for release in (False, True):
+            with self.subTest(release=release):
+                git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#661)")
+                if release:
+                    self.release("skills/shipped/SKILL.md", "shipped v2")
+                fix = self.refused(git(self.clone, "rev-parse", "HEAD"), self.update())
+                self.assertIn("branch olivercode-local", fix)
+                self.assertIn("reset --keep origin/main", fix)
+                self.assertNotIn("push", fix)
+        mine = git(self.clone, "rev-parse", "HEAD")
+        subprocess.run(fix[len("Fix: "):], shell=True, check=True, capture_output=True, env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull})
+        self.assertEqual(git(self.clone, "rev-parse", "olivercode-local"), mine)
+        code, calls, out = self.update()
+        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]), out)
 
     def test_a_rewritten_origin_is_realigned_after_saving_the_old_main_to_a_backup_branch(self):
         """origin holds a replaced copy of the local commit, so update saves the old main and realigns (#1032)."""

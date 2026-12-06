@@ -58,21 +58,6 @@ class UntrackedFilesDoNotBlockTheUpdate(WithIgnore):
         self.assertEqual((self.clone / "skills" / "new" / "SKILL.md").read_text(), "mine")
 
 
-class AUserWhoCannotPushIsNotToldToPush(Checkout):
-    def test_the_refusal_moves_local_commits_to_a_local_branch_and_the_fix_works(self):
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "local work (#762)")
-        mine = git(self.clone, "rev-parse", "HEAD")
-        self.release("skills/shipped/SKILL.md", "shipped v2")
-        code, _, out = self.update()
-        self.assertEqual(code, 1)
-        fix = next(line for line in out.splitlines() if line.startswith("Fix: "))[len("Fix: "):]
-        self.assertNotIn(" push", fix)
-        subprocess.run(fix, shell=True, check=True, capture_output=True, env={**os.environ, **{"GIT_CONFIG_GLOBAL": os.devnull}})
-        self.assertEqual(git(self.clone, "rev-parse", "olivercode-local"), mine)
-        code, calls, out = self.update()
-        self.assertEqual((code, calls), (0, ["install", "sync-hooks"]), out)
-
-
 class AReleaseAddsADefault(unittest.TestCase):
     def test_the_saved_value_wins_and_only_a_missing_key_takes_the_default(self):
         cfg = temp_dir(self) / "local.json"

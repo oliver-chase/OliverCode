@@ -1,5 +1,5 @@
-"""`olivercode update` saves the old main and realigns when origin rewrote its history (#1032), and moves a
-steady copy on the stable tag to the tag it names (#1611)."""
+"""`olivercode update` saves the old main and realigns when origin rewrote its history, and moves a
+steady copy on the stable tag to the tag it names."""
 
 import contextlib
 import io
@@ -8,15 +8,9 @@ import subprocess
 import unittest
 from unittest import mock
 
-from _support import load_script, temp_dir
-
-launcher = load_script("scripts/olivercode", "olivercode_rewritten")
-from lib import update_state  # noqa: E402
-
-
-def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+from _support import temp_dir
+from test_update_keeps_local_learning import git  # noqa: E402  (puts scripts/ on the path)
+from lib import cmd_fleet, update_state  # noqa: E402
 
 
 class RewrittenRemote(unittest.TestCase):
@@ -78,13 +72,10 @@ class StableCheckout(unittest.TestCase):
             ran.append(argv[-1])
             return mock.Mock(returncode=0)
         with mock.patch("lib.update_state.rewritten", return_value=False), \
-                mock.patch.object(launcher.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run), \
                 contextlib.redirect_stdout(out):
-            code = launcher.command_update(oc_root=self.clone)
+            code = cmd_fleet.command_update(self.clone)
         return code, out.getvalue(), ran
-
-    def test_the_defect_is_gone_a_stable_checkout_is_not_refused(self):
-        self.assertIsNone(update_state.problem(self.clone))
 
     def test_the_tag_moved_checks_out_the_new_commit_runs_install_and_names_both_versions(self):
         self.move_stable_tag_to_main()
