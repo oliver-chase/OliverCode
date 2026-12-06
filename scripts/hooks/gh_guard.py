@@ -10,15 +10,10 @@ from __future__ import annotations
 
 import os
 import re
-import sys
+import shlex
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "lib"))
-import gh_budget  # noqa: E402
-import gitfiles  # noqa: E402
-import policy  # noqa: E402
-import shlex  # noqa: E402
+from lib import gh_budget, gitfiles, policy
 
 
 # OliverCode scripts that call gh themselves, which the hook cannot see inside.
@@ -161,7 +156,10 @@ WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("iss
                ("repo", "create"), ("repo", "delete"), ("repo", "edit"), ("repo", "archive"), ("repo", "rename"),
                ("workflow", "run"), ("workflow", "enable"), ("workflow", "disable"), ("run", "rerun"), ("run", "cancel"),
                ("label", "create"), ("label", "edit"), ("label", "delete"), ("secret", "set"), ("secret", "delete"),
-               ("variable", "set"), ("variable", "delete")}
+               ("variable", "set"), ("variable", "delete"),
+               ("project", "delete"), ("project", "close"), ("project", "field-delete"), ("project", "copy"), ("issue", "pin"),
+               ("issue", "unpin"), ("issue", "unlock"), ("issue", "develop"), ("pr", "lock"), ("pr", "update-branch"),
+               ("repo", "fork"), ("repo", "sync"), ("run", "delete")}
 WRITE_SCRIPTS = ("complete_story", "log_action", "backlog-setup")
 
 

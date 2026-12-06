@@ -13,9 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import gh_budget  # noqa: E402
-from lib import cmd_ghreplay  # noqa: E402
+from lib import cmd_ghreplay, gh_budget  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -596,7 +594,10 @@ class TestIsWrite(unittest.TestCase):
                   'gh api graphql -f query="mutation{ x }"', "gh api repos/o/r/issues/$(cat n) -X PATCH",
                   "gh api repos/o/r/issues/`cat n` -X PATCH", "gh api `cat path` -X PATCH", "bash -o pipefail -ec 'gh issue close 1'",
                   "bash <<EOF\ngh pr merge 1\nEOF", "gh api x -XDELETE", "gh api x -XPOST", "gh api x --field=k=v", "gh api x -fk=v",
-                  "gh project item-archive 1", "gh project link 1", "gh project field-create 1")
+                  "gh project item-archive 1", "gh project link 1", "gh project field-create 1",
+                  "gh project delete 1", "gh project close 4", "gh project field-delete 1", "gh project copy 1", "gh issue pin 3",
+                  "gh issue unpin 3", "gh issue unlock 3", "gh issue develop 3", "gh pr lock 3", "gh pr update-branch 3",
+                  "gh repo fork a/b", "gh repo sync", "gh run delete 9")
         reads = ("cat skills/backlog/scripts/log_action.py", "shasum scripts/complete_story.py", "gh -R o/r issue list", "gh release list", "gh repo view o/r", "gh pr view 3",
                  "gh workflow list", "gh label list", "gh api repos/o/r --method=GET", 'gh api graphql -f query="{ repository(owner: \\"o\\") { id } }"')
         self.assertEqual([], [c for c in writes if gh_guard.count_writes(c) != 1], "these should be writes")

@@ -14,8 +14,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import gh_budget  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib import gh_budget  # noqa: E402
 from gh_guard import count_writes, segments, uses_gh  # noqa: E402
 
 
