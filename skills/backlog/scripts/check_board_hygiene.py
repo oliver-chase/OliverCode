@@ -284,15 +284,13 @@ def verify_config(config, path):
     folder it sits in, which is what a fork inherits from the owner."""
     if placeholder_values(config):
         sys.exit(f"{path} still holds the example's placeholder values, so it names no Project. "
-                 "Fill in your own repo, Project and field IDs (the field-list command is in "
-                 "references/project-fields.md) and run again.")
+                 "Run `olivercode backlog-setup --apply` from your own repo.")
     named = f"{config['repoOwner']}/{config['repoName']}".lower()
     origin = origin_slug(Path(path).resolve().parent)
     if origin and origin != named:
         sys.exit(f"{path} names {config['repoOwner']}/{config['repoName']}'s Project, but this checkout's origin is "
                  f"{origin}, so this is a fork carrying the owner's config. Nothing was read or written. "
-                 "Copy shared/backlog-config.example.json to your own config, fill in your own Project, "
-                 "and pass that path.")
+                 "Run `olivercode backlog-setup --apply` from your own repo.")
 
 
 def verify_push_access(config):
@@ -316,11 +314,11 @@ def missing_lanes(config):
 
 def load_config(path):
     """The repo's backlog config. A missing path exits with one line that says where the file lives
-    and names the example a fork starts from. The example is never used as a live config."""
+    and names the `backlog-setup --apply` fix. The example is never used as a live config."""
     if path is None or not Path(path).is_file():
         sys.exit(f"backlog config not found ({path}). Pass --config with the path to docs/backlog-config.json "
-                 "of the repo whose board you check. A fork has no such file of its own: copy "
-                 "shared/backlog-config.example.json, fill in your own Project and pass that path. "
+                 "of the repo whose board you check. A fork has no such file of its own: "
+                 "run `olivercode backlog-setup --apply` from your own repo. "
                  "The example holds placeholders only, so nothing runs against it.")
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     verify_config(config, path)

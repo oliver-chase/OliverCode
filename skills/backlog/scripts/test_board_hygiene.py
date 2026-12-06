@@ -251,7 +251,7 @@ class ConfigLoading(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 bh.load_config(path)
             self.assertIn("--config", str(raised.exception))
-        self.assertIn("shared/backlog-config.example.json", str(raised.exception))
+        self.assertIn("backlog-setup --apply", str(raised.exception))
 
     def test_existing_file_loads(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -389,7 +389,7 @@ class ForkGuard(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 bh.load_config(self.write(tmp, self.REAL))
         self.assertIn("fork", str(raised.exception))
-        self.assertIn("backlog-config.example.json", str(raised.exception))
+        self.assertIn("backlog-setup --apply", str(raised.exception))
 
     def test_the_owners_own_checkout_loads_over_https_and_ssh(self):
         for origin in ("https://github.com/owner/Repo.git", "git@github.com:owner/repo.git"):
