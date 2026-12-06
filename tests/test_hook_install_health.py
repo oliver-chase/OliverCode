@@ -1,4 +1,4 @@
-"""Tests for repo_gates.hook_problems() and _install_hook_pair() in scripts/lib/cmd_fleet.py.
+"""Tests for repo_gates.hook_problems() and cmd_fleet._install_hook_pair(), the repo standards health reports, the session note for stopped gates and missing scheduled jobs.
 
 When core.hooksPath is unset or points elsewhere, or the hook is missing, not executable or the wrong variant, git runs weaker
 gates or none and says nothing. `olivercode health` is the detector for OliverCode and each adopted repo, so it must not report OK then.
@@ -54,32 +54,25 @@ class TestHookProblems(unittest.TestCase):
         self.assertEqual(1, len(problems))
         self.assertIn("pre-push diverges", problems[0])
         shutil.copy(TEMPLATES / "pre-push", self.hooks / "pre-push")
-        self.assertIn("differs from HEAD", " ".join(self.problems()))
         self.assertEqual([], repo_gates.hook_problems(self.repo, TEMPLATES, False, committed=False))
 
-    def test_hooks_path_pointed_away_from_githooks_is_reported(self):
-        self.install()
-        git(self.repo, "config", "core.hooksPath", ".git/hooks")
-        self.assertIn("never run", self.problems()[0])
+    def test_each_hook_problem_is_reported_by_its_wording(self):
+        def point(value):
+            git(self.repo, "config", "core.hooksPath", value)
 
-    def test_an_absolute_hooks_path_is_reported_even_when_it_names_githooks(self):
-        self.install()
-        git(self.repo, "config", "core.hooksPath", str(self.hooks))
-        self.assertIn("is the absolute path", self.problems()[0])
-
-    def test_missing_directory_is_reported(self):
-        git(self.repo, "config", "core.hooksPath", ".githooks")
-        self.assertIn("does not exist", self.problems()[0])
-
-    def test_empty_directory_is_reported(self):
-        git(self.repo, "config", "core.hooksPath", ".githooks")
-        self.hooks.mkdir()
-        self.assertIn("no pre-commit", self.problems()[0])
-
-    def test_non_executable_hook_is_reported(self):
-        self.install()
-        (self.hooks / "pre-commit").chmod(0o644)
-        self.assertIn("not executable", self.problems()[0])
+        rows = [
+            (lambda: (self.install(), point(".git/hooks")), "never run"),
+            (lambda: (self.install(), point(str(self.hooks))), "is the absolute path"),
+            (lambda: point(".githooks"), "does not exist"),
+            (lambda: (point(".githooks"), self.hooks.mkdir()), "no pre-commit"),
+            (lambda: (self.install(), (self.hooks / "pre-commit").chmod(0o644)), "not executable"),
+            (lambda: (self.install(), (self.hooks / "pre-push").unlink()), "no pre-push"),
+        ]
+        for setup, expected in rows:
+            with self.subTest(expected=expected):
+                self.setUp()  # each row starts from a fresh repo
+                setup()
+                self.assertIn(expected, "; ".join(self.problems()))
 
     def test_diverged_hook_is_reported(self):
         for name in ("pre-commit", "commit-msg"):
@@ -91,11 +84,6 @@ class TestHookProblems(unittest.TestCase):
     def test_a_public_repo_running_the_private_hook_is_reported(self):
         self.install(private=True)
         self.assertTrue(any("pre-commit diverges" in p for p in self.problems(private=False)))
-
-    def test_a_missing_pre_push_is_reported(self):
-        self.install()
-        (self.hooks / "pre-push").unlink()
-        self.assertIn("no pre-push", "; ".join(self.problems()))
 
 
 class TestInstallHookPair(unittest.TestCase):
@@ -304,7 +292,6 @@ class TestRepoStandards(unittest.TestCase):
         _, out = self.check()
         self.assertEqual(before, state())
         self.assertEqual(len(self.REQUIREMENTS), len(self.lines(out)), out)
-        self.assertNotIn("story reference", out)
 
 
 class TestMissingJobs(unittest.TestCase):

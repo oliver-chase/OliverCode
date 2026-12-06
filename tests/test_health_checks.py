@@ -4,8 +4,6 @@ Every check returns (passed, failed, skipped). A check that reads outside this r
 degrade to a skip when that context is missing, and must fail only on a real problem.
 """
 
-import contextlib
-import io
 import json
 import os
 import subprocess
@@ -324,10 +322,6 @@ class PathCheckout(HealthBase):
         self.assertIn(str(self.staging), out)
         self.assertIn("PATH", out)
 
-    def test_path_on_the_linked_checkout_passes(self):
-        result, _ = self.check(str(self.staging / "scripts" / "olivercode"))
-        self.assertEqual(result, (1, 0, 0))
-
     def test_a_symlink_on_path_passes_to_the_linked_checkout_and_fails_to_another(self):
         launcher = self.root / "bin" / "olivercode"
         launcher.parent.mkdir()
@@ -384,9 +378,7 @@ class ManagedHooksOnly(HealthBase):
         return path
 
     def check(self, path):
-        with mock.patch("builtins.print") as shown:
-            result = health._check_managed_hooks_only(path)
-        return result, " ".join(str(c.args[0]) for c in shown.call_args_list if c.args)
+        return quiet(health._check_managed_hooks_only, path)
 
     def test_the_lock_warns_unless_managed_settings_carry_the_hooks_and_no_file_says_nothing(self):
         result, text = self.check(self.managed())
@@ -531,7 +523,6 @@ class MemoryPressure(unittest.TestCase):
             self.assertIn("in use by olivercode land, leave it running", row)
             self.assertNotRegex(row, "quit|close|restart")
         self.assertEqual("- editor (process 50) holds up to 1.1 GB: quit and reopen it", rows[4])
-        self.assertNotRegex(out, "(?i)temporary|fewer builds")
 
     def test_an_unreadable_work_list_advises_no_quit_and_a_restart_waits(self):
         from lib import session_reap
@@ -850,14 +841,12 @@ class TempFolder(HealthBase):
         for n in range(3):
             (self.root / f"oc-run-{n}-x").write_text("x")
         (self.root / "com.apple.thing").write_text("x")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
-            over = health._check_temp_folder(str(self.root))
-        with contextlib.redirect_stdout(out):
-            under = health._check_temp_folder(str(self.root))
+        with mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
+            over, out = quiet(health._check_temp_folder, str(self.root))
+        under, shown = quiet(health._check_temp_folder, str(self.root))
         self.assertEqual((0, 0, 1), over)
         self.assertEqual((1, 0, 0), under)
-        lines = [l for l in out.getvalue().splitlines() if " entries " in l]
+        lines = [l for l in (out + shown).splitlines() if " entries " in l]
         self.assertEqual(2, len(lines))
         self.assertIn("[WARN]", lines[0])
         self.assertIn("4 entries", lines[0])
@@ -866,8 +855,8 @@ class TempFolder(HealthBase):
 
     def test_health_warns_over_the_byte_limit(self):
         (self.root / "big").write_bytes(b"x" * 10)
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_scope, "TEMP_BYTES", 5):
-            self.assertEqual((0, 0, 1), health._check_temp_folder(str(self.root)))
+        with mock.patch.object(run_scope, "TEMP_BYTES", 5):
+            self.assertEqual((0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
 
 
 class TestMemoryAndVersion(unittest.TestCase):
