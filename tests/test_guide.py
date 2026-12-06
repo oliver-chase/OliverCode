@@ -11,25 +11,15 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_guide, local_config  # noqa: E402
 
 
-class LocalFile(unittest.TestCase):
-    def save(self, values):
-        """Point the local config at a scratch file that holds VALUES, and return its path."""
-        path = temp_dir(self) / "olivercode.local.json"
-        path.write_text(json.dumps(values))
+class TestTour(unittest.TestCase):
+    def test_each_setting_reads_saved_or_default_and_no_value_is_printed(self):
+        path = temp_dir(self) / "olivercode.local.json"  # the local config holds these saved values
+        path.write_text(json.dumps({"privateRepos": {"sentinel-repo": "/sentinel/path"},
+                                    "timeZone": "Sentinel/Zone", "maxBuilders": None}))
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}))
-        return path
-
-
-class TestTour(LocalFile):
-    def _tour(self):
         code, text = quiet(cmd_guide.command_guide, REPO_ROOT, "tour")
         self.assertEqual(0, code)
-        return text.splitlines()
-
-    def test_each_setting_reads_saved_or_default_and_no_value_is_printed(self):
-        self.save({"privateRepos": {"sentinel-repo": "/sentinel/path"},
-                   "timeZone": "Sentinel/Zone", "maxBuilders": None})
-        lines = self._tour()
+        lines = text.splitlines()
         for key in local_config.DEFAULTS:
             state = "saved" if key in ("privateRepos", "timeZone", "maxBuilders") else "default"
             self.assertTrue(any(line.startswith(f"  {key} ({state}): ") for line in lines), key)

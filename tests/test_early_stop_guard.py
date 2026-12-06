@@ -24,7 +24,6 @@ guard = load_script("scripts/hooks/early-stop-guard.py", "early_stop_guard")
 REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
                 "whichever session made the edit before I start.")
-sys.path.insert(0, str(GUARD.parent.parent))
 
 
 def text(t):
@@ -39,6 +38,11 @@ def tool(name, payload):
 def result():
     return {"type": "user", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}
+
+
+def denied():
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
 
 
 def user(t):
@@ -128,33 +132,24 @@ class EarlyStopGuard(unittest.TestCase):
             self.assertTrue(self.blocks(user("x"), text(closing)), closing)
         self.assertFalse(self.blocks(user("x"), text("The report is done and saved to docs/report.md.")))
 
-    def test_a_copied_step_with_refusal_words_and_no_tool_call_blocks(self):
-        for closing in ("I ran `olivercode install` and it returned a permission error, so you need to run it yourself.",
-                        "The push failed with permission denied. Please add the deploy key to the repo settings."):
-            self.assertTrue(self.blocks(user("x"), text(closing)), closing)
-
-    def test_a_step_with_a_matching_refused_tool_call_passes(self):
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied,
-                                     text("`olivercode install` was refused with permission denied, so you need to run it in your terminal.")))
-
-    def test_a_step_whose_command_was_never_run_blocks_even_after_another_refusal(self):
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertTrue(self.blocks(user("x"), tool("Bash", {"command": "gh pr merge 5"}), denied,
-                                    text("You need to run `olivercode install` yourself, it needs permission.")))
-
-    def test_a_step_that_ran_and_succeeded_is_not_a_refusal(self):
-        self.assertTrue(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), result(),
-                                    text("Please run `olivercode install` yourself.")))
+    def test_a_step_that_names_a_command_is_judged_by_whether_that_command_was_refused(self):
+        # (the tool calls before the closing text, the closing text, whether the guard blocks)
+        for calls, closing, blocked in (
+                ([], "I ran `olivercode install` and it returned a permission error, so you need to run it yourself.", True),
+                ([], "The push failed with permission denied. Please add the deploy key to the repo settings.", True),
+                ([tool("Bash", {"command": "olivercode install"}), denied()],
+                 "`olivercode install` was refused with permission denied, so you need to run it in your terminal.", False),
+                ([tool("Bash", {"command": "gh pr merge 5"}), denied()],
+                 "You need to run `olivercode install` yourself, it needs permission.", True),
+                ([tool("Bash", {"command": "olivercode install"}), result()],
+                 "Please run `olivercode install` yourself.", True)):
+            with self.subTest(closing=closing):
+                self.assertEqual(blocked, self.blocks(user("x"), *calls, text(closing)))
 
     def test_an_owner_list_written_to_the_morning_file_needs_a_refused_call(self):
         write = tool("Write", {"file_path": "/x/state/morning.md", "content": "Owner steps: you need to run `olivercode install`."})
         self.assertTrue(self.blocks(user("x"), write, result(), text("The morning file is written.")))
-        denied = {"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Permission denied"}]}}
-        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied, write, result(),
+        self.assertFalse(self.blocks(user("x"), tool("Bash", {"command": "olivercode install"}), denied(), write, result(),
                                      text("The morning file is written.")))
 
     def test_a_handoff_that_asks_the_owner_is_not_blocked(self):

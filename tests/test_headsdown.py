@@ -20,8 +20,8 @@ session = load_script("scripts/hooks/session_check.py")
 
 
 class FakeProcess:
-    def __init__(self, pid=None):
-        self.pid, self.code = pid or os.getpid(), None
+    def __init__(self):
+        self.pid, self.code = os.getpid(), None
 
     def poll(self):
         return self.code
@@ -374,17 +374,13 @@ class TestKeepAwake(HeadsDownCase):
             self.assertEqual({}, cmd_headsdown.active(io.now()))
         return cmd_headsdown.read(), attempts
 
-    def test_a_run_that_died_is_ended_and_its_claim_released(self):
-        record, attempts = self.end_dead_run(FakeDrains(), lambda attempt: True, repos=self.repos[:1])
-        self.assertEqual(([5], None), (attempts, record["held_seconds"]))
-        self.assertIn("its process died", record["why"])
-        self.assertIsNotNone(record["ended"])
-
     def test_a_release_github_refuses_is_retried_three_times_then_left_to_the_timeout(self):
-        for refusals, calls in ((2, 3), (9, 4)):
+        for refusals, calls in ((0, 1), (2, 3), (9, 4)):  # a dead run's claim is released, then retried on each refusal
             with self.subTest(refusals=refusals):
                 record, attempts = self.end_dead_run(FakeDrains(), lambda attempt: attempt > refusals, repos=self.repos[:1])
                 self.assertEqual((calls, "#5 keeps its claim until the timeout" in record["why"]), (len(attempts), refusals > 3))
+                self.assertEqual(([5] * calls, None, True),
+                                 (attempts, record["held_seconds"], "its process died" in record["why"] and record["ended"] is not None))
 
     def test_no_caffeinate_runs_on_and_says_sleep_is_not_prevented(self):
         path = temp_dir(self)

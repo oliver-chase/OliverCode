@@ -60,10 +60,6 @@ class TestGate1Secrets(GateHarness):
         for path, content in files.items():
             self.stage(path, content)
 
-    def assertEachBlocked(self, out, paths):
-        for path in paths:
-            self.assertIn(f"BLOCKED: {path} matches secret pattern", out, f"{path} was not blocked; output:\n{out}")
-
     def test_clean_files_pass(self):
         self.stage_all(CLEAN)
         self.assertAllowed()
@@ -71,7 +67,8 @@ class TestGate1Secrets(GateHarness):
     def test_each_secret_file_and_no_clean_file_is_named(self):
         self.stage_all({**CLEAN, **SECRETS})
         out = self.assertBlocked("gate 1").stdout
-        self.assertEachBlocked(out, SECRETS)
+        for path in SECRETS:
+            self.assertIn(f"BLOCKED: {path} matches secret pattern", out, f"{path} was not blocked; output:\n{out}")
         for path in SECRETS:
             self.assertIn(f"  {path}:1\n", out)  # the location shows
         for value in (KEY, *CREDENTIALS.values()):
