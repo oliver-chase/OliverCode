@@ -15,7 +15,7 @@ python3 "$OC/skills/audit/scripts/portability.py" --skills <folder>
 python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 ```
 
-`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs. The checker covers the mechanical part of the rules `check_skill_structure.py --baseline` prints, and it reports each cache folder. Record the count of rows per rule. This is the before number.
+`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs. The checker's scope is set out in `SKILL.md`, and it reports each cache folder. Record the count of rows per rule. This is the before number.
 
 ## 3. Read the judgment rules
 
@@ -25,7 +25,7 @@ Read `SKILL.md`, each reference, each script and each config in the folder again
 - Rule 12: any skill with a config file, a dependency, a connector, a schedule or a first-run choice needs a setup mode that does each of those and is safe to run twice
 - Rules 4, 7, 9, 10, 11, 13, 14, 18, 19 and 20
 - Rule 15, the parts the checker does not run, which the rule in `SKILL.md` lists
-- What the scan cannot judge: names, account IDs, personal folders, fixed times, job labels, required variables, a config file with no example, connectors and first-run choices
+- What the scan cannot judge: the list in step 3 of `SKILL.md`
 
 A gap needs the file and line that show it, and a rule with no evidence has no gap. When a pass is read only, rule 10's remove-the-guard test cannot run: mark that rule `unknown` with the reason "not run", and run the test in step 6 for each test the repair adds.
 
@@ -50,7 +50,7 @@ Wait for the owner to say which fixes to apply. Apply only those, each as the ro
 
 ## 6. Check again
 
-Rerun the scan and the checker from step 2 for the after number. The scan must exit 0, or list each row it leaves. Then run the clean-room test from step 3 of `SKILL.md` under a temporary `HOME`: copy the skill alone into an empty skills folder, run its setup mode, then run its main script. Fix any failure the copy shows, with the owner's approval, and run it again.
+Rerun the scan and the checker from step 2 for the after number. The scan must exit 0, or list each row it leaves. Then run the clean-room test in step 3 of `SKILL.md`. Fix any failure the copy shows, with the owner's approval, and run it again.
 
 ## 7. Report
 
