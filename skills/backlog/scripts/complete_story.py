@@ -7,8 +7,7 @@ builder entry: every sub-issue closed, at least one as completed, each other one
 An open sub-issue, or a run output line starting `FAILED (`, refuses any close. With --report the story's work was already met and TEXT is
 the checked report: it needs no builder entry, always needs run output, and is refused while branch story/N holds a commit the default branch lacks (#1793). On a refusal it prints the reason and
 changes nothing. On success it finds the story's project item through the REST items list, posts TEXT as a
-comment and closes the issue through REST, then sets Status to Complete by the config's ids and archives the card (the only GraphQL
-calls, queued for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
+comment and closes the issue through REST, then sets Status to Complete by the config's ids and archives the card (the only GraphQL calls besides one one-issue lookup of the item when REST cannot read the whole board; the writes queue for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
 once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
 behind) and the hook entry or launchd job the story's files define or schedule is loaded; the evidence comment names that proof.
 After each close, and in the daily job, close_epics closes every finished epic (docs/RULES.md, "The backlog").
@@ -179,7 +178,7 @@ def job_scheduled(label):
     return (Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").is_file()
 
 
-def live_check(commits, oc, root, update=run_update, loaded=job_loaded, settings=None, scheduled=job_scheduled):
+def live_check(commits, oc, update=run_update, loaded=job_loaded, settings=None, scheduled=job_scheduled):
     """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded (#713).
 
     An installed checkout that is behind is updated once with `olivercode update`, then checked again. Proof names the
@@ -356,7 +355,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         return 1
     evidence = args.evidence
     if commits and is_olivercode(root):  # done means live: the installed checkout holds the work before the story closes
-        reason, proof = live(commits, oc or installed_root(), root)
+        reason, proof = live(commits, oc or installed_root())
         if reason:
             print(f"complete_story: #{args.story} not completed: {reason}", file=out)
             return 1
@@ -501,7 +500,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                 reason = next((r for c in commits if (r := pushed(c, root))), None) or rename_check.refusal(body, root)
                 evidence = epic_evidence(repo, subs)
                 if not reason and commits and is_olivercode(root):
-                    reason, proof = live(commits, oc or installed_root(), root)
+                    reason, proof = live(commits, oc or installed_root())
                     evidence = f"{evidence}\n\n{proof}"
                 if reason:
                     print(f"complete_story: {name} not completed: {reason}", file=err)

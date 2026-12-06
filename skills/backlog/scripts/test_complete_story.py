@@ -169,7 +169,7 @@ class CompleteStory(unittest.TestCase):
 
     def test_only_the_own_peoples_commit_is_checked_and_named(self):  # #1631
         checked, named = [], []
-        def live(commits, oc, root):
+        def live(commits, oc):
             named.extend(commits)
             return None, f"Live: installed checkout holds {', '.join(commits)}."
         with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
@@ -382,11 +382,11 @@ class CompleteStory(unittest.TestCase):
 
     def test_an_olivercode_story_closes_only_when_it_is_live_and_the_evidence_names_the_proof(self):
         with unittest.mock.patch.object(cs, "is_olivercode", lambda root: True):
-            code, text, calls = self.run_it("builder-only.json", live=lambda c, oc, root: ("the installed checkout lacks abc", None))
+            code, text, calls = self.run_it("builder-only.json", live=lambda c, oc: ("the installed checkout lacks abc", None))
             self.assertEqual(code, 1)
             self.assertIn("not completed: the installed checkout lacks abc", text)
             self.assertEqual([], [c for c in calls if "PATCH" in c or "-f body" in c])
-            code, _, calls = self.run_it("builder-only.json", live=lambda c, oc, root: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
+            code, _, calls = self.run_it("builder-only.json", live=lambda c, oc: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
             self.assertEqual(code, 0)
             self.assertTrue(any("Live: hook entry Stop wip_save.py" in c for c in calls))
 
@@ -671,7 +671,7 @@ class LiveCheck(unittest.TestCase):
 
     def test_a_commit_the_installed_checkout_holds_passes_and_is_named(self):
         c = self.commit("docs/a.md", "x")
-        reason, proof = cs.live_check([c], self.oc, self.oc, update=lambda oc: self.fail("no update needed"))
+        reason, proof = cs.live_check([c], self.oc, update=lambda oc: self.fail("no update needed"))
         self.assertIsNone(reason)
         self.assertIn(c[:10], proof)
 
@@ -679,14 +679,14 @@ class LiveCheck(unittest.TestCase):
         c = self.commit("docs/a.md", "x")
         self.git("reset", "-q", "--hard", "HEAD~1")
         updated = []
-        reason, _ = cs.live_check([c], self.oc, self.oc, update=lambda oc: (updated.append(oc), self.git("reset", "-q", "--hard", c)))
+        reason, _ = cs.live_check([c], self.oc, update=lambda oc: (updated.append(oc), self.git("reset", "-q", "--hard", c)))
         self.assertEqual(updated, [self.oc])
         self.assertIsNone(reason)
 
     def test_a_checkout_that_stays_behind_after_the_update_refuses_the_close(self):
         c = self.commit("docs/a.md", "x")
         self.git("reset", "-q", "--hard", "HEAD~1")
-        reason, proof = cs.live_check([c], self.oc, self.oc, update=lambda oc: None)
+        reason, proof = cs.live_check([c], self.oc, update=lambda oc: None)
         self.assertIn("even after `olivercode update`", reason)
         self.assertIsNone(proof)
 
@@ -694,29 +694,29 @@ class LiveCheck(unittest.TestCase):
         """An ahead checkout is refused before any update runs, and the refusal names its commits and the one fix (#785)."""
         self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "HEAD"))
         c = self.commit("docs/a.md", "x")
-        reason, proof = cs.live_check([c], self.oc, self.oc, update=lambda oc: self.fail("an ahead checkout is not updated"))
+        reason, proof = cs.live_check([c], self.oc, update=lambda oc: self.fail("an ahead checkout is not updated"))
         self.assertIn("origin/main lacks", reason)
         self.assertIn("t: docs/a.md", reason)  # the author name and subject of the commit it holds
         self.assertIn("branch olivercode-local", reason)
         self.assertIsNone(proof)
 
     def test_a_missing_installed_checkout_refuses_the_close(self):
-        reason, _ = cs.live_check(["a" * 40], None, self.oc)
+        reason, _ = cs.live_check(["a" * 40], None)
         self.assertIn("$OC", reason)
 
     def test_a_hook_story_needs_its_entry_in_settings_and_names_it(self):
         c = self.commit("scripts/hooks/wip_save.py", "x")
-        reason, _ = cs.live_check([c], self.oc, self.oc, settings=self.settings)
+        reason, _ = cs.live_check([c], self.oc, settings=self.settings)
         self.assertIn("wip_save.py is not in", reason)
         cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
-        reason, proof = cs.live_check([c], self.oc, self.oc, settings=self.settings)
+        reason, proof = cs.live_check([c], self.oc, settings=self.settings)
         self.assertIsNone(reason)
         self.assertIn("hook entry Stop wip_save.py", proof)
 
     def test_a_script_with_two_hook_entries_has_both_named(self):
         c = self.commit("scripts/hooks/gh_watch.py", "x")
         cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
-        reason, proof = cs.live_check([c], self.oc, self.oc, settings=self.settings)
+        reason, proof = cs.live_check([c], self.oc, settings=self.settings)
         self.assertIsNone(reason)
         self.assertIn("hook entry PostToolUse gh_watch.py", proof)
         self.assertIn("hook entry PostToolUseFailure gh_watch.py", proof)
@@ -724,34 +724,34 @@ class LiveCheck(unittest.TestCase):
     def test_a_job_story_needs_the_job_loaded_and_names_its_label(self):
         c = self.commit("scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\n'
                         'def schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, self.oc, loaded=lambda label: False, scheduled=lambda label: True)
+        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: False, scheduled=lambda label: True)
         self.assertIn("com.olivercode.demo-job is not loaded", reason)
-        reason, proof = cs.live_check([c], self.oc, self.oc, loaded=lambda label: label == "com.olivercode.demo-job", scheduled=lambda label: True)
+        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: label == "com.olivercode.demo-job", scheduled=lambda label: True)
         self.assertIsNone(reason)
         self.assertIn("launchd job com.olivercode.demo-job is loaded", proof)
 
     def test_a_label_listed_only_as_register_data_is_not_demanded(self):
         c = self.commit("scripts/lib/features.py", 'FEATURES = {"burndown": _job("com.olivercode.burndown")}\n')
-        reason, proof = cs.live_check([c], self.oc, self.oc, loaded=lambda label: self.fail(f"{label} is data, not a job"))
+        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is data, not a job"))
         self.assertIsNone(reason)
         self.assertNotIn("launchd job", proof)
 
     def test_a_job_built_inside_a_test_file_is_not_demanded(self):
         c = self.commit("skills/backlog/scripts/test_fake.py", 'launchd.schedule(True, "com.olivercode.fake-job", plist, "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, self.oc, loaded=lambda label: self.fail(f"{label} is a test fixture"))
+        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is a test fixture"))
         self.assertIsNone(reason)
 
     def test_a_plist_label_or_literal_schedule_call_is_demanded(self):
         c = self.commit("scripts/lib/cmd_plist.py", 'def plist():\n    return {"Label": "com.olivercode.plist-job"}\n'
                         'launchd.schedule(True, "com.olivercode.lit-job", plist, "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, self.oc, loaded=lambda label: label != "com.olivercode.plist-job", scheduled=lambda label: True)
+        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: label != "com.olivercode.plist-job", scheduled=lambda label: True)
         self.assertIn("com.olivercode.plist-job is not loaded", reason)
-        reason, _ = cs.live_check([c], self.oc, self.oc, loaded=lambda label: label != "com.olivercode.lit-job", scheduled=lambda label: True)
+        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: label != "com.olivercode.lit-job", scheduled=lambda label: True)
         self.assertIn("com.olivercode.lit-job is not loaded", reason)
 
     def test_a_job_the_owner_never_scheduled_is_not_demanded(self):
         c = self.commit("scripts/lib/cmd_job.py", 'launchd.schedule(True, "com.olivercode.maintain", plist, "a", "b")\n')
-        reason, proof = cs.live_check([c], self.oc, self.oc, loaded=lambda label: self.fail(f"{label} is not scheduled"), scheduled=lambda label: False)
+        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is not scheduled"), scheduled=lambda label: False)
         self.assertIsNone(reason)
         self.assertNotIn("launchd job", proof)
 
