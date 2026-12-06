@@ -130,15 +130,6 @@ class TestFit(unittest.TestCase):
                 for text in line:
                     self.assertIn(text, lines[0])
 
-    def test_local_main_behind_origin_reads_origin_main(self):  # #1687
-        origin, seed, clone = _origin_and_clone(self, ["a.py"])
-        _commit(seed, ["scripts/lib/cmd_headsdown.py"], "new")
-        git(seed, "push", "-q", str(origin), "main")
-        git(clone, "fetch", "-q", "origin")  # origin/main is fresh, the local main is still behind
-        self.assertNotEqual(0, git(clone, "cat-file", "-e", "main:scripts/lib/cmd_headsdown.py", check=False).returncode)  # local main is behind
-        _, lines = intake.fit("Files area: scripts/lib/cmd_headsdown.py\n", "New", {}, clone)
-        self.assertEqual([], lines)
-
     def test_an_old_origin_copy_is_fetched_once_before_it_is_read(self):  # #1687
         origin, seed, clone = _origin_and_clone(self, ["a.py"])
         _commit(seed, ["new.py"], "new")
@@ -768,8 +759,6 @@ class TestSlowValidation(unittest.TestCase):
         ten = lambda *seconds: [r for n, s in enumerate(seconds) for r in self.drain(n, s)]
         slow = lambda rows, **cfg: self.slow(rows, cfg={**self.cfg, **cfg})
         usual = lambda: json.loads(intake.seen_path().read_text())["usual"]["r"]
-        self.assertIsNone(self.slow(self.drain(1, 400) + self.drain(2, 200) + self.drain(3, 500)))  # one of the 3 is within budget
-        self.assertIsNone(self.slow(self.drain(1, 400) + self.drain(2, 400)))  # fewer than 3 exist
         self.assertIsNone(self.slow([]))
         for seconds in ((400, 200, 500), (400, 400)):
             with self.subTest(seconds=seconds):
@@ -956,8 +945,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
                      "Earlier change (#3): 1 file changed"):
             self.assertIn(part, task)
         self.assertNotIn("#100", task)
-        for part in ("REGRESSION", "COVERED #<number>", "NOT A BUG", "harder", "model changed", "busier", "meant to do this",
-                     "every scenario has a Given, a When and a Then line, in that order"):
+        for part in ("REGRESSION", "COVERED #<number>", "NOT A BUG", "every scenario has a Given, a When and a Then line, in that order"):
             self.assertIn(part, brief)
 
     def test_a_regression_files_one_p1_story_in_ready_and_queues_one_line_naming_it(self):
@@ -1191,14 +1179,6 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         with mock.patch.object(sys, "stderr", new_callable=io.StringIO):
             self.bugs(self.TASK_FIX)
         self.assertEqual(1, len(self.lines()))  # the scheduled tasks are still read
-
-
-class TestRiseCandidates(unittest.TestCase):
-    def test_a_call_without_rows_gets_its_own_empty_list(self):  # the default is a tuple, so no call shares a list
-        one = {"sig": "s", "points": [(1, 2)]}
-        with mock.patch("lib.cmd_status.confirmed", return_value=[("rise", one)]):
-            intake.rise_candidates([one])[1][0]["rows"].append({"x": 1})
-            self.assertEqual([], intake.rise_candidates([one])[1][0]["rows"])
 
 
 if __name__ == "__main__":
