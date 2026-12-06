@@ -119,6 +119,25 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
     return False
 
 
+def touched_tests(wt: Path, base: str) -> list[str]:
+    """The tests/test_*.py files a diff from `base` changes, and those that import a changed .py file. Empty when the diff has no .py file.
+    shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
+    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", base, "HEAD").stdout.split()
+    names = {Path(p).stem for p in changed if p.endswith(".py")}
+    found = []
+    for test in sorted(Path(wt, "tests").glob("test_*.py")):
+        rel = f"tests/{test.name}"
+        if rel in changed or any(re.search(rf"^\s*(?:from|import)\b.*\b{re.escape(n)}\b", test.read_text(encoding="utf-8", errors="replace"), re.M) for n in names):
+            found.append(rel)
+    return found
+
+
+def validate_tests(wt: Path, base: str) -> list[str]:
+    """The test files validation runs alone for a story, or [] so the full validation runs: when the repo's validation is not scripts/validate.sh,
+    or no test is touched. A run of them records no pass, so the landing still runs the full suite once."""
+    return touched_tests(wt, base) if agent_loop.validation_command(wt) == ["bash", "scripts/validate.sh"] else []
+
+
 def link_venv(main: Path, wt: Path) -> bool:
     """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter (#752) and
     dependencies (#1294). Returns True when it linked either. A repo without a folder, or a worktree that already has one, is left alone."""

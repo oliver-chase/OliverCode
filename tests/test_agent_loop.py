@@ -57,15 +57,19 @@ class TestValidateOnce(unittest.TestCase):
         self.script = self.repo / "scripts" / "validate.sh"
         self.script.write_text("exit 0\n")
 
-    def argv(self, code=0):
+    def argv(self, code=0, tests=()):
         ran = agent_loop.subprocess.CompletedProcess([], code, "ok", "")
         with mock.patch.object(agent_loop.run_scope, "run", return_value=ran) as run, mock.patch.object(agent_loop.validated, "record") as record:
-            agent_loop.validate(self.repo)
+            agent_loop.validate_code(self.repo, tests=tests)
         return run.call_args.args[0], record
 
     def test_a_pass_is_recorded_for_the_worktree_and_a_failure_is_not(self):
         self.assertEqual(1, self.argv()[1].call_count)
         self.assertEqual(0, self.argv(code=1)[1].call_count)
+        with self.subTest("touched tests alone run through the runner and record no pass, so landing runs the full suite"):
+            command, record = self.argv(tests=["tests/test_a.py"])
+            self.assertEqual([".", "tests/test_a.py"], command[-2:])
+            record.assert_not_called()
 
     def test_the_repo_validation_runs_directly_with_no_queue_in_front(self):
         self.assertEqual(["bash", "scripts/validate.sh"], self.argv()[0][:2])

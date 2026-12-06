@@ -116,13 +116,13 @@ def drain_env() -> dict:
     return {**os.environ, gh_budget.LANE_ENV: "drain"}
 
 
-def validate_twice(cwd: str | Path, story: int = 0) -> tuple[int, str]:
-    """agent_loop.validate_code, run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
-    code, tail = agent_loop.validate_code(cwd)
+def validate_twice(cwd: str | Path, story: int = 0, tests=()) -> tuple[int, str]:
+    """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
+    code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
     if code == agent_loop.TIMED_OUT:
         if story:
             print(f"#{story}: validation ran out of time and runs again.", flush=True)
-        code, tail = agent_loop.validate_code(cwd)
+        code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
     return code, tail
 
 
@@ -626,7 +626,7 @@ class Io:
             conflicts[:] = self.onto_base(cwd, n)
             if conflicts:  # this work cannot land, so no validation or reader is spent on it
                 return False, "\n".join([f"Not validated: the branch conflicts with {base} in these files:", *conflicts, cmd_land.MERGE_NOTE.format(base=base, n=n)])
-            code, tail = validate_twice(cwd, n)
+            code, tail = validate_twice(cwd, n, cmd_land.validate_tests(cwd, base))  # the landing runs the full suite once
             if code:
                 self.blame(tail, n)
             return code == 0, tail
