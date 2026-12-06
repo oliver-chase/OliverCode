@@ -30,10 +30,11 @@ def boom():
 
 class Isolated(unittest.TestCase):
     hook_env: dict = {}
+    points_floor = "0"
 
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": "0"})
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": self.points_floor})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -50,13 +51,6 @@ class TestLimitHold(Isolated):
 
 
 class TestWriteCap(Isolated):
-    def test_a_full_machine_stops_every_lane(self):
-        now = time.time()
-        # 14 seconds apart over the hour, so no minute holds more than the minute cap of 30 (#1685)
-        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 3500 + 14 * i) for i in range(250)})
-        for lane in ("", "drain"):
-            self.assertIn("This machine has made 250 GitHub writes", gh_budget.reserve_write(lane=lane))
-
     def test_a_share_set_above_the_machine_cap_stops_at_the_cap(self):
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 2), mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 5):
             self.assertEqual(["", ""], [gh_budget.reserve_write(lane="drain") for _ in range(2)])
@@ -71,12 +65,15 @@ class TestWriteFigures(Isolated):
 
     def test_the_machines_hour_is_250_and_the_second_write_is_refused_with_a_time(self):
         now = time.time()
-        self.seed([now - 3550 + 14 * i for i in range(249)])  # the newest is 78 seconds old, so none is in the minute
+        # 14 seconds apart over the hour (#1685), so no minute holds more than the cap of 30; the newest is 78 seconds old
+        self.assertEqual({""}, {gh_budget.reserve_write(now=now - 3550 + 14 * i) for i in range(249)})
         self.assertEqual("", gh_budget.reserve_write(now=now))
         why = gh_budget.reserve_write(now=now)
         self.assertIn("would pass the cap of 250", why)
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
         self.assertEqual(250, len(recorded_writes(self.home)))
+        for lane in ("", "drain"):
+            self.assertIn("This machine has made 250 GitHub writes", gh_budget.reserve_write(lane=lane))
 
     def test_the_drains_share_is_150_and_a_write_naming_no_lane_still_passes(self):
         now = time.time()
@@ -226,45 +223,34 @@ class TestCallCap(Isolated):
 
 
 class TestPointsReserve(Isolated):
-    def test_points_under_the_floor_hold_every_caller_until_the_reset(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            why = gh_budget.points_refusal(fetch=lambda: {"remaining": 120, "reset": time.time() + 600})
-        self.assertIn("120", why)
-
-    def test_points_above_the_floor_pass_and_every_call_reads_github(self):
-        calls = []
-        fetch = lambda: calls.append(1) or {"remaining": 4000, "reset": time.time() + 600}
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            self.assertEqual("", gh_budget.points_refusal(fetch=fetch))
-            self.assertEqual("", gh_budget.points_refusal(fetch=fetch))
-        self.assertEqual(2, len(calls))
+    points_floor = "500"
 
     def test_another_agents_spend_is_seen_on_the_next_call(self):
         readings = iter([{"remaining": 4000, "reset": time.time() + 600}, {"remaining": 120, "reset": time.time() + 600}])
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            self.assertEqual("", gh_budget.points_refusal(fetch=lambda: next(readings)))
-            self.assertIn("120", gh_budget.points_refusal(fetch=lambda: next(readings)))
+        self.assertEqual("", gh_budget.points_refusal(fetch=lambda: next(readings)))
+        self.assertIn("120", gh_budget.points_refusal(fetch=lambda: next(readings)))
+        self.assertEqual([], list(readings))  # both calls read GitHub, so no reading is left over
 
     def test_a_failed_read_uses_the_last_reading_under_a_minute_old(self):
         now = time.time()
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            gh_budget.points_refusal(fetch=lambda: {"remaining": 120, "reset": now + 600}, now=now)
-            self.assertIn("120", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL - 1))
-            self.assertEqual("", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL + 1))
+        gh_budget.points_refusal(fetch=lambda: {"remaining": 120, "reset": now + 600}, now=now)
+        self.assertIn("120", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL - 1))
+        self.assertEqual("", gh_budget.points_refusal(fetch=boom, now=now + gh_budget.POINTS_TTL + 1))
 
     def test_a_failed_read_with_no_reading_allows_the_call(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            self.assertEqual("", gh_budget.points_refusal(fetch=boom))
+        self.assertEqual("", gh_budget.points_refusal(fetch=boom))
 
-    def test_the_guard_denies_a_gh_call_when_the_cached_reading_is_low(self):
+    def low_reading(self):
         (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 50, "reset": time.time() + 600}))
         self.hook_env = {"OLIVERCODE_GH_POINTS_FLOOR": "500", "OLIVERCODE_GH_PROBE": "0"}  # PROBE 0 reads the saved reading, not a live gh call
+
+    def test_the_guard_denies_a_gh_call_when_the_cached_reading_is_low(self):
+        self.low_reading()
         out = self.hook(GUARD, {"tool_input": {"command": "gh issue list"}})
         self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
 
     def test_a_rest_call_passes_the_points_hold_that_stops_a_graphql_call(self):
-        (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 50, "reset": time.time() + 600}))
-        self.hook_env = {"OLIVERCODE_GH_POINTS_FLOOR": "500", "OLIVERCODE_GH_PROBE": "0"}  # PROBE 0 reads the saved reading, not a live gh call
+        self.low_reading()
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}, "tool_use_id": "t"}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
         self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}}))
@@ -463,6 +449,8 @@ class TestOnlyARealRefusalHolds(Isolated):
 
 
 class TestCostLog(Isolated):
+    points_floor = "500"
+
     def setUp(self):
         super().setUp()
         # The readings are cached for POINTS_TTL, so a zero TTL makes each call read the figures its test gives it.
@@ -500,14 +488,13 @@ class TestCostLog(Isolated):
         self.assertTrue(any(l.split()[:3] == ["0", "3", "s2"] for l in lines), lines)
 
     def test_a_session_over_its_share_is_held_while_others_are_active(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
-                gh_budget.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
-                gh_budget.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
-            self.assertIn("over its share", gh_budget.share_refusal("busy", now=110, fetch=self.points(2000)))
-            self.assertEqual("", gh_budget.share_refusal("quiet", now=110, fetch=self.points(2000)))
+        for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
+            gh_budget.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
+            gh_budget.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
+        self.assertIn("over its share", gh_budget.share_refusal("busy", now=110, fetch=self.points(2000)))
+        self.assertEqual("", gh_budget.share_refusal("quiet", now=110, fetch=self.points(2000)))
 
-    def test_a_rest_command_records_no_graphql_points_even_when_a_drain_spent_them(self):
+    def test_a_session_is_not_held_for_points_a_drain_spent(self):
         gh_budget.note_before("d", fetch=self.points(5000), now=100)
         gh_budget.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
         gh_budget.note_before("l", fetch=self.points(4000, rest=4900), now=102)
@@ -515,39 +502,29 @@ class TestCostLog(Isolated):
         rows = {r["session"]: r for r in gh_budget._read_rows(104, 3600)}
         self.assertEqual(0, rows["lead"]["points"])
         self.assertEqual(1000, rows["drain"]["points"])
-
-    def test_a_session_is_not_held_for_points_a_drain_spent(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            gh_budget.note_before("d", fetch=self.points(5000), now=100)
-            gh_budget.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
-            gh_budget.note_before("l", fetch=self.points(4000, rest=4900), now=102)
-            gh_budget.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
-            self.assertEqual("", gh_budget.share_refusal("lead", now=110, fetch=self.points(1500)))
+        self.assertEqual("", gh_budget.share_refusal("lead", now=110, fetch=self.points(1500)))
 
     def test_readings_from_two_counters_are_neither_charged_nor_held(self):
         """A drop between readings that name different resets came from two counters, so it is not spend and holds no session."""
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            gh_budget.note_before("c", fetch=self.points(4000, reset=1000), now=100)
-            gh_budget.note_after("c", "busy", "gh x", fetch=self.points(1000, reset=2000), now=101)  # 3000 down, another counter
-            gh_budget.note_before("q", fetch=self.points(2000, reset=2000), now=102)
-            gh_budget.note_after("q", "quiet", "gh x", fetch=self.points(1990, reset=2000), now=103)  # 10 down, the same counter
-            rows = {r["session"]: r["points"] for r in gh_budget._read_rows(104, 3600)}
-            self.assertEqual({"busy": 0, "quiet": 10}, rows)
-            self.assertEqual("", gh_budget.share_refusal("busy", now=110, fetch=self.points(1000, reset=2000)))
+        gh_budget.note_before("c", fetch=self.points(4000, reset=1000), now=100)
+        gh_budget.note_after("c", "busy", "gh x", fetch=self.points(1000, reset=2000), now=101)  # 3000 down, another counter
+        gh_budget.note_before("q", fetch=self.points(2000, reset=2000), now=102)
+        gh_budget.note_after("q", "quiet", "gh x", fetch=self.points(1990, reset=2000), now=103)  # 10 down, the same counter
+        rows = {r["session"]: r["points"] for r in gh_budget._read_rows(104, 3600)}
+        self.assertEqual({"busy": 0, "quiet": 10}, rows)
+        self.assertEqual("", gh_budget.share_refusal("busy", now=110, fetch=self.points(1000, reset=2000)))
 
     def test_spend_before_the_last_reset_does_not_count(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            # GitHub's hour last reset at 2000 and resets next at 5600, so the rows at 1500 are from the hour before.
-            for key, session, t, left in (("old", "busy", 1500, 2000), ("q", "quiet", 2100, 4990), ("new", "busy", 2200, 4990)):
-                gh_budget.note_before(key, fetch=self.points(5000), now=t - 1)
-                gh_budget.note_after(key, session, "gh x", fetch=self.points(left), now=t)
-            self.assertEqual("", gh_budget.share_refusal("busy", now=5000, fetch=self.points(2000, reset=5600)))
+        # GitHub's hour last reset at 2000 and resets next at 5600, so the rows at 1500 are from the hour before.
+        for key, session, t, left in (("old", "busy", 1500, 2000), ("q", "quiet", 2100, 4990), ("new", "busy", 2200, 4990)):
+            gh_budget.note_before(key, fetch=self.points(5000), now=t - 1)
+            gh_budget.note_after(key, session, "gh x", fetch=self.points(left), now=t)
+        self.assertEqual("", gh_budget.share_refusal("busy", now=5000, fetch=self.points(2000, reset=5600)))
 
     def test_one_active_session_may_use_the_whole_budget(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "500"}):
-            gh_budget.note_before("a", fetch=self.points(5000), now=100)
-            gh_budget.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
-            self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(400)))
+        gh_budget.note_before("a", fetch=self.points(5000), now=100)
+        gh_budget.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
+        self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(400)))
 
     def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
         gh_budget.note_before("a", fetch=self.points(5000), now=100)
@@ -819,7 +796,7 @@ class TestReplay(Isolated):
 
 
 class TestResourceHold(Isolated):
-    """The 2026-11-21 case: GraphQL at 0 while REST had 4892 calls left blocked every gh call until the reset (#669)."""
+    """The #669 fault: GraphQL at 0 while REST had 4892 calls left blocked every gh call until the reset."""
 
     def _graphql_out(self):
         self.hook(WATCH, {"tool_input": {"command": "gh issue close 783"},
