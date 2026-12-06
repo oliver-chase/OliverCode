@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record an agent action on its story as an issue comment. A builder entry is refused while its commit is not on origin/main (#533).
+"""Record an agent action on its story as an issue comment. A builder entry is refused while its commit is not on origin/main.
 
 Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (claim a story)
        log_action.py --config CONFIG --story N --check-claim   (prints "claimed by NAME at TIME" or "free")
@@ -51,7 +51,7 @@ def gh_api(args):
 
 
 def write_refusal(repo, folder=None, runner=gh_api):
-    """Why OliverCode writes no issue or comment in REPO (OWNER/NAME), or "" when it may (#1744): the origin of FOLDER, the config's folder, is
+    """Why OliverCode writes no issue or comment in REPO (OWNER/NAME), or "" when it may: the origin of FOLDER, the config's folder, is
     REPO in any host form and letter case, and the account can push to REPO. With no FOLDER only the push access is read."""
     own = "point origin at your own repo, then run `olivercode backlog-setup --apply`"
     if folder is not None:
@@ -75,7 +75,7 @@ def write_refusal(repo, folder=None, runner=gh_api):
 
 def commit_pushed(commit, root=None):
     """None when `commit` is on the repo's default branch at origin, or on the owner's engineBranch for an OliverCode checkout, in the checkout at `root`,
-    else the reason it is not (#533, #1012, #1330)."""
+    else the reason it is not."""
     git = ["git"] + (["-C", str(root)] if root else [])
     done = subprocess.run(git + ["branch", "-r", "--contains", commit], capture_output=True, text=True)
     if done.returncode != 0:
@@ -92,7 +92,7 @@ def commit_pushed(commit, root=None):
 
 
 def commit_names_story(commit, story, root=None):
-    """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit (#1011)."""
+    """None when the message of `commit` contains #STORY, else the reason it does not, so a close names its own commit."""
     git = ["git"] + (["-C", str(root)] if root else [])
     done = subprocess.run(git + ["log", "-1", "--format=%B", commit], capture_output=True, text=True)
     if done.returncode != 0:
@@ -103,7 +103,7 @@ def commit_names_story(commit, story, root=None):
 
 
 def own_people(row):
-    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build, or hold or free a claim (#1474, #1627, #1629)."""
+    """True when the repo's own people wrote this story or comment. Only their text may start or steer a build, or hold or free a claim."""
     return row.get("author_association") in OWN_PEOPLE
 
 
@@ -138,7 +138,7 @@ def _expired(claimed_at, now):
 
 def claim_status(repo, story, runner=gh_api, now=None):
     """'claimed by NAME at TIME' for a claim under two hours old with no later commit comment, else 'free'
-    (no claim, a stale claim or a claim followed by a commit). Only comments by the repo's own people count (#1629).
+    (no claim, a stale claim or a claim followed by a commit). Only comments by the repo's own people count.
     Reads comments over REST. Raises RuntimeError."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     done = runner([f"repos/{repo}/issues/{story}/comments?per_page=100", "--paginate", "--jq", ".[] | {body, author_association}"])

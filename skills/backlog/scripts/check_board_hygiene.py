@@ -38,7 +38,7 @@ REQUIRED_STATUSES = {lane for lane in kanban.load_baseline()["lanes"] if lane.lo
 
 
 def run_gh_soft(args):
-    """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback (#1310)."""
+    """A gh command's stdout, or None when it failed, so the issue list can fall back to the GraphQL command. A board read has no fallback."""
     result = subprocess.run(["gh"] + args, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
 
@@ -63,7 +63,7 @@ def load_items(config, use_cache=True):
 
 def fetch_items(config):
     """The board through REST (core budget). It never reads through `gh project item-list`, which spends the GraphQL
-    budget every agent shares (#1310)."""
+    budget every agent shares."""
     items = board_rest.project_items(config, run_gh_soft)
     return items if items is not None else sys.exit("the board could not be read over REST")
 
@@ -114,7 +114,7 @@ def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
 
 
 def status_drift(items, states, repo=None, finished="Complete"):
-    """The one drift rule (#853): [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
+    """The one drift rule: [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
     A closed issue's card not at `finished` closes, an open issue's card at `finished` reopens, an open issue with no card is added."""
     cards = {c["number"]: i.get("status") for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
     return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add") for n, s in sorted(states.items())
@@ -166,7 +166,7 @@ def check_duplicate_cards(items):
 
 def closed_as_not_planned(repo, number, runner):
     """True when GitHub records the issue as closed not planned. A duplicate is closed that way once its findings moved
-    to a surviving story, so it has no evidence comment by design (#1074). Raises RuntimeError on a failed read."""
+    to a surviving story, so it has no evidence comment by design. Raises RuntimeError on a failed read."""
     result = runner([f"repos/{repo}/issues/{number}", "--jq", ".state_reason"])
     if result.returncode != 0:
         raise RuntimeError((result.stderr or "gh api failed").strip())
@@ -176,8 +176,8 @@ def closed_as_not_planned(repo, number, runner):
 def check_close_gate(items, config, finished="Complete", runner=gh_api):
     """Every finished item of the config's own repo numbered at or above `closeGateFromIssue` has a comment, by the repo's
     own people, holding the line complete_story.py ends its evidence with. A story closed through the REST API, `gh issue close`
-    or the web has none, and skipped the QA, live and hook or job checks (#836). An issue closed as not planned is a
-    duplicate whose findings moved to a surviving story, so it needs no such comment, only a reason: its last own comment names a replacement story or a finding (#1074, #2043). A null or absent key switches the
+    or the web has none, and skipped the QA, live and hook or job checks. An issue closed as not planned is a
+    duplicate whose findings moved to a surviving story, so it needs no such comment, only a reason: its last own comment names a replacement story or a finding. A null or absent key switches the
     dimension off, and a failed read exits so a cut-short read can never pass as clean."""
     start = config.get("closeGateFromIssue")
     if start is None:
@@ -195,7 +195,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             continue
         try:
             not_planned = closed_as_not_planned(own, number, runner)
-            mine, why = cmd_dispatch.own_comments(runner, own, number)  # nobody else's close mark counts (#1630)
+            mine, why = cmd_dispatch.own_comments(runner, own, number)  # nobody else's close mark counts
             if why:
                 raise RuntimeError(why)
         except (RuntimeError, ValueError) as exc:

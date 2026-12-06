@@ -4,7 +4,7 @@
 The input is JSON: {"issues": [{"number": 42, "fields": {"status": "Ready"}}]}.
 Several callers append to ~/.olivercode/gh-project-queue.json under one lock; the caller that
 can run drains compatible work in one add mutation and update chunks of fifteen. The gh-replay job calls
-replay() once a hold ends, so work queued during the hold is sent without another caller (#1475).
+replay() once a hold ends, so work queued during the hold is sent without another caller.
 """
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def mutation_updates(cfg, updates):
 
 
 # GitHub's answer when a number is no issue in the repo, its card is archived, or a field or card ID no longer exists
-# in the Project (#1755), which no retry changes.
+# in the Project, which no retry changes.
 PERMANENT = re.compile(r"Could not resolve to an? (Issue|PullRequest)|Could not resolve to a node with the global id|"
                        r"NOT_FOUND|The item is archived and cannot be updated")
 
@@ -250,7 +250,7 @@ def report(result, out, err):
 
 
 def replay(runner=run_gh, out=sys.stdout, err=sys.stderr):
-    """The gh-replay job's share of the queue (#1475): once no hold is on, send every project's queued jobs as main does.
+    """The gh-replay job's share of the queue: once no hold is on, send every project's queued jobs as main does.
     A hold leaves them queued without a call. Returns the exit code."""
     if gh_budget.refusal():
         return 0
