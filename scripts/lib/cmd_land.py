@@ -128,7 +128,8 @@ def touched_tests(wt: Path, base: str) -> list[str]:
     found = []
     for test in sorted(Path(wt, "tests").glob("test_*.py")):
         rel = f"tests/{test.name}"
-        if rel in changed or any(re.search(rf"^\s*(?:from|import)\b.*\b{re.escape(n)}\b", test.read_text(encoding="utf-8", errors="replace"), re.M) for n in names):
+        text = test.read_text(encoding="utf-8", errors="replace") if names and rel not in changed else ""
+        if rel in changed or any(re.search(rf"^\s*(?:from|import)\b.*\b{re.escape(n)}\b", text, re.M) for n in names):
             found.append(rel)
     return found
 
@@ -379,6 +380,10 @@ def _test_functions(source: str) -> dict[str, tuple[int, int]] | None:
     return found
 
 
+def _answering(name: str, old: dict, new: dict) -> tuple[list[str], list[str]]:
+    return tuple([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
+
+
 def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str], dict[str, set[int]]]:
     """(the declared tests this commit deletes whole, {file: the base line numbers of the assertions in them}). A test is deleted whole
     when exactly one function on the base answers to its name, none in the commit does and the commit adds none of its bare name, so a test that
@@ -391,7 +396,7 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
         old, new = _test_functions(before), _test_functions(gitfiles.run(wt, "show", f"HEAD:{path}").stdout)  # a deleted file reads as empty
         if old is None or new is None:
             continue
-        was, left = ([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
+        was, left = _answering(name, old, new)
         if len(was) != 1 or left or any(q.split("::")[-1] == was[0].split("::")[-1] for q in new.keys() - old.keys()):
             continue
         first, last = old[was[0]]
@@ -420,7 +425,7 @@ def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[
         old, new = (_test_functions(gitfiles.run(wt, "show", f"{rev}:{path}").stdout) for rev in (since, "HEAD"))
         if old is None or new is None:
             continue
-        was, left = ([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
+        was, left = _answering(name, old, new)
         if len(was) != 1 or len(left) != 1:
             continue
         first, last = old[was[0]]
@@ -1050,10 +1055,6 @@ def _repo_name(wt: Path) -> str:
     return (main or wt).name
 
 
-def log_dir() -> Path:
-    return failure_log.home() / "land"
-
-
 @contextlib.contextmanager
 def _claim(lock: Path):
     """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid of the land that holds it. The kernel drops a
@@ -1119,8 +1120,7 @@ def command_land(argv: list[str]) -> int:
         print(USAGE)
         return 2
     wt, story = Path(argv[0]).resolve(), argv[1].lstrip("#")
-    folder = log_dir()
-    folder.mkdir(parents=True, exist_ok=True)
+    (folder := failure_log.home() / "land").mkdir(parents=True, exist_ok=True)
     began = _began(wt)
     key = f"{_repo_name(wt)}-{story}"
     path = folder / f"land-{key}.log"
