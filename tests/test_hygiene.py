@@ -78,10 +78,6 @@ class TestDeadWeight(Base):
         self.assertEqual(len(cmd_owner.items()), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStaleDocs(Base):
     def commit(self, repo, when, *paths):
         git(repo, "add", *paths)
@@ -103,3 +99,7 @@ class TestStaleDocs(Base):
         found = hygiene.stale_docs(repo)
         self.assertEqual(len(found), 1)
         self.assertIn("docs/A.md names run.sh", found[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
