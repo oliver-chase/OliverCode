@@ -10,10 +10,7 @@ from __future__ import annotations
 import shlex
 import subprocess
 from pathlib import Path
-try:
-    from lib import gitfiles
-except ImportError:  # loaded bare, with scripts/lib on the path
-    import gitfiles
+from lib import gitfiles
 
 LOCAL_BRANCH = "olivercode-local"
 

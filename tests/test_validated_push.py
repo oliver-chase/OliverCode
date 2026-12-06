@@ -100,15 +100,6 @@ class ValidatedPush(unittest.TestCase):
         self.assertIn("OLIVERCODE_ALLOW_UNVALIDATED_PUSH", result.stderr)
         self.assertIn("unvalidated", (self.home / "failures.log").read_text())
 
-    def test_the_override_log_entry_works_when_loaded_bare(self):
-        code = ("import sys, validated; from pathlib import Path\n"
-                "sys.exit(validated.check(Path(sys.argv[1]), sys.argv[2]))")
-        sha = self.git("rev-parse", "HEAD").stdout.strip()
-        env = {**self.env, "OLIVERCODE_ALLOW_UNVALIDATED_PUSH": "1", "PYTHONPATH": str(REPO_ROOT / "scripts" / "lib")}
-        done = subprocess.run([sys.executable, "-c", code, str(self.work), sha], env=env, capture_output=True, text=True, cwd=self.tmp)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("unvalidated", (self.home / "failures.log").read_text())
-
     def test_a_repo_without_the_writer_skips(self):
         (self.work / "scripts" / "validate.sh").write_text("echo other\n")
         self.git("add", "-A")

@@ -14,15 +14,8 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-try:
-    from lib import gitfiles
-except ImportError:  # loaded bare, with scripts/lib on the path
-    import gitfiles
-
-try:
-    from lib.failure_log import home, locked, write_private
-except ImportError:  # loaded bare, with scripts/lib on the path
-    from failure_log import home, locked, write_private
+from lib import failure_log, gitfiles
+from lib.failure_log import home, locked, write_private
 
 KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
@@ -104,10 +97,6 @@ def check(root: Path, sha: str) -> int:
         return 0
     if os.environ.get(OVERRIDE) == "1":
         print(f"{OVERRIDE}=1: pushing {sha[:12]} to main without a passing validation on record.", file=sys.stderr)
-        try:
-            from lib import failure_log
-        except ImportError:  # loaded bare, with scripts/lib on the path
-            import failure_log
         failure_log.record("pre-push", f"unvalidated push allowed for {sha[:12]}", root.name)
         return 0
     print(f"  BLOCKED: tree {tree[:12]} of {sha[:12]} has no passing full validation from the last 7 days.")
