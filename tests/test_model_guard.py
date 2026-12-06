@@ -7,6 +7,7 @@ from pathlib import Path
 from _support import load_script, temp_dir
 
 guard = load_script("scripts/hooks/model_guard.py", "model_guard_under_test")
+from lib import cmd_dispatch  # noqa: E402
 
 
 def call(case, model, owner_says=None):
@@ -49,6 +50,12 @@ class TestModelGuard(unittest.TestCase):
         self.assertEqual("", self.check("sonnet"))
         self.assertEqual("", self.check("claude-sonnet-5-5"))
         self.assertEqual("", self.check(None))
+
+    def test_the_haiku_brief_lets_model_guard_pass_a_haiku_subagent(self):
+        small = cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: S"})
+        self.assertIn("Haiku", small)
+        self.assertEqual("", self.check("haiku", [small]))
+        self.assertIn("Sonnet", self.check("haiku", [cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: M"})]))
 
     def default(self, owner_says=None, **extra):
         data = call(self, extra.pop("model", None), owner_says)

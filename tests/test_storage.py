@@ -84,7 +84,7 @@ class Prune(Case):
         self.assertFalse(any(p.exists() for p in logs))
         self.assertEqual([], self.prune())
 
-    def test_a_young_log_another_name_a_folder_and_a_link_stay(self):
+    def test_an_old_log_with_another_name_a_folder_and_a_link_stay(self):
         names = ["land-shop-12.lock", "land14.lock", "land-shop.log", "land-12.log", "land.log", "notes-shop-12.md",
                  "land-shop-12.log.1", "myland-shop-12.log"]
         for name in names:
