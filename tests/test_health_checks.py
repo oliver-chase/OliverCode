@@ -174,6 +174,21 @@ class OversizedTracked(HealthBase):
         plain.mkdir()
         self.assertEqual((0, 0, 1), self.check([("plain", plain)])[0])
 
+    def test_unreadable_files_skip_their_repo_once_and_each_warns(self):
+        path = self.repo("repo", {"a.txt": 10, "b.txt": 10, "c.txt": 10})
+        real_stat = Path.stat
+
+        def stat(p, *args, **kwargs):
+            if p.name in ("a.txt", "b.txt", "c.txt"):
+                raise OSError("unreadable")
+            return real_stat(p, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", stat):
+            (result, out) = self.check([("repo", path)])
+        self.assertEqual((0, 0, 1), result)
+        for rel in ("a.txt", "b.txt", "c.txt"):
+            self.assertIn(f"cannot stat {rel}", out)
+
 
 class GitHubStandards(HealthBase):
     """The board and delete-on-merge checks (#1834). GitHub is faked: `gh` answers from the test, and the board's fields are never read live."""

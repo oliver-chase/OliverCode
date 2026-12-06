@@ -15,12 +15,8 @@ from lib import gitfiles
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024
 
 
-def _signed_in() -> bool:
-    """Whether `gh auth status` succeeds; false when gh is missing too."""
-    try:
-        return subprocess.run(["gh", "auth", "status"], capture_output=True, timeout=30).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+def _gh_auth_status() -> subprocess.CompletedProcess:
+    return subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=30)
 
 
 def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
@@ -72,7 +68,11 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
         if r.returncode == 0:
             passed += 1
         elif "not found" in err or "does not exist" in err:
-            if _signed_in():
+            try:  # gh missing or hung is signed out, not a failure
+                signed_in = _gh_auth_status().returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                signed_in = False
+            if signed_in:
                 print(f"  [FAIL] {name}: origin does not exist ({url}) — this repo is not backed up")
                 failed += 1
             else:  # a signed-out gh gets "not found" for a private repo too, so it is not proof (#1886)
@@ -110,6 +110,7 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
             skipped += 1
             continue
         over = []
+        unreadable = False
         for rel in filter(None, r.stdout.split("\0")):
             f = path / rel
             try:
@@ -117,12 +118,14 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
                     over.append((rel, f.stat().st_size))
             except OSError:
                 print(f"  [WARN] {name}: cannot stat {rel}, so it is not in the size check")
-                skipped += 1
+                unreadable = True
                 continue
         if over:
             for rel, size in over[:5]:
                 print(f"  [FAIL] {name}: {rel} is {size // (1024*1024)}MB — GitHub rejects over 100MB")
             failed += 1
+        elif unreadable:  # one skip per repo, however many files it could not read
+            skipped += 1
         else:
             passed += 1
     if passed and not failed:

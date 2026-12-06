@@ -1,4 +1,4 @@
-"""Health checks: vault skill links, voice and design copies, placement drift, repo standards, memory files, computer memory, chat summaries, version, Python and launcher.
+"""Health checks, run in order by cmd_health.py.
 
 `health_topology.py` holds the remote and oversized-file checks, and this file re-exports them. `cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
@@ -32,7 +32,7 @@ from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
-from lib.health_topology import _check_oversized_tracked, _check_remotes_resolve  # noqa: E401,F401
+from lib.health_topology import _check_oversized_tracked, _check_remotes_resolve, _gh_auth_status  # noqa: E401,F401
 
 
 def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> tuple[int, int, int]:
@@ -1099,10 +1099,6 @@ def _check_python() -> tuple[int, int, int]:
         return 0, 1, 0
     print(f"  [OK] python3 is {found[0]}.{found[1]}, at or above the minimum {MIN_PYTHON_TEXT}")
     return 1, 0, 0
-
-
-def _gh_auth_status() -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=30)
 
 
 def _check_gh_version(problem=gh_problem) -> tuple[int, int, int]:
