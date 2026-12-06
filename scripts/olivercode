@@ -40,7 +40,6 @@ from lib.cmd_fleet import (  # noqa: E402
     command_backlog_setup, command_sync_hooks, command_update,
 )
 from lib.cmd_drain import command_drain  # noqa: E402
-from lib.cmd_board import command_board  # noqa: E402
 from lib.cmd_version import command_docs_check  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
@@ -121,7 +120,11 @@ def main() -> int:
     if cmd == "promote":
         return command_promote(argv)
     if cmd == "board":
-        return command_board(argv)
+        if argv[:1] != ["fit"]:
+            print("Usage: olivercode board fit [FLAGS]   (fit takes BODY_FILE --title TITLE --config FILE)")
+            return 1
+        from lib import intake
+        return intake.command_fit(argv[1:])
     if cmd == "docs-check":
         _reject_extra(cmd, argv)
         return command_docs_check()

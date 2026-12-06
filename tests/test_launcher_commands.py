@@ -474,6 +474,21 @@ class TestRootFlag(unittest.TestCase):
             launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
 
 
+class TestBoard(unittest.TestCase):
+    """`board fit` reaches intake with its own flags, and any other job prints the usage (#676, #1772)."""
+
+    def test_board_fit_gets_its_own_flags(self):
+        with mock.patch.object(sys, "argv", ["olivercode", "board", "fit", "--schedule"]), mock.patch("lib.intake.command_fit", return_value=7) as run:
+            self.assertEqual(launcher.main(), 7)
+        run.assert_called_once_with(["--schedule"])
+
+    def test_an_unknown_job_prints_the_usage(self):
+        for argv in ([], ["sync"]):
+            with mock.patch.object(sys, "argv", ["olivercode", "board", *argv]), mock.patch("builtins.print") as out:
+                self.assertEqual(launcher.main(), 1)
+            out.assert_called_once_with("Usage: olivercode board fit [FLAGS]   (fit takes BODY_FILE --title TITLE --config FILE)")
+
+
 class TestUnknownArgsRejected(unittest.TestCase):
     """An ignored flag is a wrong success. These must fail loudly."""
 
