@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static scan for dangling skill and file references, plus the weight table.
 
-Two dangling-reference checks run by default and block a commit:
+Two dangling-reference checks run by default. No commit gate calls this scan, so the audit's skills route runs it by hand:
   - dangling-skill-reference (SKILL-REF-1): a skill named as a skill that resolves to no real
     skill. A removed or retitled sibling skill leaves exactly this behind.
   - dangling-file-reference (SKILL-FILE-REF-1): a backticked file name or run
@@ -55,10 +55,6 @@ STRONG_REF_RES = [
     re.compile(rf"\.claude/skills/({_NAME})"),
     re.compile(rf"`skills/({_NAME})(?:/SKILL\.md)?`"),
 ]
-
-
-def find_skill_dirs():
-    return _fleet.find_skills(SKILLS_ROOT)
 
 
 # A quote opens at a word edge and closes at one, so the apostrophe in 'review tonight's work' stays inside the phrase.
@@ -170,9 +166,7 @@ def file_ref_scan(skill_dirs):
     return dangling
 
 
-from skill_weight import (  # noqa: E402,F401
-    HEAVY_ROUTE_WORDS, ROUTE_ROW_FILE, SCRIPT_SUFFIXES, WEIGHT_EXEMPT_NAMES, WEIGHT_SKIP_DIRS, print_route_report,
-    print_weight_table, route_rows, skill_files, weight_row, weight_table)
+from skill_weight import print_route_report, print_weight_table, route_rows, skill_files, weight_row, weight_table
 
 # Baseline rules (skill-creation "Baseline"), checked only with --baseline. Each finding reads `file:line note`.
 # The names under which --baseline reports portability.py's skill rules; any other kind reads `baseline-<kind>`.
@@ -268,7 +262,7 @@ def main(argv=None):
     global SKILLS_ROOT
     argv = sys.argv[1:] if argv is None else argv
     SKILLS_ROOT = _fleet.scan_root(argv, SKILLS_ROOT)
-    skill_dirs = find_skill_dirs()
+    skill_dirs = _fleet.find_skills(SKILLS_ROOT)
     if "--weight" in argv:
         print_weight_table(weight_table(skill_dirs))
         sys.exit(0)

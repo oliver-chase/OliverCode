@@ -12,7 +12,6 @@ Tests: python3 -m unittest test_fleet_check   (from this scripts/ folder)
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -25,6 +24,7 @@ import load_guard
 from _fleet import FLEET_ROOT, archived_state, load_local, read, tracked, validation_command
 
 BASELINE_SCRIPT = FLEET_ROOT / "backlog" / "scripts" / "check_kanban_baseline.py"
+sys.path.append(str(BASELINE_SCRIPT.parent))  # the backlog checkers import each other by name, and the folder may be absent
 
 CONTRAST = re.compile(
     r"\b(?:not\b[^.\n]{1,60}?,?\s*\bbut\b|rather than\b|instead of\b|less\b[^.\n]{1,40}?,\s*more\b|it is not about\b)"
@@ -59,7 +59,7 @@ def names_the_repo(text, repo, stripped):
 
 
 def voice_configured():
-    """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md (#719)."""
+    """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
     if os.environ.get("OLIVERCODE_VOICE_FILE"):
         return Path(os.environ["OLIVERCODE_VOICE_FILE"]).expanduser().is_file()
     if load_local().get("voiceFile"):
@@ -106,15 +106,10 @@ def board_drift(repo, fields_file):
     if not Path(BASELINE_SCRIPT).is_file():
         return name, None, "the backlog skill is not installed beside this one"
     try:
-        spec = importlib.util.spec_from_file_location("check_kanban_baseline", BASELINE_SCRIPT)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        import check_kanban_baseline as mod
         if config:
-            check = importlib.util.spec_from_file_location("check_board_hygiene", Path(BASELINE_SCRIPT).with_name("check_board_hygiene.py"))
-            hygiene = importlib.util.module_from_spec(check)
-            sys.path.insert(0, str(Path(BASELINE_SCRIPT).parent))
-            check.loader.exec_module(hygiene)
-            hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board (#687)
+            import check_board_hygiene as hygiene
+            hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board
         fields = json.loads(Path(fields_file).read_text(encoding="utf-8")) if fields_file else mod.read_fields_from_gh(config)
     except (SystemExit, OSError, ValueError) as exc:
         return name, None, str(exc)

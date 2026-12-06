@@ -6,7 +6,6 @@ Usage:
     audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader
     audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD
     audit_ledger.py [repo] --mark FILE --findings N   # also add a run line with today's date and the finding count
-    audit_ledger.py [repo] --mark-all           # record every tracked file at HEAD (after a full audit)
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
     audit_ledger.py [repo] --check-claim FILE --claim TEXT   # exit 1 and name the earlier rejection when FILE is unchanged since
 The ledger is docs/AUDITED.txt: `# run DATE findings N files M` lines, oldest first, then one `blob-hash path`
@@ -104,11 +103,12 @@ def reject(repo, path, claim):
     return True
 
 
-def write_ledger(repo, entries, run=None, extra=()):
-    """Write the entries, keeping every earlier run line and every rejection whose file is unchanged, and appending `run` when given."""
+def write_ledger(repo, entries, run=None, extra=(), live=None):
+    """Write the entries, keeping every earlier run line and every rejection whose file is unchanged, and appending `run` when given.
+    `live` is HEAD's blobs, read here when the caller has not read them."""
     f = ledger_file(repo)
     runs = run_lines(repo) + ([run] if run else [])
-    live = blobs(repo)
+    live = blobs(repo) if live is None else live
     kept = [r for r in rejections(repo) + list(extra) if live.get(r[1]) == r[0]]
     kept = [r for i, r in enumerate(kept) if r not in kept[:i]]
     f.parent.mkdir(exist_ok=True)
@@ -148,17 +148,17 @@ def gone(repo):
     return sorted(p for p in read_ledger(repo) if p not in now)
 
 
-def mark(repo, paths, rev="HEAD", findings=None, today=None):
-    """Record each listed path that exists at `rev`, and return how many were recorded. With `findings`,
+def mark(repo, paths, findings=None, today=None):
+    """Record each listed path that exists at HEAD, and return how many were recorded. With `findings`,
     also add a run line holding today's date, the finding count and the number of files read."""
-    now, have, live = blobs(repo, rev), read_ledger(repo), blobs(repo)
+    now, have = blobs(repo), read_ledger(repo)
     recorded = [p for p in paths if p in now]
     for p in recorded:
         have[p] = now[p]
     run = None
     if findings is not None:
         run = f"# run {today or date.today().isoformat()} findings {int(findings)} files {len(recorded)}"
-    write_ledger(repo, {p: h for p, h in have.items() if p in live}, run)
+    write_ledger(repo, {p: h for p, h in have.items() if p in now}, run, live=now)
     return len(recorded)
 
 
@@ -197,9 +197,6 @@ def main(argv):
         found = earlier_rejection(repo, path, claim)
         print(found or "no earlier rejection")
         return 1 if found else 0
-    if "--mark-all" in args:
-        print(f"marked {mark(repo, list(blobs(repo)))} file(s)")
-        return 0
     print(__doc__.strip())
     return 2
 
