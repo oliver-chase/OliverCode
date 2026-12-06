@@ -43,13 +43,13 @@ class TestSplit(unittest.TestCase):
         self.assertEqual("30 days", intake.long_wait("after 30 days of data"))
 
     def test_the_haiku_brief_lets_model_guard_pass_a_haiku_subagent(self):
-        self.assertIn("Haiku", cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: S"}, "dispatch"))
+        self.assertIn("Haiku", cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: S"}))
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "t.jsonl"
-            path.write_text(json.dumps({"message": {"role": "user", "content": cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: S"}, "dispatch")}}) + "\n", encoding="utf-8")
+            path.write_text(json.dumps({"message": {"role": "user", "content": cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: S"})}}) + "\n", encoding="utf-8")
             call = {"tool_name": "Agent", "tool_input": {"model": "haiku"}, "transcript_path": str(path)}
             self.assertEqual(model_guard.reason(call), "")
-            path.write_text(json.dumps({"message": {"role": "user", "content": cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: M"}, "dispatch")}}) + "\n", encoding="utf-8")
+            path.write_text(json.dumps({"message": {"role": "user", "content": cmd_dispatch.headless_brief(9, {"title": "t", "body": "Size: M"})}}) + "\n", encoding="utf-8")
             self.assertIn("Sonnet", model_guard.reason(call))
 
 

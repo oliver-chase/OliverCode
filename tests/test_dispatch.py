@@ -49,7 +49,7 @@ class TestBriefComments(unittest.TestCase):
         self.assertEqual((limit, False), (section.count("Z"), "old one" in section))
 
     def test_every_brief_tells_the_builder_to_read_no_comments_from_github(self):
-        brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
+        brief = cmd_dispatch.headless_brief(77, STORY)
         self.assertIn("Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`", brief)
         self.assertNotIn("/comments", brief)
         self.assertIn("a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name", brief)  # #2025
@@ -111,7 +111,7 @@ class TestBriefRules(unittest.TestCase):
     """#1069: the builder brief tells a builder to reuse before it writes, and to mark a shortcut as a decision."""
 
     def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
-        brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
+        brief = cmd_dispatch.headless_brief(77, STORY)
         for phrase in ("Reuse before you write", "already exists here, is in the standard library", "`shortcut: <limit>, <when to upgrade>`",
                        "Then write the simplest version that meets every scenario",
                        "Check what calls or reads what you change, give anything new a caller or a link",
@@ -128,7 +128,7 @@ class TestBriefRules(unittest.TestCase):
         for check, line, absent in cases:
             with self.subTest(check=check):
                 story = dict(STORY, body=f"Do the fixture thing.\n\n**Check before landing**\n- {check}\n\n**Next**\nmore")
-                brief = cmd_dispatch.headless_brief(77, story, "dispatch")
+                brief = cmd_dispatch.headless_brief(77, story)
                 self.assertIn(line, brief)
                 self.assertNotIn(absent, brief)
 

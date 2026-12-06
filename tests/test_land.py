@@ -1585,9 +1585,9 @@ class TestRemovalReader(unittest.TestCase):
     def test_the_builder_brief_of_a_routine_story_that_removes_tests_names_the_reader(self):
         story = {"title": "Trim", "body": "Files area: docs/RULES.md", "labels": [{"name": "S"}, {"name": "P2"}]}
         with mock.patch.object(agent_loop, "review_mode", return_value="none"):
-            self.assertIn("commit gates check the commit", cmd_dispatch.headless_brief(9, story, "a"))
+            self.assertIn("commit gates check the commit", cmd_dispatch.headless_brief(9, story))
             story["body"] += f"\nRemoves tests: {NAMED}"
-            self.assertIn("reader reads the commit", cmd_dispatch.headless_brief(9, story, "a"))
+            self.assertIn("reader reads the commit", cmd_dispatch.headless_brief(9, story))
 
 
 class TestStoryReads(Base):

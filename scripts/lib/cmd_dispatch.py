@@ -70,8 +70,8 @@ def check_rule(body: str) -> str:
     return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
 
 
-def headless_brief(n: int, story: dict, agent: str, extras: str = "", note: str = "") -> str:
-    """The one brief a headless builder gets, for `dispatch` and `drain` alike (#877): the story, what it names, and rules that end at the commit.
+def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str:
+    """The one brief a headless builder gets, for the drain (#877): the story, what it names, and rules that end at the commit.
     `extras` is text between the story and the rules (code excerpts, owner decisions) and `note` says why an earlier builder stopped."""
     builder, reader, why = intake.models(story, f"story-{n}")  # the same names the runner starts (#1015), and the rule that chose the builder (#1026)
     review = agent_loop.review_mode(intake.size_of(story), story.get("labels") or (), intake.files_area(story.get("body") or ""), intake.priority_of(story))
@@ -80,7 +80,7 @@ def headless_brief(n: int, story: dict, agent: str, extras: str = "", note: str 
                    else "repository validation and commit gates check the commit before it lands")
     model = f"Run on {builder.capitalize()} ({why}), and {review_note}"
     body = (story.get("body") or "").strip()
-    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(bloat="; ".join(agent_loop.BLOAT), n=n, model=model, agent=agent, check=check_rule(body))}\n"
+    text = f"Story #{n}: {story['title']}\n\n{body}\n\n{extras + chr(10) if extras else ''}{HEADLESS_RULES.format(bloat="; ".join(agent_loop.BLOAT), n=n, model=model, check=check_rule(body))}\n"
     if note:
         text += f"\nAn earlier builder stopped here: {note}\nContinue from the work already in this worktree.\n"
     return text
