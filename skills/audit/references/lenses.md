@@ -122,4 +122,4 @@ Code, config, docs and tests that still serve a replaced version. The scan and t
 A step where the same fixed input always gets the same checkable answer is a script candidate.
 
 - Each candidate names its `file:line`, the step, and the check that would prove it: the command that gives the same answer for every input
-- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opening sentence under this lens (step 4 of `SKILL.md`) gives the kept and dropped counts, and a dropped candidate is never filed
+- A candidate whose script would add more code than the step removes, or that covers input that varies, is dropped. The opening sentence under this lens (the Answer line in `leftovers.md`, step 7) gives the kept and dropped counts, and a dropped candidate is never filed
