@@ -9,6 +9,7 @@ or fail because of the machine and not the code.
 import atexit
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -90,8 +91,6 @@ def recorded_writes(home):
 
 def quiet(fn, *args, **kwargs):
     """Run fn with stdout captured; return (result, printed text)."""
-    import contextlib
-    import io
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         result = fn(*args, **kwargs)
@@ -190,9 +189,6 @@ def run_install(claude, owner=False, **extra_patches):
     """Run `olivercode install` into CLAUDE with the scheduler, launcher, board and inherit steps patched out and no input to read.
 
     Each extra patch names a cmd_install attribute and its replacement value; `keeps_memory` patches claude_settings. Returns (code, printed text)."""
-    import contextlib
-    import io
-    from unittest import mock
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from lib import claude_settings, cmd_install
     patches = {"_claude_dir": claude, "owner_terminal": owner, "_schedule_jobs": None, "_launcher": None, "board_step": None,
@@ -216,9 +212,6 @@ def clean_compact_env():
     return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
 
 
-NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)  # noon UTC is still 22 Nov in New York
-
-
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
     return {"story": story, "repo": repo, "stage": name, "at": f"2026-11-22T{hhmm}:00Z", "seconds": seconds}
 
@@ -226,30 +219,6 @@ def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -
 def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
     repo = slug.rsplit("/", 1)[-1]
     return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
-
-
-def issue(created: str, closed: str | None = None, reason: str = "completed") -> dict:
-    return {"created_at": created + "T00:00:00Z", "closed_at": closed + "T00:00:00Z" if closed else None, "state_reason": reason if closed else None}
-
-
-def write_log(home: Path, rows: list[dict], name: str = "run-log.jsonl"):
-    path = home / name
-    path.parent.mkdir(exist_ok=True)
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-
-
-@contextlib.contextmanager
-def only_this_checkout(oc: Path):
-    """Run Popen against this checkout's git only and refuse any socket; yield the Popen mock."""
-    real, refuse = subprocess.Popen, AssertionError("the report reached outside this checkout's git")
-
-    def guard(args, *more, **kw):
-        if list(args[:3]) != ["git", "-C", str(oc)]:
-            raise refuse
-        return real(args, *more, **kw)
-
-    with mock.patch("subprocess.Popen", side_effect=guard) as popen, mock.patch("socket.socket", side_effect=refuse):
-        yield popen
 
 
 class HomeCase(unittest.TestCase):

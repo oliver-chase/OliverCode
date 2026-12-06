@@ -41,24 +41,17 @@ class TestBoardMirror(unittest.TestCase):
         self.assertEqual([{"id": 1}], board_mirror.read("o", 1, fetch))
         self.assertEqual(1, fetch.call_count)
 
-    def test_a_stale_copy_is_fetched_again(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch)
-        board_mirror.read("o", 1, fetch, clock=lambda: 10 ** 11)
-        self.assertEqual(2, fetch.call_count)
-
-    def test_no_cache_always_fetches(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch, use_cache=False)
-        board_mirror.read("o", 1, fetch, use_cache=False)
-        self.assertEqual(2, fetch.call_count)
-
-    def test_a_write_makes_the_next_read_fetch(self):
-        fetch = mock.Mock(return_value=[])
-        board_mirror.read("o", 1, fetch)
-        board_mirror.invalidate()
-        board_mirror.read("o", 1, fetch)
-        self.assertEqual(2, fetch.call_count)
+    def test_the_second_read_fetches_again_when_stale_uncached_or_invalidated(self):
+        rows = [("stale", {"clock": lambda: 10 ** 11}, False), ("no cache", {"use_cache": False}, False), ("invalidated", {}, True)]
+        for name, options, invalidate in rows:
+            with self.subTest(name):
+                fetch = mock.Mock(return_value=[])
+                board_mirror.invalidate()
+                board_mirror.read("o", 1, fetch, **{k: v for k, v in options.items() if k == "use_cache"})
+                if invalidate:
+                    board_mirror.invalidate()
+                board_mirror.read("o", 1, fetch, **options)
+                self.assertEqual(2, fetch.call_count)
 
     def test_an_invalidate_during_a_fetch_wins(self):
         started = threading.Event()

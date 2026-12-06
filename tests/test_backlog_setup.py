@@ -14,7 +14,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
 backlog_setup = load_script("scripts/lib/backlog_setup.py")
 kanban = backlog_setup.kanban
@@ -411,13 +411,9 @@ class TestExistingBoard(SetupCase):
         self.assertIn("--apply replaces it", self.text)
         self.assertNotIn("PVT_x", json.dumps(self.fake.log))
         self.assertIn("other-repo", (self.repo / "docs" / "backlog-config.json").read_text())
-
-    def test_apply_replaces_an_inherited_config_with_the_checkouts_own(self):
-        self.write_inherited_config()
         self.run_setup(apply=True)
-        written = json.loads((self.repo / "docs" / "backlog-config.json").read_text())
-        self.assertNotEqual("other-owner", written["repoOwner"])
-        self.assertNotEqual("PVT_x", written["projectId"])
+        self.assertNotEqual("other-owner", self.config()["repoOwner"])
+        self.assertNotEqual("PVT_x", self.config()["projectId"])
 
     def test_apply_creates_the_owner_action_program_and_security_labels_once(self):
         self.write_inherited_config()
@@ -499,14 +495,11 @@ class TestDefaultRunner(unittest.TestCase):
 
 
 class TestNextSteps(SetupCase):
-    def test_apply_names_each_written_file_that_is_not_committed(self):
+    def test_apply_names_each_written_file_that_is_not_committed_and_not_one_that_is(self):
         self.run_setup()
         self.assertIn("not committed yet", self.text)
         self.assertIn("docs/backlog-config.json", self.text)
         self.assertIn(".githooks/commit-msg", self.text)
-
-    def test_committed_files_are_not_listed(self):
-        self.run_setup()
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-q", "--no-verify", "-m", "setup")
         self.run_setup()
@@ -561,17 +554,15 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(2, len(self.fake.issues))
         self.assertIsNone(self.queued_card(self.fake.issues[0]["number"]))
 
-    def test_an_outsiders_issue_with_the_title_is_neither_reused_nor_named(self):
-        outsider = self.fake.add_issue(self.TITLE, association="NONE")
-        self.assertEqual(0, self.run_setup())
-        self.assertNotEqual(outsider, self.config()["errorEpic"])
-        self.assertEqual(2, len(self.fake.issues))
-        self.assertEqual("open", self.fake.issues[0]["state"])
-
-    def test_a_pull_request_with_the_title_is_not_reused(self):
-        pull = self.fake.add_issue(self.TITLE, pull_request={})
-        self.assertEqual(0, self.run_setup())
-        self.assertNotEqual(pull, self.config()["errorEpic"])
+    def test_an_outsiders_issue_or_a_pull_request_with_the_title_is_not_reused(self):
+        for name, extra in (("outsider", {"association": "NONE"}), ("pull request", {"pull_request": {}})):
+            with self.subTest(name):
+                self.setUp()
+                other = self.fake.add_issue(self.TITLE, **extra)
+                self.assertEqual(0, self.run_setup())
+                self.assertNotEqual(other, self.config()["errorEpic"])
+                self.assertEqual(2, len(self.fake.issues))
+                self.assertEqual("open", self.fake.issues[0]["state"])
 
     def test_a_hand_made_open_epic_is_named_and_no_second_one_is_created(self):
         epic = self.fake.add_issue("Epic: Bugs to fix", body=self.HAND_BODY)
@@ -588,12 +579,19 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(3, len(self.fake.issues))
         self.assertIn("errorEpic", self.config())
 
-    def test_no_push_access_creates_no_issue_and_says_why(self):
-        self.fake.push = False
-        self.assertEqual(0, self.run_setup())
-        self.assertEqual([], self.fake.issues)
-        self.assertNotIn("errorEpic", self.config())
-        self.assertIn("cannot push to acme/widgets", self.text)
+    def test_a_github_that_refuses_writes_no_key_creates_nothing_and_says_why(self):
+        rows = (("push", False, ("cannot push to acme/widgets",)),
+                ("rest_fails", True, ("did not set up the error epic", "Run backlog-setup again")),
+                ("create_fails", True, ("did not set up the error epic",)))
+        for flag, value, said in rows:
+            with self.subTest(flag):
+                self.setUp()
+                setattr(self.fake, flag, value)
+                self.assertEqual(0, self.run_setup())
+                self.assertEqual([], self.fake.issues)
+                self.assertNotIn("errorEpic", self.config())
+                for line in said:
+                    self.assertIn(line, self.text)
 
     def test_an_inherited_config_errorEpic_is_not_carried_over(self):
         self.write_inherited_config(errorEpic=7)
@@ -606,20 +604,6 @@ class TestErrorEpic(SetupCase):
         self.assertEqual(0, self.run_setup(apply=False))
         self.assertIn(f"errorEpic #{number}", self.text)
         self.assertEqual(1, len(self.fake.issues))
-
-    def test_an_unreadable_github_writes_no_key_creates_nothing_and_keeps_the_exit_status(self):
-        self.fake.rest_fails = True
-        self.assertEqual(0, self.run_setup())
-        self.assertEqual([], self.fake.issues)
-        self.assertNotIn("errorEpic", self.config())
-        self.assertIn("did not set up the error epic", self.text)
-        self.assertIn("Run backlog-setup again", self.text)
-
-    def test_a_refused_issue_create_writes_no_key(self):
-        self.fake.create_fails = True
-        self.assertEqual(0, self.run_setup())
-        self.assertNotIn("errorEpic", self.config())
-        self.assertIn("did not set up the error epic", self.text)
 
     def test_a_held_card_send_stays_queued_and_setup_succeeds(self):
         with mock.patch.object(batch_project.gh_budget, "refusal", return_value="GitHub's rate limit was hit"):
