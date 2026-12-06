@@ -42,15 +42,9 @@ class Recorder:
         return self.reply
 
 
-def run(argv, runner, names=None):
+def run(argv, runner, names=None, pushed=lambda commit: None):
     out, err = io.StringIO(), io.StringIO()
-    code = la.main(argv, runner=runner, out=out, err=err, pushed=lambda commit: None, names=names, names_story=lambda commit, story: None)
-    return code, out.getvalue(), err.getvalue()
-
-
-def run_unpushed(argv, runner):
-    out, err = io.StringIO(), io.StringIO()
-    code = la.main(argv, runner=runner, out=out, err=err, pushed=lambda commit: f"commit {commit} is not on origin/main; push it first")
+    code = la.main(argv, runner=runner, out=out, err=err, pushed=pushed, names=names, names_story=lambda commit, story: None)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -144,7 +138,7 @@ class LogAction(unittest.TestCase):
         argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         posted = []
         runner = lambda a: access(a) or (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
-        code, _, err = run_unpushed(argv, runner)
+        code, _, err = run(argv, runner, pushed=lambda commit: f"commit {commit} is not on origin/main; push it first")
         self.assertEqual((2, []), (code, posted))
         self.assertIn("not on origin/main", err)
         self.assertEqual(0, run(argv, runner)[0])
@@ -238,6 +232,11 @@ class LogAction(unittest.TestCase):
         def status(*bodies, at=now):
             lines = "\n".join(json.dumps({"body": b, "author_association": "OWNER"}) for b in bodies)
             return la.claim_status("o/r", 9, Recorder(stdout=lines), now=at)
+
+        old, new, refresh = (la.build_claim(n, datetime(2026, 11, 17, h, m, tzinfo=timezone.utc)) for n, h, m in (("a", 8, 0), ("b", 11, 0), ("a", 11, 30)))
+        self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))  # a dead claim is replaced
+        self.assertTrue(status(new, refresh).startswith("claimed by b"))
+        self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))  # a refresh stands
 
         claim = la.build_claim("sess-a", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
         self.assertEqual("claimed by sess-a at 2026-11-17T11:00:00Z", status("hello", claim))
@@ -348,16 +347,3 @@ class ClaimRace(unittest.TestCase):
         for t in threads:
             t.join()
         self.assertEqual([0, 1], sorted(codes.values()))
-
-    def test_a_dead_claim_is_replaced_and_a_refresh_stands(self):
-        old = la.build_claim("a", datetime(2026, 11, 17, 8, 0, tzinfo=timezone.utc))
-        new = la.build_claim("b", datetime(2026, 11, 17, 11, 0, tzinfo=timezone.utc))
-        refresh = la.build_claim("a", datetime(2026, 11, 17, 11, 30, tzinfo=timezone.utc))
-        now = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
-
-        def status(*bodies):
-            text = "".join(json.dumps({"body": b, "author_association": "OWNER"}) + "\n" for b in bodies)
-            return la.claim_status("o/r", 9, lambda _a: subprocess.CompletedProcess([], 0, text, ""), now)
-        self.assertEqual("claimed by b at 2026-11-17T11:00:00Z", status(old, new))
-        self.assertTrue(status(new, refresh).startswith("claimed by b"))
-        self.assertEqual("claimed by a at 2026-11-17T11:30:00Z", status(old, refresh))

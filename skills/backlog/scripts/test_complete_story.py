@@ -18,20 +18,20 @@ from pathlib import Path
 os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
 
 import complete_story as cs  # noqa: E402
+import gh_budget  # noqa: E402
 import log_action  # noqa: E402
+from test_log_action import access  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 BODY = str(FIX / "story-scenarios.body")
 
 
+def writes(calls):
+    """The calls that change something."""
+    return [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c]
+
+
 REAL_ORIGIN = log_action.backlog_setup.origin_owner_name
-
-
-def access(args, push=True):
-    """The reply to the read of the account's push access (#1744), or None for any other call."""
-    if len(args) == 1 and re.fullmatch(r"repos/[^/]+/[^/]+", args[0]):
-        return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": push}}), "")
-    return None
 
 
 def own_origin(case, origin=("o", "r")):
@@ -165,7 +165,7 @@ class CompleteStory(unittest.TestCase):
             code, text, calls = self.run_it([self.entry("abc1234", who)], pushed=lambda commit, root=None: self.fail(f"{commit} is an outside commit"))
             self.assertEqual(code, 1, who)
             self.assertIn("has no builder entry", text)
-            self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+            self.assertEqual([], writes(calls))
 
     def test_only_the_own_peoples_commit_is_checked_and_named(self):  # #1631
         checked, named = [], []
@@ -188,7 +188,6 @@ class CompleteStory(unittest.TestCase):
             self.assertTrue(any("state=closed" in c for c in calls), who)
 
     def test_a_held_graphql_share_still_comments_and_closes_and_queues_the_status(self):
-        import gh_budget
         gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
         code, text, calls = self.run_it("builder-only.json")
         self.assertEqual(code, 0)
@@ -198,20 +197,13 @@ class CompleteStory(unittest.TestCase):
         self.assertNotIn("graphql", joined)  # no GraphQL call is made while it is held
         self.assertIn("queued for the GraphQL reset", text)
         queued = (Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text()
-        self.assertIn("updateProjectV2ItemFieldValue", queued)
         self.assertIn("OPT_DONE", queued)
-
-    def test_a_held_graphql_share_queues_the_archive_after_the_status_move(self):
-        import gh_budget
-        gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
-        self.run_it("builder-only.json")
-        rows = (Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text().splitlines()
+        rows = queued.splitlines()  # the archive follows the status move
         self.assertEqual(2, len(rows))
         self.assertIn("updateProjectV2ItemFieldValue", rows[0])
         self.assertIn("archiveProjectV2Item", rows[1])
 
     def test_each_write_of_a_drains_close_is_recorded_in_its_share_whether_sent_or_queued(self):  # #1693
-        import gh_budget
         stamps = Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json"
         with unittest.mock.patch.dict(os.environ, {gh_budget.LANE_ENV: "drain"}):
             self.assertEqual(0, self.run_it("builder-only.json", real=True)[0])
@@ -227,12 +219,7 @@ class CompleteStory(unittest.TestCase):
         code, text, calls = self.run_it("builder-only.json", push=False)
         self.assertEqual(1, code)
         self.assertIn("#54 not completed: this account cannot push to o/r: point origin at your own repo", text)
-        self.assertEqual([], [c for c in calls if "-f body" in c or "PATCH" in c or "mutation" in c])
-
-    def test_the_evidence_comment_ends_with_the_close_mark_the_sweep_reads(self):
-        code, _, calls = self.run_it("builder-only.json")
-        self.assertEqual(code, 0)
-        self.assertIn("3 files, validate.sh exits 0\n\nClosed by complete_story.py.", "\n".join(calls).replace("-f body=", ""))
+        self.assertEqual([], writes(calls))
 
     def test_a_gated_story_with_no_run_output_is_refused_and_one_with_it_closes(self):
         code, text, calls = self.run_it("builder-only.json", extra={"closeGateFromIssue": 50})
@@ -243,7 +230,6 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_a_graphql_limit_hit_on_the_status_write_queues_it_after_the_close(self):
-        import gh_budget
         code, text, calls = self.run_it("builder-only.json", fail="graphql", failtext="GraphQL: API rate limit exceeded")
         self.assertEqual(code, 0)
         self.assertTrue(any("state=closed" in c for c in calls))
@@ -254,7 +240,7 @@ class CompleteStory(unittest.TestCase):
         code, text, calls = self.run_it("builder-only.json", pushed=lambda commit, root=None: f"commit {commit} is not on origin/main; push it first: git push origin HEAD:main")
         self.assertEqual(code, 1)
         self.assertIn("not on origin/main", text)
-        self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+        self.assertEqual([], writes(calls))
 
     def test_commit_pushed_reads_the_remote_branches_that_contain_the_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,9 +298,9 @@ class CompleteStory(unittest.TestCase):
         joined = "\n".join(calls)
         for wanted in ("-f i=PVTI_1","-f v=OPT_DONE", "-f body=3 files, validate.sh exits 0", "state=closed"):
             self.assertIn(wanted, joined)
+        self.assertIn("3 files, validate.sh exits 0\n\nClosed by complete_story.py.", joined.replace("-f body=", ""))  # the mark the sweep reads
         self.assertEqual(2, joined.count("graphql"))  # a status move and an archive complete a story; the item lookup is REST
         self.assertIn("archiveProjectV2Item", joined)
-        writes = lambda cs: [c for c in cs if "PATCH" in c or "mutation" in c or "-f body" in c]
         code, text, calls = self.run_it("no-builder.json")  # no builder entry
         self.assertEqual(code, 1)
         self.assertIn("not completed", text)
@@ -337,7 +323,7 @@ class CompleteStory(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("open sub-issue #12", text)
             self.assertNotIn("#7", text)
-            self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+            self.assertEqual([], writes(calls))
 
     def test_an_epic_with_no_builder_entry_needs_a_completed_sub_issue_each_dropped_one_named_and_run_output(self):
         done, dropped = (7, "closed", "completed"), (8, "closed", "not_planned")
@@ -347,7 +333,7 @@ class CompleteStory(unittest.TestCase):
             code, text, calls = self.run_it("no-builder.json", subs=subs, evidence=evidence)
             self.assertEqual(code, 1, evidence)
             self.assertIn(wanted, text)
-            self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+            self.assertEqual([], writes(calls))
 
     def test_a_failed_sub_issue_read_refuses_the_close(self):
         code, _, calls = self.run_it("builder-only.json", fail="/sub_issues")
@@ -360,7 +346,7 @@ class CompleteStory(unittest.TestCase):
             code, text, calls = self.run_it("builder-only.json", evidence=evidence)
             self.assertEqual(code, 1, evidence)
             self.assertIn("`FAILED (failures=1)`", text)
-            self.assertEqual([], [c for c in calls if "PATCH" in c or "mutation" in c or "-f body" in c])
+            self.assertEqual([], writes(calls))
         for evidence in ("FAILED (before the fix)\nRun output:\nOK", "Run output:\nOK\nthe old run said FAILED (failures=1)"):
             self.assertEqual(0, self.run_it("builder-only.json", evidence=evidence)[0], evidence)
 
@@ -385,7 +371,7 @@ class CompleteStory(unittest.TestCase):
             code, text, calls = self.run_it("builder-only.json", live=lambda c, oc: ("the installed checkout lacks abc", None))
             self.assertEqual(code, 1)
             self.assertIn("not completed: the installed checkout lacks abc", text)
-            self.assertEqual([], [c for c in calls if "PATCH" in c or "-f body" in c])
+            self.assertEqual([], writes(calls))
             code, _, calls = self.run_it("builder-only.json", live=lambda c, oc: (None, "Live: hook entry Stop wip_save.py is in settings.json."))
             self.assertEqual(code, 0)
             self.assertTrue(any("Live: hook entry Stop wip_save.py" in c for c in calls))
@@ -705,55 +691,41 @@ class LiveCheck(unittest.TestCase):
         self.assertIn("$OC", reason)
 
     def test_a_hook_story_needs_its_entry_in_settings_and_names_it(self):
-        c = self.commit("scripts/hooks/wip_save.py", "x")
-        reason, _ = cs.live_check([c], self.oc, settings=self.settings)
-        self.assertIn("wip_save.py is not in", reason)
-        cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
-        reason, proof = cs.live_check([c], self.oc, settings=self.settings)
-        self.assertIsNone(reason)
-        self.assertIn("hook entry Stop wip_save.py", proof)
-
-    def test_a_script_with_two_hook_entries_has_both_named(self):
-        c = self.commit("scripts/hooks/gh_watch.py", "x")
-        cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
-        reason, proof = cs.live_check([c], self.oc, settings=self.settings)
-        self.assertIsNone(reason)
-        self.assertIn("hook entry PostToolUse gh_watch.py", proof)
-        self.assertIn("hook entry PostToolUseFailure gh_watch.py", proof)
+        for script, entries in (("wip_save.py", ("Stop",)), ("gh_watch.py", ("PostToolUse", "PostToolUseFailure"))):  # a script with two entries has both named
+            with self.subTest(script):
+                c = self.commit(f"scripts/hooks/{script}", "x")
+                reason, _ = cs.live_check([c], self.oc, settings=self.settings)
+                self.assertIn(f"{script} is not in", reason)
+                cs.claude_settings.install(self.settings, self.oc / "scripts" / "hooks")
+                reason, proof = cs.live_check([c], self.oc, settings=self.settings)
+                self.assertIsNone(reason)
+                for entry in entries:
+                    self.assertIn(f"hook entry {entry} {script}", proof)
+                self.settings.unlink()
 
     def test_a_job_story_needs_the_job_loaded_and_names_its_label(self):
-        c = self.commit("scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\n'
-                        'def schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: False, scheduled=lambda label: True)
-        self.assertIn("com.olivercode.demo-job is not loaded", reason)
-        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: label == "com.olivercode.demo-job", scheduled=lambda label: True)
-        self.assertIsNone(reason)
-        self.assertIn("launchd job com.olivercode.demo-job is loaded", proof)
-
-    def test_a_label_listed_only_as_register_data_is_not_demanded(self):
-        c = self.commit("scripts/lib/features.py", 'FEATURES = {"burndown": _job("com.olivercode.burndown")}\n')
-        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is data, not a job"))
-        self.assertIsNone(reason)
-        self.assertNotIn("launchd job", proof)
-
-    def test_a_job_built_inside_a_test_file_is_not_demanded(self):
-        c = self.commit("skills/backlog/scripts/test_fake.py", 'launchd.schedule(True, "com.olivercode.fake-job", plist, "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is a test fixture"))
-        self.assertIsNone(reason)
-
-    def test_a_plist_label_or_literal_schedule_call_is_demanded(self):
-        c = self.commit("scripts/lib/cmd_plist.py", 'def plist():\n    return {"Label": "com.olivercode.plist-job"}\n'
-                        'launchd.schedule(True, "com.olivercode.lit-job", plist, "a", "b")\n')
-        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: label != "com.olivercode.plist-job", scheduled=lambda label: True)
-        self.assertIn("com.olivercode.plist-job is not loaded", reason)
-        reason, _ = cs.live_check([c], self.oc, loaded=lambda label: label != "com.olivercode.lit-job", scheduled=lambda label: True)
-        self.assertIn("com.olivercode.lit-job is not loaded", reason)
-
-    def test_a_job_the_owner_never_scheduled_is_not_demanded(self):
-        c = self.commit("scripts/lib/cmd_job.py", 'launchd.schedule(True, "com.olivercode.maintain", plist, "a", "b")\n')
-        reason, proof = cs.live_check([c], self.oc, loaded=lambda label: self.fail(f"{label} is not scheduled"), scheduled=lambda label: False)
-        self.assertIsNone(reason)
-        self.assertNotIn("launchd job", proof)
+        schedule = 'launchd.schedule(True, "com.olivercode.%s", plist, "a", "b")\n'
+        for name, rel, text, loaded, scheduled, reason, proof in (
+                ("named", "scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\ndef schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n',
+                 {"demo-job"}, {"demo-job"}, None, "launchd job com.olivercode.demo-job is loaded"),
+                ("not loaded", "scripts/lib/cmd_job.py", 'LABEL = "com.olivercode.demo-job"\ndef schedule(on):\n    return launchd.schedule(on, LABEL, lambda: launchd.job(LABEL, ["x"], "x.out"), "a", "b")\n',
+                 set(), {"demo-job"}, "com.olivercode.demo-job is not loaded", None),
+                ("register data", "scripts/lib/features.py", 'FEATURES = {"burndown": _job("com.olivercode.burndown")}\n', set(), set(), None, None),
+                ("test file", "skills/backlog/scripts/test_fake.py", schedule % "fake-job", set(), set(), None, None),
+                ("plist label", "scripts/lib/cmd_plist.py", 'def plist():\n    return {"Label": "com.olivercode.plist-job"}\n', set(), {"plist-job"}, "com.olivercode.plist-job is not loaded", None),
+                ("literal call", "scripts/lib/cmd_plist.py", schedule % "lit-job", set(), {"lit-job"}, "com.olivercode.lit-job is not loaded", None),
+                ("never scheduled", "scripts/lib/cmd_job.py", schedule % "maintain", set(), set(), None, None)):
+            with self.subTest(name):
+                c = self.commit(rel, text + f"# {name}\n")
+                got, text_proof = cs.live_check([c], self.oc, loaded=lambda label: label.removeprefix("com.olivercode.") in loaded,
+                                                scheduled=lambda label: label.removeprefix("com.olivercode.") in scheduled)
+                if reason:
+                    self.assertIn(reason, got)
+                else:
+                    self.assertIsNone(got)
+                    self.assertEqual(proof is not None, "launchd job" in text_proof)
+                    if proof:
+                        self.assertIn(proof, text_proof)
 
 
 class LogLandedBuilder(unittest.TestCase):
