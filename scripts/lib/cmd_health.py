@@ -14,13 +14,13 @@ from lib.health_checks import (
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 from lib.local_config import private_repos as _private_repos
 from lib.local_config import skills_root as _skills_root
+from lib import placement
 from lib import repo_state as _repo_state
 
 
 def spent_worktree_lines() -> list[str]:
     """One line per worktree that is clean with its commits on main, with the command that removes it (#712)."""
-    from lib import placement
-    return [f"spent worktree {w.path} is clean and its commits are on main. Remove it with `git -C {w.common} worktree remove {w.path}`; `olivercode maintain --fix` removes it nightly"
+    return [f"spent worktree {w.path} is clean and its commits are on main. Remove it with `git -C {w.common} worktree remove {w.path}`; `olivercode maintain --fix` removes it daily at 06:30"
             for w in placement.worktrees() if w.merged and not w.dirty]
 
 
@@ -131,7 +131,6 @@ def command_health(daily_run: bool = False) -> int:
 
     # Placement: every repo, worktree and backup under repoRoot (lib/placement.py).
     print("\nPlacement (repoRoot):")
-    from lib import placement
     stray = placement.findings()
     for f in stray:
         t.fail(f"{f.kind} out of place: {f.path}. {f.fix}")
@@ -158,7 +157,7 @@ def command_health(daily_run: bool = False) -> int:
     # Topology. The gates cover what goes INTO a commit; these cover whether the
     # pieces are still wired together and recoverable. See health_checks.py for the
     # failure classes.
-    print("\nMemory and commits behind:")
+    print("\nMemory, standards and state:")
     t.add(*_check_memory(OC_ROOT))
     t.add(*_check_memory_link(OC_ROOT))
     t.add(*_check_commits_behind(OC_ROOT))
