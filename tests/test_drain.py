@@ -851,6 +851,7 @@ class DrainCase(unittest.TestCase):
         log = home / "failures.log"
         rows = [f"2026-11-23T16:{m:02d}:{s:02d}Z\tOliverCode-1012\tOwner identifiers\tscripts/lib/owner.py:9 owner identifier found\n" for m, s in ((12, 0), (13, 0), (14, 0), (15, 0), (16, 0))]
         rows += [f"2026-11-23T16:{m:02d}:00Z\tOliverCode-1012\tpolicy\task triggers.deleteFiles\n" for m in range(19, 27)]
+        rows.append("2026-11-23T16:20:30Z\tOliverCode-1012\thook-crash\tpretool_guard crashed\n")  # #2287: a crash is no commit gate
         log.write_text("".join(rows), encoding="utf-8")
 
         class Replay(FakeIo):
@@ -865,6 +866,8 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(1, len(io.comments))
         self.assertIn("File: scripts/lib/owner.py", io.comments[0][1])
         self.assertEqual(st["blocked"], [1012])
+        with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
+            self.assertEqual(("", ""), tuple(cmd_drain.policy_stop_in("OliverCode-1012", "2026-11-23T16:17:00Z")[k] for k in ("gate", "finding")))
 
     def test_a_builder_that_got_past_an_ask_and_committed_is_not_policy_stopped(self):  # #1473
         stop = {"rule": "triggers.deleteFiles", "gate": "", "finding": "", "file": "", "command": "git rm -r old"}

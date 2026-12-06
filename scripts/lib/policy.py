@@ -327,7 +327,7 @@ def evaluate_path(policy: dict, root: Path, file_path: str) -> Decision | None:
 # a commit-gate failure, which drain reads to name the gate behind a policy stop.
 NON_COMMIT_GATES = {"policy", "commit_guard", "archived_guard", "placement_guard", "reset_guard", "main_checkout_guard", "model_guard",
                     "watch_guard", "gh_guard", "memory_guard", "helper_guard",
-                    "maintain", "pre-push"}
+                    "maintain", "pre-push", "hook-crash"}
 
 REDIRECT = re.compile(r"^(?:\d*>>?|&>>?|>\|)$")
 WRITERS_ALL = {"tee", "touch", "rm", "mv", "truncate", "chmod", "chown"}
