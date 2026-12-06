@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -610,10 +611,21 @@ def suite_record(code: int, out: str) -> dict:
             "failed": re.findall(r"^--- (.+) ---$", out, re.M), "at": datetime.now(timezone.utc).timestamp()}
 
 
+SUITE_LIMIT = 3600  # shortcut: one hour for the clean-clone run, so a hung test cannot hold the daily job; upgrade to a per-module limit if a slow module needs more
+
+
 def run_clean_clone_suite(root: Path) -> dict:
-    """Runs scripts/run-tests.sh on root, which tests a fresh clone of its HEAD, so uncommitted edits and this machine's branch names cannot pass it."""
-    done = subprocess.run(["bash", str(root / "scripts" / "run-tests.sh"), str(root)], capture_output=True, text=True)
-    return suite_record(done.returncode, done.stdout + done.stderr)
+    """Runs scripts/run-tests.sh on root, which tests a fresh clone of its HEAD, so uncommitted edits and this machine's branch names cannot pass it.
+    A run past SUITE_LIMIT is stopped with its child processes and recorded as a failure that timed out."""
+    proc = subprocess.Popen(["bash", str(root / "scripts" / "run-tests.sh"), str(root)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)  # its own process group, so a kill reaches the tests it started
+    try:
+        out, err = proc.communicate(timeout=SUITE_LIMIT)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, err = proc.communicate()
+        return dict(suite_record(1, out + err), note=f"the suite timed out after {SUITE_LIMIT // 60} minutes")
+    return suite_record(proc.returncode, out + err)
 
 
 def check_suite(fix: bool, root: Path | None = None, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
@@ -633,7 +645,7 @@ def check_suite(fix: bool, root: Path | None = None, record: Path | None = None,
     record.write_text(json.dumps(result))
     if not result["exit"]:
         return []
-    return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or 'no module was named'}")]
+    return [Problem("suite", f"the clean-clone suite failed on commit {result['commit'] or 'unknown'}: {', '.join(result['failed']) or result.get('note') or 'no module was named'}")]
 
 
 def check_failure_gaps(fix: bool) -> list[Problem]:

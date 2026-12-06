@@ -442,6 +442,15 @@ class TestCleanCloneSuite(unittest.TestCase):
     def test_a_green_run_records_its_commit_exit_code_and_test_count(self):
         self.assertEqual({"commit": "abc123", "exit": 0, "tests": 40, "failed": []}, {k: v for k, v in maintain.suite_record(0, SUITE_PASS).items() if k != "at"})
 
+    def test_a_suite_past_its_limit_is_stopped_and_recorded_as_a_timed_out_failure(self):  # #2290
+        root = temp_dir(self)
+        (root / "scripts").mkdir()
+        (root / "scripts" / "run-tests.sh").write_text("sleep 30 & wait\n")  # a hung test with a child process
+        with mock.patch.object(maintain, "SUITE_LIMIT", 0.5):
+            result = maintain.run_clean_clone_suite(root)
+        self.assertEqual(1, result["exit"])
+        self.assertIn("timed out", result["note"])
+
     def test_the_daily_run_runs_the_suite_once_and_writes_the_record(self):
         with mock.patch.object(maintain, "run_clean_clone_suite", return_value=maintain.suite_record(0, SUITE_PASS)) as run:
             self.assertEqual([], maintain.check_suite(True, record=self.record))
