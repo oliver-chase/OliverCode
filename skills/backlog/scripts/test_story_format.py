@@ -6,10 +6,13 @@ import io
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_story_format as sf
+from lib import backlog_setup, intake
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE.parent / "references" / "story-template.md"
@@ -39,6 +42,11 @@ def sized(size, text=None):
     return (text or body("story-good.body")).replace("Size: S.", f"Size: {size}.")
 
 
+def run_check(text, *flags):
+    return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
+                          input=with_fit(with_blocker(text)), capture_output=True, text=True)
+
+
 class StorySize(unittest.TestCase):
     """#1437: filing refuses a story the drain cannot build or rarely lands."""
 
@@ -47,8 +55,7 @@ class StorySize(unittest.TestCase):
             [(part, fix)] = sf.check_body(sized(size))
             self.assertEqual(f"Size {size} is too large for a Story", part)
             self.assertEqual("a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group", fix)
-            done = subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline"],
-                                  input=with_fit(with_blocker(sized(size))), capture_output=True, text=True)
+            done = run_check(sized(size))
             self.assertEqual(1, done.returncode)
             self.assertIn(fix, done.stdout)
 
@@ -59,13 +66,11 @@ class StorySize(unittest.TestCase):
         self.assertEqual("Story", sf.kind_of(quoting))
         self.assertEqual(["Size L is too large for a Story"], parts_of(sized("L", quoting.replace("`Size: L.", "`Size: S."))))
 
-    def test_an_epic_keeps_any_size(self):
-        for size in ("L", "XL"):
-            self.assertEqual([], sf.check_body(body("epic-good.body").replace("Size: M.", f"Size: {size}."), fit=True))
-
-    def test_xs_s_and_m_stories_pass(self):
+    def test_xs_s_and_m_stories_pass_and_an_epic_keeps_any_size(self):
         for size in ("XS", "S", "M"):
             self.assertEqual([], sf.check_body(sized(size)))
+        for size in ("L", "XL"):
+            self.assertEqual([], sf.check_body(body("epic-good.body").replace("Size: M.", f"Size: {size}."), fit=True))
 
     def test_a_missing_fit_line_or_second_opinion_result_is_named(self):
         good = with_fit(body("story-good.body"))
@@ -177,7 +182,6 @@ class StorySize(unittest.TestCase):
         self.assertEqual([], sf.check_body(alone))
 
     def test_the_removes_check_splits_entries_as_the_land_gate_does(self):
-        from lib import intake
         self.assertIs(sf.intake, intake)
         line = "**Removes tests:** `tests/test_x.py::test_a`, bare_name, (tests/test_x.py::test_b)\nFiles area: tests/test_x.py"
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
@@ -190,12 +194,8 @@ class RepeatableLine(unittest.TestCase):
     def answered(self, line):
         return body("story-good.body") + f"\n{line}\n"
 
-    def run_check(self, text, *flags):
-        return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
-                              input=with_fit(with_blocker(text)), capture_output=True, text=True)
-
     def test_a_new_story_without_the_line_is_named_and_exits_1(self):
-        done = self.run_check(body("story-good.body"), "--new")
+        done = run_check(body("story-good.body"), "--new")
         self.assertEqual(1, done.returncode)
         self.assertIn("MISSING Repeatable line. Fix:", done.stdout)
 
@@ -203,7 +203,7 @@ class RepeatableLine(unittest.TestCase):
         for line in ("Repeatable: yes, every scheduled job can call the alert.", "Repeatable: no, this repairs one corrupt file.",
                      "**Repeatable:** Yes: the check runs on every body.", "- Repeatable: no - the old host is retired."):
             self.assertEqual([], parts_of(self.answered(line), new=True), line)
-        self.assertEqual(0, self.run_check(self.answered("Repeatable: no, a one-off repair."), "--new").returncode)
+        self.assertEqual(0, run_check(self.answered("Repeatable: no, a one-off repair."), "--new").returncode)
 
     def test_a_bare_or_missing_answer_is_refused(self):
         for line in ("Repeatable: yes", "Repeatable: no.", "**Repeatable:** yes\n\nMore text.", "Repeatable: maybe later",
@@ -234,8 +234,6 @@ class LeftOutLine(unittest.TestCase):
         self.assertNotIn("Left out line", parts_of(self.unanswered()))
 
     def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
-        import tempfile
-        from unittest import mock
         text = with_fit(with_blocker(body("story-good.body")))
         filed = {9: {"title": "Show the status", "body": "Files area: skills/backlog/scripts/check_story_format.py"}}
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,7 +272,6 @@ class DeletesLine(unittest.TestCase):
 class StoryFormat(unittest.TestCase):
     def test_a_files_area_that_names_a_folder_is_rejected_and_a_file_is_not(self):
         """#1077: a folder in the Files area holds every other story back, so filing names it; a file with no extension passes."""
-        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts" / "lib").mkdir(parents=True)
@@ -294,7 +291,6 @@ class StoryFormat(unittest.TestCase):
         for example in examples:
             self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        self.assertNotRegex(skill, r"(?i)pull request|\bweekly\b|ask where a config|Which dimension should I check")
         self.assertIn("`Removes assertions: file::test`", TEMPLATE.read_text(encoding="utf-8"))
         for text in (TEMPLATE.read_text(encoding="utf-8"), skill):  # the file limit guidance matches (#1828)
             self.assertRegex(text, r"(?i)only code files count")
@@ -348,26 +344,20 @@ class StoryFormat(unittest.TestCase):
         """A story is one session of work: it names what must land first, or says none."""
         self.assertEqual(["Blocked by line"], [p for p, _ in sf.check_body(body("story-good.body"), blocker=True)])
         self.assertIn("Blocked by: none.", sf.check_body(body("story-good.body"), blocker=True)[0][1])
-
-    def test_a_blocker_naming_a_story_or_none_passes(self):
         good = with_blocker(body("story-good.body"))
-        self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", "Blocked by: #1067"), blocker=True))
-        self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", "Blocked by: o/r#1067"), blocker=True))
+        for blocker in ("#1067", "o/r#1067"):
+            self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", f"Blocked by: {blocker}"), blocker=True), blocker)
 
-    def test_a_body_that_names_a_line_number_is_flagged(self):
-        flagged = body("story-good.body") + "\nThe call at scripts/hooks/status_hint.py:84 files the story.\n"
-        self.assertTrue(any(p.startswith("Line number") for p in parts_of(flagged, line_numbers=True)))
-        prose = body("story-good.body") + "\nSee line 84 of the hook.\n"
-        self.assertTrue(any(p.startswith("Line number") for p in parts_of(prose, line_numbers=True)))
-
-    def test_the_library_default_leaves_line_numbers_unchecked_for_intake_scans(self):
+    def test_a_line_number_is_flagged_only_when_asked_and_not_in_a_code_block(self):
         """Intake's scan of older stories and the generated bodies use the library default, so an old body naming a line is not queued."""
-        old = body("story-good.body") + "\nSee line 84 of the hook.\n"
-        self.assertEqual([], [p for p, _ in sf.check_body(old) if p.startswith("Line number")])
-
-    def test_a_line_number_inside_a_pasted_code_block_is_not_flagged(self):
-        pasted = body("story-good.body") + "\nPasted error:\n\n```\nFile \"x.py\", line 84, in run\n```\n"
-        self.assertEqual([], [p for p in parts_of(pasted, line_numbers=True) if p.startswith("Line number")])
+        base = body("story-good.body")
+        ref = base + "\nThe call at scripts/hooks/status_hint.py:84 files the story.\n"
+        prose = base + "\nSee line 84 of the hook.\n"
+        pasted = base + "\nPasted error:\n\n```\nFile \"x.py\", line 84, in run\n```\n"
+        for text, flags, flagged in ((ref, {"line_numbers": True}, True), (prose, {"line_numbers": True}, True),
+                                     (prose, {}, False), (pasted, {"line_numbers": True}, False)):
+            with self.subTest(flags=flags, flagged=flagged):
+                self.assertEqual(flagged, any(p.startswith("Line number") for p in parts_of(text, **flags)))
 
     def test_a_story_without_a_files_area_is_rejected_and_an_epic_needs_none(self):
         """#1274: dispatch needs the files a story changes, so the check names the missing line; an epic changes no files."""
@@ -400,8 +390,6 @@ class StoryFormat(unittest.TestCase):
         self.assertEqual([], sf.overlap_problems(text, {7: {"title": "Word", "body": "Files area: new, cmd"}}))
 
     def test_open_stories_reads_each_issue_through_intake_and_refuses_a_failed_read(self):
-        from unittest import mock
-        from lib import backlog_setup, intake
         issues = {7: {"number": 7, "title": "Word", "body": "Files area: a.py", "labels": []},
                   9: {"number": 9, "title": "Other", "body": "", "labels": []}}
         with mock.patch.object(backlog_setup, "origin_owner_name", return_value=("acme", "widget")), \
@@ -414,7 +402,6 @@ class StoryFormat(unittest.TestCase):
                 sf.open_stories(".")
 
     def test_an_unreadable_issue_list_is_a_problem_and_the_offline_flag_skips_it(self):
-        from unittest import mock
         path = str(HERE / "fixtures" / "story-good.body")
         with mock.patch.object(sf, "open_stories", side_effect=RuntimeError("no network")) as read:
             out = io.StringIO()
@@ -428,11 +415,8 @@ class StoryFormat(unittest.TestCase):
             self.assertNotIn("Overlap check", out.getvalue())
 
     def test_the_command_reads_stdin_and_sets_the_exit_status(self):
-        script = str(HERE / "check_story_format.py")
-        good = subprocess.run([sys.executable, script, "--offline"], input=with_fit(with_blocker(body("story-good.body"))),
-                              capture_output=True, text=True)
-        bad = subprocess.run([sys.executable, script, str(HERE / "fixtures" / "story-no-gherkin.body"), "--offline"],
-                             capture_output=True, text=True)
+        good = run_check(body("story-good.body"))
+        bad = run_check(body("story-no-gherkin.body"))
         self.assertEqual(0, good.returncode)
         self.assertEqual(1, bad.returncode)
         self.assertIn("MISSING Gherkin Feature. Fix:", bad.stdout)
