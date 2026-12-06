@@ -58,7 +58,7 @@ def config() -> Config:
     local = load_local()
     root = _p(local["repoRoot"]) if local.get("repoRoot") else OC_ROOT.parent
     home = Path.home()
-    watch = [_p(w) for w in local["watchRoots"]] if "watchRoots" in local else [home / "Developer", home / "Desktop", home / "Documents"]
+    watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
     return Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive",
                   watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
 
@@ -176,7 +176,7 @@ def findings(cfg: Config | None = None) -> list[Finding]:
     for base in cfg.watch:
         for repo in checkouts(base):
             real = repo.resolve()
-            if real in seen or inside(repo, cfg.root) or any(inside(repo, a) or repo.resolve() == a.resolve() for a in cfg.allow):
+            if real in seen or inside(repo, cfg.root) or any(inside(repo, a) for a in cfg.allow):
                 continue
             seen.add(real)
             if is_worktree(repo):
@@ -387,8 +387,7 @@ def _open_pr(repo: Path, name: str) -> bool:
     """True when an open pull request has this branch as its head, or when GitHub cannot say, so the branch stays. The REST call
     spends no GraphQL points, and a hit per-minute call cap counts as cannot say."""
     slug = repo_state.origin(repo, timeout=30)
-    refused = gh_budget.reserve_call()  # '' when the call may go ahead, else the text naming the wait
-    if not slug or refused:
+    if not slug or gh_budget.reserve_call():  # reserve_call counts a call, so test slug first; it returns '' when the call may go ahead
         return True
     head = quote(f"{slug.split('/')[0]}:{name}")
     try:

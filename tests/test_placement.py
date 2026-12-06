@@ -83,6 +83,20 @@ class TestFindings(unittest.TestCase):
         self.cfg.allow = [self.other / "vault"]
         self.assertEqual([], placement.findings(self.cfg))
 
+    def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given(self):
+        for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
+            with self.subTest(value=value):
+                local = self.root / "local.json"
+                local.write_text(json.dumps({"watchRoots": value}))
+                with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
+                    self.assertEqual(expect, placement.config().watch)
+
+    def test_a_repo_with_no_origin_spends_no_call(self):
+        scratch_repo(self.other / "bare")
+        with mock.patch.object(placement.gh_budget, "reserve_call") as reserve:
+            self.assertTrue(placement._open_pr(self.other / "bare", "story/1"))
+        reserve.assert_not_called()
+
     def test_a_backup_folder_in_the_root_is_reported(self):
         (self.root / "app-backup-1106").mkdir()
         (found,) = placement.findings(self.cfg)
