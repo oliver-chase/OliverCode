@@ -45,12 +45,6 @@ logs/
 .secrets/*
 !.secrets/README.md
 
-# Runtime control plane (local-only agent orchestration state)
-runtime/control-plane/**
-
-# Generated runtime manifests (inventory reports, generated status, observability artifacts)
-runtime/manifests/
-
 # Local Claude OS: personal memory/state stay local. The framework
 # does not depend on any of it (one-directional, per docs/RULES.md).
 .claude-optimization/memory
@@ -78,6 +72,3 @@ scratch/
 # Local-only audit reports that name fleet repos (story 646)
 .claude-optimization/audits/
 .claude-optimization/scratch/
-
-# Generated audit reports stay out of the tracked tree
-docs/audits/

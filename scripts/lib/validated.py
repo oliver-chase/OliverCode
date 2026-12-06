@@ -28,7 +28,7 @@ KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
 OVERRIDE = "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
-UNTRACKED_IGNORED = ("docs/LESSONS.jsonl",)  # a session writes these into the checkout; untracked, they never change the tree
+UNTRACKED_IGNORED = ("docs/LESSONS.jsonl",)  # a copy an earlier release wrote into the checkout stays untracked; untracked, it never changes the tree
 
 
 def path() -> Path:
