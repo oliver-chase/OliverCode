@@ -3,7 +3,7 @@
 `maintain` passes a denied command and its output to `record`. A denial of a persistent job
 (a launchd load, `olivercode maintain --schedule`) queues one line with the job label and the command to paste. `resolved`
 is the check that closes a line once the owner ran the command, and `story_closed` closes a question once its story closed (#1797).
-It uses the standard library and two lib modules, cmd_owner and intake, for the owner queue and the story check.
+It uses the standard library and three lib modules, cmd_owner, intake and settle_stopped, for the owner queue, story check and key.
 """
 
 from __future__ import annotations
@@ -12,14 +12,13 @@ import os
 import re
 import subprocess
 
-from lib import cmd_owner, intake
+from lib import cmd_owner, intake, settle_stopped
 
 DENIED =re.compile(r"permission[^\n]{0,80}denied|denied[^\n]{0,80}(?:permission|classifier)|classifier[^\n]{0,80}(?:denied|blocked)", re.IGNORECASE)
 SESSION = "denied-step"
 JOB = re.compile(r"\blaunchctl\s+(?:bootstrap|load|enable|kickstart)\b|\bolivercode\b[^\n]*--schedule\b")
 GIT = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(push|merge|reset\s+--hard|rebase\s+--abort)\b")
 LABEL = re.compile(r"([A-Za-z][\w.-]*\.[\w.-]+?)(?:\.plist)?(?:\s|$)")
-STORY_QUESTION = re.compile(r"settle(?:-again)?:(.+)#(\d+)")  # the owner-queue key of a question about one story (#1797)
 
 
 def is_denied(output: str) -> bool:
@@ -84,7 +83,7 @@ def resolved(item: dict) -> bool:
 
 def story_closed(item: dict) -> str:
     """The reason a question line about a story closes: the story has closed on GitHub. '' when it is open or cannot be read (#1797)."""
-    key = STORY_QUESTION.fullmatch(str(item.get("key")))
+    key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
     if key and intake.epic_state(key[1], int(key[2])) == "closed":
         return f"Story #{key[2]} closed, so the question no longer waits on the owner."
     return ""
