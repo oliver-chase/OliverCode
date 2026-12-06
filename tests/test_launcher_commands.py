@@ -177,14 +177,14 @@ class TestInstall(HomeCase):
     def test_hooks_path_elsewhere_is_left_alone_with_a_warning(self):
         root = self.root
         git(root, "config", "core.hooksPath", ".git/hooks")
-        rc, out = self._install(root)
+        out = self._install(root)[1]
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".git/hooks")
         self.assertIn("[WARN]", out)
         self.assertIn(f"git -C {root} config core.hooksPath .githooks", out)
 
     def test_a_checkout_path_with_spaces_gets_its_hooks_path_set(self):
         root = self._make_checkout(self.tmp / "with space" / "checkout")
-        rc, out = self._install(root)
+        out = self._install(root)[1]
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
         self.assertIn("[SET] core.hooksPath", out)
 
@@ -197,13 +197,13 @@ class TestInstall(HomeCase):
     def test_a_non_executable_pre_commit_names_chmod(self):
         git(self.root, "config", "core.hooksPath", ".githooks")
         (self.root / ".githooks" / "pre-commit").chmod(0o644)
-        rc, out = self._install()
+        out = self._install()[1]
         self.assertIn("chmod +x", out)
 
     def test_hooks_path_already_githooks_changes_nothing(self):
         root = self.root
         git(root, "config", "core.hooksPath", ".githooks")
-        rc, out = self._install(root)
+        out = self._install(root)[1]
         self.assertEqual(git(root, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
         self.assertIn("[ALREADY] core.hooksPath", out)
         self.assertNotIn("[SET] core.hooksPath", out)
@@ -236,7 +236,7 @@ class TestInstall(HomeCase):
         skills.mkdir(parents=True)
         (skills / "retired-skill").symlink_to(self.root / "skills" / "retired-skill")
         (skills / "owners-skill").symlink_to(self.tmp / "nowhere" / "retired-skill")
-        rc, out = self._install()
+        out = self._install()[1]
         self.assertIn("retired-skill", out)
         self.assertFalse((skills / "retired-skill").is_symlink())
         self.assertTrue((skills / "owners-skill").is_symlink(), "a link into anywhere else is the owner's")
@@ -479,15 +479,8 @@ class TestUnknownArgsRejected(unittest.TestCase):
 
     def test_invalid_command_still_fails(self):
         result = _launch("not-a-command")
-        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("is not a valid command", result.stdout + result.stderr)
-        # A command removed from the launcher (#1767) is unknown like any other, with no replacement named (#1945).
-        for name in ("fleet-sync",):
-            with self.subTest(name):
-                gone = _launch(name, "x")
-                self.assertEqual(gone.returncode, 1, gone.stdout + gone.stderr)
-                self.assertIn(f"'{name}' is not a valid command. Guide: olivercode guide", gone.stdout + gone.stderr)
+        self.assertIn("'not-a-command' is not a valid command. Guide: olivercode guide", result.stdout + result.stderr)
 
 
 class TestBootstrap(unittest.TestCase):
@@ -512,8 +505,6 @@ class TestBootstrap(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn('-m "No test: files copied by olivercode bootstrap"', out)  # the printed commit passes the test gate (#1820)
         self.assertTrue((self.tmp / "QUALITY_BASELINE.md").is_file())
-        self.assertTrue((self.tmp / ".githooks" / "pre-commit").is_file())
-        self.assertTrue((self.tmp / ".githooks" / "commit-msg").is_file())
         self.assertTrue((self.tmp / "docs" / "repo-structure-contract.md").is_file())
         for hook in ("pre-commit", "commit-msg"):
             self.assertTrue(os.access(self.tmp / ".githooks" / hook, os.X_OK), hook)

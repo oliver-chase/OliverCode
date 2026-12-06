@@ -46,19 +46,16 @@ class TestSchedulingOffMac(unittest.TestCase):
         return code, "\n".join(out)
 
     def test_gh_replay_off_mac_prints_the_cron_line_and_exits_one_without_launchctl(self):
-        code, out = self.run_schedule(cmd_ghreplay)
-        self.assertEqual(1, code)
-        self.assertIn("*/10 * * * * ", out)
-        self.assertIn("gh-limit replay", out)
+        for on, texts in ((True, ("*/10 * * * * ", "gh-limit replay")), (False, ("crontab -e",))):
+            with self.subTest(on=on):
+                code, out = self.run_schedule(cmd_ghreplay, on=on)
+                self.assertEqual(1, code)
+                for text in texts:
+                    self.assertIn(text, out)
 
     def test_a_calendar_job_becomes_a_daily_cron_line(self):
         line = launchd.cron_line({"ProgramArguments": ["py", "oc", "x"], "StartCalendarInterval": {"Hour": 3, "Minute": 30}, "StandardOutPath": "/l/x.out"})
         self.assertEqual("30 3 * * * py oc x >> /l/x.out 2>&1", line)
-
-    def test_unscheduling_names_the_cron_line_to_delete(self):
-        code, out = self.run_schedule(cmd_ghreplay, on=False)
-        self.assertEqual(1, code)
-        self.assertIn("crontab -e", out)
 
 
 if __name__ == "__main__":

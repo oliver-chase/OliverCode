@@ -10,7 +10,7 @@ from unittest import mock
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher_path")
-from lib import cmd_install, cmd_health, launcher as lib_launcher  # noqa: E402
+from lib import cmd_install, cmd_health, launcher  # noqa: E402
 
 BASE_PATH = "/usr/bin:/bin"
 
@@ -54,13 +54,13 @@ class TestInstall(PathCase):
     def test_no_profile_line_when_local_bin_is_already_on_the_path(self):
         os.environ["PATH"] = f"{self.home}/.local/bin:{BASE_PATH}"
         self.install()
-        self.assertFalse(any(f.exists() for f in lib_launcher.profile_files()))
+        self.assertFalse(any(f.exists() for f in launcher.profile_files()))
 
     def test_a_rerun_does_not_repeat_the_profile_block(self):
         self.install()
         self.install()
-        for f in lib_launcher.profile_files():
-            self.assertEqual(1, f.read_text().count(lib_launcher.BLOCK_START), f)
+        for f in launcher.profile_files():
+            self.assertEqual(1, f.read_text().count(launcher.BLOCK_START), f)
 
     def test_a_moved_checkout_replaces_the_stale_link(self):
         self.link.parent.mkdir(parents=True)
@@ -75,6 +75,23 @@ class TestInstall(PathCase):
         _, out = self.install()
         self.assertEqual("mine\n", self.link.with_name("olivercode.pre-olivercode").read_text())
         self.assertIn("[BACKED-UP]", out)
+
+    def test_unreadable_startup_files_keep_their_bytes_and_a_plain_one_gets_the_block(self):
+        files = [self.home / n for n in (".zshenv", ".bashrc", ".bash_profile")]
+        raw = b"export A=1\xff\n"
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            for f in files:
+                f.write_bytes(raw)
+            out = "\n".join(launcher.install_launcher(REPO_ROOT, []))
+            for f in files:
+                self.assertEqual(raw, f.read_bytes())
+                self.assertIn(f"[SKIPPED] {f.name}", out)
+            for f in files:
+                f.unlink()
+            files[0].write_text("export A=1\n", encoding="utf-8")
+            launcher.install_launcher(REPO_ROOT, [])
+        text = files[0].read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("export A=1\n") and launcher.BLOCK_START in text)
 
 
 class TestUninstall(PathCase):
@@ -119,7 +136,7 @@ class TestHealth(PathCase):
 
     def test_a_link_without_a_path_entry_fails_and_names_install(self):
         self.install()
-        for f in lib_launcher.profile_files():
+        for f in launcher.profile_files():
             f.unlink()
         line = self.lines(self.health())[0]
         self.assertTrue(line.lstrip().startswith("[FAIL]") and "not on the PATH" in line and "olivercode install" in line, line)
@@ -143,10 +160,10 @@ class TestHealth(PathCase):
 
     def test_a_line_that_does_not_add_the_folder_fails(self):
         self.install()
-        for f in lib_launcher.profile_files():
+        for f in launcher.profile_files():
             f.unlink()
         for line in ('# export PATH="$HOME/.local/bin:$PATH"', 'export MANPATH="$HOME/.local/bin:$MANPATH"',
-                     'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin", lib_launcher.BLOCK):
+                     'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin", launcher.BLOCK):
             with self.subTest(line=line):
                 (self.home / ".zshenv").write_text(line + "\n")
                 out = self.lines(self.health())[0]
