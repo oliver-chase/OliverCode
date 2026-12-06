@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cut_measure
 import sweep
@@ -167,3 +168,24 @@ class CutMeasureTest(unittest.TestCase):
         first = cut_measure.git(root, "rev-parse", "--short", "HEAD~9").strip()
         self.assertEqual(["commit", first, "3"], rows[1])
         self.assertEqual([["burst", "m.py", "10"]], rows[2:])
+
+    def test_a_trace_marks_each_function_ran_not_run_or_kept(self):
+        root = git_repo({
+            "scripts/olivercode": "import sys\nsys.path.insert(0, __file__.rsplit('/', 1)[0])\nfrom lib import a\na.used()\n",
+            "scripts/lib/a.py": "def used():\n    pass\n\n\ndef unused():\n    pass\n\n\ndef do_install():\n    pass\n",
+            "scripts/hooks/h.py": "def hook():\n    pass\n"})
+        out = root / "trace.txt"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cut_measure.main(["cut_measure.py", "--trace", str(out), str(root), "--", "x"])
+        rows = [l.split("\t") for l in out.read_text().splitlines()]
+        self.assertEqual([["ran", "scripts/lib/a.py:1", "used"], ["not run", "scripts/lib/a.py:5", "unused"],
+                          ["kept", "scripts/lib/a.py:9", "do_install"], ["not run", "scripts/hooks/h.py:1", "hook"]],
+                         rows)
+
+    def test_module_rows_sum_test_lines_per_module_and_sort_by_ratio(self):
+        root = git_repo({"a.py": "x\n"}).resolve()
+        maps = {"t1.py": ({}, {str(root / "a.py"): [4, 10], str(root / "b.py"): [9, 3]}),
+                "t2.py": ({}, {str(root / "a.py"): [6, 10]})}
+        with mock.patch.object(cut_measure, "coverage_map", lambda path: maps[path.name]):
+            rows = cut_measure.module_rows(root, ["t1.py", "t2.py"])
+        self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
