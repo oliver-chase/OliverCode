@@ -142,6 +142,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual(("clear the P1s", 100.0, io.clock, None), (record["goal"], record["cap"], record["start"], record["ended"]))
         self.assertTrue(io.runs[0][1]["start_new_session"])
         self.assertEqual(["-m", "lib.cmd_headsdown"], io.runs[0][0][-2:])
+        self.assertEqual([], io.grooms, "a start grooms nothing; the run does, before any drain")
         quiet(cmd_headsdown.run, io)
         self.assertEqual(["b", "a", "b", "a"], io.started())
         self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 3), ("b", 4), ("a", 4)], io.sent)  # a send before each of the four drains, and one before each repo's reread at its end (#2096)
@@ -256,21 +257,16 @@ class TestHeadsDown(HeadsDownCase):
         self.assertEqual((cmd_headsdown.STOPPED, 1), (record["why"], record["repos"][0]["landed"]))
         self.assertEqual(1, quiet(cmd_headsdown.stop, io)[0])  # nothing is left to stop
 
-    def test_a_second_start_is_refused_and_names_the_running_one(self):
-        io = FakeDrains()
-        self.start(io)
-        code, out = self.start(io, repos=self.repos[:1])
-        self.assertEqual((1, 1), (code, len(io.runs)))
-        for part in ("already in progress", f"process {os.getpid()}", "o/a, o/b"):
-            self.assertIn(part, out)
-
     def test_a_start_after_a_run_whose_process_is_gone_is_taken(self):
         io = FakeDrains()
         self.start(io)
         for key in ("goal:1", "other:1"):
             cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", extra={"key": key})
         still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
-        self.assertEqual(1, self.start(io)[0])
+        code, out = self.start(io)
+        self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain
+        for part in ("already in progress", f"process {os.getpid()}", "o/a, o/b"):
+            self.assertIn(part, out)
         self.assertEqual(["goal:1", "other:1"], still_open())  # a refused start closes nothing
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
@@ -722,11 +718,6 @@ class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before
         before = [(name, started) for name, started in io.grooms if started == 0]
         self.assertEqual([("a", 0), ("b", 0)], before, "every repo is groomed before its first drain, and no drain has started")
         self.assertTrue(any(started > 0 for _, started in io.grooms[len(before):]), "a drain's end asks again, for the growth groom")
-
-    def test_starting_a_run_alone_grooms_nothing(self):
-        io = FakeDrains()
-        self.assertEqual(0, self.start(io)[0])
-        self.assertEqual([], io.grooms, "no run process is up, so no groom runs")
 
 
 if __name__ == "__main__":

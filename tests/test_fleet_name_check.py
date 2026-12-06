@@ -79,55 +79,42 @@ CHECK_CODE = "print(json.dumps(names.check_all(Path(sys.argv[1]))))"
 
 class WorktreeTests(unittest.TestCase):
     def test_a_tracked_line_naming_a_private_repo_fails_in_a_worktree(self):
-        _, tree = make_worktree(self, files={"note.md": "one\nsee acme/notes-vault\n"})
+        main, tree = make_worktree(self, files={"note.md": "one\nsee acme/notes-vault\n"})
+        ran = main.parent / "ran"
+        for source in (main / "scripts" / "lib").rglob("*.py"):
+            source.write_text(f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8")
         self.assertFalse((tree / "olivercode.local.json").exists())
         failures = run_in(tree, CHECK_CODE)
         self.assertEqual(len(failures), 1)
         self.assertTrue(failures[0].startswith("note.md:2 "), failures[0])
-
-    def test_older_code_in_the_main_checkout_never_runs(self):
-        main, tree = make_worktree(self)
-        ran = main.parent / "ran"
-        for source in (main / "scripts" / "lib").rglob("*.py"):
-            source.write_text(f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8")
         self.assertEqual(run_in(tree, NAMES_CODE), ["notes-vault", "widget-app"])
-        self.assertFalse(ran.exists())
+        self.assertFalse(ran.exists())  # older code in the main checkout never runs
 
     def test_a_machine_with_no_names_anywhere_passes(self):
-        _, tree = make_worktree(self, config=False, files={"note.md": "see acme/notes-vault\n"})
+        main, tree = make_worktree(self, config=False, files={"note.md": "see acme/notes-vault\n"})
         self.assertEqual(run_in(tree, NAMES_CODE), [])
         self.assertEqual(run_in(tree, CHECK_CODE), [])
-
-    def test_a_main_checkout_with_no_config_names_the_checkouts_beside_it(self):
-        main, tree = make_worktree(self, config=False)
         (main.parent / "widget-app" / ".git").mkdir(parents=True)
-        self.assertEqual(run_in(tree, NAMES_CODE), ["widget-app"])
+        self.assertEqual(run_in(tree, NAMES_CODE), ["widget-app"])  # a checkout beside the main checkout is named
 
 
 class FleetNameCheckTests(unittest.TestCase):
-    def test_a_tracked_line_naming_a_checkout_fails_with_file_and_line(self):
-        repo = make_repo(self, ["widget-app"], {"docs/note.md": "one\nsee acme/widget-app for the rest\n"})
-        failures = fleet_name_check.check_all(repo)
-        self.assertEqual(len(failures), 1)
-        self.assertTrue(failures[0].startswith("docs/note.md:2 "), failures[0])
+    # (checkouts, private names, files, the file:line prefix of each failure in order)
+    ROWS = (
+        (["widget-app"], (), {"docs/note.md": "one\nsee acme/widget-app for the rest\n"}, ["docs/note.md:2 "]),
+        ([], ("notes-vault",), {"docs/note.md": "see acme/notes-vault\n"}, ["docs/note.md:1 "]),
+        (["docs", "site"], (), {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"}, ["b.md:1 "]),
+        (["olivercode", "ab"], (), {"docs/note.md": "olivercode and ab appear\n"}, []),
+        (["widget-app"], (), {"docs/note.md": "widget-apps are plural\n"}, []),
+    )
 
-    def test_a_tracked_line_naming_a_private_repo_fails(self):
-        repo = make_repo(self, [], {"docs/note.md": "see acme/notes-vault\n"}, private=["notes-vault"])
-        self.assertEqual(len(fleet_name_check.check_all(repo)), 1)
-
-    def test_a_bare_common_word_name_does_not_match_but_owner_name_does(self):
-        repo = make_repo(self, ["docs", "site"], {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"})
-        failures = fleet_name_check.check_all(repo)
-        self.assertEqual(len(failures), 1)
-        self.assertTrue(failures[0].startswith("b.md:1 "), failures[0])
-
-    def test_the_framework_name_and_short_names_are_not_other_repo_names(self):
-        repo = make_repo(self, ["olivercode", "ab"], {"docs/note.md": "olivercode and ab appear\n"})
-        self.assertEqual(fleet_name_check.check_all(repo), [])
-
-    def test_a_longer_word_containing_a_name_does_not_match(self):
-        repo = make_repo(self, ["widget-app"], {"docs/note.md": "widget-apps are plural\n"})
-        self.assertEqual(fleet_name_check.check_all(repo), [])
+    def test_each_name_check_row_fails_or_passes_as_its_files_say(self):
+        for checkouts, private, files, expected in self.ROWS:
+            with self.subTest(expected=expected):
+                failures = fleet_name_check.check_all(make_repo(self, checkouts, files, private=private))
+                self.assertEqual(len(expected), len(failures), failures)
+                for prefix, failure in zip(expected, failures):
+                    self.assertTrue(failure.startswith(prefix), failure)
 
 
 if __name__ == "__main__":
