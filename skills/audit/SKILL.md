@@ -35,7 +35,7 @@ Load the file of the route the request names. A request that fits two routes run
 | "Do a cut", "what can we cut" or "audit for cuts" | Cut pass, in any git repo | `references/cut.md` |
 | "Security audit" | Security: proven boundary crossings only | `references/security.md` |
 
-The whole-target, skills, docs, changes and leftovers routes also load `references/lenses.md`, and the whole-target route also loads `references/leftovers.md`. The plan and security routes load neither. A target with a user interface also loads `references/frontend-ux.md`.
+The whole-target, skills, docs, changes and leftovers routes also load `references/lenses.md`, and the whole-target route also loads `references/leftovers.md` and `references/cut.md`. The plan and security routes load neither. A target with a user interface also loads `references/frontend-ux.md`.
 
 ## The procedure
 
@@ -74,7 +74,7 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 2. **Goal.** The result this audit aims at, with a size goal in lines
 3. **Size today.** The per-folder file and line counts from `references/system.md`, the verdict on whether it is the right size and the test runtime from step 2's fleet check Tests line. No other step runs the tests. State what loads in every session and what loads on use
 4. **Findings.** One table per lens (the twelve in `references/lenses.md`, the design lens and test necessity) with `file:line`, the evidence, the smallest fix and the issue that holds it. Each lens opens with one or two plain sentences before its table, saying what its findings mean for the owner and what to do next; `python3 $OC/skills/audit/scripts/check_report.py` fails a lens with none
-5. **Cuts and simplifications.** A table of every deletion, merge and tool swap: what goes, lines removed, feature kept, issue, and the total against today's size. Estimates are labeled
+5. **Cuts and simplifications.** A table of every deletion, merge and tool swap: what goes, lines removed, feature kept, issue, and the total against today's size. Estimates are labeled. It ends with the measured ceiling in lines and percent and the size expected once every cut lands
 6. **Outcomes.** What the target is after the fixes, before and after in files, lines, skills and bytes, whether a new user reaches a result by talking, and whether the fixes reach the goal. When they only trim, name the structural move that would reach it
 7. **Added to the board.** The epic and every story with number, title, priority, size, status and a Why column holding the finding in one sentence, then the open items that work against the goal for the owner to keep, defer or close
 8. **Read and unknown.** What was read, what the ledger skipped, what the audit session re-checked and what could not be verified

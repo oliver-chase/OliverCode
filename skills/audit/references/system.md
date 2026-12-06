@@ -36,6 +36,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 - Merge duplicates across readers, and add findings only visible across areas, such as one rule in two areas. An audit split across sessions does this with `python3 $OC/skills/audit/scripts/findings.py cross`, as "A chunked audit" in `SKILL.md` describes
 - Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold. For every gate, check, rule and audit, name what it produces, the file that enforces it and any other part that does the same job; a rule with no enforcing file, or two parts with one job, is a finding in "Engine parts to cut or merge" and is filed
 - Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
+- Run the cut pass in `cut.md` on the whole target in the same run, and file every cut it confirms. Its rows fill the Cuts and simplifications section, which ends with the measured ceiling
 
 ## The system map
 
