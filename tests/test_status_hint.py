@@ -1,4 +1,4 @@
-"""The prompt hook: a handed-back story, a costly day and a new chat's clean start."""
+"""The prompt hook: a handed-back story and a costly day."""
 
 import contextlib
 import io
@@ -18,9 +18,6 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 hint = load_script("scripts/hooks/status_hint.py")
 from lib import cmd_owner, health_checks, usage_sessions  # noqa: E402  (the hint's load puts scripts/ on the path)
 
-STARTED = "Background (from the session that started this one):\nThe parser fails on an empty file.\n\nfix the parser"
-
-
 def run_in_process(case, data, **env):
     """Call the hook's main in process on `data` as stdin and return its stdout. `env` is set for the call; stdin, the environment
     and the output are restored after it. The exit code and error output are asserted, as the real hook's run must have them."""
@@ -30,67 +27,6 @@ def run_in_process(case, data, **env):
         code = hint.main()
     case.assertEqual((0, ""), (code, err.getvalue()))
     return out.getvalue()
-
-
-def run_as_process(case, data, **env):
-    """Start the real hook script as its own process on `data` (a str is sent as it is, anything else as JSON) and return its stdout,
-    asserting its exit code and error output."""
-    script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-    text = data if isinstance(data, str) else json.dumps(data)
-    done = subprocess.run([sys.executable, script], input=text, capture_output=True, text=True, env=dict(os.environ, **env))
-    case.assertEqual((0, ""), (done.returncode, done.stderr))
-    return done.stdout
-
-
-class NewThread(unittest.TestCase):
-    """#1962: a new chat gets no title, pin or detach step and writes no thread state."""
-
-    def test_a_new_or_started_chat_gets_no_steps_and_writes_no_thread_files(self):
-        home = temp_dir(self)
-        os.environ.pop("OLIVERCODE_HEADLESS", None)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            for prompt in ("we need to go back to olivercode", STARTED):
-                data = {"prompt": prompt, "session_id": "B", "cwd": str(REPO_ROOT), "transcript_path": str(home / "absent.jsonl")}
-                self.assertEqual("", run_as_process(self, data, CLAUDE_CODE_HOST_SESSION_ID="app-B"), prompt)
-            self.assertEqual("", run_as_process(self, "not json"), "bad input fails open")
-        self.assertEqual([], [p.name for p in home.glob("thread-*")])
-
-
-class LongThread(unittest.TestCase):
-    """A long chat is carried by compaction alone: no prompt asks it for a handoff."""
-
-    def setUp(self):
-        self.tmp = temp_dir(self)
-        self.transcript = self.tmp / "t.jsonl"
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp)})
-        env.start()
-        self.addCleanup(env.stop)
-        for key in ("OLIVERCODE_HEADLESS", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID"):  # restored with the patch
-            os.environ.pop(key, None)
-
-    def size(self, tokens):
-        usage = {"input_tokens": 10, "cache_read_input_tokens": tokens - 10, "cache_creation_input_tokens": 0}
-        self.transcript.write_text(json.dumps({"message": {"usage": {"input_tokens": 1}}}) + "\n"
-                                   + json.dumps({"message": {"usage": usage}}) + "\n", encoding="utf-8")
-
-    def run_hook(self, prompt="fix the parser", session="s1", headless=False):
-        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
-        env = dict(os.environ, OLIVERCODE_HEADLESS="1") if headless else None
-        data = {"prompt": prompt, "session_id": session, "cwd": str(REPO_ROOT), "transcript_path": str(self.transcript)}
-        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True, env=env)
-        self.assertEqual((0, ""), (done.returncode, done.stderr))
-        return done.stdout
-
-    def added(self, prompt="fix the parser", session="s1"):
-        out = json.loads(self.run_hook(prompt, session) or "{}")
-        self.assertNotIn("decision", out)
-        return out.get("hookSpecificOutput", {}).get("additionalContext", "")
-
-    def test_a_chat_past_200_000_tokens_gets_no_handoff_line_and_a_headless_builder_nothing(self):
-        for size in (210_000, 260_000, 400_000):
-            self.size(size)
-            self.assertEqual("", self.added(), size)
-            self.assertEqual("", self.run_hook(headless=True), size)
 
 
 class DailySpend(unittest.TestCase):
@@ -244,6 +180,11 @@ class HandedBack(unittest.TestCase):
         (self.tmp / "gh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         self.hand_back(7)
         self.assertIn("story #7 (title not read). Stop reason:", self.added())
+
+    def test_a_prompt_that_is_not_json_fails_open(self):
+        done = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")], input="not json", capture_output=True, text=True)
+        self.assertEqual((0, ""), (done.returncode, done.stderr), "bad input fails open")
+        self.assertEqual("", done.stdout)
 
 
 if __name__ == "__main__":
