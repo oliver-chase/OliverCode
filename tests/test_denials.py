@@ -1,11 +1,10 @@
 """A step the classifier denied is queued once with its exact command and closed when the owner ran it (#781, #787)."""
 
-import os
 import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, HomeCase
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_owner, denials, intake  # noqa: E402
@@ -14,13 +13,7 @@ DENIED = "Permission for this action has been denied by the auto mode classifier
 LOAD = "launchctl bootstrap gui/501 /Users/me/Library/LaunchAgents/com.olivercode.maintain.plist"
 
 
-class TestDeniedJob(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_dir(self)
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patch.start()
-        self.addCleanup(patch.stop)
-
+class TestDeniedJob(HomeCase):
     def open_lines(self):
         return [i for i in cmd_owner.items() if i["status"] == "open"]
 

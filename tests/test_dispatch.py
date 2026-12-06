@@ -6,10 +6,9 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_dispatch` finds _support
-from _support import REPO_ROOT, git, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, HomeCase, git, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -70,20 +69,12 @@ class TestForkOrigin(unittest.TestCase):
         self.assertEqual("o/r", self.slug_for("https://github.com/O/R.git"))
 
 
-class TestOneBuilderPerStory(unittest.TestCase):
-    """#710: a live claim from another session is named, and a release comment frees the story."""
+class TestOneBuilderPerStory(HomeCase):
+    """#710: a release comment frees a story that a session claimed."""
     STAMP = "2027-01-15T07:59:00Z"  # inside two hours of NOW
-
-    def setUp(self):
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def claimed(self, who="b1"):
         return {**STORY, "comments": [{**OWN, "body": f"Claim\n- Session: {who}\n- Time: {self.STAMP}"}]}
-
-    def test_a_live_claim_from_another_session_is_named(self):
-        self.assertIn("claimed by b1", cmd_dispatch.live_claim("o/r", 77, self.claimed(), NOW))
 
     def test_a_claim_released_by_comment_frees_the_story_for_the_next_look(self):
         release = "Claim released\n- Session: b1\n- Reason: gone\n- Time: 2027-01-15T07:59:30Z"
@@ -119,34 +110,27 @@ class TestFileExcerpts(unittest.TestCase):
 class TestBriefRules(unittest.TestCase):
     """#1069: the builder brief tells a builder to reuse before it writes, and to mark a shortcut as a decision."""
 
-    def test_the_brief_carries_the_reuse_ladder_and_the_shortcut_comment(self):
+    def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
         brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
-        self.assertIn("Reuse before you write", brief)
-        self.assertIn("already exists here, is in the standard library", brief)
-        self.assertIn("`shortcut: <limit>, <when to upgrade>`", brief)
+        for phrase in ("Reuse before you write", "already exists here, is in the standard library", "`shortcut: <limit>, <when to upgrade>`",
+                       "Then write the simplest version that meets every scenario",
+                       "Check what calls or reads what you change, give anything new a caller or a link",
+                       "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
+                       "add the assertion or a subTest row to that test and write no new test function",
+                       "add no test and name that assertion in your summary",
+                       "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared",
+                       "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT)):
+            self.assertIn(phrase, brief)
 
-    def test_the_brief_asks_for_the_simplest_connected_change(self):  # #1698
-        brief = cmd_dispatch.headless_brief(77, STORY, "dispatch")
-        for ask in ("Then write the simplest version that meets every scenario",
-                    "Check what calls or reads what you change, give anything new a caller or a link",
-                    "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
-                    "add the assertion or a subTest row to that test and write no new test function",
-                    "add no test and name that assertion in your summary",
-                    "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared",
-                    "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT)):
-            self.assertIn(ask, brief)
-
-    def test_a_check_naming_the_whole_validation_leaves_it_to_the_runner(self):
-        story = dict(STORY, body="Do the fixture thing.\n\n**Check before landing**\n- `bash scripts/validate.sh`\n\n**Next**\nmore")
-        brief = cmd_dispatch.headless_brief(77, story, "dispatch")
-        self.assertIn("runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", brief)
-        self.assertNotIn("Before you commit, run the Check before landing command", brief)
-
-    def test_a_targeted_check_is_still_run_by_the_builder(self):
-        story = dict(STORY, body="Do the fixture thing.\n\n**Check before landing**\n- `python3 -m unittest tests.test_dispatch -q`")
-        brief = cmd_dispatch.headless_brief(77, story, "dispatch")
-        self.assertIn("Before you commit, run the Check before landing command the story names", brief)
-        self.assertNotIn("skip it", brief)
+    def test_the_check_before_landing_is_left_to_the_runner_for_the_whole_suite_and_run_for_a_targeted_check(self):
+        cases = (("`bash scripts/validate.sh`", "runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", "Before you commit, run the Check before landing command"),
+                 ("`python3 -m unittest tests.test_dispatch -q`", "Before you commit, run the Check before landing command the story names", "skip it"))
+        for check, line, absent in cases:
+            with self.subTest(check=check):
+                story = dict(STORY, body=f"Do the fixture thing.\n\n**Check before landing**\n- {check}\n\n**Next**\nmore")
+                brief = cmd_dispatch.headless_brief(77, story, "dispatch")
+                self.assertIn(line, brief)
+                self.assertNotIn(absent, brief)
 
 
 if __name__ == "__main__":

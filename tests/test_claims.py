@@ -7,9 +7,10 @@ import sys
 import threading
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT, HomeCase, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -29,11 +30,12 @@ def together(*jobs):
         t.join()
 
 
-class StateCase(unittest.TestCase):
+class StateCase(HomeCase):
     """The scratch home and env the claim tests share. It holds no tests."""
     def setUp(self):
-        self.home = temp_dir(self)
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": "0"})
+        super().setUp()
+        self.home = Path(os.environ["OLIVERCODE_HOME"])
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "0"})
         patch.start()
         self.addCleanup(patch.stop)
 
