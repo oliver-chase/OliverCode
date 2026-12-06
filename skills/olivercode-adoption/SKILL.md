@@ -5,15 +5,11 @@ description: "Use when adopting OliverCode into a machine the user forked or clo
 
 # OliverCode adoption
 
-Drive the whole setup so the user does not have to read the documentation first. You read it.
-They answer questions. `$OC/docs/SETUP.md` is the reference contract — consult it when you
-need detail. The user never has to read it.
+Drive the whole setup so the user does not have to read the documentation first. You read it. They answer questions. `$OC/docs/SETUP.md` is the reference contract — consult it when you need detail. The user never has to read it.
 
 ## The rule that governs everything here
 
-**Optimize. Never amputate.** You are pointing existing rules at a shared home and keeping
-them. A rule you cannot classify is a rule you keep and flag. Never delete a user's config
-because it looks redundant — redundancy is their call.
+**Optimize. Never amputate.** You are pointing existing rules at a shared home and keeping them. A rule you cannot classify is a rule you keep and flag. Never delete a user's config because it looks redundant — redundancy is their call.
 
 `install` backs up what it replaces. Keep each backup until the user confirms the result.
 
@@ -42,8 +38,7 @@ The whole adoption. Most setups tangle all three in one file.
 Present as a table with your proposed bucket per item. Get agreement before moving anything.
 
 **2. Which repos are live?**
-`discover` lists what exists. Only the user knows which repos are live, which they retired, and
-which they do not want governed. Do not name a repo they did not confirm.
+`discover` lists what exists. Only the user knows which repos are live, which they retired, and which they do not want governed. Do not name a repo they did not confirm.
 
 ## Procedure
 
