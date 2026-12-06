@@ -576,8 +576,8 @@ def board_config(path: Path) -> dict | None:
 
 def board_step(repos: list[tuple[str, Path]]) -> str:
     """Install's board step. With gh signed in and holding the project scope, it runs `backlog-setup --apply` for each repo whose
-    backlog config is absent, still the example's or another owner's, names that config in the repo's CLAUDE.md and prints the board
-    URL. A repo with its own valid config is left alone. Returns the line that stopped the step before any board, or "" when it ran."""
+    backlog config is absent, still the example's or another owner's, and prints the board URL. A repo with its own valid config is
+    left alone. Returns the line that stopped the step before any board, or "" when it ran."""
     from lib import backlog_setup, board_api
     from lib.cmd_fleet import command_backlog_setup
     from lib.health_checks import gh_ready
@@ -599,12 +599,6 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
             print(f"{name}: {error}")
             continue
         rel = backlog_setup.config_path(path).relative_to(path)
-        claude = path / "CLAUDE.md"
-        if claude.is_file() and "backlog-config.json" not in claude.read_text(encoding="utf-8", errors="ignore"):
-            clean = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--", "CLAUDE.md"], capture_output=True, text=True).stdout.strip() == ""
-            claude.write_text(claude.read_text(encoding="utf-8", errors="ignore") + f"\nBacklog config: `{rel}` names this repo's board.\n", encoding="utf-8")
-            if clean:  # commit the line by explicit path so it does not sit as a stray change (#1035)
-                subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "Name the backlog config in CLAUDE.md", "--", "CLAUDE.md"], capture_output=True)
         if config is None:
             print(f"{name}: the board was not confirmed. Run `olivercode backlog-setup {path}` to see why")
         else:
@@ -834,7 +828,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     if not setting("engineBranch"):
         print('Each of your repos gets its board through "set up OliverCode" in Claude Code, or `olivercode backlog-setup DIR --apply` for each repo.')
     elif owner_terminal():
-        board_step([("OliverCode", OC_ROOT)])
+        board_step([("OliverCode", oc_root)])
     else:
         print("Board step skipped here. Run `olivercode install` in your own terminal, or `olivercode backlog-setup DIR --apply` for each repo.")
     at[0] = "closing"

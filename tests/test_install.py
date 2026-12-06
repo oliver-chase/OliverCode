@@ -47,7 +47,7 @@ class BoardStep(unittest.TestCase):
             problem, out = quiet(cmd_install.board_step, [("widget", widget), ("gadget", gadget)])
         self.assertEqual("", problem)
         setup.assert_called_once_with([str(widget), "--apply"])
-        self.assertIn("backlog-config.json", (widget / "CLAUDE.md").read_text())
+        self.assertEqual("# widget\n", (widget / "CLAUDE.md").read_text())  # the board step names no config in CLAUDE.md (#2271)
         self.assertIn("projects/3", out)
 
     def test_a_config_naming_another_owners_repo_is_set_up_and_one_naming_this_repo_is_left_alone(self):
@@ -130,10 +130,11 @@ class InstallAsksNothing(unittest.TestCase):
         self.board.assert_not_called()
         self.assertIn("olivercode backlog-setup DIR --apply", out)
 
-    def test_a_maintainer_install_in_the_owner_terminal_runs_the_board_step_for_the_checkout(self):
+    def test_a_maintainer_install_in_the_owner_terminal_runs_the_board_step_for_the_checkout_it_installs(self):
         self.config.write_text(json.dumps({"engineBranch": "staging"}))
-        self.install()
-        self.board.assert_called_once_with([("OliverCode", cmd_install.OC_ROOT)])
+        with mock.patch.object(cmd_install, "OC_ROOT", self.root / "module-checkout"):  # install runs for REPO_ROOT, not the module's OC_ROOT (#2271)
+            self.install()
+        self.board.assert_called_once_with([("OliverCode", REPO_ROOT)])
 
     def test_install_from_a_session_or_a_pipe_names_each_step_only_the_owner_can_take(self):
         out = self.install(terminal=False)
