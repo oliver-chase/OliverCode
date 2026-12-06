@@ -43,7 +43,7 @@ def kinds(root):
 
 class PortabilityTest(unittest.TestCase):
     def test_a_clean_shareable_repo_has_no_blockers(self):
-        root = repo({"README.md": "# T\n", "LICENSE": "MIT\n", ".gitignore": ".env\n", "a.py": "x = 1\n"},
+        root = repo({"README.md": "# T\n", "LICENSE": "Copyright Pat Example\n", ".gitignore": ".env\n", "a.py": "x = 1\n"},
                     email=NOREPLY)
         self.assertEqual(portability.scan(root)[0], [])
 
@@ -59,10 +59,13 @@ class PortabilityTest(unittest.TestCase):
         self.assertTrue({"secret-file", "history-secret"} <= kinds(keyed))
 
     def test_placeholder_home_paths_and_example_env_pass_and_the_skill_pattern_is_shared(self):
-        root = repo({"README.md": "cd /" + "Users/you/repo\n", ".env.example": "A=\n", "LICENSE": "x\n"},
-                    email=NOREPLY)
-        self.assertNotIn("home-path", kinds(root))
-        self.assertNotIn("secret-file", kinds(root))
+        for user in ("you", "You"):
+            with self.subTest(user):
+                root = repo({"README.md": "cd /" + "Users/" + user + "/repo\n", ".env.example": "A=\n", "LICENSE": "x\n"},
+                            email=NOREPLY)
+                self.assertNotIn("home-path", kinds(root))
+                self.assertNotIn("secret-file", kinds(root))
+                self.assertNotIn("home-path", {k for k, _ in found(skill({"a.md": "cd /" + "Users/" + user + "/repo\n"}))})
         # The repo scan reads the same home-path pattern as the skill scan: a web path passes, a bare cd line is flagged.
         root = repo({"README.md": "https://example.org/home/dashboard/x\n", "a.sh": "cd /" + "Users/bob\n", "LICENSE": "x\n"},
                     email=NOREPLY)
@@ -88,13 +91,16 @@ class PortabilityTest(unittest.TestCase):
         self.assertIn("owner-identity", kinds(loud))
 
     def test_a_gitignore_must_ignore_dot_env_itself(self):
-        for line, ignored in ((".env.local", False), (".env", True), ("/.env", True), (".env*", True)):
+        for line, ignored in ((None, False), (".env.local", False), (".env", True), ("/.env", True), (".env*", True)):
             with self.subTest(line):
-                root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": line + "\n"}, email=NOREPLY)
+                files = {"README.md": "# T\n", "LICENSE": "x\n"}
+                if line:
+                    files[".gitignore"] = line + "\n"
+                root = repo(files, email=NOREPLY)
                 self.assertEqual(not ignored, ("missing", ".gitignore") in {(k, w) for k, w, _ in portability.scan(root)[0]})
 
     def test_a_token_file_is_a_secret_and_a_tokenizer_file_is_not(self):
-        for name, secret in (("gmail-token.json", True), ("credentials.json", True), ("tokenizer.json", False)):
+        for name, secret in (("gmail-token.json", True), ("credentials.json", True), ("tokenizer.json", False), (".env.local.example", False)):
             with self.subTest(name):
                 root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n", name: "{}\n"}, email=NOREPLY)
                 self.assertEqual(secret, "secret-file" in kinds(root))
@@ -106,18 +112,6 @@ class PortabilityTest(unittest.TestCase):
             portability.main(["portability.py", str(root)])
         self.assertIn('home-path       "my dir/notes.md"', out.getvalue())
         self.assertNotIn("secret-file", out.getvalue())
-
-    def test_an_example_env_file_with_a_middle_word_is_not_a_secret(self):
-        root = repo({"README.md": "# T\n", "LICENSE": "x\n", ".gitignore": ".env\n", ".env.local.example": "A=\n"}, email=NOREPLY)
-        self.assertNotIn("secret-file", kinds(root))
-
-    def test_a_repo_with_no_gitignore_is_missing_one(self):
-        root = repo({"README.md": "# T\n", "LICENSE": "x\n"}, email=NOREPLY)
-        self.assertIn((".gitignore"), {w for k, w, _ in portability.scan(root)[0] if k == "missing"})
-
-    def test_license_file_may_name_the_author(self):
-        root = repo({"README.md": "# T\n", "LICENSE": "Copyright Pat Example\n"}, email=NOREPLY)
-        self.assertNotIn("owner-identity", kinds(root))
 
     def test_a_secret_added_in_history_is_found_even_after_removal(self):
         root = repo({"README.md": "# T\n", "LICENSE": "x\n", "c.py": "api" + "_key" + ' = "' + "abcdefghij" * 2 + '"\n'},

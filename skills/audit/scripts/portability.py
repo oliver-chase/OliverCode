@@ -58,7 +58,13 @@ SKIP_DIRS = {"tests", "fixtures", "node_modules", ".venv", "__pycache__"}
 LOCAL_ENV = {".env", ".env.local"}
 SKILL_HOME_RES = [re.compile(r"(?<![\w.~}-])/(?:Users|home)/([A-Za-z0-9._-]+)"),
                   re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z0-9._-]+)")]
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def home_users(text):
+    """The account names of the home paths in text, minus the placeholders (compared lowercased)."""
+    users = (u.rstrip(".") for rx in SKILL_HOME_RES for u in rx.findall(text))
+    return [u for u in users if u and u.lower() not in PLACEHOLDER_USERS]
+EMAIL =re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PARENT = re.compile(r"(?<![\w.])((?:\.\./)+[\w./-]+)")   # a bare `../` in prose is a mention, not a read
 OTHER_SKILL = re.compile(r"(?:\$\{?OC\}?|~|/)[^\s`'\"]*?skills/([\w.-]+)/(?:scripts/|\.env\.local)")
 SEP = r"(?:\s+|[\"'],\s*[\"'])"   # between a command and its next word, in a shell line or an argument list
@@ -93,7 +99,7 @@ def scan(repo):
         if SECRET_NAME.search(f):
             rows.append(("secret-file", f, "credential file is tracked"))
     for f, t in texts.items():
-        users = {u.rstrip(".") for rx in SKILL_HOME_RES for u in rx.findall(t)} - PLACEHOLDER_USERS
+        users = set(home_users(t))
         if users:
             rows.append(("home-path", f, "names " + ", ".join(sorted(users))))
     people = identities(repo)
@@ -253,9 +259,8 @@ def skill_findings(skill, memo=None, home=None):
         if rel.endswith(".applescript") and not mac_ok:
             out["platform", rel, 1, f"AppleScript runs on macOS only; {mac_fix}"] = None
         for n, line in enumerate(text.splitlines(), 1):
-            for user in (u.rstrip(".") for rx in SKILL_HOME_RES for u in rx.findall(line)):
-                if user and user.lower() not in PLACEHOLDER_USERS:
-                    out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
+            for user in home_users(line):
+                out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
             for address in EMAIL.findall(line):
                 if address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and not SAFE_EMAIL.search(address) and not IMAGE_NAME.search(address):
                     out["email", rel, n, "personal address; use an example.com one, or have the skill ask for it"] = None
