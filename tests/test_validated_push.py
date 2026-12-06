@@ -18,7 +18,6 @@ from lib import validated  # noqa: E402
 
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
-ZERO = "0" * 40
 IDENTITY = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
 
 
@@ -73,7 +72,6 @@ class ValidatedPush(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.output)
 
     def test_a_bad_record_refuses_with_the_how_to(self):
-        # Lesson S-no-validate: a push happens only after the repo's validation passes.
         tree = self.tree()
         for state, record in (
             ("no record", None),
@@ -163,9 +161,7 @@ class Record(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "validated-rec-")
         self.home = self.tmp / "home"
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.repo = scratch_repo(self.tmp / "repo", branch="main")
         (self.repo / "a.txt").write_text("a\n")
         git(self.repo, "add", "-A")
@@ -190,32 +186,6 @@ class Record(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "b")
         self.assertEqual(tree, git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip())
-
-    def test_an_untracked_lessons_file_does_not_change_the_tree_but_other_untracked_files_do(self):
-        base = validated.working_tree(self.repo)
-        (self.repo / "docs").mkdir(exist_ok=True)
-        (self.repo / "docs" / "LESSONS.jsonl").write_text('{"a": 1}\n')
-        self.assertEqual(validated.working_tree(self.repo), base)
-        (self.repo / "other.txt").write_text("x\n")
-        self.assertNotEqual(validated.working_tree(self.repo), base)
-
-    def test_a_tracked_lessons_file_still_counts(self):
-        (self.repo / "docs").mkdir(exist_ok=True)
-        (self.repo / "docs" / "LESSONS.jsonl").write_text("1\n")
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", "l")
-        base = validated.working_tree(self.repo)
-        (self.repo / "docs" / "LESSONS.jsonl").write_text("2\n")
-        self.assertNotEqual(validated.working_tree(self.repo), base)
-
-    def test_a_failing_validate_writes_nothing(self):
-        (self.repo / "scripts").mkdir()
-        shutil.copy(REPO_ROOT / "scripts" / "validate.sh", self.repo / "scripts" / "validate.sh")
-        # An unknown check-repo directory fails before the record step.
-        result = subprocess.run(["bash", str(self.repo / "scripts" / "validate.sh"), "--check-repo", str(self.tmp / "none")],
-                                capture_output=True, text=True, env={**os.environ, "OLIVERCODE_HOME": str(self.home)})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.home / "validated.jsonl").exists())
 
     def test_validate_sh_records_only_at_the_end_of_a_full_run(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text()

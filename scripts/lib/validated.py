@@ -21,7 +21,6 @@ KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
 OVERRIDE = "OLIVERCODE_ALLOW_UNVALIDATED_PUSH"
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
-UNTRACKED_IGNORED = ("docs/LESSONS.jsonl",)  # a copy an earlier release wrote into the checkout stays untracked; untracked, it never changes the tree
 
 
 def path() -> Path:
@@ -29,13 +28,10 @@ def path() -> Path:
 
 
 def working_tree(root: Path) -> str:
-    """The tree a commit of everything in the working tree (new files included, ignored files and an untracked docs/LESSONS.jsonl left out) would hold."""
+    """The tree a commit of everything in the working tree (new files included, ignored files left out) would hold."""
     with tempfile.TemporaryDirectory(prefix="validated-index-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         gitfiles.out(root, "add", "-A", env=env, check=True).strip()
-        for name in UNTRACKED_IGNORED:
-            if subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", name], capture_output=True).returncode != 0:
-                gitfiles.out(root, "rm", "--cached", "--ignore-unmatch", "-q", name, env=env, check=True).strip()
         return gitfiles.out(root, "write-tree", env=env, check=True).strip()
 
 
