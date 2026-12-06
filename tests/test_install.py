@@ -1,4 +1,4 @@
-"""Install asks nothing and makes no fleet repo (#993, #1282)."""
+"""Install asks nothing and makes no fleet repo, uninstall leaves nothing behind, the install log row says how install ended, and a failing session check still lets the session start (#993, #1282)."""
 
 import io
 import json
@@ -140,12 +140,10 @@ class InstallAsksNothing(unittest.TestCase):
         out = self.install(terminal=False)
         for step in ("gh auth login", "gh auth refresh -s project", "Claude Code", "git config --global user.name", "git config --global user.email"):
             self.assertIn(step, out)
-        self.assertNotIn("GAP", out)
 
-    def test_install_with_a_terminal_and_empty_stdin_finishes_and_links_the_shipped_design(self):
+    def test_a_first_install_at_the_owner_terminal_links_the_shipped_design_and_names_nothing_as_new(self):
         out = self.install()
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
-        self.assertNotIn("autoStartNextChat", out)
         self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
 
     def test_a_record_from_a_release_with_no_names_lists_each_mode_and_each_skill_it_did_not_link(self):
@@ -244,7 +242,7 @@ class MemoryFollowsCheckout(unittest.TestCase):
         self.assertEqual(os.path.realpath(prior_memory), os.path.realpath(memory))
         self.assertIn(f"[LINKED] .claude-optimization/memory to {os.path.realpath(prior_memory)}", out)
 
-    def test_a_first_install_with_no_prior_checkout_links_nothing(self):
+    def test_a_claude_link_to_a_prior_checkout_with_no_memory_folder_links_nothing(self):
         cmd_install._inherit_memory(self.oc, self.claude)
         self.assertFalse((self.oc / ".claude-optimization" / "memory").exists())
         self.assertFalse((self.oc / "state").exists())

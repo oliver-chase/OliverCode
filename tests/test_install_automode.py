@@ -44,20 +44,15 @@ class TestAutoModeSettings(unittest.TestCase):
         self.assertEqual(self.path.read_text(), text)
         self.assertEqual(len(list(self.dir.glob("settings.json.pre-olivercode*"))), 0)
 
-    def test_remove_restores_the_owners_autoMode(self):
-        before = {"autoMode": {"allow": ["$defaults", "mine"]}, "model": "x"}
-        self.path.write_text(json.dumps(before))
-        cs.install(self.path, auto_memory=False)  # the checkout's own memory folder must not decide what this test compares (#1686)
-        cs.install_automode(self.path)
-        cs.remove(self.path, allow=cs.ALLOW)
-        after = json.loads(self.path.read_text())
-        self.assertEqual(after, before)
-
-    def test_remove_drops_autoMode_the_installer_created(self):
-        self.path.write_text(json.dumps({"model": "x"}))
-        cs.install_automode(self.path)
-        cs.remove(self.path)
-        self.assertEqual(json.loads(self.path.read_text()), {"model": "x"})
+    def test_install_then_remove_restores_the_settings_with_or_without_a_prior_autoMode(self):
+        """Remove leaves the owner's autoMode when it was there before install and drops the one install created (#1686, #1859)."""
+        for before in ({"autoMode": {"allow": ["$defaults", "mine"]}, "model": "x"}, {"model": "x"}):
+            with self.subTest(before=before):
+                self.path.write_text(json.dumps(before))
+                cs.install(self.path, auto_memory=False)  # the checkout's own memory folder must not decide what this test compares (#1686)
+                cs.install_automode(self.path)
+                cs.remove(self.path, allow=cs.ALLOW)
+                self.assertEqual(json.loads(self.path.read_text()), before)
 
     def test_bad_shape_is_refused_untouched(self):
         for bad in ({"autoMode": "nope"}, {"hooks": []}):  # the hooks shape is refused as the merge refuses it (#2266)
@@ -98,10 +93,14 @@ class TestInstallCommand(unittest.TestCase):
             _, out = run_install(claude, owner)
         return claude / "settings.json", out
 
-    def test_owner_terminal_writes_rules(self):
-        path, out = self.run_install(True)
-        self.assertIn("autoMode", json.loads(path.read_text()))
-        self.assertIn("autoMode rules", out)
+    def test_the_owner_terminal_writes_the_rules_and_an_agent_run_prints_the_block_and_writes_none(self):
+        rows = ((True, ("autoMode rules",)), (False, ('"autoMode"', "autoMode rules", "mcp__ccd_session_mgmt__list_sessions")))
+        for owner, printed in rows:
+            with self.subTest(owner=owner):
+                path, out = self.run_install(owner)
+                self.assertEqual(owner, "autoMode" in json.loads(path.read_text()))
+                for text in printed:
+                    self.assertIn(text, out)
 
     def test_uninstall_leaves_an_allow_rule_the_owner_had_before_install(self):
         """#1859: install adds only the rules the settings lack and records them, so uninstall keeps SendMessage."""
@@ -114,13 +113,6 @@ class TestInstallCommand(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             cmd_install.command_uninstall(REPO_ROOT)
         self.assertEqual(["SendMessage"], json.loads((self.home / ".claude" / "settings.json").read_text())["permissions"]["allow"])
-
-    def test_agent_run_prints_block_and_writes_none(self):
-        path, out = self.run_install(False)
-        self.assertNotIn("autoMode", json.loads(path.read_text()))
-        self.assertIn('"autoMode"', out)
-        self.assertIn("autoMode rules", out)
-        self.assertIn("mcp__ccd_session_mgmt__list_sessions", out)
 
     def test_owner_terminal_detection_refuses_an_agent_session(self):
         with mock.patch("sys.stdin.isatty", return_value=True), mock.patch("sys.stdout.isatty", return_value=True), \
