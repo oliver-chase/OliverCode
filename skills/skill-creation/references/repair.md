@@ -22,7 +22,7 @@ python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 Read `SKILL.md`, each reference, each script and each config in the folder against these rules, one at a time:
 
 - Rule 3: a value asked for twice in one chat, or context that must last between sessions and has no named home, or a home that setup does not create or a run does not read first
-- Rule 12: any skill with a config file, a dependency, a connector, a schedule or a first-run choice needs a setup mode that does each of those and is safe to run twice
+- Rule 12, the setup mode, which the rule in `SKILL.md` sets out
 - Rules 4, 7, 9, 10, 11, 13, 14, 18, 19 and 20
 - Rule 15, the parts the checker does not run, which the rule in `SKILL.md` lists
 - What the scan cannot judge: the list in step 3 of `SKILL.md`
