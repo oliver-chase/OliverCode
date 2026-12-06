@@ -27,6 +27,25 @@ def committed_repo(path):
     return repo
 
 
+def refusing_git(verb, code, stderr):
+    """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
+    real = gitfiles.run
+
+    def run(repo, *args, **kwargs):
+        if args[:1] == (verb,):
+            return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
+        return real(repo, *args, **kwargs)
+
+    return mock.patch.object(gitfiles, "run", run)
+
+
+def started(test, patch):
+    """Start PATCH now and stop it when TEST ends; returns what starting it returns."""
+    value = patch.start()
+    test.addCleanup(patch.stop)
+    return value
+
+
 class TestEpicsAndJobPython(Base):
     def test_a_finished_epic_closes_with_fix_and_a_check_only_run_closes_nothing(self):  # #2048
         board = {"repoOwner": "o", "repoName": "r"}
@@ -93,8 +112,7 @@ class TestMemory(Base):
                       mock.patch.object(health_checks, "_top_text", lambda: "PID    MEM\n50    2G\n"),
                       mock.patch.object(health_checks, "_names_text", lambda: "50 1024 /opt/bin/editor\n"),
                       mock.patch.object(session_reap, "_ps", lambda *args: "50 /opt/bin/editor\n" if args[-1] == "pid=,command=" else "50 1 50 S /opt/bin/editor\n")):
-            patch.start()
-            self.addCleanup(patch.stop)
+            started(self, patch)
 
     def test_low_memory_is_reported_with_the_largest_processes_and_queues_nothing(self):
         self.levels = [2]
@@ -412,9 +430,7 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.record = temp_dir(self) / "clean-clone-suite.json"
         self.settings = self.record.with_name("local.json")
         self.settings.write_text('{"engineBranch": "staging"}')  # a maintainer's install
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.settings)})
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.settings)}))
 
     def test_a_user_install_runs_no_suite_and_health_asks_for_no_result(self):  # #1596
         self.settings.write_text("{}")
@@ -496,8 +512,7 @@ class TestDailyRow(unittest.TestCase):
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
                       mock.patch.object(maintain.repo_repair, "check", return_value=[]),
                       mock.patch("lib.cmd_health.command_health", health)):
-            patch.start()
-            self.addCleanup(patch.stop)
+            started(self, patch)
         self.settings = settings
 
     def rows(self):
@@ -546,9 +561,10 @@ class RepoRepairCase(Base):
             "visible": mock.patch.object(cmd_fleet, "repo_visibility", return_value=("private", "")),  # no gh call from a test
         }
         for name, patch in patches.items():
-            setattr(self, name, patch.start())
-            self.addCleanup(patch.stop)
+            setattr(self, name, started(self, patch))
         self.mine = self.clone()
+        for key, value in (("user.email", "test@example.invalid"), ("user.name", "Test")):
+            git(self.mine, "config", key, value)
 
     def clone(self):
         remote = temp_dir(self)
@@ -570,6 +586,16 @@ class RepoRepairCase(Base):
     def head(self, repo):
         return git(repo, "rev-parse", "HEAD").stdout.strip()
 
+    def files(self, repo):
+        return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
+
+    def checked_unchanged(self, fix=True):
+        """Run the repair check, which must leave the clone's head and files where they were; returns its problems."""
+        before, files = self.head(self.mine), self.files(self.mine)
+        problems = repo_repair.check(self.cfg, fix)
+        self.assertEqual((before, files), (self.head(self.mine), self.files(self.mine)))
+        return problems
+
 
 class TestRepoRepair(RepoRepairCase):
     """Daily maintenance brings each adopted repo level with its remote and files one repair story for its setup gaps (#1643)."""
@@ -578,12 +604,8 @@ class TestRepoRepair(RepoRepairCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(health_checks, "_file_gaps", return_value=[])
-        self.gaps = patch.start()
-        self.addCleanup(patch.stop)
-        patch = mock.patch.object(cmd_fleet, "hook_plan", return_value=cmd_fleet.HookPlan(False, False, False, []))  # hooks are TestHookRepair's
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.gaps = started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[]))
+        started(self, mock.patch.object(cmd_fleet, "hook_plan", return_value=cmd_fleet.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
 
     def test_a_clean_checkout_behind_its_remote_is_fast_forwarded_with_fix(self):
         self.push_one_more()
@@ -594,9 +616,7 @@ class TestRepoRepair(RepoRepairCase):
 
     def test_check_only_names_the_lag_and_moves_nothing(self):
         self.push_one_more()
-        before = self.head(self.mine)
-        problems = repo_repair.check(self.cfg, False)
-        self.assertEqual(before, self.head(self.mine))
+        problems = self.checked_unchanged(False)
         self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
         self.assertIn("behind origin/main", problems[0].text)
 
@@ -631,18 +651,14 @@ class TestRepoRepair(RepoRepairCase):
     def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()
         (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")
-        before = self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
-        self.assertEqual(before, self.head(self.mine))
+        problems = self.checked_unchanged()
         self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
         self.assertIn("edited", problems[0].text)
 
     def test_a_checkout_off_its_default_branch_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()
         git(self.mine, "checkout", "-q", "-b", "topic")
-        before = self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
-        self.assertEqual(before, self.head(self.mine))
+        problems = self.checked_unchanged()
         self.assertIn("off main", problems[0].text)
 
     def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_backlog_story_and_no_second_while_it_is_open(self):
@@ -703,14 +719,12 @@ class TestRepoRepair(RepoRepairCase):
 
     def test_an_archived_repo_or_one_of_another_device_is_skipped_and_one_without_a_baseline_is_not_adopted(self):
         self.push_one_more()
-        before = self.head(self.mine)
         for name, value in (("skipped", True), ("other", False)):
             with self.subTest(name=name), mock.patch.object(repo_state, "skipped", return_value=value), \
                     mock.patch.object(placement, "belongs_to_other_device", return_value=name == "other"):
                 self.assertEqual([], repo_repair.check(self.cfg, True))
         (self.mine / "QUALITY_BASELINE.md").unlink()
-        self.assertEqual([], repo_repair.check(self.cfg, True))
-        self.assertEqual(before, self.head(self.mine))
+        self.assertEqual([], self.checked_unchanged())
 
 
 class TestSetupRepair(RepoRepairCase):
@@ -727,11 +741,8 @@ class TestSetupRepair(RepoRepairCase):
         self.ship({"shared/project-bootstrap-manifest.json": json.dumps(manifest), "t/QUALITY_BASELINE.md": "standards\n",
                    "t/scripts/docs_check.py": "print('docs')\n"})
         self.ship({"t/QUALITY_BASELINE.md": "standards, newer\n"})
-        patch = mock.patch.object(local_config, "OC_ROOT", self.oc)
-        patch.start()
-        self.addCleanup(patch.stop)
-        for key, value in (("user.email", "test@example.invalid"), ("user.name", "Test"), ("core.hooksPath", ".git/hooks")):
-            git(self.mine, "config", key, value)
+        started(self, mock.patch.object(local_config, "OC_ROOT", self.oc))
+        git(self.mine, "config", "core.hooksPath", ".git/hooks")
         self.publish({".gitignore": ".env\n"})
 
     def ship(self, files):
@@ -751,10 +762,16 @@ class TestSetupRepair(RepoRepairCase):
     def run_repair(self, fix=True):
         return " | ".join(p.text for p in repo_repair.check(self.cfg, fix))
 
-    def untouched(self, before):
+    def run_untouched(self, *wanted, fix=True):
+        """Run the repair, which must name each of WANTED and leave the clone as it was; returns the report."""
+        before = self.head(self.mine)
+        text = self.run_repair(fix)
+        for part in wanted:
+            self.assertIn(part, text)
         self.assertEqual(before, self.head(self.mine))
         self.assertFalse((self.mine / "scripts").exists())
         self.assertFalse((self.mine / ".olivercode").exists())
+        return text
 
     def test_a_clean_repair_commits_only_the_repaired_files_citing_the_story_and_pushes_nothing(self):
         (self.mine / "notes.txt").write_text("unrelated\n")
@@ -772,15 +789,11 @@ class TestSetupRepair(RepoRepairCase):
         self.assertIn("citing #42", text)
 
     def test_a_check_only_run_names_the_repair_and_writes_nothing(self):
-        before = self.head(self.mine)
-        self.assertIn("would be repaired", self.run_repair(fix=False))
-        self.untouched(before)
+        self.run_untouched("would be repaired", fix=False)
 
     def test_uncommitted_work_in_a_file_to_repair_leaves_the_repo_as_it_is(self):
         (self.mine / ".gitignore").write_text(".env\nmine\n")
-        before = self.head(self.mine)
-        self.assertIn("uncommitted work", self.run_repair())
-        self.untouched(before)
+        self.run_untouched("uncommitted work")
         self.assertEqual(".env\nmine\n", (self.mine / ".gitignore").read_text())
 
     def test_a_changed_managed_file_stays_and_is_named(self):
@@ -794,10 +807,7 @@ class TestSetupRepair(RepoRepairCase):
         hook = self.mine / ".git" / "hooks" / "pre-commit"
         self.write(self.mine, {".git/hooks/pre-commit": "#!/bin/sh\necho no entry >&2\nexit 1\n"})
         hook.chmod(0o755)
-        before = self.head(self.mine)
-        text = self.run_repair()
-        self.assertIn("gates refused it", text)
-        self.untouched(before)
+        self.run_untouched("gates refused it")
         self.assertEqual("", git(self.mine, "status", "--porcelain", "--untracked-files=all").stdout)
         self.assertEqual("standards\n", (self.mine / "QUALITY_BASELINE.md").read_text())
 
@@ -812,14 +822,10 @@ class TestSetupRepair(RepoRepairCase):
 
     def test_a_checkout_that_is_not_level_or_has_no_story_to_cite_is_not_repaired(self):
         self.epic.return_value = ("owner/mine", 900, "gone")
-        before = self.head(self.mine)
-        self.assertIn("no repair story", self.run_repair())
-        self.untouched(before)
+        self.run_untouched("no repair story")
         self.epic.return_value = ("owner/mine", 900, "open")
         git(self.mine, "commit", "-q", "--allow-empty", "-m", "local")
-        before = self.head(self.mine)
-        self.assertIn("not level", self.run_repair())
-        self.untouched(before)
+        self.run_untouched("not level")
 
     def test_an_open_repair_story_is_the_one_cited(self):
         self.opened.return_value = [{"number": 7, "title": "Repair the setup of mine"}]
@@ -856,9 +862,7 @@ class TestHookRepair(RepoRepairCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(health_checks, "_file_gaps", return_value=[])
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[]))
         self.oc = scratch_repo(temp_dir(self, resolve=True) / "oc")
         templates = self.oc / "core" / "templates" / "project"
         templates.mkdir(parents=True)
@@ -866,11 +870,7 @@ class TestHookRepair(RepoRepairCase):
             (templates / name).write_text(f"#!/bin/sh\n# Generated by the repo's hook generator\nGATE_NAME=\"{name}\"\nexit 0\n")
             (templates / name).chmod(0o755)
         git(self.oc, "add", "."); git(self.oc, "commit", "-q", "-m", "ship the hooks")
-        patch = mock.patch.object(local_config, "OC_ROOT", self.oc)
-        patch.start()
-        self.addCleanup(patch.stop)
-        for key, value in (("user.email", "test@example.invalid"), ("user.name", "Test")):
-            git(self.mine, "config", key, value)
+        started(self, mock.patch.object(local_config, "OC_ROOT", self.oc))
 
     def install_current(self, repo):
         """The hooks a sync writes for a private repo, committed."""
@@ -891,9 +891,6 @@ class TestHookRepair(RepoRepairCase):
         copy.parent.mkdir(exist_ok=True)
         copy.write_text(text)
         git(self.mine, "add", "scripts/smoke_runner.py"); git(self.mine, "commit", "-q", "--no-verify", "-m", "Add the runner")
-
-    def files(self, repo):
-        return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
 
     def text(self, problems):
         return " | ".join(p.text for p in problems)
@@ -918,32 +915,23 @@ class TestHookRepair(RepoRepairCase):
         hook = self.mine / ".githooks" / "pre-commit"
         hook.write_text(hook.read_text() + 'GATE_NAME="Size ratchet"\n')
         git(self.mine, "commit", "-q", "--no-verify", "-am", "Add a check")
-        before, head = self.files(self.mine), self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
-        text = self.text(problems)
+        text = self.text(self.checked_unchanged())
         self.assertIn('the check "Size ratchet" would go', text)
         self.assertIn("nothing was written", text)
-        self.assertEqual(before, self.files(self.mine))
-        self.assertEqual(head, self.head(self.mine))
         self.file.assert_not_called()
 
     def test_a_repo_whose_visibility_cannot_be_read_is_left_as_it_is(self):
-        before = self.head(self.mine)
         with mock.patch.object(cmd_fleet, "repo_visibility", return_value=("public", "gh could not read the repo's visibility")):
-            problems = repo_repair.check(self.cfg, True)
+            problems = self.checked_unchanged()
         self.assertIn("visibility cannot be read", self.text(problems))
-        self.assertEqual(before, self.head(self.mine))
         self.assertFalse((self.mine / ".githooks").exists())
         self.file.assert_not_called()
 
     def test_uncommitted_hook_work_skips_the_repo_before_any_write(self):
         (self.mine / ".githooks").mkdir()
         (self.mine / ".githooks" / "pre-push").write_text("#!/bin/sh\nexit 0\n")
-        before, head = self.files(self.mine), self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
+        problems = self.checked_unchanged()
         self.assertIn(".githooks/pre-push", self.text(problems))
-        self.assertEqual(before, self.files(self.mine))
-        self.assertEqual(head, self.head(self.mine))
         self.file.assert_not_called()
 
     def test_a_refused_hook_commit_puts_every_file_its_mode_and_the_hooks_path_back(self):
@@ -952,14 +940,7 @@ class TestHookRepair(RepoRepairCase):
         (self.mine / ".githooks" / "pre-push").chmod(0o755)
         git(self.mine, "add", ".githooks"); git(self.mine, "commit", "-q", "--no-verify", "-m", "Add an old pre-push")
         before, head = self.files(self.mine), self.head(self.mine)
-        real = gitfiles.run
-
-        def refuse(repo, *args, **kwargs):
-            if args[:1] == ("commit",):
-                return subprocess.CompletedProcess(args, 1, stdout="", stderr="[commit-msg] BLOCKED: refused\n")
-            return real(repo, *args, **kwargs)
-
-        with mock.patch.object(gitfiles, "run", refuse):
+        with refusing_git("commit", 1, "[commit-msg] BLOCKED: refused\n"):
             problems = repo_repair.check(self.cfg, True)
         self.assertIn("gates refused it", self.text(problems))
         self.assertEqual(before, self.files(self.mine))
@@ -973,17 +954,13 @@ class TestHookRepair(RepoRepairCase):
         own.mkdir()
         (own / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
         git(self.mine, "config", "core.hooksPath", ".husky")
-        before = self.head(self.mine)
-        self.assertEqual([], repo_repair.check(self.cfg, True))
-        self.assertEqual(before, self.head(self.mine))
+        self.assertEqual([], self.checked_unchanged())
         self.assertFalse((self.mine / ".githooks").exists())
 
     def test_check_only_names_the_hook_update_and_writes_nothing(self):
-        before = self.head(self.mine)
-        text = self.text(repo_repair.check(self.cfg, False))
+        text = self.text(self.checked_unchanged(False))
         self.assertIn("would be updated", text)
         self.assertIn("would be filed", text)
-        self.assertEqual(before, self.head(self.mine))
         self.assertFalse((self.mine / ".githooks").exists())
         self.file.assert_not_called()
 
@@ -1005,16 +982,12 @@ class TestHookRepair(RepoRepairCase):
         self.install_current(self.mine)
         self.ship_runner("# an earlier runner\n")
         self.commit_runner("# the owner's own runner\n")
-        before = self.head(self.mine)
-        problems = repo_repair.check(self.cfg, True)
-        self.assertIn("matches no shipped copy", self.text(problems))
-        self.assertEqual(before, self.head(self.mine))
+        self.assertIn("matches no shipped copy", self.text(self.checked_unchanged()))
         self.assertEqual("# the owner's own runner\n", (self.mine / "scripts" / "smoke_runner.py").read_text())
         self.file.assert_not_called()
         with self.subTest("history cannot be read"):
             shutil.rmtree(self.oc / ".git")
-            self.assertIn("matches no shipped copy", self.text(repo_repair.check(self.cfg, True)))
-            self.assertEqual(before, self.head(self.mine))
+            self.assertIn("matches no shipped copy", self.text(self.checked_unchanged()))
 
 
 class TestHeldPull(RepoRepairCase):
@@ -1024,9 +997,7 @@ class TestHeldPull(RepoRepairCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(health_checks, "_file_gaps", return_value=[health_checks.Gap("ignore", "lines missing", "fix", ("x.log",))])
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[health_checks.Gap("ignore", "lines missing", "fix", ("x.log",))]))
 
     def hook(self, name, *checks, text=None, mode=0o755):
         """Write a hook in the work clone: one the shared source built that names CHECKS, or TEXT."""
@@ -1046,14 +1017,12 @@ class TestHeldPull(RepoRepairCase):
         git(self.mine, "pull", "-q", "--ff-only")
 
     def assert_held(self, *wanted):
-        before = self.head(self.mine)
         with mock.patch.object(cmd_fleet, "repair_hooks") as commit_hooks:
-            problems = repo_repair.check(self.cfg, True)
+            problems = self.checked_unchanged()
         text = " | ".join(p.text for p in problems)
         for part in (*wanted, f"To accept it, run `git -C {self.mine} pull --ff-only`"):
             self.assertIn(part, text)
         self.assertNotIn("delete", text)
-        self.assertEqual(before, self.head(self.mine))
         self.assertEqual("", git(self.mine, "status", "--porcelain").stdout)
         commit_hooks.assert_not_called()
         self.assertEqual({repo_repair.STEP}, {p.step for p in problems})  # a report-only step, so no owner line
@@ -1122,25 +1091,16 @@ class TestHeldPull(RepoRepairCase):
     def test_a_comparison_git_cannot_make_holds_the_pull(self):
         self.adopt(pre_commit=("Secrets",))
         self.push_one_more()
-        real = gitfiles.run
-
-        def refuse(repo, *args, **kwargs):
-            if args[:1] == ("diff-tree",):
-                return subprocess.CompletedProcess(args, 124, stdout="", stderr="did not finish")
-            return real(repo, *args, **kwargs)
-
-        with mock.patch.object(gitfiles, "run", refuse):
+        with refusing_git("diff-tree", 124, "did not finish"):
             self.assert_held("the incoming hook files cannot be compared")
 
     def test_a_check_only_run_names_the_check_that_would_go(self):
         self.adopt(pre_commit=("Secrets", "Style"))
         self.hook("pre-commit", "Secrets")
         self.publish()
-        before = self.head(self.mine)
-        text = " | ".join(p.text for p in repo_repair.check(self.cfg, False))
+        text = " | ".join(p.text for p in self.checked_unchanged(False))
         self.assertIn('the check "Style" would go', text)
         self.assertNotIn("behind origin/main and clean", text)
-        self.assertEqual(before, self.head(self.mine))
 
     def test_incoming_hooks_that_keep_every_check_move_the_checkout_forward(self):
         self.adopt(pre_commit=("Secrets",), pre_push=())
@@ -1158,9 +1118,7 @@ class TestFailureGaps(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")}))
 
     def test_the_same_gate_failure_three_times_is_reported_and_no_candidate_is_written(self):
         """#1275: three identical failures, then the nightly run: the repeat is reported and nothing is filed or listed."""
@@ -1420,11 +1378,8 @@ class TestTempSweep(Base):
         self.tmp = temp_dir(self, resolve=True)
         self.later = time.time() + 4 * 86400
         self.clock = mock.patch.object(maintain, "time", mock.Mock(time=lambda: self.later))
-        self.clock.start()
-        self.addCleanup(self.clock.stop)
-        patch = mock.patch.object(run_scope, "held", return_value=set())
-        self.held = patch.start()
-        self.addCleanup(patch.stop)
+        started(self, self.clock)
+        self.held = started(self, mock.patch.object(run_scope, "held", return_value=set()))
 
     def folder(self, name, parent=None):
         path = (parent or self.tmp) / name
@@ -1583,9 +1538,7 @@ class TestHealthStep(Base):
     def setUp(self):
         super().setUp()
         for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text"):  # health reads no live process or memory figure
-            patch = mock.patch.object(health_checks, name, lambda: "")
-            patch.start()
-            self.addCleanup(patch.stop)
+            started(self, mock.patch.object(health_checks, name, lambda: ""))
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
         from lib import cmd_health
