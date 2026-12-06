@@ -1948,7 +1948,7 @@ class StoppedRun(unittest.TestCase):
         now = time.time()
         cmd_drain.cmd_dispatch._local_claim("o/r", 7, now, write="drain")
         cmd_drain.cmd_dispatch._local_claim("o/s", 8, now, write="drain")
-        cmd_drain.cmd_dispatch._local_claim("o/r", 9, now, write="dispatch")
+        cmd_drain.cmd_dispatch._local_claim("o/r", 9, now, write="drain")
         io = FakeIo([])
         out = []
         self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))

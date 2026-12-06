@@ -29,6 +29,9 @@ from lib import placement
 from lib.placement import config as placement_config
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill
+sys.path.insert(0, str(OC_ROOT / "skills" / "audit" / "scripts"))
+import batch_project  # noqa: E402
+import log_action  # noqa: E402
 
 USAGE = ("Usage: olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
          "| olivercode drain --stop")
@@ -278,7 +281,7 @@ class Io:
 
     def write_refusal(self) -> str:
         """Why this run may write nothing in its repo, or "" when it may."""
-        return cmd_dispatch.log_action.write_refusal(self.slug, self.repo, self.api)
+        return log_action.write_refusal(self.slug, self.repo, self.api)
 
     def write(self, args: list[str]):
         """One REST write through `gh`, recorded in the drain's share and never refused for it, since a refused comment or reopen would leave a landed
@@ -859,11 +862,11 @@ class Io:
     def set_card(self, n: int, fields: dict) -> None:
         """Queue a board write of `fields` on story n's card."""
         cfg = backlog_config(self.repo)
-        cmd_dispatch.batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": fields}]}]))
+        batch_project.with_queue(lambda q: (None, q + [{"cfg": cfg, "issues": [{"number": n, "fields": fields}]}]))
 
     def send_cards(self) -> None:
         """Send the queued board writes now, so a board read just after shows them. A GitHub hold leaves them queued."""
-        cmd_dispatch.batch_project.replay(out=sys.stdout, err=sys.stderr)
+        batch_project.replay(out=sys.stdout, err=sys.stderr)
 
     def keep_open(self, n: int, reason: str = "") -> None:
         """After a builder that did not land: say why on the story, reopen it when something closed it, and put its card back to Ready.
@@ -899,7 +902,7 @@ class Io:
 
     def claim_body(self, now: float) -> str:
         """The claim comment for time `now`."""
-        return cmd_dispatch.log_action.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
+        return log_action.build_claim(self.agent, datetime.fromtimestamp(now, timezone.utc))
 
     def refresh_claims(self, now: float | None = None) -> None:
         """While this run is alive, renew each claim it holds: the local claim every call, and the claim comment once a quarter of the
@@ -910,9 +913,9 @@ class Io:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue
                 cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
-            if now - posted < cmd_dispatch.log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
+            if now - posted < log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
-            cmd_dispatch.log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
+            log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
             self.claimed_at[n] = now
 
     def release(self, n: int) -> bool:
@@ -924,7 +927,7 @@ class Io:
         if not why:
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             try:
-                cmd_dispatch.log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
+                log_action.post_comment(self.slug, n, f"Claim released\n- Session: {self.agent}\n- Reason: builder finished\n- Time: {stamp}",
                                                      self.api)
             except RuntimeError as exc:
                 why = str(exc)
@@ -949,7 +952,7 @@ class Io:
             self.set_card(n, {"status": "In Progress"})
             return
         try:
-            cmd_dispatch.log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
+            log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
         except RuntimeError:
             pass
 
@@ -1269,11 +1272,7 @@ def stop_builders(io, running: dict, reasons: dict) -> None:
     """Put each story this run was building back on Ready and release its claim, so a stopped run strands no claim. Each effect is tried on its own."""
     for issue in running.values():
         n = issue["number"]
-        for effect in (lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n)):
-            try:
-                effect()
-            except Exception:
-                pass
+        attempt(lambda: io.keep_open(n, reasons.get(n, "drain was stopped before the builder landed")), lambda: io.release(n))
 
 
 def _stop_on_term(signum, frame):
@@ -1367,23 +1366,13 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if status == "closed":
                 state["closed"].append(n)
             elif status == "blameless":
-                try:
-                    put_back(io, state, n, note)
-                except Exception:
-                    pass
+                attempt(lambda: put_back(io, state, n, note))
             else:
                 state["blocked"].append(n)
             if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
-                for effect in (lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n)):
-                    try:
-                        effect()
-                    except Exception:
-                        pass
-            try:
-                io.release(n)
-            except Exception:
-                pass
+                attempt(lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n))
+            attempt(lambda: io.release(n))
 
     def start_batch() -> None:
         """Hand every committed story that waits to the queue, when no batch is in flight."""
@@ -1415,11 +1404,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 closed, used = False, 0
                 n = issue["number"]
                 say(f"Story #{n} crashed: {exc!r}")
-                for effect in (lambda: io.comment(n, f"Drain blocked: the worker crashed with {exc!r}."), lambda: io.keep_open(n)):  # work_story's finally has released the claim already
-                    try:
-                        effect()
-                    except Exception:
-                        pass
+                attempt(lambda: io.comment(n, f"Drain blocked: the worker crashed with {exc!r}."), lambda: io.keep_open(n))  # work_story's finally has released the claim already
             state["tokens"] += used
             if closed is None:  # committed: its slot is free and the landing queue has the story
                 continue
@@ -1593,10 +1578,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if status == "closed":
                     state["closed"].append(issue["number"])
                     unfinished.pop(issue["number"], None)
-                    try:
-                        io.release(issue["number"])
-                    except Exception:
-                        pass
+                    attempt(lambda: io.release(issue["number"]))
         stop_builders(io, unfinished, reasons)
         say(f"Drain stopped: {len(unfinished)} building stories released to Ready. Their builders are not waited for.")
         raise
@@ -1618,14 +1600,23 @@ def resolve_repo(name: str) -> Path | None:
     return None
 
 
+def attempt(*effects) -> None:
+    """Run each best-effort effect in order, so one that fails never stops the next."""
+    for effect in effects:
+        try:
+            effect()
+        except Exception:
+            pass
+
+
 def local_claims(slug: str) -> list[int]:
     """The story numbers of `slug` that hold a runner's local claim, so when a run takes the repo's lock, each is a claim a runner's process left
     behind, or one whose release comment is still to be posted. Any other claim under another agent is a chat session's, which
-    only ages out. A dead `dispatch --from` run claims as its session, and the lock's building list names its story."""
+    only ages out."""
     claims = gh_budget.read_claims()
     prefix = f"{slug}#"
     return sorted(int(key[len(prefix):]) for key, mine in claims.items()
-                  if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") in ("drain", "dispatch") or mine.get("release")))
+                  if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 
 def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool | None:
@@ -1651,7 +1642,7 @@ def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) 
 
 def slug_of(repo: Path) -> str:
     cfg = backlog_config(repo)
-    return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin, as dispatch does
+    return cmd_dispatch.origin_slug(repo, f"{cfg['repoOwner']}/{cfg['repoName']}")  # a fork reads its own origin
 
 
 def detach(argv: list[str], repo: Path, spawn=subprocess.Popen, env: dict | None = None) -> int:
