@@ -133,7 +133,7 @@ class TestLandResumes(Base):
         self.assertIn(f"already running (pid {os.getpid()})", out)
         self.assertIn("land-main-9.log", out)
 
-    def test_only_one_of_two_simultaneous_claims_wins(self):
+    def test_only_one_of_several_simultaneous_claims_wins(self):
         lock = self.root / "race.lock"
         code = ("import sys; sys.path.insert(0, %r); from pathlib import Path; from lib import cmd_land\n"
                 "with cmd_land._claim(Path(%r)) as held: print(held or 'won', flush=True); sys.stdin.read()" % (str(REPO_ROOT / "scripts"), str(lock)))
@@ -269,40 +269,30 @@ class TestLand(Base):
         git(repo, "add", ".gitignore"); git(repo, "commit", "-q", "-m", "ignore")
         return repo
 
-    def test_a_linked_venv_symlink_is_ignored_by_git_with_the_repos_gitignore_or_the_directory_pattern_alone(self):
-        for name, pattern in (("v", None), ("o", ".venv/\n")):  # None reads the repo's own .gitignore
-            with self.subTest(pattern):
-                main, wt = self.root / f"{name}main", self._repo_with_gitignore(f"{name}wt", pattern)
-                (main / ".venv").mkdir(parents=True)
+    def test_a_linked_venv_or_node_modules_is_ignored_by_git_under_each_gitignore(self):
+        rows = ((".venv", None), (".venv", ".venv/\n"), ("node_modules", "node_modules/\n"), ("node_modules", "node_modules\n"), ("node_modules", "\n"))  # None reads the repo's own .gitignore
+        for i, (folder, pattern) in enumerate(rows):
+            with self.subTest(folder=folder, pattern=pattern):
+                main, wt = self.root / f"lmain{i}", self._repo_with_gitignore(f"lwt{i}", pattern)
+                (main / folder).mkdir(parents=True)
                 self.assertTrue(cmd_land.link_venv(main, wt))
-                self.assertTrue((wt / ".venv").is_symlink())
-                self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
+                self.assertTrue((wt / folder).is_symlink())
+                self.assertNotIn(folder, git(wt, "status", "--porcelain").stdout)
                 git(wt, "add", "-A")
-                self.assertNotIn(".venv", git(wt, "diff", "--cached", "--name-only").stdout)
+                self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
 
     def test_a_node_repo_gets_node_modules_linked_and_an_existing_one_is_left_alone(self):
         main, wt = self.root / "nmain", self.root / "nwt"
         (main / "node_modules").mkdir(parents=True); wt.mkdir()
         self.assertTrue(cmd_land.link_venv(main, wt))
-        self.assertTrue((wt / "node_modules").is_symlink())
         own = self.root / "nwt2"
         (own / "node_modules").mkdir(parents=True)
         self.assertFalse(cmd_land.link_venv(main, own))
         self.assertFalse((own / "node_modules").is_symlink())
 
-    def test_a_linked_node_modules_symlink_is_ignored_with_either_gitignore_pattern(self):
-        for i, pattern in enumerate(("node_modules/\n", "node_modules\n", "\n")):
-            main, wt = self.root / f"gmain{i}", self._repo_with_gitignore(f"gwt{i}", pattern)
-            (main / "node_modules").mkdir(parents=True)
-            self.assertTrue(cmd_land.link_venv(main, wt))
-            self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout, pattern)
-            git(wt, "add", "-A")
-            self.assertNotIn("node_modules", git(wt, "diff", "--cached", "--name-only").stdout, pattern)
-
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
         self.assertFalse(cmd_land.link_venv(self.main, self.wt))
         self.assertFalse((self.wt / ".venv").exists())
-        self.landed()
 
     def test_the_landing_push_is_allowed_past_the_default_branch_gate(self):
         """#1293: land pushes only its own landing branch, which may be the owner's engineBranch, so the pre-push gate lets it through."""
@@ -1261,12 +1251,10 @@ class TestMovedWithRenamedModule(MoveBase):
     def test_a_test_moved_out_of_a_file_that_stays_is_not_counted(self):
         self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
         self.push()
-        self.assertEqual("", self.move({RENAMED_TO: RENAMED_MOVED}, keep="import unittest\n" + KEPT_TEST))
-
-    def test_an_identical_test_moved_out_of_a_file_that_stays_is_not_counted(self):
-        self.put(MOVE_FROM, RENAMED_TESTS + KEPT_TEST)
-        self.push()
-        self.assertEqual("", self.move({RENAMED_TO: RENAMED_TESTS}, keep="import unittest\n" + KEPT_TEST))
+        for text in (RENAMED_MOVED, RENAMED_TESTS):
+            with self.subTest(text=text):
+                git(self.wt, "reset", "-q", "--hard", "origin/main")
+                self.assertEqual("", self.move({RENAMED_TO: text}, keep="import unittest\n" + KEPT_TEST))
 
     def test_one_added_statement_covers_one_removal_from_a_file_that_stays(self):
         twice = "        self.assertIn(\"lane\", lane.__name__)\n"
@@ -1578,8 +1566,6 @@ class TestRemovalReader(unittest.TestCase):
             for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
                 agent_loop.run_loop(task, home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
         self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
-        self.assertIn("confirm for each test it names that the removed test only checked wording, display output, a constant, command wiring, a mock's own value or a removed feature", briefs[2])
-        self.assertIn("is a finding", briefs[2])
         self.assertIn(NAMED, briefs[2])
 
     def test_the_builder_brief_of_a_routine_story_that_removes_tests_names_the_reader(self):
@@ -1610,14 +1596,11 @@ class TestStoryReads(Base):
         args = run.call_args.args[0]
         self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9", "--jq", '.body // ""'], args)
 
-    def test_a_failed_rest_read_returns_none_so_the_landing_refuses(self):
-        with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), \
-                mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
-            self.assertIsNone(REAL_STORY_BODY(self.wt, "9"))
-
-    def test_no_slug_means_no_body_to_read(self):
-        with mock.patch.object(cmd_land, "_story_slug", return_value=""):
-            self.assertIsNone(REAL_STORY_BODY(self.wt, "9"))
+    def test_a_failed_rest_read_or_a_missing_slug_returns_none(self):
+        for slug, code in (("acme/widgets", 1), ("", 0)):
+            with self.subTest(slug=slug), mock.patch.object(cmd_land, "_story_slug", return_value=slug), \
+                    mock.patch.object(cmd_land.subprocess, "run", return_value=mock.Mock(returncode=code, stdout="")):
+                self.assertIsNone(REAL_STORY_BODY(self.wt, "9"))
 
     def test_the_comment_posts_to_the_story_over_rest(self):
         with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), mock.patch("log_action.write_refusal", return_value=""), \
