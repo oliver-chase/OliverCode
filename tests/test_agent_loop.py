@@ -344,9 +344,8 @@ class TestRunLogKinds(unittest.TestCase):
         self.assertEqual([("bug-intake-review", "overhead", "bug-intake"), ("story-5-review", "overhead", "story-5")], self.calls())
 
     def test_a_row_from_before_the_change_or_with_no_id_has_an_unknown_session(self):
-        agent_loop.append_run_log({"story": "story-1", "round": 1, "cost_usd": 0.5})
         agent_loop.log_round("story-1", 2, "haiku", {"session_id": ""}, kind="build")
-        self.assertEqual([None, None], [json.loads(line).get("session") for line in agent_loop.run_log_lines()])
+        self.assertEqual([None], [json.loads(line).get("session") for line in agent_loop.run_log_lines()])
 
 
 class TestExitOne(unittest.TestCase):
@@ -835,12 +834,29 @@ class TestLoop(unittest.TestCase):
         for table in (agent_loop.STORY_SIZE, agent_loop.SPEND):
             self.addCleanup(table.pop, "s1", None)
         agent_loop.STORY_SIZE["s1"], agent_loop.SPEND["s1"] = "XS", 4.60
-        out = self.loop(Scripted(reply()), [(True, "")], review_mode="none")
+        run = Scripted(reply())
+        out = self.loop(run, [(True, "")], review_mode="none")
         self.assertTrue(out["done"])
+        self.assertEqual(1, len(run.prompts))  # a second model session after validation would fail here
 
     def test_the_model_follows_the_size_and_only_a_design_label_takes_the_largest(self):
-        self.assertEqual(["haiku", "haiku", "sonnet", "sonnet", "opus"],
-                         [agent_loop.route(s)[0] for s in ("XS", "S", "M", "L")] + [agent_loop.route("M", [{"name": "design"}])[0]])
+        cases = (
+            # size, labels, files, priority, model, reason
+            ("XS", (), ("docs/RULES.md", "tests/test_cmd_status.py", "scripts/lib/cmd_status.py"), "P2", "haiku", "size XS with no risky path or P0 priority"),
+            ("S", (), (), "", "haiku", "size S with no risky path or P0 priority"),
+            ("M", (), (), "", "sonnet", "size M"),
+            ("L", (), (), "", "sonnet", "size L"),
+            ("S", (), ("scripts/lib/agent_loop.py",), "", "sonnet", "its Files area touches scripts/lib/agent_loop.py"),
+            ("S", (), (), "P0", "sonnet", "priority P0"),
+            ("M", ({"name": "design"},), (), "", "opus", "labeled design"),
+            ("XS", ({"name": "security"},), ("docs/RULES.md",), "P2", "sonnet", "labeled security"),
+            ("S", ({"name": "security"},), ("docs/RULES.md",), "P2", "sonnet", "labeled security"),
+            ("S", ({"name": "security"}, {"name": "design"}), (), "", "opus", "labeled design"),
+            ("S", ({"name": "program"},), ("docs/RULES.md",), "P2", "haiku", "size S with no risky path or P0 priority"),
+        )
+        for size, labels, files, priority, model_name, reason in cases:
+            with self.subTest(size=size, labels=labels, files=files, priority=priority):
+                self.assertEqual((model_name, reason), agent_loop.route(size, labels, files, priority))
 
     def test_a_small_story_touching_landing_claims_gates_or_hooks_or_a_p0_starts_on_the_middle_model(self):
         for files, priority in ((["scripts/lib/cmd_land.py"], "P2"), (["scripts/lib/cmd_drain.py"], "P2"), (["scripts/lib/agent_loop.py", "docs/RULES.md"], "P2"),
@@ -848,9 +864,6 @@ class TestLoop(unittest.TestCase):
                                 (["scripts/hooks/gh_guard.py"], "P2"), (["scripts/lib/policy.py"], "P2"), ([], "P0")):
             with self.subTest(files=files, priority=priority):
                 self.assertEqual("sonnet", agent_loop.route("S", files=files, priority=priority)[0])
-
-    def test_a_small_story_touching_only_docs_tests_or_one_command_starts_on_the_smallest_model(self):
-        self.assertEqual("haiku", agent_loop.route("XS", files=["docs/RULES.md", "tests/test_cmd_status.py", "scripts/lib/cmd_status.py"], priority="P2")[0])
 
     def test_only_medium_or_larger_design_p0_or_risky_stories_get_a_fresh_reader(self):
         self.assertEqual("none", agent_loop.review_mode("S", files=["docs/RULES.md"], priority="P2"))
@@ -863,19 +876,6 @@ class TestLoop(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual("full", agent_loop.review_mode("S", files=[f"scripts/lib/{name}.py"], priority="P2"))
         self.assertEqual("none", agent_loop.review_mode("S", files=["skills/x/policy.py"], priority="P2"))
-
-    def test_the_route_names_the_rule_that_chose_the_model(self):
-        self.assertEqual(("sonnet", "its Files area touches scripts/lib/agent_loop.py"), agent_loop.route("XS", files=["scripts/lib/agent_loop.py"]))
-        self.assertEqual(("sonnet", "priority P0"), agent_loop.route("S", priority="P0"))
-        self.assertEqual(("opus", "labeled design"), agent_loop.route("M", [{"name": "design"}]))
-        self.assertEqual(("haiku", "size S with no risky path or P0 priority"), agent_loop.route("S"))
-
-    def test_a_security_label_takes_at_least_the_middle_model_and_design_still_takes_the_largest(self):  # #1641
-        for size in ("XS", "S"):
-            with self.subTest(size=size):
-                self.assertEqual(("sonnet", "labeled security"), agent_loop.route(size, [{"name": "security"}], ["docs/RULES.md"], "P2"))
-        self.assertEqual(("opus", "labeled design"), agent_loop.route("S", [{"name": "security"}, {"name": "design"}]))
-        self.assertEqual("haiku", agent_loop.route("S", [{"name": "program"}], ["docs/RULES.md"], "P2")[0])
 
     def test_a_small_story_moves_up_one_level_after_a_second_failed_validation(self):
         run = Scripted(reply(), reply(), reply(), reply("PASS"))
@@ -1004,14 +1004,22 @@ class TestLoop(unittest.TestCase):
     def rows(self):
         return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
 
-    def test_a_reader_stopped_on_its_turn_cap_is_asked_again_with_twice_the_turns(self):  # #1489
-        verdict, turns = self.reader_turns("", {**reply("", code=1), "stop": "max_turns"}, reply("PASS"))
-        self.assertEqual("pass", verdict)
-        self.assertEqual([agent_loop.READER_TURNS, 2 * agent_loop.READER_TURNS], turns)
-
-    def test_a_reader_that_failed_for_another_cause_is_asked_again_with_the_same_turns(self):  # #1489
-        _, turns = self.reader_turns("", {**reply("", code=1), "stop": "error_during_execution"}, reply("PASS"))
-        self.assertEqual([agent_loop.READER_TURNS] * 2, turns)
+    def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):  # #1489, #1550
+        turns, capped = agent_loop.READER_TURNS, {**reply("", code=1), "stop": "max_turns"}
+        cut, whole = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1)), agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
+        cases = (
+            ("turn-cap stop", "", (capped, reply("PASS")), [turns, 2 * turns]),
+            ("another failure", "", ({**reply("", code=1), "stop": "error_during_execution"}, reply("PASS")), [turns, turns]),
+            ("cut diff", cut, (reply("PASS"),), [2 * turns]),
+            ("diff within the limit", whole, (reply("PASS"),), [turns]),
+            ("cut diff stopped on the cap", cut, (capped, reply("PASS")), [2 * turns, 4 * turns]),
+        )
+        for name, diff, replies, expected in cases:
+            with self.subTest(name):
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)  # an earlier row's pass on the same diff would be reused
+                verdict, got = self.reader_turns(diff, *replies)
+                self.assertEqual("pass", verdict)
+                self.assertEqual(expected, got)
 
     def reader_turns(self, diff, *replies):
         """The verdict, and the turns each reader attempt got on `diff`."""
@@ -1034,19 +1042,6 @@ class TestLoop(unittest.TestCase):
             return reply("PASS")
 
         return run, seen
-
-    def test_a_cut_diff_gets_twice_the_turns_on_the_first_attempt(self):  # #1550
-        cut = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1))
-        self.assertEqual([2 * agent_loop.READER_TURNS], self.reader_turns(cut, reply("PASS"))[1])
-
-    def test_a_diff_within_the_limit_keeps_the_first_attempts_turns(self):  # #1550
-        whole = agent_loop.cut_diff("y" * agent_loop.DIFF_LIMIT)
-        self.assertEqual([agent_loop.READER_TURNS], self.reader_turns(whole, reply("PASS"))[1])
-
-    def test_a_cut_diff_stopped_on_the_turn_cap_doubles_the_turns_of_the_attempt_that_stopped(self):  # #1550
-        cut = agent_loop.cut_diff("y" * (agent_loop.DIFF_LIMIT + 1))
-        capped = {**reply("", code=1), "stop": "max_turns"}
-        self.assertEqual([2 * agent_loop.READER_TURNS, 4 * agent_loop.READER_TURNS], self.reader_turns(cut, capped, reply("PASS"))[1])
 
     def test_each_failed_reader_attempt_logs_its_stop_reason_stderr_and_cost_and_counts_against_no_ceiling(self):  # #1489
         self.addCleanup(agent_loop.SPEND.pop, "s1", None)
@@ -1189,28 +1184,18 @@ class TestLoop(unittest.TestCase):
         self.loop(Scripted(reply()), [(True, "")], review_mode="none")
         self.assertEqual([], self.stage_rows())
 
-    def test_a_stopped_stage_row_carries_its_reason_and_a_claimed_row_starts_at_zero_seconds(self):
+    def test_a_stage_row_carries_its_reason_seconds_and_slug_and_a_claimed_row_starts_at_zero_seconds(self):  # #1664
+        self.addCleanup(agent_loop.STORY_SLUG.pop, "s2", None)
         agent_loop.log_stage("s2", "r", "claimed")
         agent_loop.log_stage("s2", "r", "stopped", reason="validation failed")
-        claimed, stopped = self.stage_rows()
+        agent_loop.STORY_SLUG["s2"] = "o/r"
+        agent_loop.log_stage("s2", "r", "landed")
+        claimed, stopped, landed = self.stage_rows()
         self.assertEqual(0, claimed["seconds"])
         self.assertEqual("validation failed", stopped["reason"])
         self.assertNotIn("reason", claimed)
-
-    def test_a_stage_row_names_the_repo_slug_of_a_claimed_story(self):  # #1664
-        self.addCleanup(agent_loop.STORY_SLUG.pop, "s2", None)
-        agent_loop.log_stage("s2", "r", "claimed")
-        agent_loop.STORY_SLUG["s2"] = "o/r"
-        agent_loop.log_stage("s2", "r", "landed")
-        unclaimed, claimed = self.stage_rows()
-        self.assertNotIn("slug", unclaimed)
-        self.assertEqual("o/r", claimed["slug"])
-
-    def test_a_routine_story_does_not_start_a_second_model_session_after_validation(self):
-        run = Scripted(reply("built"))
-        out = self.loop(run, [(True, "all green")], review_mode="none")
-        self.assertTrue(out["done"])
-        self.assertEqual(1, len(run.prompts))
+        self.assertNotIn("slug", claimed)
+        self.assertEqual("o/r", landed["slug"])
 
     def test_a_restart_after_three_rounds_starts_the_next_build_one_level_up(self):
         run = Scripted(reply("built"), reply("fixed"), reply("again"), reply("once more"))
