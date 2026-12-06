@@ -97,21 +97,18 @@ class TestPassingOrFailingRun(Base):
         self.assertFalse(os.path.exists(seen[0]))
         return seen[0]
 
-    def test_a_drain_validation_gets_one_folder_that_is_gone_after_a_pass_and_a_failure(self):
+    def test_a_validation_gets_one_folder_that_is_gone_after_a_pass_and_a_failure(self):
         self.script(LEAVES)
-        folders = []
-        for code in ("0", "1"):
-            with mock.patch.dict(os.environ, {"CODE": code}), mock.patch.object(agent_loop.validated, "record"):
-                self.assertEqual(int(code), agent_loop.validate_code(self.repo)[0])
-            folders.append(self.folder())
-        self.assertNotEqual(*folders)
-
-    def test_a_landing_validation_gets_one_folder_that_is_gone_after_a_pass_and_a_failure(self):
-        self.script(LEAVES)
-        for code in ("0", "1"):
-            with mock.patch.dict(os.environ, {"CODE": code}):
-                self.assertEqual(code == "0", cmd_land._validates(self.repo, io.StringIO()))
-            self.folder()
+        validators = {"drain": lambda: agent_loop.validate_code(self.repo)[0],
+                      "landing": lambda: 0 if cmd_land._validates(self.repo, io.StringIO()) else 1}
+        for name, validate in validators.items():
+            with self.subTest(validator=name), mock.patch.object(agent_loop.validated, "record"):
+                folders = []
+                for code in ("0", "1"):
+                    with mock.patch.dict(os.environ, {"CODE": code}):
+                        self.assertEqual(int(code), validate())
+                    folders.append(self.folder())
+                self.assertNotEqual(*folders)
 
     def test_a_build_gets_one_folder_that_is_gone_when_it_ends(self):
         fake = temp_dir(self) / "claude"
@@ -153,17 +150,18 @@ class TestStoppedRun(Base):
         (self.repo / "starts.py").write_text(STARTS)
         self.script(f'"{sys.executable}" starts.py\n')
 
-    def test_a_drain_validation_past_its_limit_ends_every_process_and_the_folder(self):
-        with mock.patch.object(agent_loop, "VALIDATE_TIMEOUT", 4):
-            self.assertEqual(agent_loop.TIMED_OUT, agent_loop.validate_code(self.repo)[0])
-        self.stopped()
+    def test_a_validation_past_its_limit_ends_every_process_and_the_folder(self):
+        def landing():
+            log = io.StringIO()
+            return cmd_land._validates(self.repo, log), log.getvalue()
 
-    def test_a_landing_validation_past_its_limit_ends_every_process_and_the_folder(self):
-        log = io.StringIO()
-        with mock.patch.object(agent_loop, "VALIDATE_TIMEOUT", 4):
-            self.assertFalse(cmd_land._validates(self.repo, log))
-        self.assertIn("ran past 4 seconds and was stopped", log.getvalue())
-        self.stopped()
+        rows = ((agent_loop.TIMED_OUT, lambda: agent_loop.validate_code(self.repo)), (False, landing))
+        for expected, validate in rows:
+            with self.subTest(expected=expected), mock.patch.object(agent_loop, "VALIDATE_TIMEOUT", 4):
+                outcome, text = validate()
+                self.assertEqual(expected, outcome)
+                self.assertIn("ran past 4 seconds and was stopped", text)
+                self.stopped()
 
     def wait_for_start(self):
         deadline = time.monotonic() + 30

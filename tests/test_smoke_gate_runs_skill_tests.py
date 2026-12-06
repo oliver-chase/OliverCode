@@ -22,7 +22,7 @@ from lib import smoke_runner  # noqa: E402
 
 PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
 FAILING = PASSING.replace("assertTrue(True)", "fail('planted failure')")
-LEAKING = "import tempfile\n" + PASSING.replace("assertTrue(True)", "tempfile.mkdtemp(); self.assertTrue(True)")
+LEAKING = "import tempfile\n" + PASSING.replace("self.assertTrue(True)", "tempfile.mkdtemp(); self.assertTrue(True)")
 
 
 class TestSmokeGateRunsSkillTests(unittest.TestCase):
@@ -51,16 +51,17 @@ class TestSmokeGateRunsSkillTests(unittest.TestCase):
         return subprocess.run(["bash", str(repo / "scripts" / "validate.sh")], cwd=repo,
                               env=env, capture_output=True, text=True)
 
-    def test_a_passing_skill_test_runs_and_is_counted(self):
-        done = self.smoke(PASSING)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("Ran 2 tests across 2 modules", done.stdout)
-
-    def test_a_failing_skill_test_fails_the_gate(self):
-        done = self.smoke(FAILING)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("planted failure", done.stdout)
-        self.assertIn("python smoke tests FAILED", done.stdout)
+    def test_a_skill_test_sets_the_gate_and_leaves_no_temp_folder_behind(self):
+        rows = ((LEAKING, 0, ("Ran 2 tests across 2 modules",)),
+                (LEAKING.replace("self.assertTrue(True)", "fail('planted failure')"), 1, ("planted failure", "python smoke tests FAILED")))
+        for skill_test, code, words in rows:
+            with self.subTest(code=code):
+                tmp = temp_dir(self)
+                done = self.smoke(skill_test, tmp=tmp)
+                self.assertEqual(code, done.returncode, done.stdout + done.stderr)
+                for word in words:
+                    self.assertIn(word, done.stdout)
+                self.assertEqual([], list(tmp.iterdir()))
 
     def test_named_files_run_alone_and_keep_the_other_timings(self):
         repo, home = temp_dir(self), temp_dir(self)
@@ -88,10 +89,3 @@ class TestSmokeGateRunsSkillTests(unittest.TestCase):
                 done = runner("tests/test_a.py", path)
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertIn(f"No test module found in {repo / path}\n", done.stdout)
-
-    def test_a_run_leaves_no_temp_folder_behind_passing_or_failing(self):
-        for skill_test in (LEAKING, LEAKING.replace("assertTrue(True)", "fail('planted failure')")):
-            tmp = temp_dir(self)
-            done = self.smoke(skill_test, tmp=tmp)
-            self.assertIn("Ran 2 tests", done.stdout, done.stdout + done.stderr)  # the run got as far as the tests
-            self.assertEqual([], list(tmp.iterdir()))

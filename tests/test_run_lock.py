@@ -12,17 +12,10 @@ from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, run_lock  # noqa: E402
+from test_drain import FakeIo  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
-
-
-class FakeIo:
-    def __init__(self, slug="o/r"):
-        self.slug, self.released = slug, []
-
-    def release(self, n): self.released.append(n)
-    def write_refusal(self): return ""
 
 
 class LockCase(HomeCase):
@@ -108,24 +101,24 @@ class TestTakeRun(LockCase):
             return quiet(cmd_drain.take_run, io, "o/r", who, want)
 
     def test_the_second_start_names_the_holder(self):
-        self.assertEqual(True, self.take(FakeIo(), "drain r", pid=111)[0])
-        started, out = self.take(FakeIo(), "dispatch 77", [77], pid=222)
+        self.assertEqual(True, self.take(FakeIo([]), "drain r", pid=111)[0])
+        started, out = self.take(FakeIo([]), "dispatch 77", [77], pid=222)
         self.assertEqual(False, started)
         for part in ("No second run starts", "drain r", "process 111", "Story #77 joins its queue"):
             self.assertIn(part, out)
 
     def test_a_takeover_says_so_and_releases_the_dead_runs_claims(self):
-        self.take(FakeIo(), "drain r", pid=111)
+        self.take(FakeIo([]), "drain r", pid=111)
         run_lock.beat("o/r", 111, NOW, [42])
         self.alive[111] = False
-        io = FakeIo()
+        io = FakeIo([])
         started, out = self.take(io, "drain r", pid=222)
         self.assertEqual((True, [42]), (started, io.released))
         self.assertIn("Took over the run lock", out)
         self.assertIn("resumes from the board", out)
 
     def test_a_drain_that_finds_a_live_run_builds_nothing(self):
-        factory = lambda repo, slug, parallel=None: FakeIo(slug)
+        factory = lambda repo, slug, parallel=None: FakeIo([])
         run_lock.acquire("o/r", "drain r", time.time(), pid=os.getpid())
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x")), mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}), \
                 mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a second run started")), mock.patch.object(run_lock.os, "getpid", return_value=os.getpid() + 1):
