@@ -1311,7 +1311,8 @@ class TestRealIo(unittest.TestCase):
 
         story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
-                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
+                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), \
+                mock.patch.object(cmd_drain.cmd_land, "validate_tests", return_value=[]):
             out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
         return sessions, out
 
@@ -2949,6 +2950,9 @@ class NotTheStorysFailure(DrainStubs):
         with self.subTest("a second run that passes"):
             out, prompts, calls, said = self.timed([(124, "slow"), (0, "ok")])
             self.assertEqual((True, 1, [], [self.RERUN]), (out["done"], len(prompts), calls, said))
+        with self.subTest("touched tests run again after a timeout"), mock.patch.object(cmd_drain.agent_loop, "validate_code", side_effect=[(124, "slow"), (0, "")]) as run:
+            quiet(cmd_drain.validate_twice, "wt", 5, ["tests/test_a.py"])
+            self.assertEqual([mock.call("wt", tests=["tests/test_a.py"])] * 2, run.call_args_list)
 
     def test_a_failure_after_a_timeout_is_what_the_base_check_and_the_fix_session_read(self):  # #1708
         out, _, _, _ = self.timed([(124, "slow"), (1, BROKEN)], base=BROKEN)

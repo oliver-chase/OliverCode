@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -183,12 +184,15 @@ def turn(say=print):
             held.close()
 
 
-def validate_code(cwd: str | Path, started=None) -> tuple[int, str]:
+def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     """(exit code, the end of its output, both streams merged as land logs them, so two runs of one failure compare equal). A pass is recorded for the worktree's tree, so land reuses it and never runs the same validation again.
-    The run holds a validation turn, and its time limit and seconds count from there. `started` is called at that point."""
+    The run holds a validation turn, and its time limit and seconds count from there. `started` is called at that point.
+    Given `tests`, only those files run through smoke_runner and no pass is recorded, so the landing still runs the full suite."""
     command = validation_command(cwd)
     if command is None:
         return 1, NO_VALIDATION
+    if tests:
+        command = [sys.executable, smoke_runner.__file__, ".", *tests]
     with turn() as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
@@ -202,7 +206,7 @@ def validate_code(cwd: str | Path, started=None) -> tuple[int, str]:
             log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
             return TIMED_OUT, stopped
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
-        if ran.returncode == 0:
+        if ran.returncode == 0 and not tests:
             validated.record(Path(cwd))
         log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout)
         return ran.returncode, tail

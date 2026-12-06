@@ -500,6 +500,21 @@ class TestLandReusesAPass(Base):
         self.assertIsInstance(row["seconds"], int)
 
 
+class TestTouchedTests(unittest.TestCase):
+    def test_a_diff_selects_the_tests_that_import_its_files(self):
+        repo = scratch_repo(temp_dir(self) / "r", branch="main")
+        for name, text in (("tests/test_a.py", "from lib import alpha\n"), ("tests/test_b.py", "import beta\n"), ("scripts/lib/alpha.py", "x = 1\n"), ("scripts/validate.sh", "")):
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        git(repo, "add", "."); git(repo, "commit", "-q", "-m", "one")
+        (repo / "scripts/lib/alpha.py").write_text("x = 2\n")
+        git(repo, "commit", "-qam", "two")
+        self.assertEqual(["tests/test_a.py"], cmd_land.touched_tests(repo, "HEAD~1"))
+        self.assertEqual([], cmd_land.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
+        (repo / "scripts/validate.sh").unlink()
+        self.assertEqual([], cmd_land.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
+
+
 class TestLandWaitsForATurn(Base):
     """#1714: a landing's validation takes the computer's turn, and after a wait it lands on what the base holds then."""
 
