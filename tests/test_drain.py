@@ -1,4 +1,4 @@
-"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment. Every effect is injected."""
+"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment, the end time, the spend cap, heads-down runs, the disk, the usage limit, settle and base failures. Every effect is injected."""
 
 import contextlib
 import json
@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, policy, run_lock, settle_stopped, storage  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, run_lock, settle_stopped, storage  # noqa: E402
 
 
 @contextlib.contextmanager
@@ -115,9 +115,7 @@ class FakeIo:
             self.issues.append(filed)
             return filed["number"]
     ci = []  # the failed CI run each read returns, "" once the list is spent (#1482)
-    def ci_failure(self):
-        self.ci_reads = getattr(self, "ci_reads", 0) + 1
-        return self.ci.pop(0) if self.ci else ""
+    def ci_failure(self): return self.ci.pop(0) if self.ci else ""
     def validation(self): return None if self.no_validation else ["bash", "scripts/validate.sh"]
     disk = []  # the free bytes each read returns, the last one from then on; with none the read fails, which counts as room (#1712)
     def free_space(self):
@@ -195,17 +193,21 @@ class DrainCase(unittest.TestCase):
         code, out = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         return code, out, st
 
-    def test_a_red_base_builds_only_p0_stories_and_posts_one_notification(self):  # #1431
-        io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
-        io.red = ["FAIL: tests/test_x.py"] * 3
-        _, _, st = self.run_drain(io)
-        self.assertEqual([2], io.started)
-        self.assertEqual([2], st["closed"])
-        self.removed.assert_called_once_with(Path("/wt/2"))  # landing removes the worktree (#2092)
-        self.assertEqual("FAIL: tests/test_x.py", st["red"])  # story 1 still waits, so the run-end row says why (#1490)
-        self.notify.assert_called_once()
-        self.assertIn("FAIL: tests/test_x.py", self.notify.call_args.args[0])
-        self.assertIn("wait until staging passes", self.notify.call_args.args[0])
+    def test_a_red_base_or_failed_ci_run_builds_only_p0_stories_and_posts_one_notification(self):  # #1431, #1482
+        for kind, line in (("red", "FAIL: tests/test_x.py"), ("ci", "CI run https://ci.test/9 failed")):
+            with self.subTest(kind):
+                self.removed.reset_mock()
+                self.notify.reset_mock()
+                io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
+                setattr(io, kind, [line] * 3)
+                _, out, st = self.run_drain(io)
+                self.assertEqual(([2], [2]), (io.started, st["closed"]))
+                self.removed.assert_called_once_with(Path("/wt/2"))  # landing removes the worktree (#2092)
+                self.assertEqual(line, st["red"])  # story 1 still waits, so the run-end row says why (#1490)
+                self.assertEqual(1, out.count(line))
+                self.notify.assert_called_once()
+                self.assertIn(line, self.notify.call_args.args[0])
+                self.assertIn("wait until staging passes", self.notify.call_args.args[0])
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")
@@ -215,15 +217,6 @@ class DrainCase(unittest.TestCase):
             code, out, _ = self.run_drain(io)
             self.assertEqual((0, built, "FAIL: gate"), (code, io.started, io.asked_fix[0]))
         self.assertIn("No fix story was filed for the failing base: RuntimeError: boom.", out)
-
-    def test_a_failed_ci_run_builds_only_p0_stories_and_logs_the_run(self):  # #1482
-        io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
-        io.ci = ["CI run https://ci.test/9 failed"] * 3
-        _, out, st = self.run_drain(io)
-        self.assertEqual([2], io.started)
-        self.assertEqual([2], st["closed"])
-        self.assertEqual(1, out.count("https://ci.test/9"))
-        self.notify.assert_called_once()
 
     def test_a_passing_ci_run_restores_the_usual_order_without_a_landing(self):  # #1482
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1, builds={2: [{"done": False, "fatal": True, "reason": "x"}]})
@@ -414,7 +407,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
 
     def test_a_story_that_stops_with_saved_work_gets_one_comment_naming_branch_files_and_reason(self):
-        """#1328"""
         io = FakeIo([issue(1)], cap=1, builds={1: [{"done": False, "reason": "max_turns"}] * 2})
         io.saves = {1: ["a.py", "b.py"]}
         self.run_drain(io)
@@ -463,7 +455,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_a_ready_story_with_no_files_area_gets_one_and_builds_in_the_same_run(self):
-        """#1316"""
         io = FakeIo([{**issue(1), "body": "Priority: P1"}], cap=1)
         io.found = {1: "scripts/lib/cmd_drain.py"}
         code, out, _ = self.run_drain(io)
@@ -472,7 +463,6 @@ class DrainCase(unittest.TestCase):
         self.assertNotIn("Skipped", out)
 
     def test_add_files_area_edits_the_body_comments_and_refuses_an_untracked_file(self):
-        """#1316"""
         repo = temp_dir(self)
         git(repo, "init", "-q")
         (repo / "a.py").write_text("x")
@@ -724,15 +714,9 @@ class DrainCase(unittest.TestCase):
         _, out, _ = self.run_drain(io)
         self.assertEqual([1], io.started)
         self.assertEqual(1, out.count("its card says Size XL but its text says M"))
+        self.assertIn((1, {"size": "M"}), io.cards)  # the card follows the text Size (#1348)
         self.assertIn("drain skips it", cmd_drain.skip_reason(issue(2, "Size: L", size="S"))[1])
         self.assertEqual(("", ""), cmd_drain.skip_reason(issue(3, size="XL")))  # a short body with no Size line reads as XS
-
-    def test_a_mismatched_card_is_set_from_the_text(self):
-        """#1348: the card follows the text Size."""
-        io = FakeIo([issue(1, "Size: S", size="XL"), issue(2, "Size: S", status="Backlog"), issue(3, "Size: XL", status="Backlog")], cap=4)
-        self.run_drain(io)
-        self.assertIn((1, {"size": "S"}), io.cards)
-        self.assertNotIn(3, io.started)
 
     def test_a_story_from_someone_else_starts_no_builder_and_no_model_reads_it(self):  # #1627
         outside = {**issue(1), "body": "Priority: P0", "author_association": "NONE"}  # no Files area, which a model would add
@@ -896,25 +880,21 @@ class DrainCase(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
             self.assertIsNone(cmd_drain.policy_stop_in("OliverCode-1012", "2026-11-23T16:00:00Z"))
 
-    def test_the_owner_line_is_written_once_per_story_and_names_the_gate(self):
-        home = temp_dir(self)
-        stop = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "", "file": ""}
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            io = cmd_drain.Io(Path("/repo"), "o/r")
-            io.queue_owner(1012, stop)
-            io.queue_owner(1012, stop)
-            open_steps = [i for i in cmd_owner.items() if i["status"] == "open"]
-        self.assertEqual(1, len(open_steps))
-        self.assertIn("Story #1012 waits on you", open_steps[0]["step"])
-        self.assertIn("at the Owner identifiers gate", open_steps[0]["step"])
-
-    def test_a_stop_for_rounds_that_changed_nothing_queues_one_owner_line(self):  # #1531
-        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads([]))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
-            io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
-            io.queue_owner(7, {"why": "its builder's rounds changed nothing."})
-            steps = [(i["story"], i["step"]) for i in cmd_owner.items()]
-        self.assertEqual([(7, "Story #7 waits on you: its builder's rounds changed nothing.")], steps)
+    def test_the_owner_line_is_written_once_per_story_and_names_the_gate_or_the_reason(self):  # #1531
+        gate = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "", "file": ""}
+        for n, stop, fragments in (
+            (1012, gate, ["Story #1012 waits on you", "at the Owner identifiers gate"]),
+            (7, {"why": "its builder's rounds changed nothing."}, ["Story #7 waits on you: its builder's rounds changed nothing."]),
+        ):
+            with self.subTest(n):
+                io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads([]))
+                with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
+                    io.queue_owner(n, stop)
+                    io.queue_owner(n, stop)
+                    open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
+                self.assertEqual(1, len(open_steps))
+                for fragment in fragments:
+                    self.assertIn(fragment, open_steps[0])
 
     def test_a_landed_story_closes_through_the_script_with_no_builder_session(self):
         io = FakeIo([issue(1)])
@@ -996,18 +976,12 @@ class DrainCase(unittest.TestCase):
         self.run_drain(io)
         self.assertEqual((io.closed, io.moved, io.kept), ([], [], [1]))
 
-    def hold_clock(self, holds):
-        """Patch the hold: `holds` is the list of epoch offsets blocked_until returns in turn (0 = free). Returns the sleeps and logged rows."""
-        naps, rows = [], []
-        offsets = list(holds)
+    def run_hold(self, io, holds, st=None):
+        """Drain with the hold `holds`: the epoch offsets blocked_until returns in turn (0 = free). Returns (exit code, sleeps, logged (stage, reason) rows, replay mock)."""
+        naps, rows, offsets = [], [], list(holds)
         def blocked(resource=""):
             off = offsets.pop(0) if len(offsets) > 1 else offsets[0]
             return time.time() + off if off else 0.0
-        return naps, rows, blocked
-
-    def run_hold(self, io, holds, st=None):
-        """Drain with the hold `holds` (see hold_clock). Returns (exit code, sleeps, logged (stage, reason) rows, replay mock)."""
-        naps, rows, blocked = self.hold_clock(holds)
         with mock.patch.object(cmd_drain.gh_budget, "blocked_until", blocked), mock.patch.object(cmd_drain.gh_budget, "replay") as replay, \
                 mock.patch.object(cmd_drain.agent_loop, "log_stage", lambda *a, **k: rows.append((a[2], k.get("reason", "")))):
             code, _ = quiet(cmd_drain.drain, io, st or state(), sleep=naps.append)
@@ -1055,18 +1029,8 @@ class DrainCase(unittest.TestCase):
             self.assertIsNone(io.list_open())
         self.assertEqual("", io.unread)
 
-    def test_a_bare_repo_name_resolves_under_repo_root_from_any_checkout(self):
-        """#1298: a checkout outside repoRoot still finds `my-repo` under repoRoot."""
-        root = temp_dir(self)
-        repo = Path(root) / "my-repo"
-        (repo / "docs").mkdir(parents=True)
-        (repo / "docs" / "backlog-config.json").write_text("{}")
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=Path(root))), \
-                mock.patch.object(cmd_drain, "OC_ROOT", Path(root) / "_worktrees" / "oc-staging"):
-            self.assertEqual(repo.resolve(), cmd_drain.resolve_repo("my-repo"))
-
     def test_a_bare_repo_name_finds_a_worktree_and_prefers_repo_root(self):
-        """#1336: PATH runs a checkout directly under repoRoot, and `oc-staging` sits in repoRoot/_worktrees."""
+        """#1336, #1298: a checkout outside repoRoot finds a bare name under it, and PATH runs a checkout directly under repoRoot, while `oc-staging` sits in repoRoot/_worktrees."""
         root = Path(temp_dir(self))
         made = {}
         for key, rel in (("tree", "_worktrees/oc-staging"), ("top", "oc-staging")):
@@ -1321,13 +1285,14 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual((["story-7"], False), (sessions, out["done"]))
         self.assertEqual("Refused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing).", out["refused"])  # #2095
 
-    def test_a_clean_commit_starts_the_reader_though_origin_moved_on(self):  # #1551
-        sessions, out = self.read_commit(TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", base_moves=True)
-        self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
-
-    def test_removals_the_story_names_start_the_reader(self):  # #1551
-        sessions, out = self.read_commit(ONE_TEST, body="Removes tests: tests/test_a.py::test_two")
-        self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
+    def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
+        for name, tests, kwargs in (
+            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
+            ("removals the story names", ONE_TEST, {"body": "Removes tests: tests/test_a.py::test_two"}),
+        ):
+            with self.subTest(name):
+                sessions, out = self.read_commit(tests, **kwargs)
+                self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
 
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
@@ -3347,7 +3312,7 @@ class UsageLimitStop(DrainStubs):
 
 
 class DetachedRun(DrainStubs):
-    """#1276: a drain starts as its own process, logs how it ended and can be watched."""
+    """A story another session claims is one the drain cannot start (#1570)."""
 
     def setUp(self):
         super().setUp()
