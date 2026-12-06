@@ -266,14 +266,19 @@ def _folder(f):
     return top.split("/")[0] if "/" in top else "."
 
 
+def _size_pri(cur):
+    """A story's priority, the highest of its findings, and its size: XS for one finding, else S."""
+    return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S"
+
+
 def body(epic, cur, files):
-    pri = min(f["priority"] for f in cur)
+    pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
                    f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n\n" for f in cur)
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
-            f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {'XS' if len(cur) == 1 else 'S'}. Work type: Story.\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {size}. Work type: Story.\n\n"
             f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
             f"the open-story check at filing finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
             f"Fit: extends the existing code and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
@@ -319,8 +324,7 @@ def stories(path, led, session, epic, dry_run=False):
         try:
             for cur, files in plan:
                 title = _clean(cur[0]["fix"]).rstrip(".")[:80]
-                pri = min(f["priority"] for f in cur)
-                size = "XS" if len(cur) == 1 else "S"
+                pri, size = _size_pri(cur)
                 text = Path(tmp) / "story.md"
                 text.write_text(body(epic, cur, files), encoding="utf-8")
                 _gate([sys.executable, str(ROOT / "skills/backlog/scripts/check_story_format.py"), str(text), "--title", title, "--new"],
@@ -383,10 +387,11 @@ def verdicts(led, session, source, claims):
             raise Refused(f"no claim file {claim}. Fix: write the claim as {fid}.txt in the claims folder")
         text = " ".join(claim.read_text(encoding="utf-8").split())
         text = re.sub(r"^[-*]\s*", "", text).replace(f"**{fid}**", "").strip()
-        m = re.match(r"([A-Za-z][\w ]*?)[,.]", text)
+        head = re.split(r"[,.:]", text, maxsplit=1)[0]
+        lens = next((k for k, rx in LENSES.items() if re.search(rx, head, re.I)), "")
         code = re.search(r"`([^`\s]+)`", text)
-        rows.append({"id": fid, "status": status, "priority": "P2" if prio == "P3" else prio, "ran": ran, "fix": fix,
-                     "lens": m.group(1) if m else "", "where": code.group(1) if code else "", "text": text})
+        rows.append({"id": fid, "status": status, "priority": prio, "ran": ran, "fix": fix,
+                     "lens": lens, "where": code.group(1) if code else "", "text": text})
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
     for r in live:
@@ -444,8 +449,8 @@ def report_full(led, session, prose, target):
     board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
-        board.append(f"| #{issue} | {cell(fs[0]['defect'])[:160]} | {min(f['priority'] for f in fs)} | "
-                     f"{'XS' if len(fs) == 1 else 'S'} | {state.get(issue, 'Not found')} |")
+        pri, size = _size_pri(fs)
+        board.append(f"| #{issue} | {cell(fs[0]['defect'])[:160]} | {pri} | {size} | {state.get(issue, 'Not found')} |")
         coverage.append(f"| #{issue} | {cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {state.get(issue, 'Not found')} |")
     for f in unproven:
         coverage.append(f"| {cell(f.get('claim') or f['id'])} | Unproven: {cell(f['verdict']['blocker'])} | unproven, not filed |")

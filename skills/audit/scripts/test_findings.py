@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
             code = findings.main(["findings.py", self.path, *args])
         return code, out.getvalue()
 
-    def refused(self, fn, *args):
+    def assertRefused(self, fn, *args):
         with self.assertRaises(findings.Refused):
             fn(*args)
 
@@ -73,12 +73,12 @@ class OneLedger(Base):
         self.assertEqual(led["scale"], ["P0", "P1", "P2"])
 
     def test_second_start_is_refused(self):
-        self.refused(findings.start, self.path, "repo", "other", ["x"])
+        self.assertRefused(findings.start, self.path, "repo", "other", ["x"])
 
     def test_off_scale_priority_unknown_lens_and_missing_field_are_refused(self):
         for bad in (item(priority="high"), item(lens="style"), item(fix="")):
-            self.refused(findings.add, self.led, "skills", bad)
-        self.refused(findings.add, self.led, "nowhere", item())
+            self.assertRefused(findings.add, self.led, "skills", bad)
+        self.assertRefused(findings.add, self.led, "nowhere", item())
 
 
 class OneCoordinator(Base):
@@ -86,20 +86,20 @@ class OneCoordinator(Base):
         findings.add(self.led, "skills", item())
         for c in self.led["chunks"]:
             findings.done(self.led, c)
-        self.refused(findings.cross, self.led, "chunk-session")
+        self.assertRefused(findings.cross, self.led, "chunk-session")
         findings.cross(self.led, "lead")
-        self.refused(findings.file_issue, self.led, "chunk-session", "F1", 900)
+        self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        self.refused(findings.report, self.led, "chunk-session")
+        self.assertRefused(findings.report, self.led, "chunk-session")
 
     def test_filing_waits_for_the_cross_pass(self):
         findings.add(self.led, "skills", item())
-        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
+        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
 
     def test_cross_waits_for_every_chunk(self):
         findings.done(self.led, "skills")
-        self.refused(findings.cross, self.led, "lead")
+        self.assertRefused(findings.cross, self.led, "lead")
 
 
 class CrossPass(Base):
@@ -113,7 +113,7 @@ class CrossPass(Base):
         self.assertEqual((f1["priority"], f1["chunks"], f1["where"]), ("P0", ["scripts", "skills"], ["a.py:1", "z.py:9"]))
         confirm(self.led, "F1")
         self.assertEqual(findings.file_issue(self.led, "lead", "F2", 901), "F1")
-        self.refused(findings.add, self.led, "skills", item(defect="late"))
+        self.assertRefused(findings.add, self.led, "skills", item(defect="late"))
 
     def test_a_rule_broken_in_two_chunks_becomes_one_finding_and_single_chunk_rules_are_checked(self):
         findings.add(self.led, "skills", item(rule="no contrast framing", defect="contrast in s.md"))
@@ -141,7 +141,7 @@ class OneReport(Base):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak | a\nb"))
         self.cross_all()
-        self.refused(findings.report, self.led, "lead")
+        self.assertRefused(findings.report, self.led, "lead")
         confirm(self.led, "F1", "P2")
         confirm(self.led, "F2", "P0")
         findings.file_issue(self.led, "lead", "F1", 910)
@@ -166,8 +166,8 @@ class Verdicts(Base):
 
     def test_an_unjudged_or_unconfirmed_finding_is_not_filed_or_reported(self):
         self.crossed()
-        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
-        self.refused(findings.report, self.led, "lead")
+        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
+        self.assertRefused(findings.report, self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -178,10 +178,10 @@ class Verdicts(Base):
 
     def test_unproven_names_its_blocker_carries_no_priority_and_is_reported_unfiled(self):
         self.crossed()
-        self.refused(findings.verdict, self.led, "lead", "F1", "reader", "unproven")
+        self.assertRefused(findings.verdict, self.led, "lead", "F1", "reader", "unproven")
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="needs the prod log")
         self.assertIsNone(self.led["findings"][0]["priority"])
-        self.refused(findings.file_issue, self.led, "lead", "F1", 900)
+        self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
         table = findings.report(self.led, "lead")
         self.assertIn("Unproven, no priority", table)
         self.assertIn("needs the prod log", table)
@@ -197,7 +197,7 @@ class Verdicts(Base):
     def test_a_confirmed_finding_needs_a_priority_and_a_known_status(self):
         self.crossed()
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
-            self.refused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
+            self.assertRefused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
 
 
 def fnd(fid, where, prio="P1"):
@@ -229,17 +229,20 @@ class Pipeline(Base):
         self.led["chunks"]["B1"] = {"done": False}  # still running until its verdict lines close it
         findings.save(self.path, self.led)
         src = Path(self.tmp.name) / "verdicts.txt"
-        src.write_text("B1-R1 | confirmed | P1 | ran the count | fix the count\nB1-R2 | rejected | P2 | ran it | leave it\n")
+        src.write_text("B1-R1 | confirmed | P1 | ran the count | fix the count\nB1-R2 | rejected | P2 | ran it | leave it\n"
+                       "B1-R3 | confirmed | P2 | ran the path | move it\n")
         claims = Path(self.tmp.name) / "claims"
         claims.mkdir()
         (claims / "B1-R1.txt").write_text("- **B1-R1** Accuracy, suspected. `a.py:1` counts wrong.\n")
         (claims / "B1-R2.txt").write_text("- **B1-R2** Accuracy, suspected. `b.py:2` is fine.\n")
+        (claims / "B1-R3.txt").write_text("- **B1-R3** Self-containment, a.py reads a home path. `a.py:3` reads it.\n")
         calls = []
         with mock.patch.object(findings, "run", fake_run(calls)):
             code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
         led = findings.load(self.path)
         self.assertEqual(code, 0, out)
-        self.assertEqual([(f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]], [("P1", "confirmed", "B1-R1")])
+        self.assertEqual([(f["lens"], f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]],
+                         [("accuracy", "P1", "confirmed", "B1-R1"), ("self-containment", "P2", "confirmed", "B1-R3")])
         rejects = [c for c in calls if "--reject" in c]
         self.assertEqual(len(rejects), 1)
         self.assertIn("b.py", rejects[0])
