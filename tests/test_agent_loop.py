@@ -812,7 +812,6 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(agent_loop.gate_tail(body + "\nafter 1s").key, agent_loop.gate_tail(body + "\nafter 12.5s" + progress * 3).key)
 
     def test_a_story_whose_failures_keep_changing_stops_at_the_backstop_and_names_it(self):  # #1513
-        self.assertEqual(3 * agent_loop.COST_CEILING["M"], agent_loop.BACKSTOP)
         self.addCleanup(agent_loop.SPEND.pop, "s1", None)
         agent_loop.SPEND["s1"] = 10.90  # carried from earlier drains
         costly = {**reply(), "cost_usd": 0.60}

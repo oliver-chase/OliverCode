@@ -153,10 +153,6 @@ def gh_field_list(board: dict) -> dict:
                        for f in board["fields"]]}
 
 
-def find_field(board: dict, name: str) -> dict | None:
-    return next((f for f in board["fields"] if f["name"].lower() == name.lower()), None)
-
-
 def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, str]) -> dict:
     """Decide the final option list of one single-select field.
 
@@ -200,7 +196,7 @@ def plan_board(board: dict | None, baseline: dict, config: dict | None) -> list[
         specs.append((name, wanted))
     plans = []
     for name, desired in specs:
-        field = find_field(board, name) if board else None
+        field = next((f for f in board["fields"] if f["name"].lower() == name.lower()), None) if board else None
         key = field_key(name)
         if field is None or field["type"] != kanban.SINGLE_SELECT:
             plans.append({"name": name, "key": key, "action": "create", "field": None,

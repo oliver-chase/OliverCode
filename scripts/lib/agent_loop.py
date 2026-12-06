@@ -42,8 +42,7 @@ TAIL_CHARS = 6000
 DIFF_LIMIT = 40_000
 VALIDATE_TIMEOUT = 3600
 LADDER = ("haiku", "sonnet", "opus")
-BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts: three times the old M ceiling
-COST_CEILING = {"XS": 1.00, "S": 2.00, "M": 4.00}  # the per-size cost status measures landed stories against; it stops no build
+BACKSTOP = 12.00  # dollars any story may spend, reader reviews included and carried across drains, before no further round starts
 RESTART_ROUND = 3  # a story whose last build reached this round starts its next build one level up
 # unittest's and pytest's lines that name a failing test
 FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\S+))", re.M)
@@ -333,6 +332,10 @@ def changes_risky(cwd: str | Path) -> bool:
     return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
+def label_names(labels) -> set[str]:
+    return {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
+
+
 def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
     """Return the safe review lane: full for substantial or risky work, none for routine XS/S work.
 
@@ -340,7 +343,7 @@ def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
     design, security and P0 work, and changes to the runner's safety boundary. Keeping this decision here gives every runner
     caller the same conservative policy.
     """
-    names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
+    names = label_names(labels)
     if size not in ("XS", "S") or names & {"design", "security"} or priority == "P0" or risky_paths(files):
         return "full"
     return "none"
@@ -349,7 +352,7 @@ def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
     """(model, reason) a story starts on. Only a story labeled design takes the largest. A story labeled security, M and L take the middle. XS and S take the
     smallest unless their Files area touches a risky path, or their priority is P0, which take the middle. The reason names the rule."""
-    names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
+    names = label_names(labels)
     if "design" in names:
         return LADDER[-1], "labeled design"
     if "security" in names:

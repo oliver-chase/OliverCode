@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT  # noqa: E402
+from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 from lib import board_api, repo_gates  # noqa: E402
