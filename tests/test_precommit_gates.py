@@ -147,8 +147,14 @@ NOTES = {"notes.txt": "Plain notes.\n"}
 SUITE = '{"checks": [{"name": "doc rule", "files": ["docs/*.md", "research/*.md"], "command": "bash %s"}]}\n'
 PII_EXEMPT = {"docs/PII-GATE.json": '{"exempt": ["fixtures/*"], "reasons": {"fixtures/*": "sample data"}}\n'}
 HOME_PATH = 'P = "/Users/' + 'sample/work"\n'
-# (written, committed, staged, exit code, words): the public hook's repo-local, suite-check and PII gates.
+# (written, committed, staged, exit code, words): the public hook's archive, repo-local, suite-check and PII gates.
 PUBLIC = [
+    ({}, {}, {"draft.bak": "x\n"}, 1, ["BLOCKED: draft.bak"]),
+    ({}, {}, {"draft.tmp": "x\n"}, 1, ["BLOCKED: draft.tmp"]),
+    ({}, {}, {"draft.swp": "x\n"}, 1, ["BLOCKED: draft.swp"]),
+    ({}, {}, {"draft.swo": "x\n"}, 1, ["BLOCKED: draft.swo"]),
+    ({}, {}, {"draft.md~": "x\n"}, 1, ["BLOCKED: draft.md~"]),
+    ({}, {}, {"notes.bak.md": "x\n", "swap.txt": "x\n"}, 0, []),
     (LOCAL_FAIL, {}, NOTES, 1, []),
     ({"check.sh": "#!/usr/bin/env bash\ngrep -q TODO \"$@\" && exit 1; exit 0\n"}, {},
      {"docs/SUITE-CHECKS.json": SUITE % "check.sh", "research/notes.md": "TODO fill this in\n"}, 1, ["suite check doc rule failed"]),
