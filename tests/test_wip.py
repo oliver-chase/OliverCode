@@ -48,13 +48,6 @@ class WipCase(unittest.TestCase):
 
 
 class TestSave(WipCase):
-    def test_the_snapshot_subject_holds_a_repo_relative_path_and_no_machine_path(self):
-        self.dirty()
-        quiet(wip.save, self.repo, "sess1")
-        subject = git(self.repo, "log", "-1", "--format=%s", self.refs()[0]).stdout.strip()
-        self.assertEqual(subject, "wip .")
-        self.assertNotIn(str(self.repo), subject)
-
     def test_a_dirty_repo_is_snapshotted_and_left_byte_identical(self):
         self.dirty()
         (self.repo / "staged.txt").write_text("staged\n")
@@ -64,31 +57,29 @@ class TestSave(WipCase):
         self.assertEqual(len(made), 1)
         self.assertEqual(state(self.repo), before)
         self.assertRegex(self.refs()[0], r"^refs/wip/sess1/\d{8}T\d{6}")
-
-    def test_an_untracked_file_is_in_the_snapshot_and_an_ignored_one_is_not(self):
-        self.dirty()
-        quiet(wip.save, self.repo, "sess1")
+        subject = git(self.repo, "log", "-1", "--format=%s", self.refs()[0]).stdout.strip()
+        self.assertEqual(subject, "wip .")
+        self.assertNotIn(str(self.repo), subject)
         files = git(self.repo, "ls-tree", "-r", "--name-only", self.refs()[0]).stdout.split()
         self.assertIn("new.txt", files)
         self.assertNotIn("ignored.log", files)
 
     def test_a_clean_repo_makes_no_ref(self):
-        made, _ = quiet(wip.save, self.repo, "sess1")
-        self.assertEqual(made, [])
-        self.assertEqual(self.refs(), [])
+        for name, dirty, lock in (("a clean repo", False, False), ("a held index lock", True, True)):
+            with self.subTest(name):
+                if dirty:
+                    self.dirty()
+                if lock:
+                    (self.repo / ".git" / "index.lock").write_text("")
+                made, _ = quiet(wip.save, self.repo, "sess1")
+                self.assertEqual(made, [])
+                self.assertEqual(self.refs(), [])
 
     def test_an_unchanged_dirty_repo_does_not_add_a_second_ref(self):
         self.dirty()
         quiet(wip.save, self.repo, "sess1", now=1_700_000_000)
         quiet(wip.save, self.repo, "sess1", now=1_700_000_100)
         self.assertEqual(len(self.refs()), 1)
-
-    def test_a_held_index_lock_skips_the_repo(self):
-        self.dirty()
-        (self.repo / ".git" / "index.lock").write_text("")
-        made, _ = quiet(wip.save, self.repo, "sess1")
-        self.assertEqual(made, [])
-        self.assertEqual(self.refs(), [])
 
     def test_a_worktree_of_the_repo_is_snapshotted_too(self):
         tree = self.repo.parent / "tree"

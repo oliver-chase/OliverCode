@@ -8,9 +8,10 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_validated_push` finds _support
-from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import validated  # noqa: E402
@@ -18,13 +19,14 @@ from lib import validated  # noqa: E402
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 ZERO = "0" * 40
+IDENTITY = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
 
 
 def setUpModule():
     """One remote and one work repo with the pre-push hook installed for the whole file; each test copies them."""
     ValidatedPush._template = Path(tempfile.mkdtemp(prefix="validated-template-")).resolve()
     unittest.addModuleCleanup(shutil.rmtree, ValidatedPush._template, ignore_errors=True)
-    env = git_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+    env = git_env(**IDENTITY)
     remote = scratch_repo(ValidatedPush._template / "remote.git", bare=True)
     work = scratch_repo(ValidatedPush._template / "work", branch="main", identity=False)
     (work / "scripts").mkdir()
@@ -41,9 +43,7 @@ class ValidatedPush(unittest.TestCase):
         self.tmp = temp_dir(self, "validated-")
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.env = git_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
-                           GIT_COMMITTER_EMAIL="t@example.com", OLIVERCODE_HOME=str(self.home),
-                           OLIVERCODE_LAUNCHER=str(LAUNCHER))
+        self.env = git_env(**IDENTITY, OLIVERCODE_HOME=str(self.home), OLIVERCODE_LAUNCHER=str(LAUNCHER))
         self.remote, self.work = self.tmp / "remote.git", self.tmp / "work"
         shutil.copytree(self._template / "remote.git", self.remote, symlinks=True)
         shutil.copytree(self._template / "work", self.work, symlinks=True)
@@ -172,19 +172,13 @@ class Record(unittest.TestCase):
     def setUp(self):
         self.tmp = temp_dir(self, "validated-rec-")
         self.home = self.tmp / "home"
-        self.old = os.environ.get("OLIVERCODE_HOME")
-        os.environ["OLIVERCODE_HOME"] = str(self.home)
-        self.addCleanup(self._restore)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.repo = scratch_repo(self.tmp / "repo", branch="main")
         (self.repo / "a.txt").write_text("a\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], env=git_env(), check=True)
-        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "a"], env=git_env(), check=True)
-
-    def _restore(self):
-        if self.old is None:
-            os.environ.pop("OLIVERCODE_HOME", None)
-        else:
-            os.environ["OLIVERCODE_HOME"] = self.old
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "a")
 
     def test_the_record_holds_the_tree_of_the_working_tree_and_keeps_200_lines(self):
         (self.repo / "dirty.txt").write_text("new\n")
@@ -201,13 +195,10 @@ class Record(unittest.TestCase):
         self.assertNotEqual(trees[0], trees[-1])
         self.assertTrue((self.home / "launcher").read_text().strip().endswith("scripts/olivercode"))
         tree = json.loads(lines[-1])["tree"]
-        head_tree = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD^{tree}"], env=git_env(),
-                                   capture_output=True, text=True).stdout.strip()
-        self.assertNotEqual(tree, head_tree)
-        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], env=git_env(), check=True)
-        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "b"], env=git_env(), check=True)
-        self.assertEqual(tree, subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD^{tree}"], env=git_env(),
-                                              capture_output=True, text=True).stdout.strip())
+        self.assertNotEqual(tree, git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip())
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "b")
+        self.assertEqual(tree, git(self.repo, "rev-parse", "HEAD^{tree}").stdout.strip())
 
     def test_an_untracked_lessons_file_does_not_change_the_tree_but_other_untracked_files_do(self):
         base = validated.working_tree(self.repo)
@@ -220,8 +211,8 @@ class Record(unittest.TestCase):
     def test_a_tracked_lessons_file_still_counts(self):
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs" / "LESSONS.jsonl").write_text("1\n")
-        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], env=git_env(), check=True)
-        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "l"], env=git_env(), check=True)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "l")
         base = validated.working_tree(self.repo)
         (self.repo / "docs" / "LESSONS.jsonl").write_text("2\n")
         self.assertNotEqual(validated.working_tree(self.repo), base)
