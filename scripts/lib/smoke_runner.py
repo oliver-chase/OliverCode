@@ -22,7 +22,7 @@ counts again, so it starts more at once when another runner frees processes (#16
 
 -b buffers a module's output and this runner replays it only for a failing module: several tests exercise paths that print "[FAIL]"
 or "Error:" by design, and unbuffered, a green run read like a broken build. A module that would run longer than an even share of the work (by the seconds the last run recorded in
-$OLIVERCODE_HOME/validate-timings-REPO.json, one file per repository, or its test count when none are recorded) is split into up to
+$OLIVERCODE_HOME/validate-timings-NAME-HASH.json, one file per repository, or its test count when none are recorded) is split into up to
 MAX_CHUNKS processes by test id, with the share worked out for the most processes the computer could give the run, so the longest module no longer sets the length of the gate. Exit 0 when every module passes, 1 otherwise. OLIVERCODE_VALIDATE_TIMES=1 also prints the ten slowest
 modules, which is where to look when the smoke gate slows down. Each module's TMPDIR, TMP and TEMP name one folder inside the run's own temp folder, which is removed when the run ends, so a test that leaves a temp folder leaves nothing behind (#1616).
 Every full validation includes tests/test_drain_canary.py, the end-to-end drain test, because it is one of the tests/test_*.py modules (#1273).

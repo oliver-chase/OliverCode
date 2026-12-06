@@ -101,7 +101,6 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
     env = {**os.environ}
     codes: dict[str, int] = {}
     took: dict[str, float] = {}
-    stalled: list[str] = []
     run_began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="olivercode-gates-") as tmp:
         logs = {name: Path(tmp) / f"{i}-{name}.log" for i, (name, _) in enumerate(gates)}
@@ -112,7 +111,7 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
             while (waiting or procs) and time.monotonic() < deadline:
                 for name in [n for n, p in procs.items() if p.poll() is not None]:
                     codes[name] = procs.pop(name).returncode
-                    took[name] = took.get(name, 0.0) + time.monotonic() - started[name]
+                    took[name] = time.monotonic() - started[name]
                     word = "passed" if codes[name] == 0 else f"failed (exit {codes[name]})"
                     _say(err, f"{PROGRESS}'{name}' {word} in {took[name]:.0f}s ===")
                 while waiting and len(procs) < max_gates:
@@ -128,13 +127,13 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
         now = time.monotonic()
         for name in [n for n, p in procs.items() if p.poll() is not None]:  # one last poll: a gate that ended after the final loop pass is not stalled
             codes[name] = procs.pop(name).returncode
-            took[name] = took.get(name, 0.0) + now - started[name]
+            took[name] = now - started[name]
         for proc in procs.values():
             _kill(proc)
         stalled = list(procs) + waiting
         load, cores = _load(), os.cpu_count() or 1
         for name in procs:
-            took[name] = took.get(name, 0.0) + now - started[name]
+            took[name] = now - started[name]
             _say(err, f"{PROGRESS}'{name}' still running after {now - started[name]:.0f}s at the {timeout:.0f}s budget "
                       f"(OLIVERCODE_VALIDATE_TIMEOUT), load {load:.1f} on {cores} cores; stopped. "
                       f"Rerun it alone: bash scripts/validate.sh --gate {name} ===")

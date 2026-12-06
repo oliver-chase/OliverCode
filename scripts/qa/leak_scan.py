@@ -17,7 +17,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib import gitfiles  # noqa: E402
@@ -117,10 +116,9 @@ def main(argv: list[str]) -> int:
             print(__doc__.strip())
             return 2
         dest = Path(argv[argv.index("--release") + 1])
-        repo_arg = argv[0] if argv[0] != "--release" else "."
         # the release is scanned with the identifiers of the source repo it came from
-        source_ids = identifiers(Path(repo_arg).resolve())
-        out = release(Path(repo_arg).resolve(), dest)
+        source_ids = identifiers(repo)
+        out = release(repo, dest)
         hits = [n for n in tracked_hits(out, _pattern(source_ids)) if n not in BOARD_FILES]
         print(f"Release written to {out} as one commit with a neutral author. {len(hits)} file(s) still carry an owner identifier.")
         for h in hits:

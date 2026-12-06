@@ -12,7 +12,6 @@ scripts/lib/cmd_*.py, and the shared argument helpers in scripts/lib/cli.py.
 from __future__ import annotations
 
 import os
-import subprocess  # noqa: F401  (tests patch launcher.subprocess)
 import sys
 from pathlib import Path
 
