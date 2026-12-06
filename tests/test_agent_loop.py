@@ -103,10 +103,9 @@ class TestValidationRow(unittest.TestCase):
         scratch_repo(self.repo, branch="story/17")
         git(self.repo, "remote", "add", "origin", "https://github.com/Owner/Widgets.git")
         repo_with_validation(self, repo=self.repo)
-        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop.validated, "record"),
-                        mock.patch.object(agent_loop.os, "getloadavg", return_value=(2.456, 9.0, 9.0))):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.enterContext(mock.patch.object(agent_loop.validated, "record"))
+        self.enterContext(mock.patch.object(agent_loop.os, "getloadavg", return_value=(2.456, 9.0, 9.0)))
 
     def validate(self, output=OUTPUT, code=0, raises=None):
         ran = agent_loop.subprocess.CompletedProcess([], code, output, None)
@@ -170,10 +169,9 @@ class TestValidationTurns(unittest.TestCase):
 
     def setUp(self):
         self.repo, self.home, self.said, self.now = repo_with_validation(self, f'test -n "${agent_loop.TURN_MARK}"\n'), temp_dir(self), [], 0.0
-        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "turns", return_value=1),
-                        mock.patch.object(agent_loop.validated, "record")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.enterContext(mock.patch.object(agent_loop, "turns", return_value=1))
+        self.enterContext(mock.patch.object(agent_loop.validated, "record"))
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
 
     def hold(self):
@@ -329,9 +327,7 @@ class TestRunLogKinds(unittest.TestCase):
         self.repo, self.home = temp_dir(self), temp_dir(self)
         scratch_repo(self.repo, branch="main")
         repo_with_validation(self, repo=self.repo)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
 
     def calls(self):
         rows = (json.loads(line) for line in agent_loop.run_log_lines())
@@ -358,9 +354,8 @@ class TestExitOne(unittest.TestCase):
 
     def setUp(self):
         self.repo, self.home = repo_with_validation(self), temp_dir(self)
-        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.dict(agent_loop.SPEND, clear=True)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
+        self.enterContext(mock.patch.dict(agent_loop.SPEND, clear=True))
 
     def loop(self, run, **kw):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", **kw)
@@ -462,9 +457,7 @@ class TestUsageLimit(unittest.TestCase):
 
     def setUp(self):
         self.repo, self.home = repo_with_validation(self), temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
 
     def loop(self, run):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None)
@@ -533,9 +526,7 @@ class TestTimedOutUsage(unittest.TestCase):
         self.repo, self.home, self.user = repo_with_validation(self), temp_dir(self), temp_dir(self)
         self.path = self.user / ".claude" / "projects" / "-repo" / "sid-9.jsonl"
         self.path.parent.mkdir(parents=True)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "HOME": str(self.user)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "HOME": str(self.user)}))
 
     def say_in_transcript(self, mid, tokens, at=None):
         usage = {"input_tokens": tokens, "output_tokens": tokens + 1, "cache_read_input_tokens": tokens + 2, "cache_creation_input_tokens": tokens + 3}
@@ -597,9 +588,7 @@ class TestRunLogHistory(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.log, self.backup = self.home / "run-log.jsonl", self.home / "run-log.jsonl.1"
 
     def full(self, name):
@@ -654,9 +643,7 @@ class TestLoop(unittest.TestCase):
     def setUp(self):
         self.repo = repo_with_validation(self)
         self.home = temp_dir(self)  # the run log goes here, never to the owner's real home
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
 
     def loop(self, run, results, **kw):
         checks = iter(results)
@@ -911,11 +898,9 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(["", ""], [r or "" for r in run.resumes])  # the reader resumes nothing
 
     def test_the_reader_logs_its_findings_on_the_story(self):
-        home = temp_dir(self)
         run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            self.loop(run, [(True, ""), (True, "")])
-        rows = [json.loads(l) for l in (home / "run-log.jsonl").read_text().splitlines()]
+        self.loop(run, [(True, ""), (True, "")])
+        rows = self.rows()
         self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
 
     def test_a_finding_sends_the_story_back_once_with_the_finding_and_the_reader_reads_again(self):
