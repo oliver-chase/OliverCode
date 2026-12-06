@@ -92,48 +92,27 @@ class WeightRow(unittest.TestCase):
         self.assertEqual(row["desc_words"], 6)
         self.assertGreater(row["skill_lines"], 3)
 
-    def test_script_imported_by_module_stem_is_called(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = make_skill(tmp, extra=())
-            (skill / "scripts" / "helper.py").write_text("X = 1\n", encoding="utf-8")
-            (skill / "scripts" / "used.py").write_text("import helper\n", encoding="utf-8")
-            row = C.weight_row(skill)
-        self.assertEqual(row["uncalled"], [])
-
-    def test_a_file_loaded_by_folder_pattern_is_named(self):
-        # Guards the router that loads `modes/<mode>.md` by pattern from reading as unreferenced.
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = make_skill(tmp, extra=())
-            (skill / "modes").mkdir()
-            (skill / "modes" / "extract.md").write_text("Mode.\n", encoding="utf-8")
-            (skill / "SKILL.md").write_text(
-                (skill / "SKILL.md").read_text(encoding="utf-8") + "Load `modes/<mode>.md` for the ask.\n", encoding="utf-8")
-            row = C.weight_row(skill)
-        self.assertEqual(row["unref"], [])
-
-    def test_a_component_named_without_its_extension_is_named(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = make_skill(tmp, extra=())
-            (skill / "Tile.jsx").write_text("export default 1;\n", encoding="utf-8")
-            (skill / "references" / "used.md").write_text("Use the Tile component.\n", encoding="utf-8")
-            row = C.weight_row(skill)
-        self.assertEqual(row["unref"], [])
-
-    def test_dist_folder_is_not_counted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = make_skill(tmp, extra=())
-            (skill / "dist").mkdir()
-            (skill / "dist" / "build.zip").write_bytes(b"zip")
-            row = C.weight_row(skill)
-        self.assertEqual((row["files"], row["unref"]), (3, []))
-
-    def test_exempt_names_never_count(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = make_skill(tmp, extra=())
-            for name in ("README.md", "DECISIONS.md", "test_used.py"):
-                (skill / name).write_text("x\n", encoding="utf-8")
-            row = C.weight_row(skill)
-        self.assertEqual(row["unref"], [])
+    def test_each_weight_case_writes_its_files_and_reads_one_row_value(self):
+        cases = (
+            # A module imported by its stem is called.
+            ({"scripts/helper.py": "X = 1\n", "scripts/used.py": "import helper\n"}, "uncalled", []),
+            # The router loads `modes/<mode>.md` by pattern.
+            ({"modes/extract.md": "Mode.\n", "SKILL.md": "---\nname: fixture-skill\ndescription: Builds a fixture.\n---\n\n"
+              "Load `references/used.md`, `modes/<mode>.md`. Run `scripts/used.py`.\n"}, "unref", []),
+            # A component named without its extension is named.
+            ({"Tile.jsx": "export default 1;\n", "references/used.md": "Use the Tile component.\n"}, "unref", []),
+            # The dist folder is not counted.
+            ({"dist/build.zip": "zip"}, "files", 3),
+            # Exempt names never count.
+            ({"README.md": "x\n", "DECISIONS.md": "x\n", "test_used.py": "x\n"}, "unref", []),
+        )
+        for extra, key, expected in cases:
+            with self.subTest(key=key, extra=sorted(extra)), tempfile.TemporaryDirectory() as tmp:
+                skill = make_skill(tmp, extra=())
+                for rel, text in extra.items():
+                    (skill / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (skill / rel).write_text(text, encoding="utf-8")
+                self.assertEqual(C.weight_row(skill)[key], expected)
 
 
 class WeightTable(unittest.TestCase):
@@ -206,15 +185,14 @@ class DescriptionCap(unittest.TestCase):
             (skill / "SKILL.md").write_text(f'---\nname: wordy-skill\ndescription: "{desc}"\n---\n\nBody.\n', encoding="utf-8")
             return run_gate(tmp)
 
-    def test_a_151_word_description_fails(self):
-        code, out = self.gate(151)
-        self.assertEqual(code, 1, out)
-        self.assertIn("[description-over-cap]", out)
-        self.assertIn("151 words", out)
-
-    def test_a_150_word_description_passes(self):
-        code, out = self.gate(150)
-        self.assertEqual(code, 0, out)
+    def test_a_151_word_description_fails_and_a_150_word_one_passes(self):
+        for words, code in ((151, 1), (150, 0)):
+            with self.subTest(words=words):
+                got, out = self.gate(words)
+                self.assertEqual(got, code, out)
+                if code:
+                    self.assertIn("[description-over-cap]", out)
+                    self.assertIn(f"{words} words", out)
 
 
 class TriggerPhrases(unittest.TestCase):
@@ -308,15 +286,14 @@ class FileRefScan(unittest.TestCase):
         self.assertEqual({"doc": {"notes/x.md"}}, self.scan("Read `notes/x.md`.\n", {"notes/y.md": "y"}))
 
     def test_a_run_command_names_a_script_the_skill_must_hold(self):
-        self.assertEqual({"doc": {"scripts/check_pages.py"}}, self.scan('python3 "$S/check_pages.py" out.docx\n'))
-        self.assertEqual({}, self.scan('python3 "$S/check_pages.py" out.docx\n', {"scripts/check_pages.py": "x"}))
-
-
-class ShellScriptReferences(unittest.TestCase):
-    def test_a_cited_shell_script_the_skill_does_not_hold_is_dangling(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            skill = write_skill(tmp, "doc", "Run `scripts/nope.sh` or bash scripts/other.sh now.\n")
-            self.assertEqual({"doc": {"scripts/nope.sh", "scripts/other.sh"}}, C.file_ref_scan([skill]))
+        cases = (
+            ('python3 "$S/check_pages.py" out.docx\n', None, {"doc": {"scripts/check_pages.py"}}),
+            ('python3 "$S/check_pages.py" out.docx\n', {"scripts/check_pages.py": "x"}, {}),
+            ("Run `scripts/nope.sh` or bash scripts/other.sh now.\n", None, {"doc": {"scripts/nope.sh", "scripts/other.sh"}}),
+        )
+        for text, extra, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.scan(text, extra))
 
 
 class BaselineChecks(unittest.TestCase):
