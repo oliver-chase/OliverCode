@@ -136,7 +136,7 @@ def _is_managed(handler: dict, oc_root: Path = OC_ROOT) -> bool:
     parts = _hook_parts(handler)
     if not parts:
         return False
-    root, name = parts
+    root = parts[0]
     if root == oc_root or (root / "scripts" / "olivercode").exists():
         return True
     return not root.exists()
@@ -212,11 +212,11 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
             group = {"matcher": matcher, **group}
         hooks[event].append(group)
     out["hooks"] = {e: g for e, g in hooks.items() if g}
-    perms = out.setdefault("permissions", {})
+    perms = out.get("permissions", {})
     if not isinstance(perms, dict) or not isinstance(perms.get("allow", []), list):
         raise ValueError('"permissions.allow" is not a list')
-    allow = perms.setdefault("allow", [])
-    if allow_rules:
+    if allow_rules:  # a no to the rules writes no permissions block at all (#2266)
+        allow = out.setdefault("permissions", {}).setdefault("allow", [])
         allow.extend(a for a in ALLOW if a not in allow)
     if auto_memory and keeps_memory(hooks_dir.parent.parent):
         out.setdefault(AUTO_MEMORY, False)  # a value the owner set stays
@@ -372,12 +372,7 @@ def _stale_rules(rules: tuple, existing: list) -> list:
 def install_automode(settings_path: Path) -> tuple[str, Path | None]:
     """Add the AUTOMODE rules beside the owner's own, after backing the settings up. Returns ("added" or
     "already", the backup path or None). Raises ValueError, leaving the file untouched, for an unreadable shape."""
-    current = {}
-    if settings_path.is_file():
-        text = settings_path.read_text()
-        current = json.loads(text) if text.strip() else {}
-    if not isinstance(current, dict):
-        raise ValueError("the file is not a JSON object")
+    current = _read(settings_path)
     am = current.get("autoMode", {})
     if not isinstance(am, dict) or any(not isinstance(am.get(k, []), list) for k in AUTOMODE):
         raise ValueError('"autoMode" is not an object of lists')

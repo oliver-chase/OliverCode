@@ -60,10 +60,12 @@ class TestAutoModeSettings(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text()), {"model": "x"})
 
     def test_bad_shape_is_refused_untouched(self):
-        self.path.write_text(json.dumps({"autoMode": "nope"}))
-        with self.assertRaises(ValueError):
-            cs.install_automode(self.path)
-        self.assertEqual(json.loads(self.path.read_text()), {"autoMode": "nope"})
+        for bad in ({"autoMode": "nope"}, {"hooks": []}):  # the hooks shape is refused as the merge refuses it (#2266)
+            with self.subTest(bad=bad):
+                self.path.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    cs.install_automode(self.path)
+                self.assertEqual(json.loads(self.path.read_text()), bad)
 
     def test_the_rules_name_the_checkout(self):
         rules = cs.automode_rules()

@@ -52,13 +52,19 @@ class TestSettingsMerge(unittest.TestCase):
         path.write_text(json.dumps(owner))
         local = tmp / "local.json"
         local.write_text(json.dumps({"addAllowRules": False}))
+        blank = tmp / "blank.json"
+        blank.write_text("")
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
             self.assertEqual(claude_settings.install(path), "added")
+            self.assertEqual(claude_settings.install(blank), "added")
         saved = json.loads(path.read_text())
         self.assertEqual(saved["permissions"]["allow"], ["Bash(ls)"])
         self.assertEqual(saved["model"], "opus")
         self.assertTrue(saved["hooks"])
         self.assertEqual(len(claude_settings.missing_allow(path)), len(claude_settings.ALLOW))
+        blank_saved = json.loads(blank.read_text())
+        self.assertNotIn("permissions", blank_saved)  # the blank file gets no permissions block (#2266)
+        self.assertNotIn("permissions", claude_settings.without(blank_saved, allow=claude_settings.ALLOW))  # and uninstall leaves none
 
     def test_a_new_install_pre_approves_no_archive_and_health_asks_for_none(self):
         """#1703: an archive waits for the owner's yes, so install adds no rule for it and health does not ask for one."""
