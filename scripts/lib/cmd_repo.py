@@ -238,10 +238,8 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     if made_dirs:
         print(f"  directories: {', '.join(made_dirs)}")
 
-    # Placeholder the template ships, filled from the folder name.
     from lib.backlog_setup import origin_owner_name
     target_origin = origin_owner_name(target)
-    fills = {"<Repo>": target.name}
     visibility, why = repo_visibility(target_origin)
     if why: print(f"  pre-commit: public variant written, because {why}.")
 
@@ -249,8 +247,8 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
     losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
     live = "pre-commit" if visibility == "public" else "pre-commit-private"
-    sources = {name: templates_dir / (live if name == "pre-commit" else name) for name in strict_hooks}
-    for name, src in sources.items():
+    for name in strict_hooks:
+        src = templates_dir / (live if name == "pre-commit" else name)
         path = target / ".githooks" / name
         if src.is_file() and not any(loss.endswith(f"delete {path}") for loss in losses):  # each file is named once
             line = _hand_made(target, f".githooks/{name}", src.read_bytes(), lambda copy: repo_gates.shipped_hook(oc_root, copy))
@@ -287,9 +285,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
         if command[:1] == ["npm"] and dst_rel == "scripts/validate.sh":
             print(f"  [SKIP] {dst_rel} is not written, because `{' '.join(command)}` already validates this repo")
             continue
-        data = src.read_bytes()
-        for placeholder, value in fills.items():
-            data = data.replace(placeholder.encode(), value.encode())
+        data = src.read_bytes().replace(b"<Repo>", target.name.encode())  # the one placeholder the template ships
         if command[:1] == ["npm"] and dst_rel == "CLAUDE.md":
             data = data.replace(b"bash scripts/validate.sh", " ".join(command).encode())
         left = _outside(target, dst_rel)
@@ -430,7 +426,7 @@ def command_policy(argv: list[str]) -> int:
 
 def command_gh_limit(argv: list[str]) -> int:
     """`olivercode gh-limit [clear|report]`: the shared GitHub rate-limit hold and what each session spent."""
-    from lib import gh_budget
+    from lib import cmd_ghreplay, gh_budget
     if argv == ["clear"]:
         gh_budget.clear()
         print("GitHub hold cleared.")
@@ -442,13 +438,11 @@ def command_gh_limit(argv: list[str]) -> int:
         print(f"Queued. {gh_budget.enqueue(argv[2:])} gh command(s) wait for the GraphQL reset.")
         return 0
     if argv == ["replay"]:
-        from lib import cmd_ghreplay
         report = cmd_ghreplay.run()
         if report:  # an idle run prints nothing, so the launchd log holds only the runs that did work
             print(report)
         return 0
     if argv in (["--schedule"], ["--unschedule"]):
-        from lib import cmd_ghreplay
         return cmd_ghreplay.schedule(argv == ["--schedule"])
     if argv:
         print("Usage: olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]")
