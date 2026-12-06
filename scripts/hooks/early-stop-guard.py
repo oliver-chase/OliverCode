@@ -120,11 +120,8 @@ def _current_turn(transcript_path: Path) -> list[dict] | None:
     return turn
 
 
-def _last_assistant_turn(transcript_path: Path) -> tuple[str, bool, list[str]] | None:
+def _last_assistant_turn(turn: list[dict]) -> tuple[str, bool, list[str]]:
     """Return (closing text, ended with a tool call, the questions put to the owner this turn)."""
-    turn = _current_turn(transcript_path)
-    if turn is None:
-        return None
     last_text = ""
     last_had_tool = False
     asked: list[str] = []
@@ -182,7 +179,7 @@ def _transcript_blocks(transcript_path: Path):
                 blocks = msg.get("content")
             except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
                 continue
-            yield from ({**x, "_role": msg.get("role")} for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
+            yield from (x for x in blocks if isinstance(x, dict)) if isinstance(blocks, list) else ()
 
 
 def _refused_calls(transcript_path: Path) -> list[str] | None:
@@ -203,11 +200,10 @@ def _refused_calls(transcript_path: Path) -> list[str] | None:
 OWNER_LIST_FILE_RE = re.compile(r"(morning|owner|current_state|report|handoff)", re.IGNORECASE)
 
 
-def _written_owner_lists(transcript_path: Path) -> str:
+def _written_owner_lists(turn: list[dict]) -> str:
     """Text this turn wrote with Write or Edit into a morning, owner-list, report or state file (#622)."""
-    turn = _current_turn(transcript_path)  # read from the end back to the owner's last message, not the whole transcript
     found: list[str] = []
-    for obj in reversed(turn or []):
+    for obj in reversed(turn):
         content = obj.get("message", obj).get("content")
         for b in content if isinstance(content, list) else ():
             i = b.get("input") if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Write", "Edit") else None
@@ -237,10 +233,10 @@ def _block_reason(input_data: dict) -> str:
     transcript_path = input_data.get("transcript_path", "")
     if not _is_safe_path(transcript_path):
         return ""
-    turn = _last_assistant_turn(Path(transcript_path))
+    turn = _current_turn(Path(transcript_path))
     if turn is None:
         return ""
-    last_text, last_had_tool, asked_owner = turn
+    last_text, last_had_tool, asked_owner = _last_assistant_turn(turn)
     # Ended with a tool call (still working) or produced no text -> not an early stop.
     if last_had_tool or not last_text:
         return ""
@@ -253,7 +249,7 @@ def _block_reason(input_data: dict) -> str:
         return ""
     if promise:
         return PROMISE_REASON
-    if _handoff_without_attempt(tail + "\n" + _written_owner_lists(Path(transcript_path)), Path(transcript_path)):
+    if _handoff_without_attempt(tail + "\n" + _written_owner_lists(turn), Path(transcript_path)):
         return HANDOFF_REASON
     return ""
 

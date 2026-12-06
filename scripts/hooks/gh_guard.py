@@ -32,13 +32,12 @@ SUBSTITUTION = re.compile(r"(?<!\\)\$\(([^)`\"]*)|(?<!\\)`([^`\"\\]*)`")
 BACKTICKS = re.compile(r"""('[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.)|`([^`]*)`""")
 # Follows a double-quoted text holding substitutions, so each stays with the word it came from.
 MARK = re.compile("\x01(\\d+)\x01")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 
 def strip_heredocs(command: str) -> str:
     """The command without heredoc bodies. A body is text for a program, such as a script a command writes or runs,
     and none of its lines is a command the shell runs, so a line that starts with `gh` there is not a gh call."""
-    return HEREDOC.sub(lambda m: m.group(0)[:m.group(0).index("\n")], command)
+    return policy.HEREDOC.sub(lambda m: m.group(0)[:m.group(0).index("\n")], command)
 
 
 def _shell_options(args: list[str]) -> tuple[list[str], list[str]]:
@@ -212,7 +211,7 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
     word, by_shell = found
     path = cwd / os.path.expanduser(os.path.expandvars(word))
     text = None
-    for m in HEREDOC.finditer(command):
+    for m in policy.HEREDOC.finditer(command):
         opening, _, rest = m.group(0).partition("\n")
         line = command[command.rfind("\n", 0, m.start()) + 1:m.start()] + opening
         if re.search(rf"(>|\btee\s+(-a\s+)?)\s*[\"']?{re.escape(word)}(?![\w./-])", line):
@@ -261,11 +260,6 @@ ONE_PER_COMMAND = ("The GitHub writes in this command cannot be counted: one run
 COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "done", "fi", "esac"}
 
 
-def per_field_edit(command: str) -> bool:
-    """A direct `gh project item-edit`, which sets one field of one card and spends about five points each."""
-    return bool(re.search(r"\bgh\s+project\s+item-edit\b", command))
-
-
 def refusal(command: str, session: str = "", cwd: str = "") -> str:
     """Why a `gh` command is refused, or '' when it may run. Each write of a command that passes the other checks is counted."""
     writes = count_writes(command, cwd)
@@ -274,7 +268,7 @@ def refusal(command: str, session: str = "", cwd: str = "") -> str:
     if not uses_gh(command):
         return ""
     why = gh_budget.refusal("graphql" if spends_points(command) else "rest") or (spends_points(command) and (gh_budget.points_refusal() or gh_budget.share_refusal(session))) or ""
-    if not why and per_field_edit(command):
+    if not why and re.search(r"\bgh\s+project\s+item-edit\b", command):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
     lane = "drain" if os.environ.get("OLIVERCODE_HEADLESS") == "1" else ""  # model.HEADLESS_ENV: a runner's session spends the drain's share
