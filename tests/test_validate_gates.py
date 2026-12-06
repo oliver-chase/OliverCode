@@ -27,14 +27,12 @@ def run(gates, **kw):
 def fake_machine(case, memory, cores=8):
     """CORES cores, MEMORY GB available, load 1, PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the test's own.
     Returns the memory reading's mock."""
-    env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
-                                       "OLIVERCODE_VALIDATE_TIMEOUT": ""})
-    patches = [env, mock.patch("os.cpu_count", return_value=cores), mock.patch("os.getloadavg", return_value=(1.0, 0, 0)),
-               mock.patch.object(smoke_runner, "available_gb", return_value=memory), mock.patch.object(smoke_runner, "PROCESS_GB", 1.0)]
-    mocks = [p.start() for p in patches]
-    for p in patches:
-        case.addCleanup(p.stop)
-    return mocks[3]
+    case.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
+                                                   "OLIVERCODE_VALIDATE_TIMEOUT": ""}))
+    case.enterContext(mock.patch("os.cpu_count", return_value=cores))
+    case.enterContext(mock.patch("os.getloadavg", return_value=(1.0, 0, 0)))
+    case.enterContext(mock.patch.object(smoke_runner, "PROCESS_GB", 1.0))
+    return case.enterContext(mock.patch.object(smoke_runner, "available_gb", return_value=memory))
 
 
 class ParallelGates(unittest.TestCase):
@@ -66,11 +64,8 @@ class ParallelGates(unittest.TestCase):
         fake_machine(self, memory=64)
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
             self.assertEqual(123, validate_gates.default_timeout())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
-                mock.patch("os.getloadavg", return_value=(1.0, 0, 0)):
-            self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": ""}), mock.patch("os.cpu_count", return_value=8), \
-                mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
+        self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
+        with mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
             self.assertEqual(validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE, validate_gates.default_timeout())
 
     def test_a_run_that_memory_or_another_validation_can_bound_gets_the_largest_budget(self):
@@ -123,9 +118,7 @@ class ParallelGates(unittest.TestCase):
 class SmokeRunner(unittest.TestCase):
     def make(self, body):
         root = temp_dir(self, "olivercode-smoke-")
-        home = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")})
-        home.start()
-        self.addCleanup(home.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(root / "home")}))
         (root / "tests").mkdir()
         (root / "tests" / "test_a.py").write_text(
             f"import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        {body}\n", encoding="utf-8")

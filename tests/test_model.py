@@ -19,9 +19,7 @@ REPLY = json.dumps({"result": "ok", "session_id": "abc", "total_cost_usd": 0.012
 class TestRunCli(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_PROJECT_SETTINGS": "0"})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_PROJECT_SETTINGS": "0"}))
 
     def call(self, stdout=REPLY, code=0, **kw):
         ran = mock.Mock(returncode=code, stdout=stdout, stderr="")

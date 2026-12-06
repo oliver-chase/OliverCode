@@ -36,9 +36,7 @@ class DailySpend(unittest.TestCase):
         self.tmp = temp_dir(self)
         self.config = self.tmp / "local.json"
         self.config.write_text("{}", encoding="utf-8")
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "HOME": str(self.tmp), "OLIVERCODE_LOCAL_CONFIG": str(self.config)})
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "HOME": str(self.tmp), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.midnight = datetime.combine(date.today(), datetime.min.time()).timestamp()
 
@@ -113,9 +111,7 @@ class HandedBack(unittest.TestCase):
         gh = self.tmp / "gh"  # answers the title read with the path it was asked for, so no test calls GitHub
         gh.write_text('#!/bin/sh\necho "Title of $2"\n', encoding="utf-8")
         gh.chmod(0o755)
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"})
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 

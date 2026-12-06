@@ -12,15 +12,10 @@ from lib import agent_loop, cmd_fleet  # noqa: E402
 
 class UpdateRunsInstall(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("lib.update_state.rewritten", return_value=False)  # never realign the real checkout
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = mock.patch("lib.update_state.detached", return_value=False)  # a branch checkout pulls, never moves to the tag (#1611)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        for patcher in (mock.patch("lib.gitfiles.out", return_value=""), mock.patch.object(agent_loop, "append_run_log")):
-            patcher.start()  # the row's git reads would count as update's own commands (UpdateLeavesARow covers the row)
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch("lib.update_state.rewritten", return_value=False))  # never realign the real checkout
+        self.enterContext(mock.patch("lib.update_state.detached", return_value=False))  # a branch checkout pulls, never moves to the tag (#1611)
+        self.enterContext(mock.patch("lib.gitfiles.out", return_value=""))  # the row's git reads would count as update's own commands (UpdateLeavesARow covers the row)
+        self.enterContext(mock.patch.object(agent_loop, "append_run_log"))
 
     def run_update(self, codes):
         """codes: the exit code for pull, install and sync-hooks, in order. The clean-checkout check is

@@ -29,9 +29,7 @@ def state(repo):
 class WipCase(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self, resolve=True)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home / "oc")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home / "oc")}))
         self.repo = scratch_repo(temp_dir(self, resolve=True) / "repo", branch="main")
         (self.repo / "a.txt").write_text("one\n")
         (self.repo / ".gitignore").write_text("ignored.log\n")
@@ -99,9 +97,12 @@ class TestSave(WipCase):
 
 
 class TestListAndRestore(WipCase):
-    def test_list_shows_the_repo_relative_tree_time_and_file_count(self):
+    def setUp(self):
+        super().setUp()
         self.dirty()
         quiet(wip.save, self.repo, "sess1")
+
+    def test_list_shows_the_repo_relative_tree_time_and_file_count(self):
         code, out = quiet(wip.command_wip, ["list"], cwd=self.repo)
         self.assertEqual(code, 0)
         self.assertIn("refs/wip/sess1/", out)
@@ -109,8 +110,6 @@ class TestListAndRestore(WipCase):
         self.assertIn("2 files", out)
 
     def test_restore_brings_back_a_changed_and_an_untracked_file_into_a_new_folder(self):
-        self.dirty()
-        quiet(wip.save, self.repo, "sess1")
         before = state(self.repo)
         target = self.home / "out"
         code, _ = quiet(wip.command_wip, ["restore", self.refs()[0], "--to", str(target)], cwd=self.repo)
@@ -120,16 +119,12 @@ class TestListAndRestore(WipCase):
         self.assertEqual(state(self.repo), before)
 
     def test_restore_defaults_to_a_new_folder_under_the_wip_restore_home(self):
-        self.dirty()
-        quiet(wip.save, self.repo, "sess1")
         code, out = quiet(wip.command_wip, ["restore", self.refs()[0]], cwd=self.repo)
         self.assertEqual(code, 0)
         self.assertIn("wip-restore", out)
         self.assertEqual(len(list((self.home / "oc" / "wip-restore").glob("*/new.txt"))), 1)
 
     def test_restore_refuses_a_folder_that_already_holds_files(self):
-        self.dirty()
-        quiet(wip.save, self.repo, "sess1")
         code, _ = quiet(wip.command_wip, ["restore", self.refs()[0], "--to", str(self.repo)], cwd=self.repo)
         self.assertEqual(code, 1)
         self.assertEqual((self.repo / "a.txt").read_text(), "two\n")
