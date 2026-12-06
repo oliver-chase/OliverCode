@@ -157,6 +157,28 @@ The rule is a pattern check with these limits:
 - A proxy variable or a config file already in place before the command runs is not read
 - The guard fails open when it cannot parse a command
 
+## Permission policy
+
+`scripts/hooks/policy_guard.py` enforces `.olivercode/policy.json`, which `olivercode policy init` writes with these defaults. Every key is optional.
+
+| Key | What it does | Default |
+|-----|--------------|---------|
+| `commands.allow` | When not empty, a Bash command whose name is not listed is denied | `[]` |
+| `commands.deny` | Regexes. A command that matches one is denied | A download piped into `sh`, and a command that points `core.hooksPath` anywhere but `.githooks` |
+| `installs.deny` | Entries `{"manager", "package", "reason"}`, where manager is `pip`, `brew`, `npm` or `*` and package is a glob. A matching install is denied | `[]` |
+| `paths.allow` | Globs. An edit outside them is denied | `["**"]` |
+| `paths.deny` | Globs. An edit or a Bash write to one is denied | `.git/**`, `.env`, `.env.*`, `.secrets/**`, `.githooks/**`, `.olivercode/**` |
+| `triggers.deleteFiles` | The policy asks first before `rm` of a folder or of more files than this number | `10` |
+| `triggers.push` | The policy asks first before a push to a remote besides `origin` | `true` |
+
+The policy denies these with no key:
+
+- A force push (use `--force-with-lease` and ask the owner)
+- `git push --mirror`, `--all` and `--prune`
+- A push that deletes the default branch
+- A recursive delete of the root or home folder
+- A push of a branch other than the default, which `ALLOW_BRANCH_PUSH=1` in that one command overrides
+
 ## Commit-message gate
 
 Git shows a commit message only to the `commit-msg` hook, so these checks are a hook of their own. The hook runs every check, prints every blocking finding together with a count and refuses once at the end. `olivercode commit-check FILE_OR_TEXT` runs the same checks on a draft message in the current repo, commits nothing, queues no card and logs no refusal, so a builder sees every finding before committing. Every repo that `sync-hooks`, `olivercode bootstrap` or `olivercode backlog-setup` manages gets the same one.

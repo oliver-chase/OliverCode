@@ -316,10 +316,10 @@ def evaluate_path(policy: dict, root: Path, file_path: str) -> Decision | None:
     for rel in rels:
         for pattern in paths.get("deny", []):
             if _matches(pattern, rel):
-                return Decision("deny", f"paths.deny {pattern}", f"The policy in {POLICY_FILE} denies edits to {rel} (paths.deny {pattern}). See docs/RULES.md, Execution.")
+                return Decision("deny", f"paths.deny {pattern}", f"The policy in {POLICY_FILE} denies edits to {rel} (paths.deny {pattern}). See docs/GATES.md, Permission policy.")
     allow = paths.get("allow", [])
     if allow and not any(_glob(p).match(rels[0]) for p in allow):
-        return Decision("deny", "paths.allow", f"{rels[0]} is not listed in paths.allow of {POLICY_FILE}. See docs/RULES.md, Execution.")
+        return Decision("deny", "paths.allow", f"{rels[0]} is not listed in paths.allow of {POLICY_FILE}. See docs/GATES.md, Permission policy.")
     return None
 
 
@@ -463,7 +463,7 @@ def _default_branch(repo: str) -> str:
 
 
 BRANCH_PUSH_MESSAGE = ("{branch} is not the default branch. Decide now without asking the owner: fix it and land it on {default}, discard it, or save it with `olivercode wip`. "
-                       "ALLOW_BRANCH_PUSH=1 overrides one command. See docs/RULES.md, Execution.")
+                       "ALLOW_BRANCH_PUSH=1 overrides one command. See docs/GATES.md, Permission policy.")
 
 
 INSTALL_SUBCOMMANDS = {"pip": {"install"}, "pipx": {"install", "inject"}, "brew": {"install", "reinstall", "upgrade"},
@@ -645,31 +645,31 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
     views = _pattern_views(command)
     for pattern in deny:
         if any(re.search(pattern, view) for view in views):
-            return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/RULES.md, Execution.")
+            return Decision("deny", f"commands.deny {pattern}", f"The policy in {POLICY_FILE} denies this command (commands.deny {pattern}). See docs/GATES.md, Permission policy.")
     download = headless_download(command)
     if download:
         return download
     ask = None
     for env, name, rest in _commands_with_env(command):
         if allow and name not in allow:
-            return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/RULES.md, Execution.")
+            return Decision("deny", "commands.allow", f"`{name}` is not in commands.allow of {POLICY_FILE}. Add it there if the repo should run it. See docs/GATES.md, Permission policy.")
         sub = _subcommand(name, rest)
         hit = _forbidden_install(policy, name, rest)
         if hit:
             return hit
         if name == "rm" and _recursive_rm_of_home_or_root(rest):
-            return Decision("deny", "rm home or root", "A recursive delete of the root or home folder is always denied. See docs/RULES.md, Execution.")
+            return Decision("deny", "rm home or root", "A recursive delete of the root or home folder is always denied. See docs/GATES.md, Permission policy.")
         if name == "git" and sub == "push" and _force_push(rest):
-            return Decision("deny", "git push --force", "A force push rewrites shared history, so the policy denies it. Use --force-with-lease and ask the owner. See docs/RULES.md, Execution.")
+            return Decision("deny", "git push --force", "A force push rewrites shared history, so the policy denies it. Use --force-with-lease and ask the owner. See docs/GATES.md, Permission policy.")
         if name == "git" and sub == "push" and _skips_hooks(rest):
             return Decision("deny", "git push --no-verify", "`git push --no-verify` skips every pre-push gate, so the policy refuses it. Run the push without the flag and fix what the gates report. See docs/GATES.md, Pre-push gates.")
         if name == "git" and sub == "push" and _pushes_every_branch(rest):
-            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/RULES.md, Execution.")
+            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
         default = _default_branch(repo) if name == "git" and sub == "push" else ""  # one git call per push
         if name == "git" and sub == "push":
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:
-                return Decision("deny", "git push --delete", f"A push that deletes {gone[0]} destroys the default branch on the remote, so the policy denies it. See docs/RULES.md, Execution.")
+                return Decision("deny", "git push --delete", f"A push that deletes {gone[0]} destroys the default branch on the remote, so the policy denies it. See docs/GATES.md, Permission policy.")
         # ALLOW_BRANCH_PUSH=1 set in the environment of this one git command, as a prefix or through `env`, lifts the
         # branch gate. The text inside an echo or a commit message, and the prefix of another command, does not.
         if name == "git" and sub == "push" and "ALLOW_BRANCH_PUSH=1" not in env:
@@ -689,7 +689,7 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
             if name == "git" and sub == "rm" and _headless_worktree_rm(rest):
                 continue
             if (name == "rm" and (_recursive(rest) or len(targets) > limit)) or (name == "git" and sub == "rm" and len(targets) - 1 > limit):
-                ask = Decision("ask", "triggers.deleteFiles", "This deletes a folder or more than " + str(limit) + " files, so the policy asks first. See docs/RULES.md, Execution.")
+                ask = Decision("ask", "triggers.deleteFiles", "This deletes a folder or more than " + str(limit) + " files, so the policy asks first. See docs/GATES.md, Permission policy.")
     return ask
 
 
