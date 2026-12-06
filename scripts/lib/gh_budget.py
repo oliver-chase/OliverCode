@@ -55,6 +55,7 @@ DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 150)
 # And no more than this many writes in any 60 seconds, across every agent. GitHub documents 80 a minute (#1685).
 WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
 # Set to "drain" in each process the runner starts to write to GitHub, so that process knows whose share its writes are (#1692).
+CLOSE_WRITES = 3  # complete_story.py's close: the evidence comment, the close and one card write that moves and archives
 LANE_ENV = "OLIVERCODE_GH_LANE"
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)

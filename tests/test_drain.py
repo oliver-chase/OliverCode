@@ -183,6 +183,9 @@ def state():
     return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0}
 
 
+HOLD = cmd_drain.HOLD_WAIT_MAX
+
+
 class DrainCase(unittest.TestCase):
     def setUp(self):
         self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
@@ -913,6 +916,28 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(([], [], [1]), (io.started, io.closed, st["blocked"]))
         self.assertEqual([], io.kept)
         self.assertIn("Close refused by complete_story.py", io.comments[0][1])
+
+    def test_a_close_the_write_limit_refuses_waits_unfailed_then_closes_and_the_run_says_so(self):  # #2351
+        io = FakeIo([issue(1)])
+        io.already, io.refuse_close = True, "write failed (HTTP 403: You have exceeded a secondary rate limit)"
+        _, _, st = self.run_drain(io)
+        self.assertEqual(([], [], [], [1]), (io.closed, st["blocked"], io.comments, list(st["waiting"])))  # no comment, no stopped row
+        self.assertIn("1 of them waits on GitHub's write limit", cmd_drain.waiting_line(st))
+        self.assertEqual([], io.released)  # the claim stays while the story waits
+        io.refuse_close = ""
+        cmd_drain.close_held(io, st)
+        self.assertEqual(([1], [1], {}, [1]), (io.closed, st["closed"], st["waiting"], io.released))
+
+    def test_no_story_starts_while_a_landed_one_waits_on_a_write_limit_and_the_report_counts_it(self):  # #2351
+        io, wait_for = FakeIo([issue(2)]), {"waiting": {1: (Path("/wt/1"), "", "landed")}}
+        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", return_value=time.time() + 3 * HOLD):
+            _, _, st = self.run_drain(io, {**state(), **wait_for})
+        self.assertEqual([], io.started)
+        with mock.patch.object(cmd_drain.gh_budget, "blocked_until", return_value=time.mktime((2026, 12, 6, 15, 5, 0, 0, 0, -1))):
+            self.assertIn("1 of them waits on GitHub's write limit until about 3:05 PM and closes in order", cmd_drain.waiting_line(st))
+            st["waiting"][3] = st["waiting"][1]
+            self.assertIn("2 of them wait on GitHub's write limit until about 3:05 PM and close in order", cmd_drain.waiting_line(st))
+        self.assertEqual("", cmd_drain.waiting_line(state()))
 
     def test_a_checkout_that_cannot_take_a_landing_stops_the_drain_before_any_build(self):  # #2026
         io = FakeIo([issue(1)])

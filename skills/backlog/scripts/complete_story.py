@@ -35,8 +35,8 @@ from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa:
 
 ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
 MOVE = ("mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,"
-        "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}}}")
-ARCHIVE = ("mutation($p:ID!,$i:ID!){archiveProjectV2Item(input:{projectId:$p,itemId:$i}){item{id}}}")
+        "itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}} "
+        "archiveProjectV2Item(input:{projectId:$p,itemId:$i}){item{id}}}")  # the move and the archive in one call, one write
 OPEN_JQ = ".[] | select(.pull_request == null) | {number, body, labels, author_association, sub_issues_summary}"
 EPIC_REF = re.compile(r"^[ \t*-]*Epic:[ \t*]*([\w.-]+/[\w.-]+)?#(\d+)", re.I | re.M)  # (owner/repo or "", number) of a story's Epic line
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
@@ -398,46 +398,30 @@ def close(cfg, number, name, evidence, runner, out, err, requeue=False):
         try:
             call(runner, call_args)
         except (RuntimeError, ValueError) as exc:
+            if gh_budget.is_limit(str(exc)):  # the hold is recorded here, so the drain waits for it before it closes this story again
+                gh_budget.note_limit(who="complete_story", resources=("rest",))
             landed = ", ".join(s for s, _ in steps[:i]) or "nothing"
             print(f"complete_story: {name}: {label.split(' ', 1)[0]} write failed ({exc}); already done: {landed}", file=err)
             return 1
-    move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}",
-            "-f", f"f={status_id}", "-f", f"v={option}"]
-    archive = ["graphql", "-f", f"query={ARCHIVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}"]
-    queued = gh_budget.refusal("graphql")
+    move = ["graphql", "-f", f"query={MOVE}", "-f", f"p={cfg['projectId']}", "-f", f"i={item}", "-f", f"f={status_id}", "-f", f"v={option}"]
     lane = os.environ.get(gh_budget.LANE_ENV, "")  # a queued write keeps its share for the replay that sends it
+    queued = gh_budget.refusal("graphql")
     if not queued:
         try:
             call(runner, move)
-            board_mirror.invalidate()  # the Status changed, so the shared board copy is stale
+            board_mirror.invalidate()  # the Status changed and the card left the board, so the shared board copy is stale
         except (RuntimeError, ValueError) as exc:
             if not gh_budget.is_limit(str(exc)):
                 if requeue:
                     gh_budget.enqueue(["gh", "api", *move], lane=lane)
-                    gh_budget.enqueue(["gh", "api", *archive], lane=lane)
                 print(f"complete_story: {name}: status write failed ({exc}); already done: "
-                      f"evidence comment posted, issue closed{'; both card writes are queued' if requeue else ''}", file=err)
+                      f"evidence comment posted, issue closed{'; the card write is queued' if requeue else ''}", file=err)
                 return 1
             gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
             queued = "GraphQL hit its limit"
     if queued:
-        gh_budget.enqueue(["gh", "api", *move], lane=lane)
-        gh_budget.enqueue(["gh", "api", *archive], lane=lane)  # the card leaves the board after its move, in the same replay
+        gh_budget.enqueue(["gh", "api", *move], lane=lane)  # the card's Complete status and archive go in one replayed write
         print(f"{name} is commented and closed; its Complete status and archive are queued for the GraphQL reset", file=out)
-        return 0
-    try:
-        call(runner, archive)  # a closed story's card leaves the board, so every board read covers open work only
-        board_mirror.invalidate()
-    except (RuntimeError, ValueError) as exc:
-        if not gh_budget.is_limit(str(exc)):
-            if requeue:
-                gh_budget.enqueue(["gh", "api", *archive], lane=lane)
-            print(f"complete_story: {name}: archive write failed ({exc}); already done: "
-                  f"evidence comment posted, issue closed, status Complete{'; the archive is queued' if requeue else ''}", file=err)
-            return 1
-        gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
-        gh_budget.enqueue(["gh", "api", *archive], lane=lane)
-        print(f"{name} is Complete, commented and closed; its archive is queued for the GraphQL reset", file=out)
         return 0
     print(f"{name} is Complete, commented, closed and archived", file=out)
     return 0

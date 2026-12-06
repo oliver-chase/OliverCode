@@ -198,22 +198,22 @@ class CompleteStory(unittest.TestCase):
         self.assertIn("queued for the GraphQL reset", text)
         queued = (Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text()
         self.assertIn("OPT_DONE", queued)
-        rows = queued.splitlines()  # the archive follows the status move
-        self.assertEqual(2, len(rows))
+        rows = queued.splitlines()  # the status move and the archive are one queued write
+        self.assertEqual(1, len(rows))
         self.assertIn("updateProjectV2ItemFieldValue", rows[0])
-        self.assertIn("archiveProjectV2Item", rows[1])
+        self.assertIn("archiveProjectV2Item", rows[0])
 
     def test_each_write_of_a_drains_close_is_recorded_in_its_share_whether_sent_or_queued(self):  # #1693
         stamps = Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json"
         with unittest.mock.patch.dict(os.environ, {gh_budget.LANE_ENV: "drain"}):
             self.assertEqual(0, self.run_it("builder-only.json", real=True)[0])
-            self.assertEqual([int] * 4, [type(t) for t in json.loads(stamps.read_text())])  # comment, close, move, archive
+            self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in json.loads(stamps.read_text())])  # comment, close, move and archive
             stamps.unlink()
             gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
             self.run_it("builder-only.json", real=True)
         gh_budget.clear()
         gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
-        self.assertEqual([int] * 4, [type(t) for t in json.loads(stamps.read_text())])  # the move and archive count when replayed
+        self.assertEqual([int] * gh_budget.CLOSE_WRITES, [type(t) for t in json.loads(stamps.read_text())])  # the queued card write counts when replayed
 
     def test_a_story_in_a_repo_the_account_cannot_push_to_gets_no_comment_and_stays_open(self):  # #1744
         code, text, calls = self.run_it("builder-only.json", push=False)
@@ -235,6 +235,10 @@ class CompleteStory(unittest.TestCase):
         self.assertTrue(any("state=closed" in c for c in calls))
         self.assertIn("queued for the GraphQL reset", text)
         self.assertTrue((Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE).read_text().strip())
+        self.assertEqual(0, gh_budget.blocked_until("rest"))  # a GraphQL limit holds no REST write
+        code, text, calls = self.run_it("builder-only.json", fail="body=3", failtext="HTTP 403: You have exceeded a secondary rate limit")  # #2351
+        self.assertEqual(1, code)
+        self.assertTrue(gh_budget.blocked_until("rest"))  # the drain reads the hold and waits before it closes this story again
 
     def test_a_story_whose_commit_is_not_on_origin_main_is_refused_and_nothing_is_written(self):
         code, text, calls = self.run_it("builder-only.json", pushed=lambda commit, root=None: f"commit {commit} is not on origin/main; push it first: git push origin HEAD:main")
@@ -299,7 +303,7 @@ class CompleteStory(unittest.TestCase):
         for wanted in ("-f i=PVTI_1","-f v=OPT_DONE", "-f body=3 files, validate.sh exits 0", "state=closed"):
             self.assertIn(wanted, joined)
         self.assertIn("3 files, validate.sh exits 0\n\nClosed by complete_story.py.", joined.replace("-f body=", ""))  # the mark the sweep reads
-        self.assertEqual(2, joined.count("graphql"))  # a status move and an archive complete a story; the item lookup is REST
+        self.assertEqual(1, joined.count("graphql"))  # one call moves and archives the card; the item lookup is REST
         self.assertIn("archiveProjectV2Item", joined)
         code, text, calls = self.run_it("no-builder.json")  # no builder entry
         self.assertEqual(code, 1)

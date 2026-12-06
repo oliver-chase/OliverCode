@@ -243,6 +243,16 @@ def new_state() -> dict:
     return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0, "skipped": {}, "why": {}}
 
 
+def waiting_line(state: dict) -> str:
+    """Which landed stories still wait on GitHub's write limit and until when, or "". It names no story and calls none failed."""
+    held = len(state.get("waiting", {}))
+    until = gh_budget.blocked_until("rest")
+    if not held:
+        return ""
+    when = f" until about {time.strftime('%-I:%M %p', time.localtime(until))}" if until else ""
+    return f" {held} of them {'waits' if held == 1 else 'wait'} on GitHub's write limit{when} and {'closes' if held == 1 else 'close'} in order after it."
+
+
 def skipped_summary(skipped: dict, repo: str) -> str:
     """The run-end sentences naming how many stories the run did not start for each kind of reason and where each reason is read, or '' when it started every one it met. `skipped` maps a story number to its kind."""
     labels = {"blocker": "blocked by an open story", "owner": "owner-gated", "size": "too large to build and not split", "claimed": "already claimed", "other": "not ready to build"}
@@ -961,6 +971,14 @@ class CloseRefused(RuntimeError):
     """complete_story.py refused the close of a landed story. The story stays open with the gate's message on it."""
 
 
+class CloseWaits(CloseRefused):
+    """GitHub's write limit stopped the close of a landed story. Nothing is commented or logged: the story waits in state["waiting"] for the limit's end."""
+
+    def __init__(self, reason: str, held: tuple):
+        super().__init__(reason)
+        self.held = held  # (worktree, why, stage), what the later close needs
+
+
 def land_and_close(io, worktree: Path, n: int) -> tuple[bool, str]:
     """The sequence after a passing builder: land the worktree's new commits, or accept an earlier landing when the worktree has none, then close
     through complete_story.py with no model call. New commits land first, so an older commit on main that names the story never stands in for them.
@@ -988,6 +1006,8 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
     closed, reason = io.close_by_script(worktree, n, why, stage=stage)
     if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more
         closed, reason = io.close_by_script(worktree, n, why, stage=stage)
+    if not closed and gh_budget.is_limit(reason):  # a story that landed is not a failure of the story: it closes when the limit ends
+        raise CloseWaits(reason, (worktree, why, stage))
     repeat = False
     if not closed and "installed checkout" in reason and (blocker := io.checkout_blocker()):  # an update that changed nothing means an edit: ask the owner once and name the file
         reason, repeat, io.checkout_held = blocker, getattr(io, "checkout_held", False), True  # a repeat adds no second "left open" line
@@ -997,6 +1017,25 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
             io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix
         # no notification: the gate's message stays in the comment and the stopped row
         raise CloseRefused(reason)
+
+
+def close_held(io, state: dict, say=print) -> None:
+    """Close the landed stories the write limit held, in the order they landed, once the limit's time has passed. The first refusal by the limit stops the pass."""
+    for n, (worktree, why, stage) in list(state.get("waiting", {}).items()):
+        if gh_budget.blocked_until("rest"):
+            return
+        try:
+            finish(io, worktree, n, why, stage)
+        except CloseWaits:
+            return
+        except CloseRefused as exc:  # finish has commented and logged the refusal
+            state["blocked"].append(n)
+            say(f"Left open #{n}: {exc}")
+        else:
+            state["closed"].append(n)
+            placement.remove_landed(worktree)
+        del state["waiting"][n]
+        io.release(n)
 
 
 def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
@@ -1056,6 +1095,10 @@ def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, i
         return closed, used
     except NotTheStorys as exc:
         put_back(io, state, n, exc)
+        return False, 0
+    except CloseWaits as exc:
+        state.setdefault("waiting", {})[n] = exc.held
+        handed = True  # the claim stays until the close settles, so no other session takes a landed story
         return False, 0
     except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row
         return False, 0
@@ -1265,6 +1308,8 @@ def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict
         try:
             closed, note = land_and_close(io, wt, n)
             rows.append((issue, "closed" if closed else "failed", note))
+        except CloseWaits as exc:
+            rows.append((issue, "waits", exc.held))
         except CloseRefused:  # the refusal is already on the story with its one stopped row
             rows.append((issue, "refused", ""))
         except NotTheStorys as exc:
@@ -1373,6 +1418,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 continue
             if status == "closed":
                 state["closed"].append(n)
+            elif status == "waits":
+                state.setdefault("waiting", {})[n] = note
             elif status == "blameless":
                 attempt(lambda: put_back(io, state, n, note))
             else:
@@ -1380,7 +1427,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if status in ("failed", "crashed"):  # no builder restarts for a landing, so the story goes back to Ready with the reason
                 why = note if status == "failed" else f"the landing queue crashed with {note}."
                 attempt(lambda: io.comment(n, f"Drain blocked: {why}"), lambda: io.keep_open(n))
-            attempt(lambda: io.release(n))
+            if status != "waits":  # a landed story that waits on the limit keeps its claim until its close
+                attempt(lambda: io.release(n))
 
     def start_batch() -> None:
         """Hand every committed story that waits to the queue, when no batch is in flight."""
@@ -1418,7 +1466,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 continue
             if closed:
                 state["closed"].append(issue["number"])
-            elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base")):  # none of these is a failed round
+            elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base", "waiting")):  # none of these is a failed round
                 state["blocked"].append(issue["number"])
         io.beat([i["number"] for i in running.values()])
 
@@ -1445,11 +1493,12 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 hold_waited = True
                 notify(f"Paused for GitHub's limit. Back at about {time.strftime('%-I:%M', time.localtime(until))}.")
                 agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=f"GitHub's rate-limit hold lasts until about {reset}")
-                say(f"Waiting for GitHub's rate-limit reset at about {reset}.")
+                say(f"Waiting for GitHub's rate-limit reset at about {reset}.{waiting_line(state)}")
                 sleep(max(0.0, until - time.time()) + 1)
                 gh_budget.replay()  # the writes queued during the hold go first
                 continue
             hold_waited = False
+            close_held(io, state, say)
             close_waiting_in_qa(io, say, state["closed"])  # every read, so a close the checkout refused is retried
             issues = io.list_open()
             if issues is None:
@@ -1469,7 +1518,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 if (n := issue["number"]) in state.get("carried", {}) and state["carried"][n] != text_mark(issue):
                     del state["carried"][n]
                     state["blocked"].remove(n)
-            skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | {i["number"] for i in running.values()} | set(committed)
+            skip = set(state["closed"]) | set(state["blocked"]) | set(state.get("base", ())) | set(state.get("waiting", ())) | {i["number"] for i in running.values()} | set(committed)
             todo, still_open = [], {i["number"] for i in issues}
             for issue in sorted((i for i in issues if i["number"] not in skip and not is_epic(i)), key=rank):
                 kind, why = skip_reason(issue, io.repo)
@@ -1536,7 +1585,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             stopped_for_restart = restart_hold(io, state, say)  # none starts while a restart of the computer is required
             started, taken = False, set()  # `taken`: the stories another session claims, which this run cannot start
             for issue in todo:
-                if low or stopped_for_restart or state.get("limited") or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit or once the run is halted
+                if low or stopped_for_restart or state.get("limited") or (state.get("waiting") and gh_budget.blocked_until("rest")) or halted() or len(running) >= io.capacity(len(running)):  # no builder starts on a nearly full disk, once one has hit the usage limit, while a landed story waits on the write limit or once the run is halted
                     break
                 areas = intake.files_area(issue.get("body") or "")
                 if any(intake.overlaps(areas, b) for b in busy):
@@ -1786,7 +1835,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 why = f"{state['capped']} {why}".rstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
-            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
+            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]), close_writes=gh_budget.CLOSE_WRITES,
+                                **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
             if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both
@@ -1796,8 +1846,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                     print(f"drain: bug intake failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
                 if code != 130 and not sys.exc_info()[0]:  # a stopped or crashed run leaves it to the daily job
                     clear_leftovers(io)
-            landed, retry = len(state["closed"]), len(state["blocked"]) + len(state.get("base", ()))
-            count = f"{landed} {'story' if landed == 1 else 'stories'} landed."
+            landed, retry = len(state["closed"]) + len(state.get("waiting", ())), len(state["blocked"]) + len(state.get("base", ()))
+            count = f"{landed} {'story' if landed == 1 else 'stories'} landed.{waiting_line(state)}"
             stops = " ".join(filter(None, (limit_stop(state) if state.get("limited") else "", state.get("capped"))))
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
