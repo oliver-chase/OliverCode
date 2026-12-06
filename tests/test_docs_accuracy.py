@@ -7,7 +7,7 @@ from _support import REPO_ROOT, load_script, temp_dir
 bh = load_script("scripts/build-hooks.py", "build_hooks_docs")
 docs_check = load_script("core/templates/project/scripts/docs_check.py", "docs_check_module")
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers"}
+ROW_NAME = {"Secrets": "secrets", "PII": "pii", "Owner identifiers": "owner-identifiers", "Archive files": "archive-files"}
 
 
 def expected(variant: str) -> dict:
