@@ -4,4 +4,4 @@ This repo runs OliverCode's quality files and hooks, and OliverCode is their one
 
 - What every repo must match: OliverCode's `docs/CONTRACT.md`
 - The gates and what each blocks: OliverCode's `docs/GATES.md`
-- `olivercode bootstrap` writes the quality files; `scripts/olivercode sync-hooks` updates the hooks and test runner
+- `olivercode bootstrap` writes the quality files; `olivercode sync-hooks` updates the hooks and test runner
