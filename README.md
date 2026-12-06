@@ -60,7 +60,7 @@ Think of a professional kitchen. Claude Code is a talented chef who can cook any
 | The recipe binder every cook follows | Rules, voice and design files | Loaded into every session |
 | The training manuals | Skills | How to audit, file a story, plan and diagnose a bug |
 
-Each ticket gets a cook who starts fresh and leaves when the plate goes out, which is why a story costs a fraction of what a long chat costs.
+Each ticket gets a cook who starts fresh and leaves when the plate goes out.
 
 ## Using it well
 

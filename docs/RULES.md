@@ -49,7 +49,7 @@ Working rules that hold in every session:
 - `gh_watch.py` (`PostToolUse`) records a GitHub rate limit seen in command output, and `status_hint.py` (`UserPromptSubmit`) names a story the drain handed back and warns of a costly day
 - `early-stop-guard.py` and `wip_save.py` (`Stop`) send a turn back to work when it promises work it did not do or hands the work back without an attempt (`_handoff_without_attempt` in `early-stop-guard.py`), and snapshot uncommitted work into `refs/wip/` at most every 10 minutes (`olivercode wip list|restore`)
 
-The owner works in one thread. `olivercode drain REPO` builds each story in one fresh headless session, with Sonnet for building and Opus for design judgment and cold review, and the runner validates the commit and lands it. Each repo profile declares a `canonicalValidationCommand`, a full build that decides soundness. Run it before the commit, because the gates miss a build or type error.
+The owner works in one thread. `olivercode drain REPO` builds each story in one fresh headless session, with Sonnet for building and Opus for design judgment and cold review, and the runner validates the commit and lands it. Run the validation command that the repo's `CLAUDE.md` names before the commit, because the gates miss a build or type error.
 
 ### Prepared owner steps
 
