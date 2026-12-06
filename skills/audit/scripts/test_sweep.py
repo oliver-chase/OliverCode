@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cut_measure
 import sweep
 
 
@@ -143,3 +144,26 @@ class GateTest(unittest.TestCase):
         self.assertEqual(0, clean)
         self.assertEqual(1, len(quiet.splitlines()))
         self.assertRegex(quiet, r"^audit sweep: 0 rows in \d+\.\ds\n$")
+
+
+class CutMeasureTest(unittest.TestCase):
+    def test_a_repo_is_measured_and_a_repeated_line_counts_once_after_its_first_use(self):
+        rep = "        self.assertEqual(1, 1 + 0)\n"
+        body = ("import unittest\nfrom m import f\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n" + rep * 4 +
+                "    def test_doc(self):\n        open('a.md').read()\n"
+                "    def test_text(self):\n        self.assertEqual('a', 'a')\n")
+        root = git_repo({"tests/test_a.py": body, "m.py": "x = 1\n"})
+        commit(root)
+        for i in range(9):
+            (root / "m.py").write_text(f"x = {i + 2}\n")
+            subprocess.run(["git", "-C", str(root), "add", "m.py"], check=True)
+            commit(root)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cut_measure.main(["cut_measure.py", str(root)])
+        rows = [l.split("\t") for l in out.getvalue().splitlines()]
+        self.assertEqual(["test", "tests/test_a.py", str(len(body.splitlines())), "3", "3", "2", "1", "5"], rows[0])
+        first = cut_measure.git(root, "rev-parse", "--short", "HEAD~9").strip()
+        self.assertEqual(["commit", first, "3"], rows[1])
+        self.assertEqual([["burst", "m.py", "10"]], rows[2:])
