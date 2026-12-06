@@ -1193,5 +1193,13 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.assertEqual(1, len(self.lines()))  # the scheduled tasks are still read
 
 
+class TestRiseCandidates(unittest.TestCase):
+    def test_a_call_without_rows_gets_its_own_empty_list(self):  # the default is a tuple, so no call shares a list
+        one = {"sig": "s", "points": [(1, 2)]}
+        with mock.patch("lib.cmd_status.confirmed", return_value=[("rise", one)]):
+            intake.rise_candidates([one])[1][0]["rows"].append({"x": 1})
+            self.assertEqual([], intake.rise_candidates([one])[1][0]["rows"])
+
+
 if __name__ == "__main__":
     unittest.main()

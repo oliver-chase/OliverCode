@@ -59,15 +59,10 @@ def repeated_blockers(repeats=None) -> list[str]:
             for (gate, reason), times in sorted(repeats.items()) if guard_exists(gate) and times[-1] >= cutoff]
 
 
-# Split open stories by files area so non-overlapping stories go to builders in parallel.
 AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator skips spaces and bold marks, never a leading dot
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
-WAIT_LINE = re.compile(r"\b(?:wait\w*|until|after|once|data|window)\b", re.I)
-WAIT_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
-WAIT_SPAN = re.compile(r"\b(\d+)[- ]days?\s+(?:of\s+)?(?:data|window|wait)|\bwait\w*\s+(?:for\s+)?(\d+)\s+days?\b", re.I)
-WAIT_DAYS = 14
 
 
 def read_entry(word: str) -> str:
@@ -125,25 +120,6 @@ def in_area(path: str, area: list[str]) -> bool:
     return overlaps([path], area) or (name.startswith("test_") and name.endswith(".py"))
 
 
-def long_wait(body: str, today: datetime.date | None = None) -> str:
-    """The wait a story parks its work on beyond WAIT_DAYS days, or ''."""
-    today = today or datetime.date.today()
-    for line in (body or "").splitlines():
-        if not WAIT_LINE.search(line):
-            continue
-        for d in WAIT_DATE.findall(line):
-            try:
-                if (datetime.date.fromisoformat(d) - today).days > WAIT_DAYS:
-                    return d
-            except ValueError:
-                pass
-        for m in WAIT_SPAN.finditer(line):
-            n = int(m.group(1) or m.group(2))
-            if n > WAIT_DAYS:
-                return f"{n} days"
-    return ""
-
-
 def models(story: dict, session: str = "") -> tuple[str, str, str]:
     """(builder model, reader model, the rule that chose the builder) a story starts on: the builder is the one agent_loop starts with,
     after a restart escalation, and the reader is never weaker than Sonnet. The brief and the status line name all three, so they say what the runner does."""
@@ -152,26 +128,6 @@ def models(story: dict, session: str = "") -> tuple[str, str, str]:
     if builder != base:
         why += "; a restart escalated it one level"
     return builder, agent_loop.reader_for(builder), why
-
-
-def plan(issues: list[dict], today: datetime.date | None = None) -> dict:
-    """{"groups": [[numbers in order]], "rewrite": [numbers with no files area], "waits": {number: flag}, "models": {number: (builder, QA)}}.
-    Stories that share a file sit in one group in priority order, and different groups run in parallel."""
-    todo = [i for i in issues if "work type: epic" not in (i.get("body") or "").lower() and "epic" not in {
-        (l.get("name") if isinstance(l, dict) else l or "").lower() for l in i.get("labels") or []}]
-    areas = {i["number"]: files_area(i.get("body") or "") for i in todo}
-    rank = {i["number"]: (priority_of(i), i["number"]) for i in todo}
-    groups: list[list[int]] = []
-    for n in sorted((n for n in areas if areas[n]), key=rank.get):
-        hit = [g for g in groups if any(overlaps(areas[n], areas[m]) for m in g)]
-        merged = sorted({m for g in hit for m in g} | {n}, key=rank.get)
-        groups = [g for g in groups if g not in hit] + [merged]
-    waits = {}
-    for i in todo:
-        if when := long_wait(i.get("body") or "", today):
-            waits[i["number"]] = f"waits on {when}: rewrite it to {'do it now' if rank[i['number']][0] in ('P0', 'P1') else 'close it'}"
-    return {"groups": sorted(groups, key=lambda g: rank[g[0]]), "rewrite": sorted(n for n in areas if not areas[n]), "waits": waits,
-            "models": {i["number"]: models(i, f"story-{i['number']}") for i in todo if areas[i["number"]]}}
 
 
 def open_stories(slug):
@@ -262,14 +218,6 @@ def command_fit(argv):
     for line in lines:
         print(line)
     return 0
-
-
-def render(found: dict) -> str:
-    lines = [f"Parallel group {k}: " + " then ".join(f"#{n} ({found['models'][n][0]} builder, {found['models'][n][1]} QA, chosen for {found['models'][n][2]})" for n in g)
-             for k, g in enumerate(found["groups"], 1)]
-    lines += [f"#{n} names no files area: rewrite it, it is not dispatched" for n in found["rewrite"]]
-    lines += [f"#{n} {why}" for n, why in sorted(found["waits"].items())]
-    return "\n".join(lines) or "No open stories to split."
 
 
 # Bug intake: a failure OliverCode's own code caused becomes one story, once a fresh reader has checked it. The failure log is no source, since its gate blocks are the
@@ -666,10 +614,10 @@ def repo_rows(rows: list[dict], slug: str) -> list[dict]:
     return [r for r in rows if not (r.get("slug") or r.get("repo")) or str(r.get("slug") or folders.get(str(r.get("repo")), "")).lower() == slug.lower()]
 
 
-def rise_candidates(series: list[dict], rows: list[dict] = []) -> tuple[list[dict], list[dict]]:
+def rise_candidates(series: list[dict], rows: tuple | list = ()) -> tuple[list[dict], list[dict]]:
     """(SERIES, a candidate for each of them that is a confirmed rise, highest score first), each candidate with the run-log ROWS its reader is given."""
     from lib import cmd_status  # local import: cmd_status loads the modules that import this one
-    return series, [{"sig": one["sig"], "series": one, "rows": rows, "branch": "", "at": max(one["points"])[0], "text": line}
+    return series, [{"sig": one["sig"], "series": one, "rows": list(rows), "branch": "", "at": max(one["points"])[0], "text": line}
                     for line, one in cmd_status.confirmed(series)]
 
 
