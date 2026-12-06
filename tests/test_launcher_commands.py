@@ -1,5 +1,5 @@
-"""Tests for the launcher's command surface: `uninstall`, the root flag, argument
-handling, `bootstrap`, and removed jobs.
+"""Tests for the launcher's command surface: `install`, `uninstall`, the root flag, argument
+handling, `board`, `bootstrap`, and removed jobs.
 
 Argument handling gets tests because an ignored unknown flag is a wrong success:
 `sync-hooks --root /somewhere` would sync the default fleet and report that it worked.
@@ -135,20 +135,22 @@ class TestInstall(HomeCase):
         links = [p for p in claude_dir.rglob("*") if p.is_symlink()]
         self.assertEqual(record, {str(p.relative_to(claude_dir)): os.readlink(p) for p in links})
 
-    def test_backs_up_a_lone_dangling_link_of_the_owners(self):
-        claude_dir = self._claude()
-        (claude_dir / "CLAUDE.md").symlink_to("/Volumes/Ext/dotfiles/CLAUDE.md")  # a drive not mounted
-        cmd_install.command_install(self.root)
-        backup = claude_dir / "CLAUDE.md.pre-olivercode"
-        self.assertTrue(backup.is_symlink(), "the owner's dangling link was replaced with no backup")
-        self.assertEqual(os.readlink(backup), "/Volumes/Ext/dotfiles/CLAUDE.md")
-
-    def test_backs_up_a_dangling_link_the_record_does_not_name(self):
-        claude_dir = self._claude()
-        cmd_install._write_record(claude_dir, {"CLAUDE.md": "/somewhere/else/CLAUDE.md"})
-        (claude_dir / "CLAUDE.md").symlink_to(self.tmp / "old" / "OliverCode" / "CLAUDE.md")
-        cmd_install.command_install(self.root)
-        self.assertTrue((claude_dir / "CLAUDE.md.pre-olivercode").is_symlink())
+    def test_backs_up_a_dangling_link_as_a_link_with_or_without_a_record(self):
+        rows = (
+            ("no record", None, "/Volumes/Ext/dotfiles/CLAUDE.md"),  # a drive not mounted
+            ("a record naming another path", "/somewhere/else/CLAUDE.md", str(self.tmp / "old" / "OliverCode" / "CLAUDE.md")),
+        )
+        for why, record, target in rows:
+            with self.subTest(why=why):
+                shutil.rmtree(self.tmp / ".claude", ignore_errors=True)
+                claude_dir = self._claude()
+                if record:
+                    cmd_install._write_record(claude_dir, {"CLAUDE.md": record})
+                (claude_dir / "CLAUDE.md").symlink_to(target)
+                cmd_install.command_install(self.root)
+                backup = claude_dir / "CLAUDE.md.pre-olivercode"
+                self.assertTrue(backup.is_symlink(), "the dangling link was replaced with no backup")
+                self.assertEqual(os.readlink(backup), target)
 
     def test_backs_up_a_live_link_into_another_checkout_and_reinstall_adds_none(self):
         fork = self.tmp / "fork"
@@ -473,6 +475,11 @@ class TestRootFlag(unittest.TestCase):
         with self.assertRaises(SystemExit):
             launcher._take_root_flag(["--root", "/definitely/not/a/dir"])
 
+    def test_invalid_command_still_fails(self):
+        result = _launch("not-a-command")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("'not-a-command' is not a valid command. Guide: olivercode guide", result.stdout + result.stderr)
+
 
 class TestBoard(unittest.TestCase):
     """`board fit` reaches intake with its own flags, and any other job prints the usage (#676, #1772)."""
@@ -487,15 +494,6 @@ class TestBoard(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["olivercode", "board", *argv]), mock.patch("builtins.print") as out:
                 self.assertEqual(launcher.main(), 1)
             out.assert_called_once_with("Usage: olivercode board fit [FLAGS]   (fit takes BODY_FILE --title TITLE --config FILE)")
-
-
-class TestUnknownArgsRejected(unittest.TestCase):
-    """An ignored flag is a wrong success. These must fail loudly."""
-
-    def test_invalid_command_still_fails(self):
-        result = _launch("not-a-command")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("'not-a-command' is not a valid command. Guide: olivercode guide", result.stdout + result.stderr)
 
 
 class TestBootstrap(unittest.TestCase):

@@ -2,22 +2,20 @@
 
 import plistlib
 import sys
-import shutil
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
+from _support import temp_dir  # noqa: E402
 from lib import cmd_ghreplay, launchd, maintain  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd exists only on macOS")
 class TestJobPath(unittest.TestCase):
     def installed(self, module):
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        home = temp_dir(self)
         with mock.patch.object(launchd.shutil, "which", return_value="/opt/homebrew/bin/gh"), \
                 mock.patch.object(launchd.subprocess, "run") as run, mock.patch.object(Path, "home", return_value=home), \
                 mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(home)}):
