@@ -38,7 +38,7 @@ REAL_ORIGIN="$(git -C "$REPO" remote get-url origin 2>/dev/null)"
 git init -q --bare "$UP" || fail "make the sandbox origin" ""
 out="$(git -C "$UP" fetch -q "$REPO" refs/remotes/origin/main:refs/heads/main 2>&1)" || fail "put origin/main in the sandbox origin" "$out"
 git -C "$UP" symbolic-ref HEAD refs/heads/main
-out="$(git clone -q "$UP" "$OC" 2>&1)" || fail "clone main into the sandbox" "$out"
+out="$(git clone -q --no-hardlinks "$UP" "$OC" 2>&1)" || fail "clone main into the sandbox" "$out"  # copies objects: a local clone hardlinks them, and git rewriting one mid-clone fails it (#2276)
 step "install from main" oc install
 git init -q "$ROOT/rehearsal-repo" && mkdir -p "$H/.olivercode/fleet" || fail "make the registry repo" ""
 printf '{"profiles": {"rehearsal-repo": {"path": "%s"}}}\n' "$ROOT/rehearsal-repo" > "$H/.olivercode/fleet/repo-profiles.json"
