@@ -10,18 +10,15 @@ from _support import quiet
 from lib import cmd_owner, gh_budget, maintain, outsiders
 
 
-def item(number, author, title="An idea", pr=False):
-    out = {"number": number, "title": title, "state": "open", "user": {"login": author},
-           "html_url": f"https://github.com/o/r/{'pull' if pr else 'issues'}/{number}"}
-    return {**out, "pull_request": {}} if pr else out
-
-
 def when(days):
     return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def issue(number, author, association="NONE", title="A title", body="Some text", age=1, pr=False):
-    return {**item(number, author, title=title, pr=pr), "body": body, "author_association": association, "created_at": when(-age)}
+    out = {"number": number, "title": title, "state": "open", "user": {"login": author},
+           "html_url": f"https://github.com/o/r/{'pull' if pr else 'issues'}/{number}",
+           "body": body, "author_association": association, "created_at": when(-age)}
+    return {**out, "pull_request": {}} if pr else out
 
 
 def comment(number, author, association="NONE", body="Some text", age=1):
@@ -49,13 +46,18 @@ class TestOutsideWarnings(Base):
     def warn(self):
         return outsiders.warn([("Repo", "o/r")])
 
-    def test_an_outside_comment_is_named_with_repo_number_author_and_link(self):
-        self.comments = [comment(7, "stranger", body="see https://evil.example/x"), comment(8, "other", "CONTRIBUTOR")]
-        self.assertEqual(["outside comment on o/r#7 by stranger, holds a link", "outside comment on o/r#8 by other, holds no link"], self.warn())
-
-    def test_an_outside_issue_is_named_with_the_same_facts(self):
-        self.issues = [issue(5, "stranger", body="go to WWW.evil.example"), issue(6, "other", title="http://evil.example", body=None)]
-        self.assertEqual(["outside issue on o/r#5 by stranger, holds a link", "outside issue on o/r#6 by other, holds a link"], self.warn())
+    def test_an_outside_comment_or_issue_is_named_with_repo_number_author_and_link(self):
+        cases = [
+            ("comments", [comment(7, "stranger", body="see https://evil.example/x"), comment(8, "other", "CONTRIBUTOR")],
+             ["outside comment on o/r#7 by stranger, holds a link", "outside comment on o/r#8 by other, holds no link"]),
+            ("issues", [issue(5, "stranger", body="go to WWW.evil.example"), issue(6, "other", title="http://evil.example", body=None)],
+             ["outside issue on o/r#5 by stranger, holds a link", "outside issue on o/r#6 by other, holds a link"]),
+        ]
+        for attr, items, expected in cases:
+            with self.subTest(attr):
+                self.issues, self.comments = [], []
+                setattr(self, attr, items)
+                self.assertEqual(expected, self.warn())
 
     def test_the_repos_own_people_older_items_and_pull_requests_are_not_named(self):
         self.issues = [issue(1, "a", "OWNER"), issue(2, "b", age=8), issue(3, "c", pr=True)]

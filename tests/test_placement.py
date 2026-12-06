@@ -156,18 +156,13 @@ class TestClean(unittest.TestCase):
         (home / "dispatch-claims.json").write_text(json.dumps(claims))
         return mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
 
-    def test_a_fresh_worktree_with_no_commit_is_kept_by_apply(self):
-        path = self.add("fresh", age_hours=0)
+    def test_a_fresh_worktree_and_one_whose_builder_ran_git_lately_are_kept_by_apply(self):
+        fresh, active = self.add("fresh", age_hours=0), self.add("active")
+        os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
         lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
-
-    def test_a_worktree_whose_builder_ran_git_lately_is_kept_though_its_folder_is_old(self):
-        path = self.add("active")
-        os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index
-        lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
+        for path in (fresh, active):
+            self.assertTrue(path.exists())
+            self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
 
     def test_a_worktree_whose_story_has_a_live_dispatch_claim_is_kept(self):
         path = self.add("story-77", branch="story/77")
@@ -206,23 +201,19 @@ class TestClean(unittest.TestCase):
         self.assertFalse(landed.exists())
         self.assertFalse(placement.remove_landed(open_ / "missing"))
 
-    def test_the_worktree_that_holds_the_running_code_is_kept(self):  # #1724
-        path = self.add("engine")
-        with mock.patch.object(placement, "OC_ROOT", path):
-            for apply in (False, True):
-                self.assertIn(f"KEEP   {path} (OliverCode runs from it)", placement.clean(self.cfg, apply=apply))
-        self.assertTrue(path.exists())
-
-    def test_the_worktree_the_installed_rules_link_points_into_is_kept_whatever_its_state(self):  # #1724
-        path = self.add("installed")
-        (path / "CLAUDE.md").write_text("rules\n")  # uncommitted, and the line still names OliverCode
+    def test_the_worktrees_that_hold_the_running_code_or_the_installed_rules_are_kept_whatever_their_state(self):  # #1724
+        engine, installed = self.add("engine"), self.add("installed")
+        (installed / "CLAUDE.md").write_text("rules\n")  # uncommitted, and the line still names OliverCode
         home = temp_dir(self)
         (home / ".claude").mkdir()
-        (home / ".claude" / "CLAUDE.md").symlink_to(path / "CLAUDE.md")
-        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+        (home / ".claude" / "CLAUDE.md").symlink_to(installed / "CLAUDE.md")
+        with mock.patch.object(placement, "OC_ROOT", engine), mock.patch.dict(os.environ, {"HOME": str(home)}):
             for apply in (False, True):
-                self.assertIn(f"KEEP   {path} (OliverCode runs from it)", placement.clean(self.cfg, apply=apply))
-        self.assertTrue(path.exists())
+                lines = placement.clean(self.cfg, apply=apply)
+                for path in (engine, installed):
+                    self.assertIn(f"KEEP   {path} (OliverCode runs from it)", lines)
+        for path in (engine, installed):
+            self.assertTrue(path.exists())
 
     def test_the_daily_tidy_keeps_the_engine_worktree_and_asks_nothing_about_it(self):  # #1724
         path = self.add("engine")

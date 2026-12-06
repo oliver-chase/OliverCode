@@ -226,16 +226,12 @@ class TestSchedule(Base):
         exe = maintain.plist()["ProgramArguments"][0]
         self.assertGreaterEqual(python_version(exe) or (0, 0), MIN_PYTHON)
 
-    def test_an_old_python_is_swapped_for_a_newer_one(self):
-        with mock.patch.object(maintain.sys, "version_info", (3, 9, 6)), \
-                mock.patch.object(maintain, "newer_python", return_value="/opt/homebrew/bin/python3.15"):
-            self.assertEqual(maintain.plist()["ProgramArguments"][0], "/opt/homebrew/bin/python3.15")
-
-    def test_an_old_python_with_no_newer_one_uses_the_python3_on_path(self):
-        with mock.patch.object(maintain.sys, "version_info", (3, 9, 6)), \
-                mock.patch.object(maintain, "newer_python", return_value=None), \
-                mock.patch.object(maintain.shutil, "which", return_value="/opt/x/bin/python3"):
-            self.assertEqual(maintain.plist()["ProgramArguments"][0], "/opt/x/bin/python3")
+    def test_an_old_python_is_swapped_for_a_newer_one_or_the_python3_on_path_when_none_exists(self):
+        for newer, expected in (("/opt/homebrew/bin/python3.15", "/opt/homebrew/bin/python3.15"), (None, "/opt/x/bin/python3")):
+            with self.subTest(newer), mock.patch.object(maintain.sys, "version_info", (3, 9, 6)), \
+                    mock.patch.object(maintain, "newer_python", return_value=newer), \
+                    mock.patch.object(maintain.shutil, "which", return_value="/opt/x/bin/python3"):
+                self.assertEqual(maintain.plist()["ProgramArguments"][0], expected)
 
 
 class TestTidy(Base):

@@ -112,6 +112,11 @@ class TestHooksOwnerLine(unittest.TestCase):
 
 
 class TestPreparedOwnerSteps(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def run_cmd(self, *argv):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -119,69 +124,59 @@ class TestPreparedOwnerSteps(unittest.TestCase):
         return code, buf.getvalue()
 
     def test_a_prepared_step_names_its_tab_and_what_happens_after_submit(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            code, _ = self.run_cmd("add", "--session", "s1", "--step", "Create the Kit account",
-                                   "--tab", "https://app.kit.com/signup", "--after", "queues the first newsletter",
-                                   "--check", "the Kit API account endpoint")
-            self.assertEqual(0, code)
-            _, listed = self.run_cmd("list")
-            self.assertIn("https://app.kit.com/signup", listed)
-            self.assertIn("queues the first newsletter", listed)
-            code, closed = self.run_cmd("done", "1")
-            self.assertEqual(0, code)
-            self.assertIn("Resume: check the result in the Kit API account endpoint", closed)
-            self.assertIn("queues the first newsletter", closed)
+        code, _ = self.run_cmd("add", "--session", "s1", "--step", "Create the Kit account",
+                               "--tab", "https://app.kit.com/signup", "--after", "queues the first newsletter",
+                               "--check", "the Kit API account endpoint")
+        self.assertEqual(0, code)
+        _, listed = self.run_cmd("list")
+        self.assertIn("https://app.kit.com/signup", listed)
+        self.assertIn("queues the first newsletter", listed)
+        code, closed = self.run_cmd("done", "1")
+        self.assertEqual(0, code)
+        self.assertIn("Resume: check the result in the Kit API account endpoint", closed)
+        self.assertIn("queues the first newsletter", closed)
 
     def test_a_secret_or_a_half_prepared_step_is_refused_and_nothing_is_written(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            for argv in (["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--check", "password=hunter2"],
-                         ["--step", "Pay with 4242 4242 4242 4242", "--tab", "https://x.test", "--after", "go on"],
-                         ["--step", "Sign up", "--tab", "https://x.test"],
-                         ["--step", "Sign up", "--after", "go on"],
-                         ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--decision"],
-                         ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"]):
-                code, out = self.run_cmd("add", "--session", "s1", *argv)
-                self.assertEqual(1, code, argv)
-                self.assertIn("Refused", out)
-            self.assertEqual([], cmd_owner.items())
+        for argv in (["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--check", "password=hunter2"],
+                     ["--step", "Pay with 4242 4242 4242 4242", "--tab", "https://x.test", "--after", "go on"],
+                     ["--step", "Sign up", "--tab", "https://x.test"],
+                     ["--step", "Sign up", "--after", "go on"],
+                     ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--decision"],
+                     ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"]):
+            code, out = self.run_cmd("add", "--session", "s1", *argv)
+            self.assertEqual(1, code, argv)
+            self.assertIn("Refused", out)
+        self.assertEqual([], cmd_owner.items())
 
     def test_a_step_naming_a_repo_that_ends_in_code_is_queued(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            item = cmd_owner.add("maintain", "branches: OliverCode: 1 unmerged branch(es) older than 24 hours with no worktree: story/594")
-            self.assertEqual("open", item["status"])
-            self.assertEqual(1, len(cmd_owner.items()))
+        item = cmd_owner.add("maintain", "branches: OliverCode: 1 unmerged branch(es) older than 24 hours with no worktree: story/594")
+        self.assertEqual("open", item["status"])
+        self.assertEqual(1, len(cmd_owner.items()))
 
     def test_a_keyword_secret_is_refused_whatever_its_case_or_prefix(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            for step in ("verification code: 123456", "OTP code: 4411", "passcode: 99182", "api_key=abc123", "my_password: hunter2", "card 4111 1111 1111 1111"):
-                with self.assertRaisesRegex(ValueError, "a step never holds a password, card number, key or code"):
-                    cmd_owner.add("s1", step)
-            self.assertEqual([], cmd_owner.items())
-            self.assertEqual("open", cmd_owner.add("s2", "exit code: 1, code=128, at 1795752229000")["status"])
+        for step in ("verification code: 123456", "OTP code: 4411", "passcode: 99182", "api_key=abc123", "my_password: hunter2", "card 4111 1111 1111 1111"):
+            with self.assertRaisesRegex(ValueError, "a step never holds a password, card number, key or code"):
+                cmd_owner.add("s1", step)
+        self.assertEqual([], cmd_owner.items())
+        self.assertEqual("open", cmd_owner.add("s2", "exit code: 1, code=128, at 1795752229000")["status"])
 
     def test_a_command_step_still_resumes_with_no_tab_line(self):
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
-            self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
-            _, closed = self.run_cmd("done", "1")
-            self.assertNotIn("Resume:", closed)
-            saved = temp_dir(self) / "local.json"  # --always saves the answer as a standing rule of the line's kind in the local settings, not the checkout (#2008, #2156)
-            with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(saved)}):
-                self.run_cmd("add", "--session", "s1", "--step", "maintain branches: 2 old", "--decision")
-                code, out = self.run_cmd("done", "2", "--always", "delete-everything")
-                self.assertEqual((1, "open"), (code, cmd_owner.open_items()[0]["status"]))
-                self.assertIn("Refused", out)
-                self.assertFalse(saved.exists())
-                self.assertEqual(0, self.run_cmd("done", "2", "--always", "discard-after-snapshot")[0])
-                self.assertEqual("discard-after-snapshot", policy.standing("maintain-branches")["action"])
-            rules = json.loads(saved.read_text())["standing"]
-            self.assertNotIn("standing", policy.DEFAULT)
-            self.assertEqual([{"kind": "maintain-branches", "action": "discard-after-snapshot", "date": rules[0]["date"]}], rules)
-            self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
+        _, closed = self.run_cmd("done", "1")
+        self.assertNotIn("Resume:", closed)
+        saved = temp_dir(self) / "local.json"  # --always saves the answer as a standing rule of the line's kind in the local settings, not the checkout (#2008, #2156)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(saved)}):
+            self.run_cmd("add", "--session", "s1", "--step", "maintain branches: 2 old", "--decision")
+            code, out = self.run_cmd("done", "2", "--always", "delete-everything")
+            self.assertEqual((1, "open"), (code, cmd_owner.open_items()[0]["status"]))
+            self.assertIn("Refused", out)
+            self.assertFalse(saved.exists())
+            self.assertEqual(0, self.run_cmd("done", "2", "--always", "discard-after-snapshot")[0])
+            self.assertEqual("discard-after-snapshot", policy.standing("maintain-branches")["action"])
+        rules = json.loads(saved.read_text())["standing"]
+        self.assertNotIn("standing", policy.DEFAULT)
+        self.assertEqual([{"kind": "maintain-branches", "action": "discard-after-snapshot", "date": rules[0]["date"]}], rules)
+        self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
 
 
 def ask(n=7, slug="o/a", **extra):
