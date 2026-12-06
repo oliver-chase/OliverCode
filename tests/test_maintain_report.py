@@ -312,13 +312,7 @@ class TestMainCheckout(Base):
     """A clean checkout fast-forwards to origin/main, and an edited one only reports how far behind it is (#607)."""
 
     def clone(self):
-        origin = self.root / "origin.git"
-        scratch_repo(origin, bare=True, branch="main")
-        work = self.root / "work"
-        scratch_repo(work, branch="main")
-        git(work, "remote", "add", "origin", str(origin))
-        (work / "a.txt").write_text("a")
-        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
+        origin, work = self.origin_and_work("a.txt", "a")
         mine = self.root / "mine"
         git(self.root, "clone", "-q", str(origin), str(mine))
         (work / "a.txt").write_text("b")

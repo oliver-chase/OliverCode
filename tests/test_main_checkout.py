@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, scratch_repo
+from _support import REPO_ROOT, git
 
 import sys
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -18,13 +18,7 @@ from lib import main_checkout, placement  # noqa: E402
 
 class TestMainCheckout(Base):
     def repo(self):
-        origin = self.root / "origin.git"
-        scratch_repo(origin, bare=True, branch="main")
-        work = self.root / "work"
-        scratch_repo(work, branch="main")
-        git(work, "remote", "add", "origin", str(origin))
-        (work / "a.txt").write_text("a\n")
-        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
+        self.origin, work = self.origin_and_work("a.txt", "a\n")
         git(work, "fetch", "-q", "origin")
         return work
 
@@ -79,7 +73,7 @@ class TestMainCheckout(Base):
 
     def _origin_moves_on(self, work):
         other = self.root / "other"
-        git(self.root, "clone", "-q", str(self.root / "origin.git"), str(other))
+        git(self.root, "clone", "-q", str(self.origin), str(other))
         git(other, "config", "user.email", "test@example.invalid")  # a clone has no identity; the CI runner has no global one
         git(other, "config", "user.name", "Test")
         (other / "b.txt").write_text("b\n")

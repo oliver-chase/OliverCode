@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from _support import load_script, temp_dir
+from _support import git, load_script, scratch_repo, temp_dir
 
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import maintain, placement  # noqa: E402
@@ -20,6 +20,18 @@ class Base(unittest.TestCase):
                   mock.patch.object(maintain, "claude_dir", return_value=self.claude)):
             p.start(); self.addCleanup(p.stop)
         self.cfg = placement.Config(root=self.root, worktrees=self.root / "_worktrees", archive=self.root / "_archive", watch=[], allow=[])
+
+    def origin_and_work(self, name, text):
+        """A bare origin on main and a work clone of it, in a fresh folder, with one pushed commit that writes NAME as TEXT."""
+        base = temp_dir(self)
+        origin = base / "origin.git"
+        scratch_repo(origin, bare=True, branch="main")
+        work = base / "work"
+        scratch_repo(work, branch="main")
+        git(work, "remote", "add", "origin", str(origin))
+        (work / name).write_text(text)
+        git(work, "add", "."); git(work, "commit", "-q", "-m", "one"); git(work, "push", "-q", "origin", "main")
+        return origin, work
 
     @staticmethod
     def stub_checks(keep=()):

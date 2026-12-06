@@ -323,7 +323,7 @@ class TestBranches(Base):
         git(repo, "branch", "-m", "old", "story/7")
         tip = git(repo, "rev-parse", "story/7").stdout.strip()
         old = time.time() + 15 * 86400
-        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log") as log, \
+        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log"), \
                 mock.patch.object(maintain, "_open_story_numbers", return_value={7}):
             self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # story 7 is open: asked about, never removed
             self.assertIn("land when validation passes", maintain.check_branches(self.cfg, True, now=old)[0].text)
@@ -567,14 +567,7 @@ class RepoRepairCase(Base):
             git(self.mine, "config", key, value)
 
     def clone(self):
-        remote = temp_dir(self)
-        origin = remote / "origin.git"
-        scratch_repo(origin, bare=True, branch="main")
-        self.work = remote / "work"
-        scratch_repo(self.work, branch="main")
-        git(self.work, "remote", "add", "origin", str(origin))
-        (self.work / "QUALITY_BASELINE.md").write_text("standards\n")
-        git(self.work, "add", "."); git(self.work, "commit", "-q", "-m", "one"); git(self.work, "push", "-q", "origin", "main")
+        origin, self.work = self.origin_and_work("QUALITY_BASELINE.md", "standards\n")
         mine = self.root / "mine"
         git(self.root, "clone", "-q", str(origin), str(mine))
         return mine
@@ -607,18 +600,14 @@ class TestRepoRepair(RepoRepairCase):
         self.gaps = started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[]))
         started(self, mock.patch.object(cmd_fleet, "hook_plan", return_value=cmd_fleet.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
 
-    def test_a_clean_checkout_behind_its_remote_is_fast_forwarded_with_fix(self):
+    def test_a_clean_checkout_behind_its_remote_is_named_without_fix_and_fast_forwarded_with_it(self):
         self.push_one_more()
-        problems = repo_repair.check(self.cfg, True)
+        for fix, text in ((False, "behind origin/main"), (True, "fast-forwarded")):  # in order: the check-only row moves nothing, then the fix moves it
+            with self.subTest(fix=fix):
+                problems = self.checked_unchanged(False) if not fix else repo_repair.check(self.cfg, True)
+                self.assertEqual([("repair", True, fix)], [(p.step, p.fixable, p.fixed) for p in problems])
+                self.assertIn(text, problems[0].text)
         self.assertEqual(git(self.mine, "rev-parse", "origin/main").stdout.strip(), self.head(self.mine))
-        self.assertEqual([("repair", True, True)], [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("fast-forwarded", problems[0].text)
-
-    def test_check_only_names_the_lag_and_moves_nothing(self):
-        self.push_one_more()
-        problems = self.checked_unchanged(False)
-        self.assertEqual([("repair", True, False)], [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("behind origin/main", problems[0].text)
 
     def test_the_daily_job_writes_to_repos_and_github_only_with_daily_repo_changes_on(self):  # #1832
         self.push_one_more()
@@ -648,18 +637,17 @@ class TestRepoRepair(RepoRepairCase):
                     else:
                         self.assertNotIn("held:", out)  # nothing held: the report prints nothing for it (#2047)
 
-    def test_an_edited_checkout_is_left_as_it_is_and_the_report_says_why(self):
+    def test_an_edited_or_off_main_checkout_is_left_as_it_is_and_the_report_says_why(self):
         self.push_one_more()
-        (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")
-        problems = self.checked_unchanged()
-        self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
-        self.assertIn("edited", problems[0].text)
-
-    def test_a_checkout_off_its_default_branch_is_left_as_it_is_and_the_report_says_why(self):
-        self.push_one_more()
-        git(self.mine, "checkout", "-q", "-b", "topic")
-        problems = self.checked_unchanged()
-        self.assertIn("off main", problems[0].text)
+        cases = (("edited", lambda: (self.mine / "QUALITY_BASELINE.md").write_text("edited\n")),
+                 ("off main", lambda: git(self.mine, "checkout", "-q", "-b", "topic")))
+        for text, unfit in cases:
+            with self.subTest(text):
+                git(self.mine, "checkout", "-q", "-f", "main")  # each row starts from a clean checkout on main
+                unfit()
+                problems = self.checked_unchanged()
+                self.assertEqual([("repair", False, False)], [(p.step, p.fixable, p.fixed) for p in problems])
+                self.assertIn(text, problems[0].text)
 
     def test_a_repo_with_a_setup_gap_and_an_open_epic_gets_one_backlog_story_and_no_second_while_it_is_open(self):
         self.gaps.return_value = self.GAP
@@ -1032,6 +1020,9 @@ class TestHeldPull(RepoRepairCase):
         self.adopt(pre_commit=("Secrets", "Size ratchet", "Style"))
         self.hook("pre-commit", "Secrets")
         self.publish()
+        text = " | ".join(p.text for p in self.checked_unchanged(False))
+        self.assertIn('the check "Style" would go', text)  # check-only names the check too
+        self.assertNotIn("behind origin/main and clean", text)
         self.assert_held('the check "Size ratchet" would go', 'the check "Style" would go')
         git(self.mine, "pull", "-q", "--ff-only")  # the named command accepts the change
         self.assertEqual(self.head(self.work), self.head(self.mine))
@@ -1089,14 +1080,6 @@ class TestHeldPull(RepoRepairCase):
         self.push_one_more()
         with refusing_git("diff-tree", 124, "did not finish"):
             self.assert_held("the incoming hook files cannot be compared")
-
-    def test_a_check_only_run_names_the_check_that_would_go(self):
-        self.adopt(pre_commit=("Secrets", "Style"))
-        self.hook("pre-commit", "Secrets")
-        self.publish()
-        text = " | ".join(p.text for p in self.checked_unchanged(False))
-        self.assertIn('the check "Style" would go', text)
-        self.assertNotIn("behind origin/main and clean", text)
 
     def test_incoming_hooks_that_keep_every_check_move_the_checkout_forward(self):
         self.adopt(pre_commit=("Secrets",), pre_push=())
@@ -1537,7 +1520,6 @@ class TestHealthStep(Base):
             started(self, mock.patch.object(health_checks, name, lambda: ""))
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
-        from lib import cmd_health
         finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
         with mock.patch.object(maintain.placement, "findings", return_value=[finding]), \
                 mock.patch.object(maintain.placement, "_read_worktrees", return_value=[]) as read, \
