@@ -315,10 +315,8 @@ class StoryFormat(unittest.TestCase):
         self.assertEqual(["Existing coverage checked line"], [p for p, _ in problems])
         self.assertIn("Existing coverage checked:", problems[0][1])
 
-    def test_an_epic_and_an_old_story_scan_need_no_coverage_line(self):
+    def test_an_epic_needs_no_coverage_line(self):
         self.assertNotIn("Existing coverage checked line", parts("epic-good.body"))
-        text = body("story-good.body").replace("Existing coverage checked:", "Searched:")
-        self.assertEqual([], sf.check_body(text, coverage=False))
 
     def test_a_story_without_an_epic_link_is_rejected(self):
         self.assertEqual(["Epic link"], parts("story-no-epic.body"))

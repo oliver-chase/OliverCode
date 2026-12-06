@@ -209,10 +209,9 @@ def removes_form_problems(body):
             for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
 
-def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
+def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
-    `coverage=False` skips the Existing coverage checked line, for a scan of stories filed before it was required.
     `blocker=True` requires the Blocked by line and `line_numbers=True` flags a line number; the command sets both,
     and the library default leaves them off so intake's scan and the generated bodies are judged as they were.
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it (#1274).
@@ -237,7 +236,7 @@ def check_body(body, kind=None, coverage=True, blocker=False, line_numbers=False
     if blocker and kind == "Story" and not any(BLOCKER_VALUE.match(v) for v in intake.BLOCKED_BY.findall(body)):
         problems.append(("Blocked by line", "add `Blocked by: none.` or `Blocked by: #<number>` naming the story "
                                             "that must land first, as in " + TEMPLATE))
-    if coverage and kind == "Story" and not COVERAGE_LINE.search(body):
+    if kind == "Story" and not COVERAGE_LINE.search(body):
         problems.append(("Existing coverage checked line",
                          "add `Existing coverage checked:` naming the code, doc or issue you searched and what you found, as in " + TEMPLATE))
     if fit and kind == "Story":

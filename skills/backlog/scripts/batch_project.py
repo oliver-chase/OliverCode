@@ -261,10 +261,8 @@ def replay(runner=run_gh, out=sys.stdout, err=sys.stderr):
 def main(argv=None, runner=run_gh, out=sys.stdout, err=sys.stderr):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--input", help="JSON file, or - for stdin, containing issue numbers and named fields")
+    parser.add_argument("--input", required=True, help="JSON file, or - for stdin, containing issue numbers and named fields")
     args = parser.parse_args(argv)
-    if not args.input:
-        parser.error("--input is required")
     try:
         cfg = load(args.config)
         data = json.load(sys.stdin) if args.input == "-" else load(args.input)

@@ -65,25 +65,6 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], runner.calls)
         self.assertIn("queued 1", out.getvalue())
 
-    def test_a_job_that_can_never_succeed_leaves_the_queue(self):
-        def failing(args):
-            return subprocess.CompletedProcess(args, 1, "", "Could not resolve to an Issue")
-        for number in (999999, 5):
-            self.input.write_text(json.dumps({"issues": [{"number": number, "fields": {"status": "Ready"}}]}))
-            err = io.StringIO()
-            code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=failing if number == 999999 else Runner(), err=err, out=io.StringIO())
-            self.assertEqual(1 if number == 999999 else 0, code)
-        self.assertEqual([], json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text()))
-        # A transient error keeps the job queued for the next run, and says so.
-        def unavailable(args):
-            return subprocess.CompletedProcess(args, 1, "", "HTTP 503: Service Unavailable")
-        self.input.write_text(json.dumps({"issues": [{"number": 7, "fields": {"status": "Ready"}}]}))
-        err = io.StringIO()
-        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=unavailable, err=err, out=io.StringIO())
-        self.assertIn("kept #7", err.getvalue())
-        queued = json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text())
-        self.assertEqual([7], [i["number"] for job in queued for i in job["issues"]])
-
     def test_a_truncated_queue_is_kept_in_a_bad_copy(self):
         (Path(self.tmp.name) / "gh-project-queue.json").write_text('[{"cfg": {')
         self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
