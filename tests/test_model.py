@@ -32,6 +32,8 @@ class TestRunCli(unittest.TestCase):
     def test_the_reply_session_and_tokens_come_back_in_the_result(self):
         _, out = self.call()
         self.assertEqual(("ok", "abc", 57, 0), (out["text"], out["session_id"], out["tokens"], out["code"]))
+        self.assertEqual({"input": 3, "output": 4, "cache_read": 100, "cache_write": 50}, out["usage"])
+        self.assertEqual(0.0123, out["cost_usd"])
 
     def test_no_api_key_is_read_or_passed(self):
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "y"}):
@@ -57,17 +59,10 @@ class TestRunCli(unittest.TestCase):
         argv = run.call_args_list[0][0][0]
         self.assertEqual("Read,Grep,Glob", argv[argv.index("--tools") + 1])
         self.assertEqual("Read,Grep,Glob", argv[argv.index("--allowedTools") + 1])
-
-    def test_an_empty_allowed_tools_passes_no_tools_flag(self):
         run, _ = self.call(allowed_tools="")
         argv = run.call_args_list[0][0][0]
         self.assertNotIn("--tools", argv)
         self.assertNotIn("--allowedTools", argv)
-
-    def test_every_token_kind_and_the_cost_come_back(self):
-        _, out = self.call()
-        self.assertEqual({"input": 3, "output": 4, "cache_read": 100, "cache_write": 50}, out["usage"])
-        self.assertEqual(0.0123, out["cost_usd"])
 
     def test_a_reply_with_no_cost_or_usage_reports_zeros_and_no_cost(self):
         _, out = self.call(stdout=json.dumps({"result": "ok"}))

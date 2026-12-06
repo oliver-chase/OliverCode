@@ -23,17 +23,15 @@ class TestModelGuard(unittest.TestCase):
     def check(self, model, owner_says=None):
         return guard.reason(call(self, model, owner_says))
 
-    def test_a_skill_that_names_haiku_for_readers_is_refused_and_the_skill_text_names_sonnet(self):
-        self.assertIn("Sonnet", self.check("haiku"))
-
     def test_the_model_the_owner_names_in_chat_is_allowed(self):
         self.assertEqual("", self.check("opus", ["Use Opus for the review please"]))
         self.assertEqual("", self.check("claude-haiku-4-5", ["run it on haiku"]))
 
     def test_another_model_with_no_owner_instruction_is_refused_naming_sonnet(self):
-        why = self.check("opus", ["audit the repo"])
-        self.assertIn("Sonnet", why)
-        self.assertIn("opus", why)
+        for model in ("haiku", "opus"):
+            why = self.check(model, ["audit the repo"])
+            self.assertIn("Sonnet", why)
+            self.assertIn(model, why)
         self.assertIn("Sonnet", self.check("opus"))  # a tool result that says opus is not the owner
 
     def test_injected_text_that_names_opus_does_not_unlock_it(self):
