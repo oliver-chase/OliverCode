@@ -180,13 +180,11 @@ def shipped_features(oc_root: Path) -> dict[str, dict[str, str]]:
 
 
 def new_features(claude_dir: Path, shipped: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-    """What the checkout ships that the install record does not hold, by kind. A first install has no record and names nothing. A record
-    from a release that kept no names knew every command and the skills it linked, and no mode."""
+    """What the checkout ships that the install record does not hold, by kind. A first install has no record and names nothing."""
     record = _load_record(claude_dir)
     if record is None:
         return {}
-    known = record.get("shipped") or {"commands": shipped["commands"], "modes": {},
-                                      "skills": {k.removeprefix("skills/") for k in _read_record(claude_dir) if k.startswith("skills/")}}
+    known = record.get("shipped") or {}
     return {kind: {name: line for name, line in lines.items() if name not in known.get(kind, ())} for kind, lines in shipped.items()}
 
 
@@ -210,26 +208,14 @@ def _write_record(claude_dir: Path, links: dict[str, str], stamp: str = "", ship
 
 
 def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
-    """The links under ~/.claude that dangle and that an OliverCode install wrote, as after the
-    checkout moved. A dangling link alone proves nothing: it may point at a drive that is not
-    mounted. The install record decides when there is one. For an install made before the
-    record existed, two or more of install's links must dangle into the same folder, laid out
-    the way a checkout is."""
+    """The links under ~/.claude that dangle and that the install record names, as after the checkout moved. A dangling link
+    the record does not name stays, and so does every link when there is no record: it may point at a drive that is not mounted."""
     record = _read_record(claude_dir)
+    if record is None:
+        return set()
     managed = _managed_links(oc_root)
-    dangling = {k: claude_dir / k for k in managed
-                if (claude_dir / k).is_symlink() and not (claude_dir / k).exists()}
-    if record is not None:
-        return {k for k, link in dangling.items() if os.readlink(link) == record.get(k)}
-    bases = {}
-    for k, link in dangling.items():
-        rel = managed[k]
-        stored = Path(os.readlink(link))
-        stored = stored if stored.is_absolute() else link.parent / stored
-        if stored.parts[-len(rel.parts):] == rel.parts:
-            bases[k] = Path(*stored.parts[:-len(rel.parts)])
-    counts = {b: list(bases.values()).count(b) for b in bases.values()}
-    return {k for k, b in bases.items() if counts[b] >= 2}
+    return {k for k in managed if (claude_dir / k).is_symlink() and not (claude_dir / k).exists()
+            and os.readlink(claude_dir / k) == record.get(k)}
 
 
 def real_home() -> bool:
@@ -880,9 +866,8 @@ def _unset_hooks(repos: list[tuple[str, Path]]) -> tuple[list[str], bool]:
 def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     """Undo `install`: remove what it wrote in ~/.claude and nothing else, then move the OliverCode home to the Trash.
 
-    A link is removed when it points into this checkout or at the voice or design file install linked, or when it dangles and an
-    OliverCode install wrote it (a checkout that moved), by the install record or, for an
-    older install, by corroboration (see _dangling_from_install). Every other link stays,
+    A link is removed when it points into this checkout or at the voice or design file install linked, or when it dangles and the
+    install record names it (a checkout that moved, see _dangling_from_install). Every other link stays,
     and so does a link into another live checkout. The install record goes too.
     The newest `<name>.pre-olivercode` backup install made is moved back once its path is
     free, and any older one is listed. The hook entries come out of settings.json by the

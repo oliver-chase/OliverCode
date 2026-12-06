@@ -104,21 +104,8 @@ class TestInstall(HomeCase):
         self.assertIn("my existing rules", backup.read_text())
         self.assertTrue((claude_dir / "CLAUDE.md").is_symlink())
 
-    def _skill(self):
-        return next(p.name for p in sorted((self.root / "skills").iterdir()) if (p / "SKILL.md").is_file())
-
     def _all_backups(self):
         return [p for p in (self.tmp / ".claude").rglob("*") if ".pre-olivercode" in p.name]
-
-    def test_relinks_links_an_older_install_left_by_a_moved_checkout_without_a_backup(self):
-        claude_dir = self.tmp / ".claude"
-        (claude_dir / "skills").mkdir(parents=True)
-        old = self.tmp / "old" / "OliverCode"
-        (claude_dir / "CLAUDE.md").symlink_to(old / "CLAUDE.md")
-        (claude_dir / "skills" / self._skill()).symlink_to(old / "skills" / self._skill())
-        cmd_install.command_install(self.root)
-        self.assertEqual((claude_dir / "CLAUDE.md").resolve(), (self.root / "CLAUDE.md").resolve())
-        self.assertEqual(self._all_backups(), [])
 
     def test_relinks_a_recorded_link_whose_checkout_moved_without_a_backup(self):
         claude_dir = self._claude()
@@ -381,21 +368,6 @@ class TestUninstall(HomeCase):
         self._install_then_uninstall()
         self.assertFalse((self.claude / "settings.json").exists(), "an empty {} settings file was left behind")
         self.assertEqual([p for p in self.claude.rglob("*") if p.is_file() or p.is_symlink()], [])
-
-    def test_removes_dangling_links_left_by_a_checkout_that_moved(self):
-        old = self.tmp / "old" / "OliverCode"
-        skill = next(p.name for p in (self.root / "skills").iterdir() if (p / "SKILL.md").is_file())
-        skills = self.claude / "skills"
-        (self.claude / "CLAUDE.md").symlink_to(old / "CLAUDE.md")
-        (self.claude / "VOICE.md").symlink_to(old / "docs" / "VOICE.md")
-        (skills / skill).symlink_to(old / "skills" / skill)
-        (skills / "not-shipped").symlink_to(old / "skills" / "not-shipped")  # not a skill this checkout ships
-        rc, out = quiet(cmd_install.command_uninstall, self.root)
-        self.assertEqual(rc, 0)
-        for path in (self.claude / "CLAUDE.md", self.claude / "VOICE.md", skills / skill):
-            self.assertFalse(path.is_symlink(), path)
-        self.assertTrue((skills / "not-shipped").is_symlink())
-        self.assertIn("1 of them dangling", out)
 
     def test_keeps_a_lone_dangling_link_on_a_machine_never_installed(self):
         (self.claude / "CLAUDE.md").symlink_to("/Volumes/Ext/dotfiles/CLAUDE.md")

@@ -146,19 +146,6 @@ class InstallAsksNothing(unittest.TestCase):
         self.assertEqual((REPO_ROOT / "docs" / "DESIGN.md").resolve(), (self.claude / "DESIGN.md").resolve())
         self.assertNotIn("New in this OliverCode", out)  # a first install names nothing as new (#1825)
 
-    def test_a_record_from_a_release_with_no_names_lists_each_mode_and_each_skill_it_did_not_link(self):
-        skills = list(cmd_install.shipped_features(REPO_ROOT)["skills"])
-        self.claude.mkdir(parents=True)
-        (self.claude / cmd_install.INSTALL_RECORD).write_text(json.dumps({"links": {f"skills/{skills[0]}": "x"}}))
-        out = self.install()
-        self.assertEqual({"links", "shipped", "stamp"}, set(json.loads((self.claude / cmd_install.INSTALL_RECORD).read_text())))  # the record install writes holds only these keys
-        self.assertIn("New in this OliverCode", out)
-        self.assertIn("    heads down: ", out)
-        self.assertIn(f"    {skills[1]}: ", out)
-        self.assertNotIn(f"    {skills[0]}: ", out)
-        self.assertNotIn("  Commands\n", out)
-        self.assertIn("olivercode guide tour", out)
-
     def test_a_later_update_names_only_what_the_record_lacks_and_a_repeat_names_nothing(self):
         self.install()
         path = self.claude / cmd_install.INSTALL_RECORD
@@ -174,6 +161,13 @@ class InstallAsksNothing(unittest.TestCase):
         self.assertIn("    stop: ", out)
         self.assertNotIn("    heads down: ", out)
         self.assertNotIn("New in this OliverCode", self.install())
+        record = json.loads(path.read_text())
+        del record["shipped"]  # a record from a release that kept no names lists every mode and skill as new (#2325)
+        path.write_text(json.dumps(record))
+        out = self.install()
+        self.assertIn("New in this OliverCode", out)
+        self.assertIn("    heads down: ", out)
+        self.assertIn(f"    {skill}: ", out)
 
     def test_a_design_file_in_the_config_is_linked(self):
         own = self.root / "mine.md"
