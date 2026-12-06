@@ -118,6 +118,13 @@ def helper_reason(data: dict) -> str:
             f"{', '.join(running)}. Wait for a report or stop one before you start another. {SEE_HELPERS}")
 
 
+def _deny(found: list, gate: str, cwd: Path, check, *args) -> None:
+    """Run one guard and keep its reason as a deny."""
+    why = _safely(check, *args)
+    if why:
+        _found(found, gate, "deny", why, cwd)
+
+
 def verdicts(data: dict) -> list[tuple[str, str]]:
     """(decision, reason) from every guard that has an opinion, in the order the guards run."""
     command = (data.get("tool_input") or {}).get("command") or ""
@@ -125,29 +132,15 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     if command:
         if "commit" in command:
-            why = _safely(commit_guard.reason, command, cwd)
-            if why:
-                _found(found, "commit_guard", "deny", why, cwd)
+            _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
         if "git" in command and not any(k == "deny" for k, _ in found):
-            why = _safely(archived_guard.reason, command, cwd)
-            if why:
-                _found(found, "archived_guard", "deny", why, cwd)
-        why = _safely(placement_guard.reason, command, cwd)
-        if why:
-            _found(found, "placement_guard", "deny", why, cwd)
+            _deny(found, "archived_guard", cwd, archived_guard.reason, command, cwd)
+        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd)
         if "reset" in command:
-            why = _safely(reset_guard.reason, command, cwd)
-            if why:
-                _found(found, "reset_guard", "deny", why, cwd)
-    why = _safely(main_checkout.reason, data)
-    if why:
-        _found(found, "main_checkout_guard", "deny", why, cwd)
-    why = _safely(model_guard.reason, data)
-    if why:
-        _found(found, "model_guard", "deny", why, cwd)
-    why = _safely(watch_guard.reason, data)
-    if why:
-        _found(found, "watch_guard", "deny", why, cwd)
+            _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
+    _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
+    _deny(found, "model_guard", cwd, model_guard.reason, data)
+    _deny(found, "watch_guard", cwd, watch_guard.reason, data)
     decided = _safely(policy_guard.decide, data)
     if decided and decided[0]:
         decision, repo = decided
@@ -163,14 +156,10 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
                 data["_gh_hold"] = (why, mixed)
             _found(found, "gh_guard", "ask" if mixed else "deny", why, cwd)
     # A memory write that states a rule is refused; it comes last so another guard's reason is not hidden by it.
-    why = _safely(memory_guard.reason, data)
-    if why:
-        _found(found, "memory_guard", "deny", why, cwd)
+    _deny(found, "memory_guard", cwd, memory_guard.reason, data)
     # An allowed helper start counts as running, so it is only asked once nothing else has refused the call.
     if not any(kind == "deny" for kind, _ in found):
-        why = _safely(helper_reason, data)
-        if why:
-            _found(found, "helper_guard", "deny", why, cwd)
+        _deny(found, "helper_guard", cwd, helper_reason, data)
     return found
 
 

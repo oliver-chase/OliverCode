@@ -16,7 +16,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import status_hint  # noqa: E402
 
 AGENT_TOOLS = {"Agent", "Task"}
 FAMILIES = ("opus", "haiku", "fable")
@@ -30,6 +29,7 @@ def _family(model: str) -> str:
 
 def _owner_text(transcript: str) -> str:
     """Everything the owner typed in this session, with tool results left out."""
+    import status_hint  # loaded here: only a call that names a model reads the transcript
     lines = []
     with Path(transcript).open(encoding="utf-8", errors="replace") as f:
         for raw in f:
