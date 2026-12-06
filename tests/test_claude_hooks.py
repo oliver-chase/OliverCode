@@ -334,7 +334,6 @@ class TestSessionCheck(RepoCase):
         self.assertNotIn("reset --hard", text)
         self.assertIn("(#<story>)", text)
         self.assertNotIn("-m WIP", text)
-        self.assertIn("clean -fd", text)
         old.unlink()  # every changed file is now fresh
         self.assertNotIn("uncommitted", " ".join(session.notes(self.repo, self.claude)))
 

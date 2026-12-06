@@ -60,24 +60,11 @@ class TestPlacementDrift(ScratchHome):
         self.assertEqual((passed, failed, skipped), (2, 0, 0))
         self.assertIn("all 2", out)
 
-    def test_a_skill_with_no_link_fails_and_is_named(self):
-        self.link("alpha")
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("beta", out)
-
-    def test_a_link_to_another_checkout_fails_and_is_named(self):
-        self.link("alpha")
-        other = self.tmp / "other"
-        other.mkdir()
-        self.link("beta", other)
-        (_, failed, _), out = self.drift()
-        self.assertEqual(failed, 1)
-        self.assertIn("pointing elsewhere: beta", out)
-
     def test_a_drifted_link_fails_once_and_is_named(self):
         # (case, links, the name the output must carry, whether the all-linked line must stay off)
         rows = (
+            ("no link", [("alpha", None)], "beta", True),
+            ("another checkout", [("alpha", None), ("beta", self.tmp)], "pointing elsewhere: beta", True),
             ("a dangling link", [("alpha", None), ("beta", self.tmp / "moved")], "beta", True),
             ("a broken link", [("alpha", None), ("beta", None), ("stale", self.tmp / "moved")], "stale", False),
         )

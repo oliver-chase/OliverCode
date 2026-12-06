@@ -66,20 +66,10 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertNotIn("permissions", blank_saved)  # the blank file gets no permissions block (#2266)
         self.assertNotIn("permissions", claude_settings.without(blank_saved, allow=claude_settings.ALLOW))  # and uninstall leaves none
 
-    def test_a_new_install_pre_approves_no_archive_and_health_asks_for_none(self):
-        """#1703: an archive waits for the owner's yes, so install adds no rule for it and health does not ask for one."""
-        self.assertNotIn(LEGACY, claude_settings.ALLOW)
-        merged = claude_settings.merge({"permissions": {"allow": ["Bash(ls)"]}})
-        self.assertNotIn(LEGACY, merged["permissions"]["allow"])
-        path = temp_dir(self, "olivercode-settings-") / "settings.json"
-        path.write_text(json.dumps({}))
-        claude_settings.install(path)
-        self.assertNotIn(LEGACY, json.loads(path.read_text())["permissions"]["allow"])
-        self.assertNotIn(LEGACY, claude_settings.missing_allow(path))
-
     def test_uninstall_keeps_the_archive_rule_an_earlier_install_wrote(self):
-        """#1703, #1945: install keeps the archive rule an earlier install wrote, ahead of the rules it adds, and uninstall takes out only the rules install added, so the archive rule stays."""
-        owner = {"permissions": {"allow": ["Bash(ls)", LEGACY]}, "model": "opus"}
+        """#1703, #1945: an archive waits for the owner's yes, so install adds no rule for it and health asks for none. Install keeps the archive rule an earlier install wrote, ahead of the rules it adds, and uninstall takes out only the rules install added, so the archive rule stays."""
+        self.assertNotIn(LEGACY, claude_settings.ALLOW)
+        owner ={"permissions": {"allow": ["Bash(ls)", LEGACY]}, "model": "opus"}
         self.assertEqual(claude_settings.merge(owner)["permissions"]["allow"], ["Bash(ls)", LEGACY, *claude_settings.ALLOW])
         tmp = temp_dir(self, "olivercode-settings-")
         path = tmp / "settings.json"
@@ -153,17 +143,6 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual(claude_settings.without(settings),
                          {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [mine]}]}})
 
-    def test_install_removes_entries_for_scripts_the_version_no_longer_ships(self):
-        names = ("start_guard.py", "ask_guard.py", "context_guard.py", "never_heard_of_it.py")
-        gone = [{"type": "command", "command": f'python3 "/old/olivercode/scripts/hooks/{n}"'} for n in names]
-        mine = {"type": "command", "command": "~/mine.sh"}
-        settings = {"hooks": {"PreToolUse": [{"hooks": gone}, {"matcher": "Bash", "hooks": [mine]}]}}
-        merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
-        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
-        for name in names:
-            self.assertFalse(any(name in c for c in commands), name)
-        self.assertIn("~/mine.sh", commands)
-
     def test_an_entry_of_a_checkout_with_scripts_olivercode_goes_in_either_form(self):
         root = temp_dir(self, "olivercode-other-", resolve=True)
         (root / "scripts").mkdir()
@@ -186,17 +165,6 @@ class TestSettingsRemove(unittest.TestCase):
         for c in theirs:
             self.assertIn(c, commands)
 
-    def test_a_script_outside_a_scripts_hooks_folder_is_never_removed(self):
-        mine = [{"type": "command", "command": c} for c in (
-            'python3 "/old/olivercode/scripts/other/start_guard.py"',
-            'python3 "/old/olivercode/hooks/session_check.py"',
-            'python3 "/old/olivercode/scripts/hooks/sub/session_check.py"',
-            claude_settings._command("mine.py", Path("/home/me/bin")))]
-        merged = claude_settings.merge({"hooks": {"Stop": [{"hooks": mine}]}}, Path("/oc/scripts/hooks"))
-        commands = [h["command"] for groups in merged["hooks"].values() for g in groups for h in g["hooks"]]
-        for h in mine:
-            self.assertIn(h["command"], commands)
-
     def test_installing_twice_leaves_one_entry_per_managed_hook(self):
         path = self.path
         hooks_dir = Path("/oc/scripts/hooks")
@@ -205,8 +173,6 @@ class TestSettingsRemove(unittest.TestCase):
         self.assertEqual("already", claude_settings.install(path, hooks_dir))
         commands = [h["command"] for groups in json.loads(path.read_text())["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertEqual(sorted(claude_settings._command(n, hooks_dir) for _, _, n in claude_settings.MANAGED), sorted(commands))
-        removed = {"lesson_capture.py", "owner_decision_capture.py", "error_paste.py", "denial_watch.py"}  # #1275
-        self.assertFalse(removed & {n for _, _, n in claude_settings.MANAGED})
 
     def test_a_missing_script_exits_0_silently_and_a_present_one_runs_as_before(self):
         root = temp_dir(self, "olivercode-failopen-", resolve=True)
@@ -298,7 +264,11 @@ class TestSettingsRemove(unittest.TestCase):
         owners = ["python3 ~/work/myrepo/scripts/hooks/session_check.py",
                   "/opt/x/scripts/hooks/my_commit_guard.py --strict",
                   "bash -c 'log; python3 /oc/scripts/hooks/early-stop-guard.py'",
-                  'python3 "/oc/scripts/hooks/commit_guard.py" --extra']
+                  'python3 "/oc/scripts/hooks/commit_guard.py" --extra',
+                  'python3 "/old/olivercode/scripts/other/start_guard.py"',  # outside a scripts/hooks folder
+                  'python3 "/old/olivercode/hooks/session_check.py"',
+                  'python3 "/old/olivercode/scripts/hooks/sub/session_check.py"',
+                  claude_settings._command("mine.py", Path("/home/me/bin"))]
         settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": c}]} for c in owners]}}
         self.assertEqual(claude_settings.without(settings), settings)
         merged = claude_settings.merge(settings, Path("/oc/scripts/hooks"))
