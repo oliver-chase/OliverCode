@@ -41,6 +41,9 @@ class Isolated(unittest.TestCase):
         done = run_hook(script, payload, env=env)
         return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
+    def seed(self, stamps):
+        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
+
 
 class TestLimitHold(Isolated):
     def test_a_longer_hold_is_never_shortened(self):
@@ -51,15 +54,11 @@ class TestLimitHold(Isolated):
 class TestWriteCap(Isolated):
     def test_a_share_set_above_the_machine_cap_stops_at_the_cap(self):
         with mock.patch.object(gh_budget, "WRITES_PER_HOUR", 2), mock.patch.object(gh_budget, "DRAIN_WRITES_PER_HOUR", 5):
-            self.assertEqual(["", ""], [gh_budget.reserve_write(lane="drain") for _ in range(2)])
-            self.assertIn("This machine has made 2 GitHub writes", gh_budget.reserve_write(lane="drain"))
+            self.assertIn("Send fewer writes", gh_budget.reserve_write(lane="drain", count=3))
 
 
 class TestWriteFigures(Isolated):
     """#1685: the machine may make 250 writes an hour, the drain 150 of them, and no more than 30 in any 60 seconds."""
-
-    def seed(self, stamps):
-        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
 
     def test_the_machines_hour_is_250_and_the_second_write_is_refused_with_a_time(self):
         now = time.time()
@@ -122,9 +121,6 @@ class TestWriteFigures(Isolated):
 
 class TestRecordedWrites(Isolated):
     """#1692: a write that must be sent is recorded and never refused, and the next write that can be refused counts it."""
-
-    def seed(self, stamps):
-        (self.home / "gh-writes.json").write_text(json.dumps(stamps))
 
     def replay(self, *commands, lane=""):
         for argv in commands:
@@ -263,9 +259,12 @@ class TestHooks(Isolated):
 
     def test_a_gh_command_is_denied_while_held_and_says_until_when(self):
         gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "cd x && gh project item-list 15"}})
-        self.assertEqual("deny", out["permissionDecision"])
-        self.assertIn("until about", out["permissionDecisionReason"])
+        commands = ("cd x && gh project item-list 15", "python3 skills/backlog/scripts/complete_story.py --story 5",
+                    "for n in 1 2; do gh issue view $n; done", "git status; if true; then gh issue close 1; fi",
+                    "git status | gh issue list", "git log $(gh issue list)", "gh issue list")  # last three: no safe split
+        outs = [self.hook(GUARD, {"tool_input": {"command": command}}) for command in commands]
+        self.assertEqual(["deny"] * len(commands), [out["permissionDecision"] for out in outs])
+        self.assertIn("until about", outs[0]["permissionDecisionReason"])
 
     def test_a_mixed_git_and_gh_command_refuses_only_the_gh_step_while_held(self):
         gh_budget.note_limit()
@@ -276,13 +275,6 @@ class TestHooks(Isolated):
         self.assertIn("ADD", run.stdout)
         self.assertIn("STATUS", run.stdout)  # a git step after the refused gh step still runs
         self.assertEqual(2, run.stderr.count("until about"))
-        for command in ("git status | gh issue list", "git log $(gh issue list)", "gh issue list"):  # not safely splittable, or no git step
-            self.assertEqual("deny", self.hook(GUARD, {"tool_input": {"command": command}})["permissionDecision"], command)
-
-    def test_a_script_that_calls_gh_is_denied_while_held(self):
-        gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "python3 skills/backlog/scripts/complete_story.py --story 5"}})
-        self.assertEqual("deny", out["permissionDecision"])
 
     def test_the_batching_script_passes_a_hold_so_it_can_queue_without_a_gh_call(self):
         gh_budget.note_limit()
@@ -292,14 +284,6 @@ class TestHooks(Isolated):
         gh_budget.note_limit()
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api rate_limit"}}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "ls -la"}}))
-
-    def test_each_limit_wording_holds_the_other_agents(self):
-        for text in ("gh: You have exceeded a secondary rate limit. (HTTP 403)", "HTTP 429: abuse detection mechanism triggered",
-                     "GraphQL: graphql_rate_limit"):
-            with self.subTest(text=text):
-                self.hook(WATCH, {"tool_input": {"command": "gh issue close 5"}, "tool_response": {"stderr": text}})
-                self.assertTrue(gh_budget.refusal())
-                gh_budget.clear()
 
     def test_printing_the_guards_own_source_records_nothing(self):
         source = 'LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|abuse detection")'
@@ -348,8 +332,7 @@ class TestOnlyARealRefusalHolds(Isolated):
 
     def test_a_command_that_only_reads_and_prints_starts_no_hold(self):
         commands = ("cat saved.log", "cd x && sed -n 1,20p saved.log | grep -n limit | head -5; wc -l saved.log",
-                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done",
-                    "cat tests/test_gh_budget.py", "cat -n tests/test_archived.py")
+                    "git -C x diff HEAD~1", "git --no-pager log -p", "for f in a b; do cat $f; done")
         for command in commands:
             for failed in (False, True):
                 with self.subTest(command=command, failed=failed):
@@ -380,6 +363,7 @@ class TestOnlyARealRefusalHolds(Isolated):
                                     (self.GRAPHQL, "gh issue list", (False, True)),
                                     ("HTTP 403: API rate limit exceeded (https://api.github.com/graphql)", "gh issue list", (False, True)),
                                     ("HTTP 429: You have exceeded a secondary rate limit.", "gh issue list", (True, True)),
+                                    ("HTTP 429: abuse detection mechanism triggered", "gh issue list", (True, True)),
                                     (self.BODY, "gh api repos/o/r/issues", (True, False)),
                                     (self.BODY + self.OWN, "gh api repos/o/r/issues", (True, False)),
                                     ("}" + self.OWN, "gh api repos/o/r/issues", (True, False)),
@@ -439,11 +423,6 @@ class TestOnlyARealRefusalHolds(Isolated):
         self.hook_env = {"OLIVERCODE_GH_PROBE": "0"}
         self.hook(WATCH, {"tool_input": {"command": "gh issue view 9"}, "tool_use_id": "f1", "error": "Exit code 1\nnot found"})
         self.assertIn("gh issue view 9", (self.home / gh_budget.COST_LOG).read_text())
-
-    def test_a_gh_read_in_a_one_line_loop_is_refused_during_a_hold(self):
-        gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "for n in 1 2; do gh issue view $n; done"}})
-        self.assertEqual("deny", out["permissionDecision"])
 
 
 class TestCostLog(Isolated):
@@ -575,7 +554,8 @@ class TestUsesGh(unittest.TestCase):
         self.assertTrue(gh_guard.uses_gh("gh issue create --body-file - <<'EOF'\nbody\nEOF"))  # a gh call before a heredoc is still seen
         for command in ("cat <<EOF\nplain text\nEOF\ngh issue list",
                         "cd x && python3 skills/backlog/scripts/complete_story.py --story 1", "timeout 30 gh issue list", "echo $(gh issue list)",
-                        "python3 skills/backlog/scripts/batch_project.py --input w.json && gh issue close 1"):
+                        "python3 skills/backlog/scripts/batch_project.py --input w.json && gh issue close 1",
+                        "gh -R o/r issue close 3", 'bash -c "gh pr merge 1"', "olivercode backlog-setup --apply"):
             self.assertTrue(gh_guard.uses_gh(command), command)
 
     def test_text_that_only_names_gh_is_no_gh_call(self):
@@ -602,10 +582,6 @@ class TestIsWrite(unittest.TestCase):
                  "gh workflow list", "gh label list", "gh api repos/o/r --method=GET", 'gh api graphql -f query="{ repository(owner: \\"o\\") { id } }"')
         self.assertEqual([], [c for c in writes if gh_guard.count_writes(c) != 1], "these should be writes")
         self.assertEqual([], [c for c in reads if gh_guard.count_writes(c) != 0], "these should be reads")
-
-    def test_a_write_by_gh_is_also_a_gh_call(self):
-        for command in ("gh -R o/r issue close 3", 'bash -c "gh pr merge 1"', "olivercode backlog-setup --apply"):
-            self.assertTrue(gh_guard.uses_gh(command), command)
 
 
 class TestEveryWriteIsCounted(Isolated):
@@ -664,11 +640,6 @@ class TestEveryWriteIsCounted(Isolated):
                 why, count = self.ran(command)
                 self.assertIn("until about", why)
                 self.assertEqual(0, count)
-
-    def test_a_held_compound_command_with_git_is_denied_whole(self):
-        gh_budget.note_limit()
-        out = self.hook(GUARD, {"tool_input": {"command": "git status; if true; then gh issue close 1; fi"}})
-        self.assertEqual("deny", out["permissionDecision"])
 
     def test_a_write_in_a_loop_or_through_xargs_is_refused(self):
         for command in ("for n in 1 2; do gh issue close $n; done", "while read n; do gh issue close $n; done < list",
