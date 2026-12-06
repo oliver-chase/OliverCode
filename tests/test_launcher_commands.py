@@ -556,8 +556,7 @@ class TestRemovedJobs(HomeCase):
         super().setUp()
         self.run = self.enterContext(mock.patch.object(launchd.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")))
         self.enterContext(mock.patch.object(launchd, "supported", return_value=True))
-        for module in (launchd, cmd_ghreplay):
-            self.enterContext(mock.patch.object(module, "newer_python", return_value="/usr/bin/python3"))
+        self.enterContext(mock.patch.object(launchd, "newer_python", return_value="/usr/bin/python3"))
         self.enterContext(mock.patch.object(cmd_install, "real_home", return_value=True))
         quiet(maintain.schedule, False)  # the daily job starts removed in every test
 

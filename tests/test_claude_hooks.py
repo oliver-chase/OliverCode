@@ -262,7 +262,7 @@ class TestInstallNotice(unittest.TestCase):
         for name, old, new in (("health_checks.py", "AUTO_COMPACT_WINDOW = 283_000", "AUTO_COMPACT_WINDOW = 300_000"),
                                ("maintain.py", '"Hour": 6,', '"Hour": 7,'),
                                ("maintain.py", 'shutil.which("python3") or', 'shutil.which("python") or'),
-                               ("cmd_ghreplay.py", '"StartInterval": 600', '"StartInterval": 900'),
+                               ("cmd_ghreplay.py", 'StartInterval=600', 'StartInterval=900'),
                                ("cmd_ghreplay.py", '"com.olivercode.gh-replay"', '"com.olivercode.replay"')):
             with self.subTest(new):
                 cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))

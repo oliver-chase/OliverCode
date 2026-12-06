@@ -853,4 +853,6 @@ class TestResourceHold(Isolated):
             gh_budget.enqueue(["rm", "-rf", "x"])
 
     def test_the_launchd_job_runs_the_replay(self):
-        self.assertEqual(["gh-limit", "replay"], cmd_ghreplay.plist()["ProgramArguments"][-2:])
+        job = cmd_ghreplay.plist()
+        self.assertEqual(["gh-limit", "replay"], job["ProgramArguments"][-2:])
+        self.assertEqual(600, job["StartInterval"])

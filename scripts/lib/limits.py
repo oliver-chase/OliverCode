@@ -1,31 +1,25 @@
 """The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json and exits 0 always.
 
 The ceiling is one number, the measured size the owner last accepted, and it warns and never blocks. Raising it is a hand edit of that number.
-Test files, the ceiling file and the generated changelog are free. Standard library only.
+Test files, the ceiling file and the generated changelog are free.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
+
+from lib import gitfiles
 
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
 
 
-def git(root: Path, *args: str) -> str:
-    try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def tracked_lines(root: Path, ref: str) -> dict[str, int]:
     """Path to line count of every text file at ref, test files included. The limits file and the generated changelog are left out: they are not the weight."""
     counts: dict[str, int] = {}
-    for row in git(root, "grep", "-I", "-c", "", ref).splitlines():
+    for row in gitfiles.out(root, "grep", "-I", "-c", "", ref, timeout=120).splitlines():
         path, _, n = row[len(ref) + 1:].rpartition(":")
         if n.isdigit() and path not in (LIMITS_FILE, "CHANGELOG.md"):
             counts[path] = int(n)
