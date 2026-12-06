@@ -18,13 +18,11 @@ ROOT = HERE.parents[2]
 
 
 def fixture(name):
-    """board-correct, or that board with one Status lane changed: no QA lane, or a pull request lane."""
+    """board-correct, or that board with the QA lane removed."""
     fields = json.loads((HERE / "fixtures" / "board-correct.json").read_text(encoding="utf-8"))
     options = next(f for f in fields["fields"] if f["name"] == "Status")["options"]
     if name == "board-no-qa-lane":
         options[:] = [o for o in options if o["name"] != "QA"]
-    elif name == "board-pr-lane":
-        options.insert(3, {"id": "St5", "name": "In review"})
     return fields
 
 
@@ -48,18 +46,15 @@ class Baseline(unittest.TestCase):
         self.assertIn("missing option QA", problems[0])
         self.assertIn("Fix: add QA", problems[0])
 
-    def test_a_pull_request_lane_is_reported_and_the_baseline_lanes_stay_clean(self):
-        problems = check(fixture("board-pr-lane"))
-        self.assertEqual(1, len(problems))
-        self.assertIn("In review", problems[0])
-        self.assertIn("driven by pull requests", problems[0])
-
     def test_every_pull_request_spelling_is_caught(self):
         for lane in ("Pull Request", "PR", "PRs open", "Under review", "Merged", "In Review"):
-            fields = fixture("board-correct")
-            status = next(f for f in fields["fields"] if f["name"] == "Status")
-            status["options"].append({"id": "x", "name": lane})
-            self.assertTrue(any("driven by pull requests" in p for p in check(fields)), lane)
+            with self.subTest(lane):
+                fields = fixture("board-correct")
+                status = next(f for f in fields["fields"] if f["name"] == "Status")
+                status["options"].append({"id": "x", "name": lane})
+                problems = check(fields)
+                self.assertEqual(1, len(problems))
+                self.assertIn("driven by pull requests", problems[0])
 
     def test_an_unknown_lane_is_extra_and_case_differences_are_allowed(self):
         fields = fixture("board-correct")
@@ -105,10 +100,11 @@ class FixtureBoardConfig(unittest.TestCase):
 
 class Command(unittest.TestCase):
     def test_the_difference_count_follows_the_board(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            lines = []
-            ok = kb.run(json.loads(Path(saved("board-correct", tmp)).read_text()), out=lines.append)
-            bad = kb.run(json.loads(Path(saved("board-pr-lane", tmp)).read_text()), out=lines.append)
+        lines = []
+        ok = kb.run(fixture("board-correct"), out=lines.append)
+        pr_board = fixture("board-correct")
+        next(f for f in pr_board["fields"] if f["name"] == "Status")["options"].append({"id": "St5", "name": "In review"})
+        bad = kb.run(pr_board, out=lines.append)
         self.assertEqual(0, ok)
         self.assertIn("matches", lines[0])
         self.assertEqual(1, bad)

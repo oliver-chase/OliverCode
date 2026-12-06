@@ -291,14 +291,16 @@ class CloseGateDimension(unittest.TestCase):
         return run
 
     def test_an_issue_closed_without_the_mark_is_flagged_with_its_number_and_fix(self):
-        items = [item(60, "Complete"), item(61, "Complete")]
-        run = self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]})
-        seen = []
-        found = bh.check_close_gate(items, self.CFG, runner=lambda a: seen.append(a) or run(a))
-        self.assertEqual(4, len(seen), "two REST calls per finished item")
-        self.assertEqual(1, len(found))
-        self.assertIn("#60", found[0])
-        self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
+        for reason in ("null", "completed"):
+            with self.subTest(reason=reason):
+                items = [item(60, "Complete"), item(61, "Complete")]
+                run = self.runner({61: [self.own("done\n\nClosed by complete_story.py.")], 60: [self.own("Closing.")]}, {60: reason})
+                seen = []
+                found = bh.check_close_gate(items, self.CFG, runner=lambda a: seen.append(a) or run(a))
+                self.assertEqual(4, len(seen), "two REST calls per finished item")
+                self.assertEqual(1, len(found))
+                self.assertIn("#60", found[0])
+                self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
 
     def test_only_a_close_mark_by_the_repos_own_people_counts(self):  # #1630
         for who, gaps in (("OWNER", 0), ("MEMBER", 0), ("COLLABORATOR", 0), ("CONTRIBUTOR", 1), ("NONE", 1)):
@@ -321,12 +323,6 @@ class CloseGateDimension(unittest.TestCase):
                 found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner({60: comments}, {60: "not_planned"}))
                 self.assertEqual(gaps, len(found))
                 self.assertTrue(all("closed as not planned with no reason" in f for f in found))
-
-    def test_a_completed_close_without_the_mark_is_still_flagged(self):
-        comments = {60: [{"body": "Closing."}]}
-        found = bh.check_close_gate([item(60, "Complete")], self.CFG, runner=self.runner(comments, {60: "completed"}))
-        self.assertEqual(1, len(found))
-        self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
 
     def test_a_comment_that_only_quotes_the_mark_does_not_count(self):
         quoted = {60: [self.own("> Closed by complete_story.py."), self.own("Closed by complete_story.py. is the mark\nthanks")]}
