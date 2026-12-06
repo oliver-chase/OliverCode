@@ -4,6 +4,7 @@
 Usage:
     cut_measure.py [repo]
     cut_measure.py --map [repo]           # adds `module` rows: file, test lines, code lines, ratio (runs every test)
+    cut_measure.py --similar [repo]       # adds `similar` rows: function pairs in one Python file that are 70% or more alike
     cut_measure.py --trace OUT [repo] -- ARGS...   # runs `olivercode ARGS` and its child Python processes under sys.monitoring, writes OUT (any path the caller gives, e.g. in the audit report folder)
 Prints tab-separated rows:
     test     file, lines, tests, repeated, text_only, doc_reading, longest
@@ -17,7 +18,7 @@ Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 """
 
 import ast
-import collections
+import collections, difflib, itertools
 import os
 import re
 import subprocess
@@ -28,7 +29,7 @@ from pathlib import Path
 from _fleet import git, is_test, read, tracked
 from test_overlap import coverage_map
 
-WINDOW, BURST, MIN_LINE = 14 * 86400, 10, 25
+WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
 KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
 CODE_DIRS = ("scripts/lib", "scripts/hooks")
 
@@ -97,6 +98,16 @@ def measure(source):
     return len(lines), len(tests), repeated, text_only, doc, longest
 
 
+def similar_rows(rel, source):
+    """(file, a:line, b:line, percent alike, lines that differ, lines a merge saves) for each pair of functions in a file."""
+    try: tree = ast.parse(source)
+    except SyntaxError: return
+    funcs = [(f"{n.name}:{n.lineno}", [re.sub(r"\d+", "N", re.sub(r"\"[^\"]*\"|'[^']*'", "S", l.strip())) for l in source.splitlines()[n.lineno:n.end_lineno] if l.strip()]) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for (a, x), (b, y) in itertools.combinations(funcs, 2):
+        shared = sum(k.size for k in difflib.SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
+        if x and y and 2 * shared >= SIMILAR * (len(x) + len(y)): yield (rel, a, b, round(200 * shared / (len(x) + len(y))), len(x) + len(y) - 2 * shared, shared)
+
+
 def commit_rows(repo):
     """(hash, net new test defs) for each commit that touches a test file, oldest first."""
     out = git(repo, "log", "--reverse", "-U0", "--format=%x00%h", "-p")
@@ -145,7 +156,7 @@ def main(argv):
     out = argv.pop(argv.index("--trace") + 1) if "--trace" in argv else None
     args = argv[argv.index("--") + 1:] if "--" in argv else []
     argv = argv[:argv.index("--")] if "--" in argv else argv
-    flags = [a for a in argv if a in ("--map", "--trace")]
+    flags = [a for a in argv if a in ("--map", "--trace", "--similar")]
     argv = [a for a in argv if a not in flags]
     repo = Path(argv[1] if len(argv) > 1 else ".")
     if out:
@@ -159,6 +170,8 @@ def main(argv):
     if "--map" in flags:
         for f, test_lines, code_lines in module_rows(repo, tests):
             print("module", f, test_lines, code_lines, f"{test_lines / code_lines:.2f}", sep="\t")
+    if "--similar" in flags:
+        for row in (r for f in tracked(repo) if f.endswith(".py") for r in similar_rows(f, read(repo, f))): print("similar", *row, sep="\t")
     for row in commit_rows(repo):
         print("commit", *row, sep="\t")
     for row in burst_rows(repo):

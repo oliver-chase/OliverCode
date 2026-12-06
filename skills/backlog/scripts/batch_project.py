@@ -193,46 +193,45 @@ def merge_issues(issues):
     return list(merged.values())
 
 
-def send(cfg, runner, err=sys.stderr):
+def send(cfg, runner, err=sys.stderr, queue=None):
     """Send this project's queued jobs and rewrite the queue without the ones GitHub accepted or that can never succeed.
     Returns ((count, updates) or the error that keeps the work queued for a later run, dropped lines)."""
-    def take(queue):
-        matching = [item for item in queue if item["cfg"]["projectId"] == cfg["projectId"]]
-        other = [item for item in queue if item not in matching]
-        merged = merge_issues([issue for item in matching for issue in item["issues"]])
-        sent, dropped = set(), {}  # sent holds the (number, field) pairs GitHub accepted; dropped maps a number to its line
+    if queue is None: return with_queue(lambda q: send(cfg, runner, err, q))
+    matching = [item for item in queue if item["cfg"]["projectId"] == cfg["projectId"]]
+    other = [item for item in queue if item not in matching]
+    merged = merge_issues([issue for item in matching for issue in item["issues"]])
+    sent, dropped = set(), {}  # sent holds the (number, field) pairs GitHub accepted; dropped maps a number to its line
 
-        def keep(issues):
-            rest = unsent(issues, sent, dropped)
-            return other + ([{"cfg": cfg, "issues": rest}] if rest else [])
+    def keep(issues):
+        rest = unsent(issues, sent, dropped)
+        return other + ([{"cfg": cfg, "issues": rest}] if rest else [])
 
-        try:
-            count = drain(cfg, merged, runner, sent, dropped)
-        except (RuntimeError, KeyError, TypeError) as exc:
-            # A rate limit or hold keeps the work for a later run.
-            if isinstance(exc, Held) or (isinstance(exc, RuntimeError) and gh_budget.is_limit(str(exc))):
-                return ((exc, list(dropped.values())), keep(merged))
-            print(f"batch_project: grouped send failed: {' '.join(str(exc).split())}; applying each issue alone", file=err)
-            # Apply each issue alone. Only a failure that would repeat on every run, a number that is no issue or a
-            # field the config no longer has, leaves the queue; any other error keeps the issue for the next run.
-            count, kept = 0, []
-            for i, issue in enumerate(merged):
-                try:
-                    count += drain(cfg, [issue], runner, sent, dropped)
-                except (KeyError, TypeError) as one:
-                    dropped[issue["number"]] = f"#{issue['number']}: the config has no {one}"
-                except RuntimeError as one:
-                    if isinstance(one, Held) or gh_budget.is_limit(str(one)):
-                        return ((one, list(dropped.values())), keep(kept + merged[i:]))
-                    if PERMANENT.search(str(one)):
-                        # shortcut: a dead field drops the issue's other fields too, upgrade once GitHub names the failing field
-                        dropped[issue["number"]] = f"#{issue['number']}: {' '.join(str(one).split())}"
-                    else:
-                        kept.append(issue)
-                        print(f"batch_project: kept #{issue['number']} queued after: {one}", file=err)
-            return ((count, len(sent)), list(dropped.values())), keep(kept)
-        return ((count, len(sent)), list(dropped.values())), other
-    return with_queue(take)
+    try:
+        count = drain(cfg, merged, runner, sent, dropped)
+    except (RuntimeError, KeyError, TypeError) as exc:
+        # A rate limit or hold keeps the work for a later run.
+        if isinstance(exc, Held) or (isinstance(exc, RuntimeError) and gh_budget.is_limit(str(exc))):
+            return ((exc, list(dropped.values())), keep(merged))
+        print(f"batch_project: grouped send failed: {' '.join(str(exc).split())}; applying each issue alone", file=err)
+        # Apply each issue alone. Only a failure that would repeat on every run, a number that is no issue or a
+        # field the config no longer has, leaves the queue; any other error keeps the issue for the next run.
+        count, kept = 0, []
+        for i, issue in enumerate(merged):
+            try:
+                count += drain(cfg, [issue], runner, sent, dropped)
+            except (KeyError, TypeError) as one:
+                dropped[issue["number"]] = f"#{issue['number']}: the config has no {one}"
+            except RuntimeError as one:
+                if isinstance(one, Held) or gh_budget.is_limit(str(one)):
+                    return ((one, list(dropped.values())), keep(kept + merged[i:]))
+                if PERMANENT.search(str(one)):
+                    # shortcut: a dead field drops the issue's other fields too, upgrade once GitHub names the failing field
+                    dropped[issue["number"]] = f"#{issue['number']}: {' '.join(str(one).split())}"
+                else:
+                    kept.append(issue)
+                    print(f"batch_project: kept #{issue['number']} queued after: {one}", file=err)
+        return ((count, len(sent)), list(dropped.values())), keep(kept)
+    return ((count, len(sent)), list(dropped.values())), other
 
 
 def report(result, out, err):

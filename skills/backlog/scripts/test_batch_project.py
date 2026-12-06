@@ -22,10 +22,20 @@ CFG = {"repoOwner": "o", "repoName": "r", "projectId": "P", "fields": {
 
 
 class Runner:
-    def __init__(self): self.calls = []
+    """A fake gh: archived (a set of numbers) gives every issue a card, and refuse(index, query) may fail an update."""
+    def __init__(self, archived=None, refuse=None): self.calls, self.archived, self.refuse = [], archived, refuse
     def __call__(self, args):
-        self.calls.append(args[-1])
         q = args[-1]
+        self.calls.append(q)
+        if "projectItems" in q and self.archived is not None:
+            data = {"repository": {}}
+            for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
+                node = {"id": f"I{number}", "isArchived": int(number) in self.archived, "project": {"id": "P"}}
+                data["repository"][alias] = {"projectItems": {"nodes": [node]}}
+            return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
+        if "updateProject" in q and self.refuse:
+            failure = self.refuse(len(self.writes()) - 1, q)
+            if failure: return failure
         if "projectItems" in q:
             data = {"repository": {f"i{i}": {"projectItems": {"nodes": []}} for i in range(q.count("projectItems"))}}
         elif "issue(number" in q:
@@ -36,6 +46,9 @@ class Runner:
         else:
             data = {f"u{i}": {"projectV2Item": {"id": f"I{i}"}} for i in range(q.count("updateProject"))}
         return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
+
+    def writes(self):
+        return [(q.count("updateProjectV2ItemFieldValue("), q) for q in self.calls if "updateProject" in q]
 
 
 class BatchProject(unittest.TestCase):
@@ -133,12 +146,7 @@ class BatchProject(unittest.TestCase):
 
     def test_an_archived_card_leaves_the_queue_on_one_line_and_is_not_sent_again(self):
         archived = "The item is archived and cannot be updated"
-        fake, updates = Runner(), []
-        def runner(args):
-            if "updateProject" in args[-1]:
-                updates.append(args[-1])
-                return subprocess.CompletedProcess(args, 1, "", archived)
-            return fake(args)
+        runner = Runner(archived=(), refuse=lambda i, q: subprocess.CompletedProcess(None, 1, "", archived))
         self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         err = io.StringIO()
         self.assertEqual(1, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=io.StringIO()))
@@ -146,45 +154,22 @@ class BatchProject(unittest.TestCase):
         self.assertEqual(1, len(dropped))
         self.assertIn("dropped #1: The item is archived and cannot be updated", dropped[0])
         self.assertEqual([], self.queue())
-        updates.clear()
+        runner.calls.clear()
         self.assertEqual(0, bp.replay(runner=runner, out=io.StringIO(), err=io.StringIO()))
-        self.assertEqual([], updates)
-
-    def cards(self, archived=(), refuse=None):
-        """A fake gh whose every issue already has a card, the numbers in archived have archived cards, and
-        refuse(call_index, query) may return a failed CompletedProcess for a write. It records every query it gets."""
-        fake, self.calls = Runner(), []
-        def runner(args):
-            query = args[-1]
-            self.calls.append(query)
-            if "projectItems" in query:
-                data = {"repository": {}}
-                for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", query):
-                    node = {"id": f"I{number}", "isArchived": int(number) in archived, "project": {"id": "P"}}
-                    data["repository"][alias] = {"projectItems": {"nodes": [node]}}
-                return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
-            if "updateProject" in query and refuse:
-                failure = refuse(len([q for q in self.calls if "updateProject" in q]) - 1, query)
-                if failure:
-                    return failure
-            return fake(args)
-        return runner
-
-    def writes(self):
-        """The update mutations the fake saw, as (number of field updates, query text) pairs."""
-        return [(q.count("updateProjectV2ItemFieldValue("), q) for q in self.calls if "updateProject" in q]
+        self.assertEqual([], runner.writes())
 
     def test_an_archived_card_is_left_out_before_any_write_and_the_rest_go_in_chunks_of_fifteen(self):
         numbers = list(range(1, 21))
         self.input.write_text(json.dumps({"issues": [{"number": n, "fields": {"status": "Ready"}} for n in numbers]}))
         err, out = io.StringIO(), io.StringIO()
-        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(archived={2}), err=err, out=out)
+        runner = Runner(archived={2})
+        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=out)
         self.assertEqual(1, code)
         self.assertNotIn("grouped send failed", err.getvalue())
         dropped = [line for line in err.getvalue().splitlines() if "dropped" in line]
         self.assertEqual(1, len(dropped))
         self.assertIn("dropped #2: its card is archived, so it cannot be changed", dropped[0])
-        writes = self.writes()
+        writes = runner.writes()
         self.assertEqual([15, 4], [count for count, _ in writes])
         self.assertFalse(any('itemId:"I2"' in query for _, query in writes))
         self.assertEqual([], self.queue())
@@ -193,7 +178,8 @@ class BatchProject(unittest.TestCase):
         self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}, {"number": 2, "fields": {"status": "Ready"}}]}))
         refuse = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid")
         err = io.StringIO()
-        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse), err=err, out=io.StringIO())
+        runner = Runner(archived=(), refuse=refuse)
+        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=io.StringIO())
         lines = err.getvalue().splitlines()
         self.assertIn("grouped send failed: Field value is invalid", lines[0])
         self.assertIn("kept #1", lines[1])
@@ -205,8 +191,9 @@ class BatchProject(unittest.TestCase):
         self.input.write_text(json.dumps({"issues": [{"number": n, "fields": fields} for n in numbers]}))
         refuse_second = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid") if index == 1 else None
         out, err = io.StringIO(), io.StringIO()
-        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse_second), out=out, err=err))
-        writes = self.writes()
+        runner = Runner(archived=(), refuse=refuse_second)
+        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=out, err=err))
+        writes = runner.writes()
         # Grouped: the first chunk (15 updates) was accepted, the second was refused. The fallback sends only the other 17.
         self.assertEqual([15, 15], [count for count, _ in writes[:2]])
         fallback = writes[2:]
@@ -224,7 +211,8 @@ class BatchProject(unittest.TestCase):
                 return subprocess.CompletedProcess([], 1, "", "Could not resolve to an Issue")
             return subprocess.CompletedProcess([], 1, "", "API rate limit exceeded")
         err, out = io.StringIO(), io.StringIO()
-        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=self.cards(refuse=refuse), err=err, out=out)
+        runner = Runner(archived=(), refuse=refuse)
+        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=out)
         self.assertEqual(1, code)
         self.assertIn("dropped #1: Could not resolve to an Issue", err.getvalue())
         self.assertIn("rate-limited work stays queued", err.getvalue())

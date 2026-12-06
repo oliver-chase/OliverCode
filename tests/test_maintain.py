@@ -1055,21 +1055,17 @@ class TestHeldPull(RepoRepairCase):
         self.publish()
         self.assert_held(".githooks/pre-commit would become a link")
 
-    def test_a_changed_hook_whose_checks_cannot_be_listed_holds_the_pull(self):
-        self.hook("pre-commit", text="#!/bin/sh\nrun-my-checks\n")
-        self.publish()
-        git(self.mine, "pull", "-q", "--ff-only")
-        self.hook("pre-commit", text="#!/bin/sh\nexit 0\n")
-        self.publish()
-        self.assert_held("its checks cannot be listed")
-
-    def test_a_changed_local_hook_with_no_incoming_pre_commit_cannot_be_compared(self):
-        self.hook("pre-commit.local", text="#!/bin/sh\nrun-my-checks\n")
-        self.publish()
-        git(self.mine, "pull", "-q", "--ff-only")
-        self.hook("pre-commit.local", text="#!/bin/sh\nexit 0\n")
-        self.publish()
-        self.assert_held(".githooks/pre-commit.local cannot be compared")
+    def test_a_changed_hook_whose_checks_cannot_be_compared_holds_the_pull(self):
+        # The local row runs first: with no incoming pre-commit it has nothing to compare against, which the pre-commit row would change.
+        for name, wanted in (("pre-commit.local", ".githooks/pre-commit.local cannot be compared"),
+                             ("pre-commit", "its checks cannot be listed")):
+            with self.subTest(name):
+                self.hook(name, text="#!/bin/sh\nrun-my-checks\n")
+                self.publish()
+                git(self.mine, "pull", "-q", "--ff-only")
+                self.hook(name, text="#!/bin/sh\nexit 0\n")
+                self.publish()
+                self.assert_held(wanted)
 
     def test_a_removed_private_hook_is_compared_with_the_incoming_pre_commit(self):
         self.adopt(pre_commit=("Secrets",), pre_commit_private=("Secrets", "Owner names"))
