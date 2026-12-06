@@ -5,7 +5,7 @@ Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]
 A story needs a builder entry by an owner, member or collaborator of the repo, and every commit such entries name on origin/main. An epic (an issue with sub-issues) needs no
 builder entry: every sub-issue closed, at least one as completed, each other one named in TEXT, and run output in TEXT.
 An open sub-issue, or a run output line starting `FAILED (`, refuses any close. With --report the story's work was already met and TEXT is
-the checked report: it needs no builder entry, always needs run output, and is refused while branch story/N holds a commit the default branch lacks (#1793). On a refusal it prints the reason and
+the checked report: it needs no builder entry, always needs run output, and is refused while branch story/N holds a commit the default branch lacks. On a refusal it prints the reason and
 changes nothing. On success it finds the story's project item through the REST items list, posts TEXT as a
 comment and closes the issue through REST, then sets Status to Complete by the config's ids and archives the card (the only GraphQL calls besides one one-issue lookup of the item when REST cannot read the whole board; the writes queue for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
 once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
@@ -40,7 +40,7 @@ ARCHIVE = ("mutation($p:ID!,$i:ID!){archiveProjectV2Item(input:{projectId:$p,ite
 OPEN_JQ = ".[] | select(.pull_request == null) | {number, body, labels, author_association, sub_issues_summary}"
 EPIC_REF = re.compile(r"^[ \t*-]*Epic:[ \t*]*([\w.-]+/[\w.-]+)?#(\d+)", re.I | re.M)  # (owner/repo or "", number) of a story's Epic line
 COMMIT = re.compile(r"^\s*-?\s*Commit:\s*([0-9a-f]{7,40})\b", re.M)
-CLOSE_MARKER = "Closed by complete_story.py."  # the last line of the evidence comment complete_story.py posts (#836)
+CLOSE_MARKER = "Closed by complete_story.py."  # the last line of the evidence comment complete_story.py posts
 
 
 def parse_action(body):
@@ -65,7 +65,7 @@ def builder_commits(bodies):
 
 
 def closed_by_script(data) -> bool:
-    """True when a comment ends with the marker line itself. A quote or a mention of it does not count (#853)."""
+    """True when a comment ends with the marker line itself. A quote or a mention of it does not count."""
     return any(b.rstrip().splitlines()[-1:] == [CLOSE_MARKER] for b in flatten(data))
 
 
@@ -95,7 +95,7 @@ def sub_issues(repo, story, runner):
 
 
 def log_landed_builder(story, root, config):
-    """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written (#2029)."""
+    """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
     base = f"origin/{agent_loop.default_branch(root)}"
     found = _git(root, "log", base, "--format=%h", "--fixed-strings", f"--grep=(#{story})", "-n", "1").stdout.split()
     if not found:
@@ -107,7 +107,7 @@ def log_landed_builder(story, root, config):
 
 
 def epic_refusal(subs, evidence):
-    """Why closed sub-issues do not close an epic that has no builder entry, or None when they do (#1568)."""
+    """Why closed sub-issues do not close an epic that has no builder entry, or None when they do."""
     if not any(s["state_reason"] == "completed" for s in subs):
         return "it has no builder entry and no sub-issue closed as completed"
     unnamed = [f"#{s['number']}" for s in subs if s["state_reason"] != "completed" and not re.search(rf"#{s['number']}(?!\d)", evidence)]
@@ -119,7 +119,7 @@ def epic_refusal(subs, evidence):
 
 
 def failed_run(evidence):
-    """The first line starting `FAILED (` after `Run output:`, or None: a failed run is never proof (#1568)."""
+    """The first line starting `FAILED (` after `Run output:`, or None: a failed run is never proof."""
     start = RUN_START.search(evidence)
     found = start and FAILED_RUN.search(evidence[start.end():])
     return found.group(1).rstrip() if found else None
@@ -133,7 +133,7 @@ DEFINES = re.compile(r"""launchd\.job\(\s*([\w"'.-]+)|launchd\.schedule\(\s*[^,(
 def job_labels(text):
     """The com.olivercode.* labels a file defines or schedules: the label of each launchd.job or launchd.schedule
     call, plist "Label" key, or LaunchAgent <key>Label</key>, read literally or through a NAME = "label" constant.
-    A label that only appears as data, such as an entry in the feature register, is not a job this file runs (#767)."""
+    A label that only appears as data, such as an entry in the feature register, is not a job this file runs."""
     consts = dict(LABEL_CONST.findall(text))
     found = set()
     for groups in DEFINES.findall(text):
@@ -179,13 +179,13 @@ def job_scheduled(label):
 
 
 def live_check(commits, oc, update=run_update, loaded=job_loaded, settings=None, scheduled=job_scheduled):
-    """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded (#713).
+    """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded.
 
     An installed checkout that is behind is updated once with `olivercode update`, then checked again. Proof names the
     installed commit, plus each hook entry or launchd job label the commits touch that is confirmed active."""
     if oc is None or not is_olivercode(oc):
         return "the installed OliverCode checkout ($OC) was not found; run `olivercode install` from it", None
-    ahead = main_checkout.ahead_refusal(Path(oc)) or main_checkout.stale_refusal(Path(oc))  # an ahead checkout is refused before any update runs, so nothing changes (#785)
+    ahead = main_checkout.ahead_refusal(Path(oc)) or main_checkout.stale_refusal(Path(oc))  # an ahead checkout is refused before any update runs, so nothing changes
     if ahead:
         return ahead, None
     missing = _missing(oc, commits)
@@ -213,21 +213,21 @@ def live_check(commits, oc, update=run_update, loaded=job_loaded, settings=None,
     labels = set()
     for f in files:
         if Path(f).name.startswith("test_") or "/tests/" in f"/{f}":
-            continue  # a test builds fake jobs; it does not run one (#767)
+            continue  # a test builds fake jobs; it does not run one
         try:
             labels |= job_labels((Path(oc) / f).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
     for label in sorted(labels):
         if not scheduled(label):
-            continue  # a job this machine never scheduled is not one it runs (#1373)
+            continue  # a job this machine never scheduled is not one it runs
         if not loaded(label):
             return f"launchd job {label} is not loaded; run `olivercode install`", None
         proof.append(f"launchd job {label} is loaded")
     return None, "Live: " + "; ".join(proof) + "."
 
 
-RUN_OUTPUT = re.compile(r"^\s*Run output:\s*\S|^\s*Run output:\s*\n\s*\S", re.M)  # the live run of the story's scenario (#836)
+RUN_OUTPUT = re.compile(r"^\s*Run output:\s*\S|^\s*Run output:\s*\n\s*\S", re.M)  # the live run of the story's scenario
 RUN_START = re.compile(r"^\s*Run output:", re.M)
 FAILED_RUN = re.compile(r"^[ \t]*(FAILED \(.*)", re.M)  # the summary line unittest prints for a failed run
 NO_RUN_OUTPUT = ("the evidence holds no run output. Run the story's own Gherkin scenario live and add its output after a line "
@@ -242,12 +242,12 @@ def call(runner, args):
 
 
 def own_bodies(pages):
-    """The bodies of the comments by the repo's own people: nobody else's builder entry or commit counts (#1631)."""
+    """The bodies of the comments by the repo's own people: nobody else's builder entry or commit counts."""
     return flatten([c for page in pages for c in page if own_people(c)])
 
 
 def unlanded(story, root):
-    """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None (#1793)."""
+    """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None."""
     base = f"origin/{agent_loop.default_branch(root)}"
     done = _git(root, "rev-list", "--count", "--ignore-missing", f"refs/heads/story/{story}", f"refs/remotes/origin/story/{story}", f"^{base}")
     if done.returncode == 0 and done.stdout.strip() == "0":
@@ -259,7 +259,7 @@ def finished_lane(cfg):
     """(the Status field's id, the id of its finished option) from the config."""
     status = cfg["fields"]["status"]
     options = {k.lower(): v for k, v in status["options"].items()}
-    return status["id"], options.get("complete") or options["done"]  # a board names its finished lane Complete or Done (#1012)
+    return status["id"], options.get("complete") or options["done"]  # a board names its finished lane Complete or Done
 
 
 def item_id(cfg, story, runner):
@@ -277,7 +277,7 @@ def item_id(cfg, story, runner):
                 return row["id"]
         if done.returncode == 0:
             return None
-    # REST could not read the whole board (a later page failed): the one-issue GraphQL lookup costs one call (#1304)
+    # REST could not read the whole board (a later page failed): the one-issue GraphQL lookup costs one call
     owner_name, name = cfg["repoOwner"], cfg["repoName"]
     query = (f'{{ repository(owner: "{owner_name}", name: "{name}") {{ issue(number: {story}) '
              "{ projectItems(first: 5) { nodes { id project { number } } } } } }")
@@ -344,7 +344,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         if reason:
             print(f"complete_story: #{args.story} not completed: {reason}", file=out)
             return 1
-    left = rename_check.refusal(body, root)  # a rename story closes only once its old name is gone (#838)
+    left = rename_check.refusal(body, root)  # a rename story closes only once its old name is gone
     if left:
         print(f"complete_story: #{args.story} not completed: {left}", file=out)
         return 1
@@ -364,7 +364,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         print(f"complete_story: #{args.story} not completed: {reason}", file=out)
         return 1
     code = close(cfg, args.story, f"#{args.story}", evidence, runner, out, err)
-    if code == 0:  # the story stays closed whatever the epic check meets (#1713)
+    if code == 0:  # the story stays closed whatever the epic check meets
         close_epics(cfg, root, done=[args.story], runner=runner, out=out, err=err, pushed=pushed, live=live, oc=oc, allowed=True)
     return code
 
@@ -426,7 +426,7 @@ def close(cfg, number, name, evidence, runner, out, err, requeue=False):
         print(f"{name} is commented and closed; its Complete status and archive are queued for the GraphQL reset", file=out)
         return 0
     try:
-        call(runner, archive)  # a closed story's card leaves the board, so every board read covers open work only (#1323)
+        call(runner, archive)  # a closed story's card leaves the board, so every board read covers open work only
         board_mirror.invalidate()
     except (RuntimeError, ValueError) as exc:
         if not gh_budget.is_limit(str(exc)):
@@ -444,7 +444,7 @@ def close(cfg, number, name, evidence, runner, out, err, requeue=False):
 
 
 def epic_evidence(repo, subs):
-    """The close comment of a finished epic: each sub-issue and how it closed (#1713)."""
+    """The close comment of a finished epic: each sub-issue and how it closed."""
     lines = []
     for s in subs:
         away = not (s.get("repository_url") or f"/{repo}").lower().endswith(f"/{repo}".lower())
@@ -456,10 +456,10 @@ def epic_evidence(repo, subs):
 
 
 def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=commit_pushed, live=live_check, oc=None, allowed=False):
-    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers (#1713): docs/RULES.md, "The backlog"
+    """Close each finished epic of the config's repo, checked out at `root`, and return their numbers: docs/RULES.md, "The backlog"
     states the rule. `done` names issues just closed, which GitHub's list may still show as open. It calls no model and never raises on a
     refused read or write: one line names it, and a later check tries again. Before its first close it asks write_refusal, unless the
-    caller already did and passes `allowed` (#1744)."""
+    caller already did and passes `allowed`."""
     from lib.cmd_drain import is_epic  # local imports: only this check needs the drain's modules
     from lib.open_issues import owner_gated
     runner, err = runner or gh_api, err or sys.stderr

@@ -5,8 +5,8 @@ Usage: check_story_format.py [BODY_FILE|-] [--kind story|epic] [--title TITLE] [
 Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
-with it, read once through gh; `--offline` skips that read (#1274). `--new` is for a body being filed
-for the first time and requires a story's Repeatable and Left out lines (#1676, #1762).
+with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
+for the first time and requires a story's Repeatable and Left out lines.
 """
 import argparse
 import re
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import backlog_setup, intake  # noqa: E402  the origin slug and the open-stories read; intake is also the land gate's Removes reader (#1540, #1470)
+from lib import backlog_setup, intake  # noqa: E402  the origin slug and the open-stories read; intake is also the land gate's Removes reader
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -29,13 +29,13 @@ PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z /|-]*>")
 COVERAGE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:\s*\S", re.I | re.M)
 STEP = re.compile(r"^\s*(Given|When|Then|And|But)\b", re.I)
 COVERAGE_TEXT = re.compile(r"^\s*(?:[-*]\s*)?Existing coverage checked:(.*)$", re.I | re.M)
-AREA = intake.AREA  # one reader of the Files area line, shared with the filing check and the land gate (#1680)
-FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line (#1514)
+AREA = intake.AREA  # one reader of the Files area line, shared with the filing check and the land gate
+FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line
 FIT_LINE = re.compile(r"^[ \t*-]*Fit:[ \t*]*\S", re.I | re.M)
-FIT_TEXT = re.compile(r"^[ \t*-]*Fit:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)  # the Fit answer up to its blank line (#1948)
+FIT_TEXT = re.compile(r"^[ \t*-]*Fit:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)  # the Fit answer up to its blank line
 # shortcut: verb list, so a replacing Fit line in other words passes; "replaces nothing" is none. Add a word when one is filed.
 REPLACES = re.compile(r"\b(?:replac(?:es|ing|ed|e)|rework(?:s|ing|ed)?)\b(?!\s+(?:nothing|no)\b)", re.I)
-DELETES_LINE = re.compile(r"^[ \t*-]*Deletes:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what goes, or nothing and why (#1948)
+DELETES_LINE = re.compile(r"^[ \t*-]*Deletes:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what goes, or nothing and why
 REPEATABLE_LINE = re.compile(r"^[ \t*-]*Repeatable:[ \t*]*(?:yes|no)\b[^\w\n]*\w", re.I | re.M)  # an answer and its reason
 LEFT_OUT_LINE = re.compile(r"^[ \t*-]*Left out:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what a larger version adds, not a bare none
 SECOND_OPINION = re.compile(r"\bsecond[- ]opinion[\s:,]+(?:(?:dis)?agreed|differed|skipped)\b", re.I)
@@ -60,12 +60,12 @@ SHRINK = re.compile(
     + r"|\b" + CODE_NOUN + r"(?:\s+files)?(?:\s+(?:should|must|can|will|to))?(?:\s+(?:are|is|be|being|gets?))?(?:\s+\w+ly)?"
     r"\s+(?:removed|cut|merged|consolidated|shrunk|shrinks?)" + NOUN_ENDS, re.I)
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures)/|(?:^|/)test_[^/]*$|[._](?:test|spec)\.\w+$")
-GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit (#1828)
+GUIDE_PATH = re.compile(r"(?:^|/)docs/.+\.md$|(?:^|/)(?:README|CHANGELOG)(?:\.md)?$", re.I)  # tests and guides do not count toward the file limit
 REMOVES_ASSERTIONS = re.compile(r"^\W*Removes assertions:", re.I | re.M)
 # shortcut: a bullet that names any assert word, so a cut that only mentions one is refused too; tighten when one is filed.
 CUTS_ASSERTION = re.compile(r"^\s*[-*]\s*(?i:remove|delete|cut|drop)\b[^\n]*?\bassert\w*", re.M)
 DO_LIST = re.compile(r"^\*\*Do\*\*[ \t]*$(.*?)(?=^\*\*[^*\n]+\*\*[ \t]*$|\Z)", re.M | re.S)
-DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test (#1794)
+DELETES_TEST = re.compile(r"^\s*[-*]\s*(?i:delete|remove)\b[^\n]*?(?:\btest_\w+|\bTest[A-Z]\w*)", re.M)  # a Do bullet deleting a named test
 
 PRIORITIES = ("P0", "P1", "P2")
 SIZES = ("XS", "S", "M", "L", "XL")
@@ -123,7 +123,7 @@ def files_of(body):
 
 
 def shares_files(mine, theirs):
-    """True when a path in `mine` is a path in `theirs`, or one is a folder that holds the other (#1274).
+    """True when a path in `mine` is a path in `theirs`, or one is a folder that holds the other.
     A word with no slash or dot is not a path, so it never overlaps another story."""
     paths = lambda entries: [x.rstrip("/") for x in entries if re.search(r"[/.]", x)]  # noqa: E731
     for a in paths(mine):
@@ -135,7 +135,7 @@ def shares_files(mine, theirs):
 
 def open_stories(root):
     """{number: {"title", "body"}} of the open issues of the repo whose origin remote is at `root`, read through
-    intake.open_stories (#1274, #1470). Raises RuntimeError when there is no origin remote or GitHub cannot read them."""
+    intake.open_stories. Raises RuntimeError when there is no origin remote or GitHub cannot read them."""
     origin = backlog_setup.origin_owner_name(Path(root or "."))
     if origin is None:
         raise RuntimeError("this checkout has no origin remote to name the repo")
@@ -144,7 +144,7 @@ def open_stories(root):
 
 def overlap_problems(body, stories):
     """(part, fix) for each open story in `stories` ({number: {"title", "body"}}) that shares a Files area path with the body.
-    The body passes an overlap only when its Existing coverage checked line names that story's number (#1274)."""
+    The body passes an overlap only when its Existing coverage checked line names that story's number."""
     mine = files_of(body)
     coverage = COVERAGE_TEXT.search(body)
     named = set(re.findall(r"#(\d+)", coverage.group(1))) if coverage else set()
@@ -159,10 +159,10 @@ def overlap_problems(body, stories):
 
 def paths_of(body):
     """The Files area paths the size limits count. A note in brackets and a joining word are not paths, and a word with
-    no slash or dot counts only when it stands alone, as `Makefile` does (#1437)."""
+    no slash or dot counts only when it stands alone, as `Makefile` does."""
     area = AREA.search(body)
     text = re.sub(r"(?<!\S)\([^()]*\)", " ", area.group(1)) if area else ""
-    # A path in backticks is one entry even when it holds spaces (#1748), read as intake reads it.
+    # A path in backticks is one entry even when it holds spaces, read as intake reads it.
     paths = {intake.read_entry(s.strip()) for s in re.findall(r"`([^`]*)`", text) if s.strip()}
     text = re.sub(r"`[^`]*`", " ", text)
     # shortcut: extensionless files separated by spaces alone are not counted, split on them when a story files that
@@ -173,14 +173,14 @@ def paths_of(body):
 
 
 def size_problems(body, size, title=""):
-    """(part, fix) for each way a story is too large for the drain to build and land (#1437)."""
+    """(part, fix) for each way a story is too large for the drain to build and land."""
     problems = []
     if size in ("L", "XL"):
         problems.append((f"Size {size} is too large for a Story",
                          "a Story is S or M at most, and the work becomes an Epic over S and M stories split by file group"))
     entries = paths_of(body)
     code = [e for e in entries if not TEST_PATH.search(e) and not GUIDE_PATH.search(e)]
-    counted = code or entries  # a story that names no code file counts every file it names (#1828)
+    counted = code or entries  # a story that names no code file counts every file it names
     if len(counted) > MAX_FILES:
         problems.append((f"Files area names {len(counted)} {'code ' if code else ''}files",
                          "split it into stories of five code files or fewer, each with its own tests and guides" if code
@@ -204,7 +204,7 @@ def size_problems(body, size, title=""):
 
 
 def removes_form_problems(body):
-    """(part, fix) for each Removes tests entry without "::", which the land gate drops without a word (#1540)."""
+    """(part, fix) for each Removes tests entry without "::", which the land gate drops without a word."""
     return [(f"Removes tests entry \"{t}\" has no file", "write it as FILE.py::test_a_thing, or FILE.py::Class::test_a_thing")
             for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
@@ -214,12 +214,12 @@ def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, fi
 
     `blocker=True` requires the Blocked by line and `line_numbers=True` flags a line number; the command sets both,
     and the library default leaves them off so intake's scan and the generated bodies are judged as they were.
-    `files=True` requires the Files area line of a story, which dispatch needs; the command sets it (#1274).
+    `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
     line says it replaces or reworks something; the command and bug intake set it.
-    `new=True` requires a story's Repeatable and Left out lines; only the command's `--new` sets it, so a filed story is not judged (#1676, #1762).
-    A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for (#1437).
+    `new=True` requires a story's Repeatable and Left out lines; only the command's `--new` sets it, so a filed story is not judged.
+    A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for.
     """
     problems = []
     wt = field(WORK_TYPE, body)
