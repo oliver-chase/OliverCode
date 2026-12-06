@@ -65,8 +65,6 @@ class TestAutoModeSettings(unittest.TestCase):
             cs.install_automode(self.path)
         self.assertEqual(json.loads(self.path.read_text()), {"autoMode": "nope"})
 
-
-class TestAutoModeNamesTheCheckout(unittest.TestCase):
     def test_the_rules_name_the_checkout(self):
         rules = cs.automode_rules()
         text = " ".join(r for group in rules.values() for r in group)
@@ -74,15 +72,12 @@ class TestAutoModeNamesTheCheckout(unittest.TestCase):
 
 
 class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
-    def install(self, claude):
-        return run_install(claude)[1]
-
     def test_an_existing_voice_and_design_file_are_not_replaced(self):
         claude = temp_dir(self, "oc-keep-") / ".claude"
         claude.mkdir()
         (claude / "VOICE.md").write_text("my voice")
         (claude / "DESIGN.md").write_text("my design")
-        out = self.install(claude)
+        out = run_install(claude)[1]
         self.assertEqual((claude / "VOICE.md").read_text(), "my voice")
         self.assertEqual((claude / "DESIGN.md").read_text(), "my design")
         self.assertFalse((claude / "VOICE.md").is_symlink())

@@ -3,13 +3,14 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, clean_compact_env, git, load_script, quiet, run_hook, run_install, temp_dir
+from _support import REPO_ROOT, clean_compact_env, git, load_script, quiet, run_hook, run_install, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_install, health_checks  # noqa: E402
@@ -49,29 +50,24 @@ class BoardStep(unittest.TestCase):
         self.assertIn("backlog-config.json", (widget / "CLAUDE.md").read_text())
         self.assertIn("projects/3", out)
 
-    def test_a_config_naming_another_owners_repo_is_treated_as_absent_and_set_up(self):
-        repo = temp_dir(self) / "widget"
-        (repo / "docs").mkdir(parents=True)
-        (repo / "CLAUDE.md").write_text("# widget\n")
-        theirs = {"repoOwner": "someone", "repoName": "widget", "projectOwner": "someone", "projectNumber": 3, "projectId": "PVT_x"}
-        (repo / "docs" / "backlog-config.json").write_text(json.dumps(theirs))
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/me/widget.git"], check=True)
-        with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup", return_value=0) as setup:
-            problem, _ = quiet(cmd_install.board_step, [("widget", repo)])
-        self.assertEqual("", problem)
-        setup.assert_called_once_with([str(repo), "--apply"])
-
-    def test_a_config_naming_this_repo_is_left_alone(self):
-        repo = temp_dir(self) / "widget"
-        (repo / "docs").mkdir(parents=True)
-        mine = {"repoOwner": "me", "repoName": "widget", "projectOwner": "me", "projectNumber": 3, "projectId": "PVT_x"}
-        (repo / "docs" / "backlog-config.json").write_text(json.dumps(mine))
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:me/widget.git"], check=True)
-        with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup") as setup:
-            quiet(cmd_install.board_step, [("widget", repo)])
-        setup.assert_not_called()
+    def test_a_config_naming_another_owners_repo_is_set_up_and_one_naming_this_repo_is_left_alone(self):
+        cases = [("someone", "https://github.com/me/widget.git", True), ("me", "git@github.com:me/widget.git", False)]
+        for owner, remote, set_up in cases:
+            with self.subTest(owner=owner):
+                repo = temp_dir(self) / "widget"
+                (repo / "docs").mkdir(parents=True)
+                (repo / "CLAUDE.md").write_text("# widget\n")
+                config = {"repoOwner": owner, "repoName": "widget", "projectOwner": owner, "projectNumber": 3, "projectId": "PVT_x"}
+                (repo / "docs" / "backlog-config.json").write_text(json.dumps(config))
+                scratch_repo(repo)
+                git(repo, "remote", "add", "origin", remote)
+                with self.gh(0), mock.patch("lib.cmd_fleet.command_backlog_setup", return_value=0) as setup:
+                    problem, _ = quiet(cmd_install.board_step, [("widget", repo)])
+                self.assertEqual("", problem)
+                if set_up:
+                    setup.assert_called_once_with([str(repo), "--apply"])
+                else:
+                    setup.assert_not_called()
 
 
 class DesignFile(unittest.TestCase):
@@ -187,29 +183,31 @@ class InstallAsksNothing(unittest.TestCase):
         self.install()
         self.assertEqual(own.resolve(), (self.claude / "DESIGN.md").resolve())
 
-    def test_a_second_checkout_copies_the_settings_of_the_one_the_claude_link_names(self):
-        self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        (self.prior / "olivercode.local.json").write_text('{"maxBuilders": 3}')
-        out = self.install()
-        self.assertEqual({"maxBuilders": 3}, json.loads(self.config.read_text()))
-        self.assertEqual(1, out.count("[COPIED]"))
-        self.assertEqual((REPO_ROOT / "CLAUDE.md").resolve(), (self.claude / "CLAUDE.md").resolve())
-
-    def test_an_existing_settings_file_is_never_overwritten(self):
-        self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        (self.prior / "olivercode.local.json").write_text('{"maxBuilders": 3}')
-        self.config.write_text('{"maxBuilders": 1}')
-        out = self.install()
-        self.assertEqual({"maxBuilders": 1}, json.loads(self.config.read_text()))
-        self.assertNotIn("[COPIED]", out)
-
-    def test_nothing_is_copied_when_the_link_names_this_checkout_or_the_other_has_no_settings(self):
-        self.claude.mkdir()
-        (self.claude / "CLAUDE.md").symlink_to(self.prior / "CLAUDE.md")
-        self.assertNotIn("[COPIED]", self.install())
-        self.assertFalse(self.config.is_file())
+    def test_the_settings_copy_follows_the_claude_link_and_never_overwrites_an_existing_file(self):
+        cases = [  # the CLAUDE.md link names the prior checkout or this one, the prior settings, this checkout's settings, the expected config, the copy count
+            ("prior", '{"maxBuilders": 3}', None, {"maxBuilders": 3}, 1),  # a second checkout copies the settings the link names
+            ("prior", '{"maxBuilders": 3}', '{"maxBuilders": 1}', {"maxBuilders": 1}, 0),  # an existing settings file is never overwritten
+            ("prior", None, None, None, 0),  # nothing is copied when the other has no settings
+            ("here", None, None, None, 0),  # nothing is copied when the link names this checkout
+        ]
+        for link, prior_settings, own, expected, copies in cases:
+            with self.subTest(link=link, prior=prior_settings, own=own):
+                shutil.rmtree(self.claude, ignore_errors=True)
+                self.config.unlink(missing_ok=True)
+                (self.prior / "olivercode.local.json").unlink(missing_ok=True)
+                self.claude.mkdir()
+                (self.claude / "CLAUDE.md").symlink_to((self.prior if link == "prior" else REPO_ROOT) / "CLAUDE.md")
+                if prior_settings:
+                    (self.prior / "olivercode.local.json").write_text(prior_settings)
+                if own:
+                    self.config.write_text(own)
+                out = self.install()
+                if expected is None:
+                    self.assertFalse(self.config.is_file())
+                else:
+                    self.assertEqual(expected, json.loads(self.config.read_text()))
+                self.assertEqual(copies, out.count("[COPIED]"))
+                self.assertEqual((REPO_ROOT / "CLAUDE.md").resolve(), (self.claude / "CLAUDE.md").resolve())
 
 
 class MemoryFollowsCheckout(unittest.TestCase):
@@ -408,7 +406,7 @@ class AutoCompactWindow(unittest.TestCase):
         self.install()
         record = health_checks.auto_compact_record()
         self.settings.write_text(json.dumps({**self.settings_now(), "autoCompactWindow": 400000}))
-        out = self.install()
+        self.install()
         self.assertEqual(400000, self.settings_now()["autoCompactWindow"])
         self.assertEqual(record, health_checks.auto_compact_record())
 
@@ -486,14 +484,12 @@ class UninstallLeavesNothing(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def git(self, name, hooks_path):
-        repo = self.root / name
-        repo.mkdir()
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", hooks_path], check=True)
+        repo = scratch_repo(self.root / name)
+        git(repo, "config", "core.hooksPath", hooks_path)
         return repo
 
     def hooks_path(self, repo) -> str:
-        return subprocess.run(["git", "-C", str(repo), "config", "--get", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
+        return git(repo, "config", "--get", "core.hooksPath", check=False).stdout.strip()
 
     def uninstall(self, platform="darwin") -> str:
         with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
@@ -567,7 +563,8 @@ class InstallLeavesARow(unittest.TestCase):
 
     def test_an_install_that_finishes_leaves_one_row_that_says_it_passed(self):
         self.assertEqual(0, self.install()[0])
-        self.assertEqual((0, None), (self.row()["code"], self.row().get("step")))
+        row = self.row()
+        self.assertEqual((0, None), (row["code"], row.get("step")))
         self.assertFalse(cmd_install.install_is_behind(self.claude, REPO_ROOT))  # and the session start has no install line (#1824)
 
     def test_a_step_that_stops_install_is_named(self):
