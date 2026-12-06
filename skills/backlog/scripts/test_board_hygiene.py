@@ -282,7 +282,7 @@ class CloseGateDimension(unittest.TestCase):
     @staticmethod
     def runner(comments_by_issue, reasons=None):
         def run(args):
-            number = int(args[1].split("/")[-2] if "--slurp" in args else args[0].split("/")[-1])
+            number = int(args[0].split("/")[-2] if "--slurp" in args else args[0].split("/")[-1])
             if "--slurp" in args:
                 return subprocess.CompletedProcess([], 0, json.dumps([comments_by_issue.get(number, [])]), "")
             if ".state_reason" in args:
@@ -298,6 +298,7 @@ class CloseGateDimension(unittest.TestCase):
                 seen = []
                 found = bh.check_close_gate(items, self.CFG, runner=lambda a: seen.append(a) or run(a))
                 self.assertEqual(4, len(seen), "two REST calls per finished item")
+                self.assertIn(["repos/o/r/issues/60/comments", "--paginate", "--slurp"], seen, "the comments call names no second `api`")
                 self.assertEqual(1, len(found))
                 self.assertIn("#60", found[0])
                 self.assertIn("reopen #60 and run complete_story.py --story 60", found[0])
