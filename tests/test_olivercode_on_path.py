@@ -134,13 +134,6 @@ class TestHealth(PathCase):
         line = self.lines(self.health())[0]
         self.assertTrue(line.lstrip().startswith("[FAIL]") and "olivercode install" in line, line)
 
-    def test_a_link_without_a_path_entry_fails_and_names_install(self):
-        self.install()
-        for f in launcher.profile_files():
-            f.unlink()
-        line = self.lines(self.health())[0]
-        self.assertTrue(line.lstrip().startswith("[FAIL]") and "not on the PATH" in line and "olivercode install" in line, line)
-
     def test_the_persons_own_path_line_passes_from_the_daily_job(self):
         own = (
             (".zshrc", 'export PATH="$HOME/.local/bin:$PATH"'),
@@ -162,12 +155,12 @@ class TestHealth(PathCase):
         self.install()
         for f in launcher.profile_files():
             f.unlink()
-        for line in ('# export PATH="$HOME/.local/bin:$PATH"', 'export MANPATH="$HOME/.local/bin:$MANPATH"',
+        for line in ("", '# export PATH="$HOME/.local/bin:$PATH"', 'export MANPATH="$HOME/.local/bin:$MANPATH"',
                      'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin", launcher.BLOCK):
             with self.subTest(line=line):
                 (self.home / ".zshenv").write_text(line + "\n")
                 out = self.lines(self.health())[0]
-                self.assertTrue(out.lstrip().startswith("[FAIL]") and "olivercode install" in out, out)
+                self.assertTrue(out.lstrip().startswith("[FAIL]") and "not on the PATH" in out and "olivercode install" in out, out)
 
     def test_a_path_on_another_checkout_than_the_link_fails(self):
         main, staging = self.home / "main", self.home / "staging"

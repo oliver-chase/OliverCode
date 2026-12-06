@@ -106,27 +106,18 @@ class TestFindings(unittest.TestCase):
         (self.root / "_archive" / "app-backup-1106").mkdir(parents=True)
         self.assertEqual([], placement.findings(self.cfg))
 
-    def test_a_worktree_outside_the_worktree_folder_is_reported(self):
+    def test_a_worktree_is_reported_unless_it_sits_in_a_worktree_folder(self):
         repo = scratch_repo(self.root / "app")
         git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        git(repo, "worktree", "add", "-q", str(self.root / "app-wt"), "-b", "side")
-        kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
-        self.assertIn(("worktree", "app-wt"), kinds)
-
-    def test_a_subagent_worktree_under_the_repos_claude_folder_is_not_reported(self):
-        repo = scratch_repo(self.root / "app")
-        git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        (repo / ".claude" / "worktrees").mkdir(parents=True)
-        git(repo, "worktree", "add", "-q", str(repo / ".claude" / "worktrees" / "agent-1"), "-b", "agent")
-        kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
-        self.assertNotIn(("worktree", "agent-1"), kinds)
-
-    def test_a_worktree_in_the_worktree_folder_passes(self):
-        repo = scratch_repo(self.root / "app")
-        git(repo, "commit", "--allow-empty", "-q", "-m", "x")
-        (self.root / "_worktrees").mkdir()
-        git(repo, "worktree", "add", "-q", str(self.root / "_worktrees" / "app-wt"), "-b", "side")
-        self.assertEqual([], placement.findings(self.cfg))
+        for folder, branch, reported in (
+                (self.root / "app-wt", "side", True),  # beside the repo
+                (repo / ".claude" / "worktrees" / "agent-1", "agent", False),  # a subagent's, under the repo's .claude folder
+                (self.root / "_worktrees" / "wt-in-folder", "folder", False)):
+            with self.subTest(folder=folder):
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                git(repo, "worktree", "add", "-q", str(folder), "-b", branch)
+                kinds = [(f.kind, f.path.name) for f in placement.findings(self.cfg)]
+                self.assertEqual(reported, ("worktree", folder.name) in kinds)
 
     def test_one_reading_reads_the_worktree_list_once_and_outside_it_each_call_reads(self):
         with mock.patch.object(placement, "_read_worktrees", return_value=[]) as read:
@@ -267,16 +258,15 @@ class TestViolation(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual("", self.check(command))
 
-    def test_a_worktree_elsewhere_is_refused_and_names_the_right_path(self):
-        why = self.check("git worktree add /tmp/x -b x")
-        self.assertIn("_worktrees/x", why)  # the folder name, not the absolute path, keeps the message under 200 characters
-
-    def test_a_relative_worktree_beside_the_repo_is_refused(self):
-        self.assertTrue(self.check("git worktree add ../app-wt main"))
-
-    def test_a_clone_into_the_current_folder_outside_the_root_is_refused(self):
-        self.cwd = self.cfg.root.parent / "Downloads"
-        self.assertIn("clone it as r", self.check("git clone https://github.com/o/r.git"))
+    def test_a_checkout_outside_its_home_is_refused_and_names_the_right_path(self):
+        app, downloads = self.cfg.root / "app", self.cfg.root.parent / "Downloads"
+        for folder, command, text in (
+                (app, "git worktree add /tmp/x -b x", "_worktrees/x"),  # the folder name, not the absolute path, keeps the message under 200 characters
+                (app, "git worktree add ../app-wt main", "_worktrees/app-wt"),
+                (downloads, "git clone https://github.com/o/r.git", "clone it as r")):
+            with self.subTest(command=command):
+                self.cwd = folder
+                self.assertIn(text, self.check(command))
 
 
 class TestGuardScript(unittest.TestCase):

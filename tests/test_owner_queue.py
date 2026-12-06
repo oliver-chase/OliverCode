@@ -148,17 +148,15 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.assertIn("Refused", out)
         self.assertEqual([], cmd_owner.items())
 
-    def test_a_step_naming_a_repo_that_ends_in_code_is_queued(self):
-        item = cmd_owner.add("maintain", "branches: OliverCode: 1 unmerged branch(es) older than 24 hours with no worktree: story/594")
-        self.assertEqual("open", item["status"])
-        self.assertEqual(1, len(cmd_owner.items()))
-
     def test_a_keyword_secret_is_refused_whatever_its_case_or_prefix(self):
         for step in ("verification code: 123456", "OTP code: 4411", "passcode: 99182", "api_key=abc123", "my_password: hunter2", "card 4111 1111 1111 1111"):
             with self.assertRaisesRegex(ValueError, "a step never holds a password, card number, key or code"):
                 cmd_owner.add("s1", step)
         self.assertEqual([], cmd_owner.items())
-        self.assertEqual("open", cmd_owner.add("s2", "exit code: 1, code=128, at 1795752229000")["status"])
+        for step in ("exit code: 1, code=128, at 1795752229000",
+                     "branches: OliverCode: 1 unmerged branch(es) older than 24 hours with no worktree: story/594"):
+            self.assertEqual("open", cmd_owner.add("s2", step)["status"])
+        self.assertEqual(2, len(cmd_owner.items()))
 
     def test_a_command_step_still_resumes_with_no_tab_line(self):
         self.run_cmd("add", "--session", "s1", "--step", "Key", "--command", "gh auth login", "--error", "refused")
