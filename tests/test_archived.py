@@ -4,8 +4,6 @@ GitHub is never called: a fake `gh` first on PATH answers from the test, counts 
 real one, and the helper tests inject a runner instead.
 """
 
-import contextlib
-import io
 import json
 import os
 import stat
@@ -136,10 +134,9 @@ class TestEveryCommandSkips(FakeGh):
         self.assertTrue((self.live / ".githooks" / "pre-commit").is_file())
 
     def test_fleet_check_skips_it(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(0, fleet_check.main([str(self.old)]))
-        self.assertEqual("skip old-app: archived on GitHub\n", out.getvalue())
+        code, out = quiet(fleet_check.main, [str(self.old)])
+        self.assertEqual(0, code)
+        self.assertEqual("skip old-app: archived on GitHub\n", out)
 
     def test_backlog_setup_and_the_maintain_walk_skip_it(self):
         with mock.patch.object(cmd_fleet._backlog_setup, "run_setup") as setup:
@@ -148,8 +145,8 @@ class TestEveryCommandSkips(FakeGh):
         setup.assert_not_called()
         self.assertIn("skip old-app: archived on GitHub", out)
         cfg = placement.Config(root=self.fleet, worktrees=self.fleet / "_worktrees", archive=self.fleet / "_archive", watch=[], allow=[])
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(["live-app"], [p.name for p in maintain._repos(cfg)])
+        repos, _ = quiet(maintain._repos, cfg)
+        self.assertEqual(["live-app"], [p.name for p in repos])
 
 
 class TestTheGuard(FakeGh):

@@ -280,10 +280,7 @@ class TestNewRepo(SetupCase):
         project = next(iter(self.fake.projects.values()))
         self.assertEqual("widgets", project["title"])
         self.assertEqual([], kanban.check_baseline(backlog_setup.gh_field_list(project), kanban.load_baseline(), self.config()))
-        config = self.config()
-        self.assertEqual(project["id"], config["projectId"])
         status = self.fake.field(project, "Status")
-        self.assertEqual({o["name"]: o["id"] for o in status["options"]}, config["fields"]["status"]["options"])
         self.assertEqual(["Backlog", "Ready", "In Progress", "QA", "Complete"], [o["name"] for o in status["options"]])
         self.assert_config_matches_board(project)
         self.assertIn("The board matches", self.text)
@@ -405,7 +402,7 @@ class TestExistingBoard(SetupCase):
         self.assertEqual("In Review", self.fake.value_names(project)["five"]["Status"])
 
     def test_an_inherited_config_is_never_read_and_a_dry_run_says_apply_replaces_it(self):
-        self.write_inherited_config()
+        self.write_inherited_config(errorEpic=7)
         self.run_setup(apply=False)
         self.assertIn("other-owner/other-repo's config, inherited", self.text)
         self.assertIn("--apply replaces it", self.text)
@@ -414,6 +411,8 @@ class TestExistingBoard(SetupCase):
         self.run_setup(apply=True)
         self.assertNotEqual("other-owner", self.config()["repoOwner"])
         self.assertNotEqual("PVT_x", self.config()["projectId"])
+        self.assertNotEqual(7, self.config()["errorEpic"])
+        self.assertEqual(1, len(self.fake.issues))
 
     def test_apply_creates_the_owner_action_program_and_security_labels_once(self):
         self.write_inherited_config()
@@ -592,12 +591,6 @@ class TestErrorEpic(SetupCase):
                 self.assertNotIn("errorEpic", self.config())
                 for line in said:
                     self.assertIn(line, self.text)
-
-    def test_an_inherited_config_errorEpic_is_not_carried_over(self):
-        self.write_inherited_config(errorEpic=7)
-        self.assertEqual(0, self.run_setup())
-        self.assertNotEqual(7, self.config()["errorEpic"])
-        self.assertEqual(1, len(self.fake.issues))
 
     def test_a_dry_run_with_an_existing_epic_names_its_number(self):
         number = self.fake.add_issue(self.TITLE)

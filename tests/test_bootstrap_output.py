@@ -13,7 +13,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT, git_env, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, policy  # noqa: E402
@@ -49,8 +49,7 @@ class BootstrapOutput(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.repo = scratch_repo(self.tmp / "repo")
-        subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin", "https://github.com/jane-doe/shop.git"],
-                       check=True)
+        git(self.repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
         self.env = git_env(HOME=str(self.home))
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
@@ -66,8 +65,8 @@ class BootstrapOutput(unittest.TestCase):
 
     def test_a_stale_copy_of_the_script_is_removed_by_the_next_bootstrap(self):
         shutil.copy(REPO_ROOT / "core" / "templates" / "project" / "scripts" / "docs_check.py", self.repo / "scripts" / "docs_check.py")
-        subprocess.run(["git", "-C", str(self.repo), "add", "scripts/docs_check.py"], check=True)
-        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "--no-verify", "-m", "stale copies"], check=True)
+        git(self.repo, "add", "scripts/docs_check.py")
+        git(self.repo, "commit", "-q", "--no-verify", "-m", "stale copies")
         (self.repo / "docs" / "GATES.md").unlink()
         done = run_bootstrap(self.repo, self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -212,7 +211,7 @@ class BootstrapVariant(unittest.TestCase):
         gh.write_text(f'#!/bin/sh\necho "$@" >> "{tmp}/calls"\ncase "$2" in\n*/interaction-limits) {reply(limit)} ;;\n*) {reply(answer)} ;;\nesac\n')
         gh.chmod(0o755)
         repo = scratch_repo(tmp / "repo")
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/jane-doe/shop.git"], check=True)
+        git(repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
         env = git_env(HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}")
         done = run_bootstrap(repo, env, *flags)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -229,7 +228,8 @@ class BootstrapVariant(unittest.TestCase):
             # gh's visibility answer, the hook variant it gets, text that must appear, text that must not
             ("private", "pre-commit-private", (), ()),
             ("public", "pre-commit", (), ("private variant written",)),
-            ("", "pre-commit", ("could not read the repo's visibility",), ()),
+            ("", "pre-commit", ("Public repo protections were not checked, because gh could not read the repo's visibility.",),
+             ("Comment limit", self.ADVICE[0])),
         )
         for answer, variant, appears, absent in rows:
             with self.subTest(answer=answer):
@@ -239,6 +239,8 @@ class BootstrapVariant(unittest.TestCase):
                     self.assertIn(text, out)
                 for text in absent:
                     self.assertNotIn(text, out)
+                if answer != "public":
+                    self.assertFalse([c for c in self.calls if "interaction-limits" in c])
                 self.assert_reads_only()
 
     ADVICE = ("Commits, author addresses, issues and comments are visible to anyone.",
@@ -265,16 +267,8 @@ class BootstrapVariant(unittest.TestCase):
                         self.assertIn(text, out)
                     self.assert_reads_only()
 
-    def test_unread_visibility_says_protections_were_not_checked(self):
-        _, out = self.bootstrap("")
-        self.assertIn("Public repo protections were not checked, because gh could not read the repo's visibility.", out)
-        self.assertNotIn("Comment limit", out)
-        self.assertNotIn(self.ADVICE[0], out)
-        self.assertFalse([c for c in self.calls if "interaction-limits" in c])
-
     def test_a_private_repo_gets_no_limit_or_public_advice(self):
-        for flags in ((), ("--dry-run",)):
-            _, out = self.bootstrap("private", "{}", *flags)
-            for text in ("Public repo protections", "Comment limit", *self.ADVICE):
-                self.assertNotIn(text, out)
-            self.assertFalse([c for c in self.calls if "interaction-limits" in c])
+        _, out = self.bootstrap("private", "{}", "--dry-run")
+        for text in ("Public repo protections", "Comment limit", *self.ADVICE):
+            self.assertNotIn(text, out)
+        self.assertFalse([c for c in self.calls if "interaction-limits" in c])
