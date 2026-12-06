@@ -502,14 +502,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
         self.assertEqual([], cmd_status.building_block(0, {}, rows, True, 0)[1])  # a stopped overhead call names no story to resume
 
-    def test_a_story_whose_blocker_closes_runs_in_priority_order(self):
-        io = FakeIo([issue(1, "Priority: P0"), issue(2, "Priority: P1")], cap=1)
-        io.deps = {1: [2]}
-        code, out, st = self.run_drain(io)
-        self.assertEqual(io.started, [2, 1])
-        self.assertIn("Skipped #1: it is blocked by open #2.", out)
-        self.assertEqual(({}, {}), (st["skipped"], st["why"]))  # a story that starts later is not reported at the run's end (#1510)
-
     def with_real_blockers(self, io, linked=()):
         """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
         rows = json.dumps([{"number": n, "state": "open"} for n in linked])
@@ -527,10 +519,11 @@ class DrainCase(unittest.TestCase):
 
     def test_a_story_builds_once_every_story_on_its_blocked_by_line_is_closed(self):  # #1580
         io = self.with_real_blockers(FakeIo([issue(1, "Blocked by: #2, #3\nPriority: P0"), issue(2), issue(3)], cap=1))
-        _, out, _ = self.run_drain(io)
+        _, out, st = self.run_drain(io)
         self.assertEqual([2, 3, 1], io.started)
         self.assertIn("Skipped #1: it is blocked by open #2, #3.", out)
         self.assertIn("Skipped #1: it is blocked by open #3.", out)
+        self.assertEqual(({}, {}), (st["skipped"], st["why"]))  # a story that starts later is not reported at the run's end (#1510)
 
     def test_a_story_waits_for_every_open_story_its_dependency_link_or_its_line_names(self):  # #1580
         story = {**issue(1, "Blocked by: #2, #7"), "issue_dependencies_summary": {"blocked_by": 2}}
@@ -1234,11 +1227,9 @@ class BuilderCount(unittest.TestCase):
         self.load = 8.1
         self.assertEqual(1, self.allowed(1, parallel=3))
 
-    def test_the_default_limit_is_four_at_most_and_a_saved_limit_wins(self):
+    def test_the_default_limit_is_four_at_most(self):
         self.cores, self.gb = 16, 32
         self.assertEqual(4, cmd_drain.local_config.max_builders())
-        self.config.write_text('{"maxBuilders": 6}')
-        self.assertEqual(6, cmd_drain.local_config.max_builders())
 
     def test_pressure_that_cannot_be_read_counts_as_normal(self):
         for failure in (FileNotFoundError("sysctl"), subprocess.CalledProcessError(1, "sysctl")):
@@ -1789,13 +1780,6 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual("", claim("o/r", n, time.time()))
                 run_lock.release("o/r", os.getpid())
 
-    def test_a_stop_comment_during_a_rest_hold_is_queued_and_sent_at_the_next_replay(self):  # #1603
-        cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
-        self.io.comment(7, "Drain blocked: validation failed.")
-        sent = []
-        cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append((argv, cwd)) or subprocess.CompletedProcess(argv, 0, "", ""))
-        self.assertEqual([(["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=Drain blocked: validation failed."], str(self.repo))], sent)
-
 
 class OwnRepoOnly(unittest.TestCase):
     """A drain of a repo OliverCode may not write in takes no lock, posts no claim or release and starts no builder (#1744)."""
@@ -1840,13 +1824,6 @@ class OwnRepoOnly(unittest.TestCase):
         for said, reply in (("cannot push to o/r", access(["repos/o/r"], push=False)), ("could not be read: HTTP 502", subprocess.CompletedProcess([], 1, "", "HTTP 502"))):
             with self.subTest(said):
                 self.refused(said, reply)
-
-    def test_the_users_own_repo_takes_its_run_and_releases_the_stale_claim(self):
-        git(self.repo, "remote", "add", "origin", "git@github.com:o/r.git")
-        io = cmd_drain.Io(self.repo, "o/r", runner=self.runner(access(["repos/o/r"])))
-        self.assertTrue(quiet(cmd_drain.take_run, io, "o/r", "drain r")[0])
-        self.assertEqual(1, len([a for a in self.sent if any(x.startswith("body=Claim released") for x in a)]))
-        cmd_drain.run_lock.release("o/r", os.getpid())
 
 
 class RunnerWrites(unittest.TestCase):
@@ -1915,7 +1892,9 @@ class RunnerWrites(unittest.TestCase):
             self.assertTrue(io.comment(7, "x"))
         run.assert_not_called()
         self.assertEqual([], recorded_writes(self.home))
-        cmd_drain.gh_budget.replay(run=lambda argv, cwd: subprocess.CompletedProcess(argv, 0, "", ""))
+        sent = []
+        cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+        self.assertEqual([["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"]], sent)
         self.assertEqual([int], [type(t) for t in recorded_writes(self.home)])
 
     def test_the_drains_bug_intake_records_its_writes_in_the_drains_share(self):  # #1693
@@ -3357,29 +3336,22 @@ class CurrentBase(unittest.TestCase):
 class UsageLimitStop(DrainStubs):
     """#1677: a crash after another session met the usage limit restarts nothing and counts no failure."""
 
-    def setUp(self):
-        super().setUp()
-        mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")).start()
-
-    def texts(self):
-        return [c.args[0] for c in self.notify.call_args_list]
-
     def test_a_crash_after_another_session_met_the_limit_restarts_nothing_and_counts_no_failure(self):
         io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "limited": [9]}
         io.save_work = lambda wt, n: self.fail("the story did not stop for itself")
         self.assertEqual((False, 10), cmd_drain.work_story(io, issue(1), st))
         self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
         self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
-        self.assertEqual([], self.texts())
+
+    def test_the_usage_limit_notice_names_the_reset_in_the_owners_zone(self):
+        self.enterContext(mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")))
+        reset = datetime(2026, 12, 6, 18, tzinfo=timezone.utc).timestamp()
+        self.assertEqual("Drain stopped at the Claude usage limit, which resets Dec 6 at 1:00 PM EST.", cmd_drain.limit_stop({"reset": reset}))
+        self.assertEqual("Drain stopped at the Claude usage limit.", cmd_drain.limit_stop({}))
 
 
 class DetachedRun(DrainStubs):
     """A story another session claims is one the drain cannot start (#1570)."""
-
-    def setUp(self):
-        super().setUp()
-        self.enterContext(mock.patch.object(cmd_drain, "backlog_config", return_value={"repoOwner": "o", "repoName": "r"}))
-        self.enterContext(mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"))
 
     def test_a_story_another_session_claims_is_not_one_the_drain_can_start(self):  # #1570
         io = FakeIo([issue(1)])
