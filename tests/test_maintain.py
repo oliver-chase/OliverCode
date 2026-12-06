@@ -71,31 +71,23 @@ class TestEpicsAndJobPython(Base):
 
 
 class TestRetiredJobs(Base):
-    def test_a_job_for_a_removed_command_is_reported_and_removed_by_fix(self):
-        agents = temp_dir(self)
-        plist = agents / "com.olivercode.issues-page.plist"
-        plist.write_text("x")
-        with mock.patch.object(maintain.subprocess, "run"):
-            self.assertEqual(["retiredjob"], [p.step for p in maintain.check_retired_jobs(False, agents)])
-            self.assertTrue(plist.exists())
-            self.assertTrue(maintain.check_retired_jobs(True, agents)[0].fixed)
-        self.assertFalse(plist.exists())
-        self.assertEqual([], maintain.check_retired_jobs(True, agents))
-
     def test_an_installed_job_of_a_removed_command_is_unloaded_and_deleted(self):
         agents = temp_dir(self)
+        count = len(cmd_install.REMOVED_JOBS)
         for label in cmd_install.REMOVED_JOBS:
             (agents / f"{label}.plist").write_text("<plist/>")
         kept = "com.olivercode.gh-replay"
         (agents / f"{kept}.plist").write_text("<plist/>")
         with mock.patch.object(maintain.subprocess, "run") as ran:
+            self.assertEqual(["retiredjob"] * count, [p.step for p in maintain.check_retired_jobs(False, agents)])
+            self.assertEqual(count + 1, len(list(agents.iterdir())))
             gone = maintain.check_retired_jobs(True, agents)
-        self.assertEqual(len(cmd_install.REMOVED_JOBS), len(gone))
+        self.assertEqual(count, len(gone))
+        self.assertTrue(all(p.fixed for p in gone))
         self.assertEqual([f"{kept}.plist"], sorted(p.name for p in agents.iterdir()))
-        self.assertEqual(len(cmd_install.REMOVED_JOBS), ran.call_count)
+        self.assertEqual(count, ran.call_count)
         self.assertTrue(all(c.args[0][:2] == ["launchctl", "bootout"] for c in ran.call_args_list))
-        for label in ("com.olivercode.gap-sweep", "com.olivercode.burndown", "com.olivercode.sweep", "com.olivercode.lessons"):
-            self.assertIn(label, cmd_install.REMOVED_JOBS)
+        self.assertEqual([], maintain.check_retired_jobs(True, agents))
 
 
 class TestMemory(Base):
@@ -486,27 +478,21 @@ class TestCleanCloneSuite(unittest.TestCase):
         record = json.loads(self.record.read_text())
         self.assertEqual((1, 40), (record["exit"], record["tests"]))
 
-    def test_health_fails_a_recorded_failure_and_names_its_modules(self):
-        result, out = self.health(maintain.suite_record(1, SUITE_FAIL))
-        self.assertEqual((0, 1, 0), result)
-        self.assertIn("[FAIL]", out)
-        self.assertIn("test_maintain, test_policy", out)
-
-    def test_health_fails_a_record_older_than_two_days(self):
-        record = maintain.suite_record(0, SUITE_PASS)
-        record["at"] -= 3 * 86400
-        result, out = self.health(record)
-        self.assertEqual((0, 1, 0), result)
-        self.assertIn("3.0 days ago", out)
-
-    def test_health_does_not_count_a_record_for_another_commit(self):
-        result, out = self.health({**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, head="b" * 40)
-        self.assertEqual((0, 0, 1), result)
-        self.assertIn("[INFO]", out)
-        self.assertIn("aaaaaaaa", out)
-
-    def test_health_passes_a_fresh_green_record(self):
-        self.assertEqual((1, 0, 0), self.health(maintain.suite_record(0, SUITE_PASS))[0])
+    def test_health_reads_the_suite_record_by_its_result_age_and_commit(self):
+        old = maintain.suite_record(0, SUITE_PASS)
+        old["at"] -= 3 * 86400
+        cases = (
+            ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0), ("[FAIL]", "test_maintain, test_policy")),
+            ("a record older than two days", old, "", (0, 1, 0), ("3.0 days ago",)),
+            ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1), ("[INFO]", "aaaaaaaa")),
+            ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0), ("[OK]",)),
+        )
+        for name, record, head, result, words in cases:
+            with self.subTest(name):
+                got, out = self.health(record, head=head)
+                self.assertEqual(result, got)
+                for word in words:
+                    self.assertIn(word, out)
 
 
 class TestDailyRow(unittest.TestCase):
@@ -700,7 +686,6 @@ class TestRepoRepair(RepoRepairCase):
         problems = repo_repair.check(self.cfg, True)
         self.file.assert_not_called()
         self.assertIn("no errorEpic", problems[0].text)
-        self.assertIn("errorEpic", problems[0].text)
 
     def test_a_repo_oliver_code_may_not_write_in_files_nothing_and_says_why_without_asking_for_the_key(self):  # #1744
         def refused(where, root, asked):

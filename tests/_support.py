@@ -118,6 +118,12 @@ def git(repo, *args, check=True):
                           capture_output=True, text=True)
 
 
+def commit_paths(repo, message, *paths):
+    """Stage PATHS, every file when none is given, and commit them."""
+    git(repo, "add", *(paths or ["-A"]))
+    git(repo, "commit", "-q", "--no-verify", "-m", message)
+
+
 def scratch_repo(path, *, bare=False, branch=None, identity=True):
     """Make a git repo at `path` that no machine setting can change, and return the path.
 

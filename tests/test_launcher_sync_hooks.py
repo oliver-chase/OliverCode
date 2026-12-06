@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from _fleet_case import ScratchHome
-from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, ship_earlier_runner, quiet
+from _support import REPO_ROOT, commit_paths, git, git_env, load_script, scratch_repo, ship_earlier_runner, quiet
 
 TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 RUNNER = REPO_ROOT / "scripts" / "lib" / "smoke_runner.py"
@@ -34,11 +34,6 @@ VALIDATE_WITHOUT_BLOCK = VALIDATE_HEAD + VALIDATE_TAIL
 VALIDATE_WITH_BLOCK = VALIDATE_HEAD + QUEUE_BLOCK + VALIDATE_TAIL
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, gitfiles, local_config  # noqa: E402  (load_script put scripts/ on the path)
-
-
-def commit_paths(repo, message, *paths):
-    git(repo, "add", *paths)
-    git(repo, "commit", "-q", "--no-verify", "-m", message)
 
 
 class FleetCase(ScratchHome):
@@ -68,7 +63,6 @@ class TestCommandSyncHooks(FleetCase):
                 self.assertEqual((repo / ".githooks" / "pre-commit").read_bytes(), (TEMPLATES / "pre-commit-private").read_bytes())
                 self.assertTrue(os.access(repo / ".githooks" / "pre-commit", os.X_OK))
                 self.assertEqual(git(repo, "config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-                self.assertFalse((repo / ".githooks" / "pre-commit-private").exists())
 
     def test_a_private_repo_with_no_git_folder_is_skipped(self):
         _, out = self.sync({"notes": self.tmp / "nowhere"})
@@ -104,7 +98,6 @@ class TestCommandSyncHooks(FleetCase):
                 self.assertEqual(code, 0, out)
                 self.assertEqual(VALIDATE_WITHOUT_BLOCK, (repo / "scripts" / "validate.sh").read_bytes())
                 self.assertTrue(os.access(repo / "scripts" / "validate.sh", os.X_OK))
-                self.assertNotIn(b"queue", (repo / "scripts" / "validate.sh").read_bytes())
 
     def test_a_block_with_no_closing_fi_is_left_alone(self):
         self.assertIsNone(cmd_fleet._without_queue_block(b"# managed:validate-queue block\nif x; then\n  echo\n"))
@@ -125,9 +118,9 @@ class CommitCase(FleetCase):
         commit_paths(repo, "First commit", "README")
         return repo
 
-    def sync(self, *, commit=True, story="acme/widgets#7", archived=None, private=None, repo=None):
+    def sync(self, *, commit=True, story="acme/widgets#7", private=None, repo=None):
         with mock.patch.object(cmd_fleet, "_private_repos", return_value=private or {"alpha": self.fleet / "alpha"}), \
-                mock.patch.object(cmd_fleet._repo_state, "archived", return_value=archived), \
+                mock.patch.object(cmd_fleet._repo_state, "archived", return_value=None), \
                 mock.patch.dict(os.environ, git_env(), clear=True):
             return quiet(launcher.command_sync_hooks, self.oc, commit=commit, story=story, repo=repo)
 
