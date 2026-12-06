@@ -27,7 +27,7 @@ resolve_launcher() {
 }
 LAUNCHER="$(resolve_launcher)"
 REMOTE="${1:-}"   # git passes the remote's name, or the URL when the push names one
-PUSH_INPUT="$(cat)"
+PUSH_INPUT="$(awk -v z="$ZERO_SHA" '$2 != z')"   # a deleted ref (local sha all zeros) is the clean-up Gate 0 wants, so no gate reads it
 VIOLATIONS=0
 
 {{SECRET_PATTERNS}}
@@ -43,12 +43,12 @@ push_range() {
   fi
 }
 DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
+DEFAULT_SHAS=""
 echo "[pre-push] Gate 0/5: only the default branch is pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
-  [ "$local_sha" = "$ZERO_SHA" ] && continue    # deleting a ref is the clean-up this gate wants
   case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
-  case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") continue ;; esac
+  case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") DEFAULT_SHAS="$DEFAULT_SHAS $local_sha"; continue ;; esac
   if [ "${ALLOW_BRANCH_PUSH:-}" = "1" ]; then
     echo "  ALLOW_BRANCH_PUSH=1 used: $remote_ref pushed on purpose."
     continue
@@ -66,7 +66,6 @@ fi
 echo "[pre-push] Gate 1/5: force-push / history-rewrite check..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
-  [ "$local_sha" = "$ZERO_SHA" ] && continue    # deleting a ref -- nothing to check
   [ "$remote_sha" = "$ZERO_SHA" ] && continue   # new ref -- nothing to rewrite
   git cat-file -e "$remote_sha^{commit}" 2>/dev/null || continue   # a remote commit this clone lacks: git reports the non-fast-forward itself, and gate 2 still scans
   if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
@@ -87,7 +86,6 @@ echo "  Gate 1 passed."
 echo "[pre-push] Gate 2/5: Secret scan on every commit being pushed..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
-  [ "$local_sha" = "$ZERO_SHA" ] && continue
   # --cc shows the lines a merge commit itself adds, which plain -p leaves out. --no-color, --no-ext-diff and --text keep
   # a color.ui, diff driver or -diff setting from changing the text the patterns read.
   LOG=(git log -p --cc --no-color --no-ext-diff --text --format=)
@@ -122,7 +120,6 @@ echo "  Gate 2 passed."
 echo "[pre-push] Gate 3/5: no commit whose subject starts with WIP..."
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
-  [ "$local_sha" = "$ZERO_SHA" ] && continue
   push_range "$local_sha" "$remote_sha"
   SUBJECTS="$(git log --format='%h %s' "${RANGE[@]}" -- 2>/dev/null || true)"
   HIT="$(printf '%s\n' "$SUBJECTS" | grep -E '^[0-9a-f]+ [Ww][Ii][Pp]([^A-Za-z0-9]|$)' || true)"
@@ -144,13 +141,11 @@ else
   # The publicAddresses list as each pushed commit holds it.
   PUBLIC_ADDRESSES="$(while read -r local_ref local_sha remote_ref remote_sha; do
       [ -z "$local_ref" ] && continue
-      [ "$local_sha" = "$ZERO_SHA" ] && continue
       gate_list docs/PII-GATE.json publicAddresses "$local_sha"
     done <<< "$PUSH_INPUT")"
   # Every remote's tracking refs count, because a commit any remote holds is already published.
   HITS="$(while read -r local_ref local_sha remote_ref remote_sha; do
       [ -z "$local_ref" ] && continue
-      [ "$local_sha" = "$ZERO_SHA" ] && continue
       held=""   # the commit the remote has for this ref, when this clone holds it
       if [ "$remote_sha" != "$ZERO_SHA" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then held="$remote_sha"; fi
       git log --format='%ae%x09%an%x09%h%x09author%n%ce%x09%cn%x09%h%x09committer' "$local_sha" --not --remotes $held -- 2>/dev/null || true
@@ -167,13 +162,7 @@ else
   echo "  Gate 4 passed."
 fi
 echo "[pre-push] Gate 5/5: passing validation on record for a push to the default branch..."
-PUSH_DEFAULT_REFS=0
-while read -r local_ref local_sha remote_ref remote_sha; do
-  [ -z "$local_ref" ] && continue
-  [ "$local_sha" = "$ZERO_SHA" ] && continue
-  case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") PUSH_DEFAULT_REFS=$((PUSH_DEFAULT_REFS + 1)) ;; esac
-done <<< "$PUSH_INPUT"
-if [ "$PUSH_DEFAULT_REFS" -eq 0 ]; then
+if [ -z "$DEFAULT_SHAS" ]; then
   echo "  Gate 5 not needed (no push to the default branch)."
 elif [ ! -x "$LAUNCHER" ]; then
   echo "  BLOCKED: no olivercode launcher resolves, so Gate 5 cannot check for a passing validation."
@@ -182,12 +171,9 @@ elif [ ! -x "$LAUNCHER" ]; then
   echo "PUSH BLOCKED: the launcher is missing."
   exit 1
 else
-  while read -r local_ref local_sha remote_ref remote_sha; do
-    [ -z "$local_ref" ] && continue
-    [ "$local_sha" = "$ZERO_SHA" ] && continue
-    case "$remote_ref" in refs/heads/main|refs/heads/master|"refs/heads/${DEFAULT_BRANCH:-main}") ;; *) continue ;; esac
-    "$LAUNCHER" validated check "$local_sha" || VIOLATIONS=$((VIOLATIONS + 1))
-  done <<< "$PUSH_INPUT"
+  for sha in $DEFAULT_SHAS; do
+    "$LAUNCHER" validated check "$sha" || VIOLATIONS=$((VIOLATIONS + 1))
+  done
   if [ $VIOLATIONS -gt 0 ]; then
     echo "PUSH BLOCKED: no passing full validation on record for the tree pushed to the default branch."
     exit 1

@@ -1,13 +1,4 @@
-# OWNER-ID-1. A shipped file cannot name the people or accounts behind the repo. The gate derives
-# the identifiers itself, so no hand-kept list exists: the full names, matched as one phrase, and the
-# email local parts of `git log` authors, the owner segment of the origin remote, and the string values of the account, shop, store, handle,
-# username, owner, brand and seller keys in the config files that docs/IDENTIFIER-GATE.json lists under "configGlobs". Each is
-# lowercased, kept at 5 characters or more, and matched on whole words, so a short name never matches
-# inside a longer word. Generic authors (noreply addresses, bots, Claude, GitHub) are ignored.
-#
-# Every staged file is scanned, markdown and tests included, except local data: the built-in
-# paths below, which are fixed in this gate, and the "localData" globs in docs/IDENTIFIER-GATE.json,
-# whose reasons are recorded there for readers. Fewer than one derivable identifier skips the gate.
+# OWNER-ID-1. A shipped file cannot name the people or accounts behind the repo; docs/GATES.md, section Owner identifiers, says how the gate works.
 echo "[pre-commit] Gate {{N}}/{{TOTAL}}: Owner identifiers..."
 ID_LIST="$(mktemp "${TMPDIR:-/tmp}/oc-identifiers.XXXXXX")"
 trap 'rc=$?; rm -f "$ID_LIST"; log_failure $rc' EXIT

@@ -86,7 +86,6 @@ names_a_commit() {
       *) break ;;
     esac
   done
-  case "$SUBJECT" in "Revert "*) ;; *) [ "$target" != "$SUBJECT" ] || return 1 ;; esac
   # A fixup, squash or amend subject names its target by subject. A revert names its commit by hash, as git writes it.
   case "$SUBJECT" in "Revert "*) ;; *) git log --format=%s 2>/dev/null | grep -qxF -- "$target" && return 0 ;; esac
   sha="$(printf '%s\n' "$MESSAGE" | sed -n 's/^This reverts commit \([0-9a-f]\{7,40\}\).*/\1/p' | head -1)"
@@ -95,11 +94,8 @@ names_a_commit() {
 case "$SUBJECT" in
   "Revert "*|"fixup! "*|"squash! "*|"amend! "*) if names_a_commit; then EXEMPT_STORY=1; fi ;;
 esac
-if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
-    && [ -z "$(staged_code)" ]; then
-  [ "$BLOCK_COUNT" -eq 0 ]; exit
-fi
-if ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+if { git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && [ -z "$(staged_code)" ]; } \
+    || ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
   [ "$BLOCK_COUNT" -eq 0 ]; exit
 fi
 
