@@ -26,7 +26,7 @@ Health checks its requirements on every adopted repo, which holds `QUALITY_BASEL
 
 ## What repairs itself
 
-The setting `dailyRepoChanges` in `olivercode.local.json` is off by default, and then the report names what daily maintenance would have done and the setting. Set to `true`, it turns on the fast-forward, repair commits and repair story below (`docs/REFERENCE.md`, "What daily maintenance changes when you turn it on").
+The setting `dailyRepoChanges` in `olivercode.local.json` is off by default, and then the report names what daily maintenance would have done and the setting. Set to `true`, it turns on the repairs that `docs/REFERENCE.md` lists under "What daily maintenance changes when you turn it on".
 
 Daily maintenance first fast-forwards a clean checkout of each adopted repo. It stays where it is, with no setup, hook or runner commit, when the incoming commits would drop a named check from a file under `.githooks`, remove such a file, take away its executable bit, make it a link or change it so that it cannot be compared. A removed `pre-commit-private` is compared with the incoming `pre-commit`. The report names each loss and the `git -C PATH pull --ff-only` command that accepts it.
 
