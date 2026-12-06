@@ -375,7 +375,7 @@ class GroomIo(test_drain.SettleIo):
     def write(self, args):
         self.writes.append(args)
         n = int(args[3].rsplit("/", 1)[1])
-        for flag, pair in zip(args[4::2], args[5::2]):
+        for pair in args[5::2]:
             key, _, value = pair.partition("=")
             if key == "body":
                 self.by(n)["body"] = value

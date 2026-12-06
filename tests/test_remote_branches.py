@@ -77,7 +77,7 @@ class CleanRemoteBranches(RemoteCase):
 
 
 class CleanRemoteBranchesQAFixes(RemoteCase):
-    """Cold-QA fixes: a default branch named other than main, a branch that moves on origin mid-run, and a branch already gone."""
+    """A default branch named other than main, a branch that moves on origin mid-run, and a branch already gone."""
 
     def make_trunk_default(self):
         git(self.work, "push", "-q", "origin", "main:refs/heads/trunk")
@@ -90,10 +90,6 @@ class CleanRemoteBranchesQAFixes(RemoteCase):
         lines = placement.remote_branches(self.cfg, apply=False)
         self.assertTrue(any("origin/story/done" in line for line in lines))
         self.assertFalse(any(line.startswith("REMOVE work: origin/trunk") for line in lines))
-
-    def test_apply_deletes_merged_branches_on_a_trunk_default_and_keeps_trunk(self):
-        self.make_trunk_default()
-        push_branch(self.work, "story/done", merged=True)
         placement.remote_branches(self.cfg, apply=True)
         remaining = origin_branches(self.origin)
         self.assertNotIn("story/done", remaining)

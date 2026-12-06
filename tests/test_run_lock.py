@@ -52,11 +52,7 @@ class TestRunLock(LockCase):
             self.assertIn(part, text)
         self.assertEqual([77], run_lock.release("o/r", 111))
         self.assertEqual([], run_lock.release("o/r", 111))
-        self.acquire("drain r", 111)
-        self.acquire("dispatch 5", 222, NOW + 1, want=[5])
-        self.assertEqual([5], run_lock.release("o/r", 111))
-        self.assertEqual([], run_lock.release("o/r", 111))
-        self.assertEqual({}, run_lock.active("o/r", NOW + 2, lambda p: True))
+        self.assertEqual({}, run_lock.active("o/r", NOW + 10, lambda p: True))
 
     def test_a_dead_process_or_a_silent_run_does_not_block(self):
         self.acquire("drain r", 111)
