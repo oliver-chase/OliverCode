@@ -5,13 +5,13 @@ description: "The one audit for anything: a repo, suite, skill family, docs, com
 
 # Audit
 
-An audit tells the owner what a target is meant to be, what it is today and what to change, with every claim checked against the files. Every route runs the same procedure and writes the same report, and a whole repo then stops at the report and the filed issues, and goes on to done (`references/done.md`) only on "audit and fix". Script paths start at `$OC/skills/audit/scripts`. It runs alone, and filing needs the backlog skill beside it.
+An audit tells the owner what a target is meant to be, what it is today and what to change, with every claim checked against the files. Every route runs the same procedure and writes the same report, and a whole repo then goes on to step 9 unless the owner says "report only". Any other target stops at the report and the filed issues, and goes on to done (`references/done.md`) only on "audit and fix". Script paths start at `$OC/skills/audit/scripts`. It runs alone, and filing needs the backlog skill beside it.
 
 ## Opening message
 
 Send this first, in one turn, exactly as written, with no other line. A request that names its target (a repo, skill, skills or docs folder, commit range or plan file) skips it and audits that target.
 
-> I read every line of what you point me at, check it against twelve lenses, the design lens and test necessity (autonomy and user flow, self-containment, accuracy, one home per concept, over-engineering and unused parts, cost in use, voice, documentation coverage, functionality gaps, portability and sharing, old versions, script candidates), verify each finding, and file every one in your backlog with a priority. On a whole repo I stop there, and you run the backlog yourself. Say "audit and fix" and I fix them too.
+> I read every line of what you point me at, check it against twelve lenses, the design lens and test necessity (autonomy and user flow, self-containment, accuracy, one home per concept, over-engineering and unused parts, cost in use, voice, documentation coverage, functionality gaps, portability and sharing, old versions, script candidates), verify each finding, and file every one in your backlog with a priority. On a whole repo I fix them too, run them to zero and audit again. Say "report only" to stop at the filed issues.
 >
 > You can answer in any of these ways:
 > 1. Say "audit this" inside a repo, and I will audit the whole repo.
@@ -63,8 +63,9 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 - **P2.** Everything else. It is filed and fixed last, and never dropped
 
 8. **System map.** A whole-repo audit also rewrites `docs/SYSTEM-MAP.md` in the audit's worktree, per "The system map" in `references/system.md`. Run it before step 7, so the ledger and the map land in one commit
+9. **Zero, then again.** A whole repo only, once the report and every issue are filed. Start a heads down run on the repo as the backlog skill's Heads down section says, with no hours or cap set. It ends only when open issues are 0, or each open issue left is an owner question with its yes or no. Only at 0, audit the repo again with fresh readers, aiming at the smallest test suite that keeps every function and every safety check, and judge each test cut by `references/system.md`. Repeat until a pass files nothing new.
 
-Fix nothing during the audit itself. The exceptions: the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. The audit stops at the report and the filed issues unless the owner says "audit and fix". A request to report only skips the to-done phase. Once the report and every issue are filed, the to-done phase starts only on "audit and fix" (`references/done.md`).
+Fix nothing during the audit itself. The exceptions: the whole-target route's step 9, which runs the stories to zero, the whole-target route's to-done phase, which runs the stories in order (`references/done.md`), the changes route, which fixes its findings before the commit, and the plan route, which appends its findings to the plan. A whole repo runs step 9 once the report and every issue are filed, unless the owner says "report only". Any other target stops at the report and the filed issues unless the owner says "audit and fix", and then the to-done phase starts (`references/done.md`).
 
 ## The report
 

@@ -37,6 +37,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 - Judge the shape, which no reviewer sees from one slice: name each small skill that its nearest neighbor could absorb, and what a core with add-ons off by default would hold. For every gate, check, rule and audit, name what it produces, the file that enforces it and any other part that does the same job; a rule with no enforcing file, or two parts with one job, is a finding in "Engine parts to cut or merge" and is filed
 - Write each lens's opening sentence for the owner before its table: what the lens's findings mean and the next step, in one or two sentences
 - Run the cut pass in `cut.md` on the whole target in the same run, and file every cut it confirms. Its rows fill the Cuts and simplifications section, which ends with the measured ceiling
+- A finding that proposes cutting a test names the kept test that makes the same assertion. Its mutation check (`SKILL.md` step 4) must show that kept test fails on what the cut test caught. A cut with no kept test named is dropped, and one whose check cannot run within the cap of 10 mutations goes to the owner as one yes or no question
 
 ## The system map
 
