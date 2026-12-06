@@ -72,8 +72,7 @@ def check_all(repo_root: Path) -> list[str]:
         except (OSError, UnicodeDecodeError):
             continue
         for number, line in enumerate(text.splitlines(), 1):
-            match = pattern.search(line)
-            if match:
+            if pattern.search(line):
                 failures.append(
                     f"{rel}:{number} names another fleet repo; "
                     "use a generic name or move the file out of the tracked tree"

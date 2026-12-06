@@ -101,11 +101,14 @@ def _guard():
     return SimpleNamespace(_step_writes=_step_writes, spends_points=spends_points)
 
 
+def _rate_limit(jq: str) -> list[str]:
+    """The fields JQ picks from `gh api rate_limit`, which costs nothing."""
+    return subprocess.run(["gh", "api", "rate_limit", "--jq", jq], capture_output=True, text=True, timeout=5, check=True).stdout.split()
+
+
 def _fetch_rates() -> dict:
-    """The account's REST and GraphQL budgets from `gh api rate_limit`, which costs nothing."""
-    out = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                          ".resources|[.core.remaining,.core.reset,.graphql.remaining,.graphql.reset]|@tsv"],
-                         capture_output=True, text=True, timeout=5, check=True).stdout.split()
+    """The account's REST and GraphQL budgets."""
+    out = _rate_limit(".resources|[.core.remaining,.core.reset,.graphql.remaining,.graphql.reset]|@tsv")
     return {"rest": {"remaining": int(out[0]), "reset": int(out[1])}, "graphql": {"remaining": int(out[2]), "reset": int(out[3])}}
 
 
@@ -415,9 +418,7 @@ def reserve_call(now: float | None = None) -> str:
 
 def _fetch_points() -> dict:
     """GraphQL points left and their reset, plus the REST (core) requests left. Reading the rate limit costs nothing."""
-    out = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                          "[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining,.resources.graphql.limit]|@tsv"],
-                         capture_output=True, text=True, timeout=5, check=True).stdout.split()
+    out = _rate_limit("[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining,.resources.graphql.limit]|@tsv")
     return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2]), "limit": int(out[3])}
 
 
@@ -514,10 +515,6 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
         pass
 
 
-def _spends_graphql(command: str) -> bool:
-    return _guard().spends_points(command)
-
-
 def note_after(key: str, session: str, command: str, fetch=None, now: float | None = None) -> None:
     """Log what a finished gh call spent: the drop in REST requests since note_before, and the drop in GraphQL points only when the
     command spends points. A REST command is charged no points, so a drain's spend in the same window is not its. GitHub answers from
@@ -536,7 +533,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
             return
         # shortcut: a call whose two readings come from different counters is uncounted, upgrade when GitHub names the counter that answers
         same = before.get("reset") == left.get("reset")
-        points = max(0, before["remaining"] - left["remaining"]) if same and _spends_graphql(command) else 0
+        points = max(0, before["remaining"] - left["remaining"]) if same and _guard().spends_points(command) else 0
         rest = max(0, before["rest"] - left["rest"]) if same and before.get("rest") is not None and left.get("rest") is not None else 0
         row = {"t": now, "session": session, "cmd": " ".join(command.split())[:60], "points": points, "rest": rest}
         log = home() / COST_LOG

@@ -10,7 +10,6 @@ higher one fails. Growth stops and a trim never has to be forced. The owner rais
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -19,13 +18,7 @@ from lib.local_config import claude_dir
 
 
 def loaded_files() -> list[Path]:
-    files = [claude_dir() / "CLAUDE.md", claude_dir() / "VOICE.md"]
-    seen, out = set(), []
-    for f in files:
-        if f.is_file() and f.resolve() not in seen:
-            seen.add(f.resolve())
-            out.append(f)
-    return out
+    return [f for f in (claude_dir() / "CLAUDE.md", claude_dir() / "VOICE.md") if f.is_file()]
 
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---", re.S)
@@ -52,7 +45,7 @@ def skill_files() -> list[Path]:
 
 
 def record_path() -> Path:
-    return Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / "context-words.json"
+    return failure_log.home_path() / "context-words.json"
 
 
 def budget() -> int | None:

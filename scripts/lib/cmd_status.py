@@ -513,9 +513,8 @@ def _text(value, limit: int | None = 160) -> str:
     return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
 
 
-def _story_line(row: dict, closed: bool = False) -> str:
-    tag = f" ({str(row.get('closed_at'))[:10]})" if closed else ""
-    return f"- {open_issues.priority(row) + ' ' if not closed and open_issues.priority(row) else ''}#{row.get('number')} {_text(row.get('title'), 90)}{tag}"
+def _story_line(row: dict) -> str:
+    return f"- {open_issues.priority(row) + ' ' if open_issues.priority(row) else ''}#{row.get('number')} {_text(row.get('title'), 90)}"
 
 
 def kept_file_lines(path: Path) -> list[str]:
