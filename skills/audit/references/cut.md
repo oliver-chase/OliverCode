@@ -1,6 +1,6 @@
 # The cut pass
 
-Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with or without OliverCode's backlog. It reports and files; it removes nothing unless the owner says "audit and fix". It loads `lenses.md` lens 5 for test necessity and the protections rule.
+Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with or without OliverCode's backlog. It reports and files; it removes nothing unless the owner says "audit and fix". It loads `lenses.md` lens 5 for test necessity and the protections rule. A cut never removes a feature that has evidence of use. It runs beside the sweep and the leftovers check, which find dead code, old versions and unused parts.
 
 1. **Start size.** Run `olivercode limits check --root DIR` and count the tests. Open the report with both numbers.
 2. **Four usage checks.** Count the evidence a person can check, never a guess.
@@ -10,7 +10,12 @@ Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with
    - *A job written for a flow a later one replaced.* For each job or command that writes, check where it writes against today's rule.
 3. **History of the largest modules.** Read the history (`git log --follow -p`) of each of the largest modules for a path a later story took over and left in place: a return, a one-time cleanup or a measurement with no caller that still needs it.
 4. **Same job twice.** Read functions, commands and settings that do the same job. Name the pair and the one to keep.
-5. **Tests, one at a time.** Judge every test on its own. Cut a test whole when it repeats a named test or checks wording, a constant or argument parsing, and name the kept test that covers the repeat. Keep a test you are unsure of.
-6. **Confirm each sign** in the code (grep for callers, rerun the command) before reporting it. A sign that fails the check is dropped.
-7. **Report.** One row per cut: file and lines, evidence a person can check, lines removed, and safe or the owner's call. End with the size expected once every cut lands.
-8. **File.** A cut only the owner can judge (a working feature with no evidence of use) is filed in Backlog with its evidence and one yes or no question. Leave alone a feature with evidence of use and anything that protects against lost work.
+5. **Measure test mass.** Run `python3 $OC/skills/audit/scripts/cut_measure.py REPO`. It prints each test file's lines, tests, repeated lines (lines of 25 or more characters used again), text-only tests, document-reading tests and longest test, then net new tests per commit and burst modules. Those rows pick the work in steps 6 to 8.
+6. **Overlap screen.** Run `python3 $OC/skills/audit/scripts/test_overlap.py MODULE` on each test module with repeated lines or text-only tests. It lists each test whose covered lines every other test also covers. Judge every test it lists.
+7. **Judge each flagged test by reading it.** Read the test in full. Cut it only when a kept test makes the same assertion, and name that test. Overlap alone never cuts a test. Keep a test you are unsure of, and keep a documented entry point or add-on hook that looks uncalled when its addon.json or the docs name it. In the 5 Dec 2026 cut, reading kept 162 of 176 and 78 of 79 flagged tests, so a flag is a question, not an answer.
+8. **Check ten cuts.** Sample ten of the judged cuts, or all of them when there are fewer. For each, remove the guarded code in a scratch copy and run the kept test that makes the same assertion: it must fail, or the cut is dropped. Run them one at a time, and only while `python3 $OC/skills/audit/scripts/load_guard.py` prints `mutations: yes`.
+9. **Test rule.** A cut edits or removes existing tests. A new test is written only when no existing test covers behavior a cut keeps.
+10. **Confirm each sign** in the code (grep for callers, rerun the command) before reporting it. A sign that fails the check is dropped.
+11. **Report.** One row per cut: file and lines, evidence a person can check, lines removed, and safe or the owner's call. End with the size expected once every cut lands and the measured ceiling: the sum of repeated lines from step 5, in lines and as a percent of all test lines measured.
+12. **File.** File every finding when it is confirmed, not at the end. Make one fold story per test file with 50 or more repeated lines, and one story for the text-only tests. A cut only the owner can judge (a working feature with no evidence of use, or a module built in a burst from step 5, with its use count since) is filed in Backlog with its evidence and one yes or no question. Leave alone a feature with evidence of use and anything that protects against lost work.
+13. **Rerun.** Once the stories land, run the pass again from step 1 until the ceiling is reached.
