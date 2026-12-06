@@ -29,14 +29,6 @@ class HealthBase(unittest.TestCase):
         self.root = temp_dir(self, resolve=True)
 
 
-class HomeBase(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-
 class VaultSkillLinks(HealthBase):
     def setUp(self):
         super().setUp()
@@ -863,7 +855,13 @@ class TempFolder(HealthBase):
             self.assertEqual((0, 0, 1), health._check_temp_folder(str(self.root)))
 
 
-class TestMemoryAndVersion(HomeBase):
+class TestMemoryAndVersion(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_dir(self)
+        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_FAILURE_LOG": str(self.home / "failures.log")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def make(self, text):
         root = temp_dir(self)
         (root / ".claude-optimization" / "memory").mkdir(parents=True)

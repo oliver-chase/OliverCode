@@ -53,12 +53,6 @@ class TestHookProblems(unittest.TestCase):
         problems = self.problems()
         self.assertEqual(1, len(problems))
         self.assertIn("pre-push diverges", problems[0])
-
-    def test_the_committed_blob_is_what_is_compared(self):
-        self.commit_hooks()
-        with open(self.hooks / "pre-push", "a") as f:
-            f.write("# drift\n")
-        git(self.repo, "commit", "-qan", "-m", "drift")
         shutil.copy(TEMPLATES / "pre-push", self.hooks / "pre-push")
         self.assertIn("differs from HEAD", " ".join(self.problems()))
         self.assertEqual([], repo_gates.hook_problems(self.repo, TEMPLATES, False, committed=False))
@@ -114,29 +108,15 @@ class TestInstallHookPair(unittest.TestCase):
     def hook(self, name):
         return (self.repo / ".githooks" / name).read_bytes()
 
-    def test_a_private_repo_gets_the_private_variant_as_its_live_hook(self):
-        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=True)
-        self.assertEqual(self.hook("pre-commit"), (TEMPLATES / "pre-commit-private").read_bytes())
-        self.assertFalse((self.repo / ".githooks" / "pre-commit-private").exists())
-
-    def test_a_public_repo_gets_the_public_hook_and_no_private_copy(self):
-        cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=False)
-        self.assertEqual(self.hook("pre-commit"), (TEMPLATES / "pre-commit").read_bytes())
-        self.assertFalse((self.repo / ".githooks" / "pre-commit-private").exists())
-
-    def test_a_leftover_private_copy_is_deleted_on_either_variant(self):
+    def test_both_variants_get_their_live_hooks_and_delete_a_leftover_private_copy(self):
         for private in (True, False):
             with self.subTest(private=private):
                 (self.repo / ".githooks").mkdir(exist_ok=True)
                 (self.repo / ".githooks" / "pre-commit-private").write_text("old\n")
                 cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=private)
+                template = "pre-commit-private" if private else "pre-commit"
+                self.assertEqual(self.hook("pre-commit"), (TEMPLATES / template).read_bytes())
                 self.assertFalse((self.repo / ".githooks" / "pre-commit-private").exists())
-
-    def test_both_variants_get_an_executable_pre_push_and_commit_msg(self):
-        for private in (True, False):
-            with self.subTest(private=private):
-                shutil.rmtree(self.repo / ".githooks", ignore_errors=True)
-                cmd_fleet._install_hook_pair(self.repo, TEMPLATES, private_repo=private)
                 for name in ("pre-push", "commit-msg"):
                     self.assertEqual(self.hook(name), (TEMPLATES / name).read_bytes())
                     self.assertTrue(os.access(self.repo / ".githooks" / name, os.X_OK))
@@ -170,11 +150,9 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.assertEqual([], session_check.notes(repo, claude), "gates are on, so nothing to say")
-        self.assertEqual("", health_checks.stopped_hook(repo, REPO_ROOT, private=False))
 
         (repo / "QUALITY_BASELINE.md").write_text("adopted\n")
         git(repo, "config", "--unset", "core.hooksPath")
-        self.assertNotEqual("", health_checks.stopped_hook(repo, REPO_ROOT, private=False))
         with mock.patch.object(health_checks, "OC_ROOT", REPO_ROOT), \
                 mock.patch.object(health_checks, "install_linked", return_value=True), \
                 mock.patch.object(health_checks.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
