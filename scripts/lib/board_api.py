@@ -189,7 +189,7 @@ def plan_options(existing: list[dict], desired: list[str], mapping: dict[str, st
     return {"final": final, "added": added, "renamed": renamed, "dropped": dropped, "remap": remap}
 
 
-def plan_board(board: dict | None, baseline: dict, config: dict | None) -> list[dict]:
+def plan_board(board: dict | None, baseline: dict) -> list[dict]:
     """One entry per baseline field: {name, key, action: create|update|ok, plan, field}."""
     specs = [("Status", baseline["lanes"])]
     for name, wanted in baseline["fields"].items():

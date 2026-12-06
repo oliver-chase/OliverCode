@@ -472,7 +472,7 @@ def usage_limit(reply: dict) -> dict:
 
 
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
-           max_turns: int = READER_TURNS, attempts: int = 2, brief: str = REVIEW_BRIEF) -> dict:
+           attempts: int = 2, brief: str = REVIEW_BRIEF) -> dict:
     """One fresh headless reader on the diff, the story and the test output. Only a PASS verdict that the reply never takes back passes.
     A cut diff doubles the first attempt's turns. A reader that exits non-zero or replies with nothing is asked once more, with twice the
     stopped attempt's turns after a stop on the turn cap, and a second failure returns verdict 'none' with its cause, so nothing is pushed. Every attempt gets a run-log row.
@@ -491,7 +491,7 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
         return {"verdict": "pass", "text": "PASS"}
     diff = cut_diff(full)
     prompt = brief.format(task=task, diff=diff, tail=tail)
-    failure, turns = "", max_turns * 2 if len(diff) > DIFF_LIMIT else max_turns  # only a cut diff is longer than the limit, and its reader has files to open
+    failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # only a cut diff is longer than the limit, and its reader has files to open
     limit: dict = {}
     for attempt in range(1, attempts + 1):
         began = time.time()

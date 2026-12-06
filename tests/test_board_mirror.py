@@ -42,14 +42,16 @@ class TestBoardMirror(unittest.TestCase):
         self.assertEqual(1, fetch.call_count)
 
     def test_the_second_read_fetches_again_when_stale_uncached_or_invalidated(self):
-        rows = [("stale", {"clock": lambda: 10 ** 11}, False), ("no cache", {"use_cache": False}, False), ("invalidated", {}, True)]
-        for name, options, invalidate in rows:
+        rows = [("stale", {}, False, True), ("no cache", {"use_cache": False}, False, False), ("invalidated", {}, True, False)]
+        for name, options, invalidate, age in rows:
             with self.subTest(name):
                 fetch = mock.Mock(return_value=[])
                 board_mirror.invalidate()
-                board_mirror.read("o", 1, fetch, **{k: v for k, v in options.items() if k == "use_cache"})
+                board_mirror.read("o", 1, fetch, **options)
                 if invalidate:
                     board_mirror.invalidate()
+                if age:
+                    os.utime(board_mirror._path("o", 1), (1, 1))
                 board_mirror.read("o", 1, fetch, **options)
                 self.assertEqual(2, fetch.call_count)
 

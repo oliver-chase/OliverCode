@@ -26,22 +26,22 @@ def _path(owner: str, number) -> Path:
     return gh_budget.home() / f"board-{owner}-{number}.json"
 
 
-def _fresh(path: Path, clock) -> bool:
+def _fresh(path: Path) -> bool:
     try:
-        return clock() - path.stat().st_mtime < FRESH_SECONDS
+        return time.time() - path.stat().st_mtime < FRESH_SECONDS
     except OSError:
         return False
 
 
-def read(owner: str, number, fetch, use_cache: bool = True, clock=time.time) -> list:
+def read(owner: str, number, fetch, use_cache: bool = True) -> list:
     """The board's items: the shared copy when under ten minutes old, else one locked refresh through `fetch`."""
     path = _path(owner, number)
-    if use_cache and _fresh(path, clock):
+    if use_cache and _fresh(path):
         return json.loads(path.read_text(encoding="utf-8"))
     gh_budget.home().mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # a second agent waits here, then reads what the first one fetched
-        if use_cache and _fresh(path, clock):
+        if use_cache and _fresh(path):
             return json.loads(path.read_text(encoding="utf-8"))
         items = fetch()
         whole = path.with_suffix(".tmp")  # a lock-free reader must never see a half-written file, so swap it in whole

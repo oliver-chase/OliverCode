@@ -29,16 +29,14 @@ from lib.board_api import (  # noqa: E402
     gh_field_list, plan_board, read_board, restore_values, snapshot_board,
     update_field)
 
-WORKFLOWS = (("Item closed", "set Status to Complete"), ("Auto-add to project", "set the filter to is:issue is:open"))
-
 
 def workflow_steps(project_url: str) -> list[str]:
     """The two built-in board workflows, which are optional and cover issues opened or closed elsewhere."""
     return [f"Filing a story adds its card, and closing it sets Status to Complete. Two built-in board workflows are optional: "
             f"they cover issues opened or closed elsewhere, as does a board sweep once you approve its fixes. "
             f"To turn them on, open {project_url}/workflows, pick each workflow in the left list, set the value and save:",
-            "  - Item closed: " + WORKFLOWS[0][1],
-            "  - Auto-add to project: choose this repo and " + WORKFLOWS[1][1]]
+            "  - Item closed: set Status to Complete",
+            "  - Auto-add to project: choose this repo and set the filter to is:issue is:open"]
 
 
 def uncommitted_lines(target: Path, paths: list[Path]) -> list[str]:
@@ -311,7 +309,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
         config = load_config(cfg_path)
 
     # 2. Fields
-    plans = plan_board(board, baseline, config)
+    plans = plan_board(board, baseline)
     field_lines = describe_plans(plans)
     needs_write = [p for p in plans if p["action"] != "ok"]
     changes += field_lines
