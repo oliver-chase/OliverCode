@@ -221,7 +221,7 @@ class CompleteStory(unittest.TestCase):
         self.assertIn("#54 not completed: this account cannot push to o/r: point origin at your own repo", text)
         self.assertEqual([], writes(calls))
 
-    def test_a_gated_story_with_no_run_output_is_refused_and_one_with_it_closes(self):
+    def test_a_gated_story_with_no_run_output_is_refused_and_a_story_below_the_gate_closes(self):
         code, text, calls = self.run_it("builder-only.json", extra={"closeGateFromIssue": 50})
         self.assertEqual(code, 1)
         self.assertIn("no run output", text)

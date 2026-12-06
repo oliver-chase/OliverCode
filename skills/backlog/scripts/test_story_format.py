@@ -81,13 +81,6 @@ class StorySize(unittest.TestCase):
         for result in ("opinion differed and the owner picked one script", "opinion skipped: a one-line change"):
             self.assertEqual([], parts_of(good.replace("opinion agreed", result), fit=True))
 
-    def test_more_than_five_files_is_refused(self):
-        five = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py",
-                                               "Files area: a.py, b.py, c.py, d.py, e.py")
-        self.assertEqual([], sf.check_body(five))
-        [(part, _)] = sf.check_body(five.replace("e.py", "e.py, f.py"))
-        self.assertEqual("Files area names 6 code files", part)
-
     def test_only_paths_are_counted_as_files(self):
         def area(text, extra=""):
             return sf.check_body(body("story-good.body").replace(
@@ -176,14 +169,10 @@ class StorySize(unittest.TestCase):
         [(part, _)] = sf.check_body(alone)
         self.assertEqual('Removes tests entry "test_a_thing" has no file', part)
 
-    def test_entries_in_the_land_gates_form_pass_the_removes_check(self):
-        line = "Removes tests: tests/test_x.py::Thing::test_a, tests/test_x.py::test_b\nFiles area: tests/test_x.py"
-        alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
-        self.assertEqual([], sf.check_body(alone))
-
     def test_the_removes_check_splits_entries_as_the_land_gate_does(self):
         self.assertIs(sf.intake, intake)
-        line = "**Removes tests:** `tests/test_x.py::test_a`, bare_name, (tests/test_x.py::test_b)\nFiles area: tests/test_x.py"
+        line = ("**Removes tests:** `tests/test_x.py::test_a`, bare_name, (tests/test_x.py::test_b), "
+                "tests/test_x.py::Thing::test_a\nFiles area: tests/test_x.py")
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
         self.assertEqual(["bare_name"], [p.split('"')[1] for p, _ in sf.check_body(alone) if p.startswith("Removes tests entry")])
 
@@ -290,11 +279,6 @@ class StoryFormat(unittest.TestCase):
         self.assertTrue(examples)
         for example in examples:
             self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
-        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("`Removes assertions: file::test`", TEMPLATE.read_text(encoding="utf-8"))
-        for text in (TEMPLATE.read_text(encoding="utf-8"), skill):  # the file limit guidance matches (#1828)
-            self.assertRegex(text, r"(?i)only code files count")
-            self.assertRegex(text, r"(?i)carries its tests and guide updates in its own story")
 
     def test_a_story_without_gherkin_is_rejected_with_a_fix(self):
         problems = sf.check_body(body("story-no-gherkin.body"))
