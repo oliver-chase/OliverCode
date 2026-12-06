@@ -312,7 +312,7 @@ class Io:
         gets one owner question naming the edited files, since the drain discards nothing.
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
         from lib import maintain
-        behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True)
+        behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
         if state == "clean" and behind:
             return "" if self.update_checkout() else "`olivercode update` failed on the installed checkout"
         if state == "edited" or (behind and state != "unknown"):
@@ -988,9 +988,13 @@ def finish(io, worktree: Path, n: int, why: str, stage: str = "landed") -> None:
     closed, reason = io.close_by_script(worktree, n, why, stage=stage)
     if not closed and "installed checkout" in reason and io.update_checkout():  # the checkout lacked the commit: update it and close once more
         closed, reason = io.close_by_script(worktree, n, why, stage=stage)
+    repeat = False
+    if not closed and "installed checkout" in reason and (blocker := io.checkout_blocker()):  # an update that changed nothing means an edit: ask the owner once and name the file
+        reason, repeat, io.checkout_held = blocker, getattr(io, "checkout_held", False), True  # a repeat adds no second "left open" line
     if not closed:
-        io.comment(n, f"Close refused by complete_story.py: {reason}")
-        io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix
+        if not repeat:
+            io.comment(n, f"Close refused by complete_story.py: {reason}")
+            io.stopped(n, f"Close refused: {reason}")  # the refusal is the reason status shows, and bug intake reads its prefix
         # no notification: the gate's message stays in the comment and the stopped row
         raise CloseRefused(reason)
 
@@ -1337,6 +1341,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state["gone_told"] = True
             say(f"No new story starts: validation calls a command that is gone: {next(iter(state['gone'].values()))}")
             notify("Validation calls a command that no longer exists, so no new story starts.")
+        if getattr(io, "checkout_held", False):  # a close was refused for the checkout: nothing starts until it is clean, and a clean one is updated
+            if io.checkout_blocker():
+                return True
+            io.checkout_held = False
         ended = past_end(io, state, say)
         if ended and not state.get("end_told"):
             state["end_told"] = True

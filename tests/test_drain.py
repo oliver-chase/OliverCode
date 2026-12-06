@@ -947,6 +947,40 @@ class DrainCase(unittest.TestCase):
                 self.assertTrue(all(c.kwargs["key"] == "checkout-blocked" for c in add.call_args_list))
                 self.assertEqual(int(lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)
 
+    def test_a_staged_deletion_on_the_installs_own_branch_blocks_the_checkout_and_the_drain_starts_nothing(self):  # #2350
+        tmp = temp_dir(self, resolve=True)
+        origin = scratch_repo(tmp / "origin.git", bare=True, branch="staging")
+        seed = scratch_repo(tmp / "seed", branch="staging")
+        (seed / "a.py").write_text("x\n")
+        git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "seed"); git(seed, "push", "-q", str(origin), "staging")
+        git(tmp, "clone", "-q", str(origin), "oc")
+        git(tmp / "oc", "rm", "-q", "a.py")  # a staged deletion: `olivercode update` changes nothing
+        io = mock.Mock(agent="a", repo=Path("/repo"))
+        with mock.patch.object(cmd_drain, "OC_ROOT", tmp / "oc"), mock.patch.object(cmd_drain.cmd_owner, "add") as add:
+            blocker = cmd_drain.Io.checkout_blocker(io)
+            cmd_drain.Io.checkout_blocker(io)
+        self.assertIn("edited (a.py)", blocker)
+        self.assertEqual(2, add.call_count)  # cmd_owner.add dedupes by its key, so asking twice leaves one question
+        self.assertEqual({"checkout-blocked"}, {c.kwargs["key"] for c in add.call_args_list})
+
+    def test_a_close_refused_for_an_edited_checkout_names_the_file_once_and_halts_every_later_start(self):  # #2350
+        io = FakeIo([issue(1), issue(2)], cap=1)
+        io.already, io.blocker = True, ""
+        edited = "the installed checkout is edited (a.py) and cannot take a landing"
+        refuse = "the installed checkout at /oc lacks abc even after `olivercode update`"
+        io.refuse_close = refuse
+        close = io.close_by_script
+        io.close_by_script = lambda *a, **k: setattr(io, "blocker", edited) or close(*a, **k)  # the edit is found when the close is refused
+        _, _, st = self.run_drain(io)
+        self.assertEqual(([], [(1, f"Close refused: {edited}")]), (io.closed, io.stops_logged))  # story 2 never reached its close
+        self.assertEqual(1, len(io.comments))
+        with self.assertRaises(cmd_drain.CloseRefused):  # the next landed story meets the same refusal and adds no second line
+            cmd_drain.finish(io, Path("/wt/2"), 2, "pushed")
+        self.assertEqual((1, 1), (len(io.comments), len(io.stops_logged)))
+        io.blocker, io.refuse_close = "", ""  # the owner fixed the checkout
+        _, _, st = self.run_drain(io)
+        self.assertEqual([1, 2], io.closed)
+
     def test_new_commits_land_before_the_landed_shortcut_and_no_commit_takes_it_only_when_main_holds_the_story(self):
         io = FakeIo([issue(1)])
         io.already = True
