@@ -163,7 +163,6 @@ class VoiceFile(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-
     def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):
             self.assertEqual(local_config.voice_file(), REPO_ROOT / "docs" / "VOICE.md")

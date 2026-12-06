@@ -2,13 +2,12 @@
 
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_land, cmd_limits, limits  # noqa: E402
@@ -22,7 +21,7 @@ def write(root, rel, lines):
 
 def commit(root, message):
     git(root, "add", "-A")
-    subprocess.run(["git", "-C", str(root), "commit", "-qm", message], env=git_env(), check=True, capture_output=True)
+    git(root, "commit", "-qm", message)
 
 
 class Repo(unittest.TestCase):
@@ -47,12 +46,6 @@ class Repo(unittest.TestCase):
 
 
 class TestWarning(Repo):
-    def test_a_count_at_the_ceiling_prints_both_numbers_and_exits_0(self):
-        code, out = self.run_cmd("check")
-        self.assertEqual(0, code)
-        self.assertIn("120 tracked lines against a ceiling of 120", out)
-        self.assertNotIn("warning", out)
-
     def test_a_large_growth_diff_warns_and_still_exits_0(self):
         write(self.root, "scripts/lib/big.py", 400)
         commit(self.root, "Grow a lot (#2)")
@@ -78,8 +71,9 @@ class TestWarning(Repo):
         write(self.root, "skills/demo/scripts/test_demo.py", 50)
         write(self.root, "CHANGELOG.md", 300)
         commit(self.root, "Evidence (#2)")
-        out = self.run_cmd("check")[1]
-        self.assertIn("120 tracked lines", out)
+        code, out = self.run_cmd("check")
+        self.assertEqual(0, code)
+        self.assertIn("120 tracked lines against a ceiling of 120", out)
         self.assertIn("Test files hold 350 lines", out)
         self.assertNotIn("warning", out)
         self.assertIs(limits.TEST_FILE, cmd_land.TEST_FILE)
@@ -88,7 +82,7 @@ class TestWarning(Repo):
 class TestNoRepo(unittest.TestCase):
     """Tests that need no scratch repo, so they skip the per-test copy in Repo.setUp."""
 
-    def test_the_file_holds_the_ceilings_and_no_raise_history(self):
+    def test_the_limits_file_holds_exactly_these_keys(self):
         data = json.loads((REPO_ROOT / limits.LIMITS_FILE).read_text(encoding="utf-8"))
         self.assertEqual({"_comment", "limit", "stateEntries", "stateBytes", "stateLogBytes"}, set(data))
 
