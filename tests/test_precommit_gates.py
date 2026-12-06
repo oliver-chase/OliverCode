@@ -567,37 +567,27 @@ class TestLinkedWorktree(unittest.TestCase):
         cls.main = cls.tmp / "main"
         cls.wt = cls.tmp / "wt"
         scratch_repo(cls.main)
-        cls.git("-C", str(cls.main), "config", "core.hooksPath", ".githooks")
+        git(cls.main, "config", "core.hooksPath", ".githooks")
         (cls.main / ".githooks").mkdir()
         shutil.copy2(HOOK, cls.main / ".githooks" / "pre-commit")
         (cls.main / ".githooks" / "pre-commit").chmod(0o755)
-        cls.git("-C", str(cls.main), "add", "-A")
-        cls.git("-C", str(cls.main), "commit", "-q", "--no-verify", "-m", "base")
-        cls.git("-C", str(cls.main), "worktree", "add", "-q", str(cls.wt))
-        cls.base = cls.git("-C", str(cls.main), "rev-parse", "HEAD").stdout.strip()
+        git(cls.main, "add", "-A")
+        git(cls.main, "commit", "-q", "--no-verify", "-m", "base")
+        git(cls.main, "worktree", "add", "-q", str(cls.wt))
+        cls.base = git(cls.main, "rev-parse", "HEAD").stdout.strip()
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
-        self.git("-C", str(self.wt), "reset", "-q", "--hard", self.base)
-        self.git("-C", str(self.wt), "clean", "-fdq")
-
-    @classmethod
-    def git(cls, *args, **kw):
-        return subprocess.run(["git", *args], check=kw.pop("check", True),
-                              capture_output=True, text=True, env=git_env(), **kw)
-
-    @staticmethod
-    def write(path, body):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        git(self.wt, "reset", "-q", "--hard", self.base)
+        git(self.wt, "clean", "-fdq")
 
     def commit_in_worktree(self, rel, body):
-        self.write(self.wt / rel, body)
-        self.git("-C", str(self.wt), "add", rel)
-        return self.git("-C", str(self.wt), "commit", "-m", "change", check=False)
+        (self.wt / rel).write_text(body, encoding="utf-8")
+        git(self.wt, "add", rel)
+        return git(self.wt, "commit", "-m", "change", check=False)
 
     def test_a_secret_blocks(self):
         result = self.commit_in_worktree("config.py", 'KEY = "sk-' + "e" * 32 + '"\n')

@@ -79,17 +79,14 @@ class TestDispatch(unittest.TestCase):
                           policy_guard__decide=RuntimeError("bug"), placement_guard__reason=RuntimeError("bug")):
             self.assertIsNone(run_main(BASH))
 
-    def test_a_github_write_is_not_counted_when_another_guard_already_refused(self):
-        with quiet_guards(placement_guard__reason="Repos live under /x."), \
-                mock.patch.object(pretool.gh_guard, "refusal") as refusal:
-            run_main(BASH)
-        refusal.assert_not_called()
-
-    def test_the_archived_lookup_is_skipped_when_a_guard_already_refused(self):
-        with quiet_guards(commit_guard__reason="Commit without --no-verify."), \
-                mock.patch.object(pretool.archived_guard, "reason") as lookup, mock.patch.object(pretool.policy, "log_block"):
-            run_main(BASH)
-        lookup.assert_not_called()
+    def test_a_refusal_by_an_earlier_guard_skips_the_github_write_and_archived_lookups(self):
+        rows = (({"placement_guard__reason": "Repos live under /x."}, pretool.gh_guard, "refusal"),
+                ({"commit_guard__reason": "Commit without --no-verify."}, pretool.archived_guard, "reason"))
+        for i, (opinions, later, name) in enumerate(rows):
+            with self.subTest(row=i), quiet_guards(**opinions), \
+                    mock.patch.object(later, name) as skipped, mock.patch.object(pretool.policy, "log_block"):
+                run_main(BASH)
+                skipped.assert_not_called()
 
     def test_an_edit_skips_the_command_guards_and_still_reaches_the_policy(self):
         deny = policy.Decision("deny", "paths", "That path is denied.")

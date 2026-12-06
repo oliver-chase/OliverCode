@@ -50,10 +50,8 @@ class PrivateHome(unittest.TestCase):
 
 
 class RepoNamesStayLocal(unittest.TestCase):
-    def test_the_local_registry_file_is_ignored_and_the_tracked_one_is_not(self):
-        def ignored(rel):
-            return subprocess.run(["git", "check-ignore", "-q", rel], cwd=REPO_ROOT).returncode == 0
-        self.assertTrue(ignored("shared/repo-profiles.local.json"))
+    def test_the_local_registry_file_is_ignored(self):
+        self.assertEqual(0, subprocess.run(["git", "check-ignore", "-q", "shared/repo-profiles.local.json"], cwd=REPO_ROOT).returncode)
 
     def test_the_checkout_ignores_scratch_and_audits(self):
         for gitignore in (REPO_ROOT / ".gitignore", REPO_ROOT / "core" / "templates" / "project" / ".gitignore"):
