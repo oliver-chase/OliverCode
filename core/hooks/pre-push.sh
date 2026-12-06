@@ -19,8 +19,9 @@ ZERO_SHA="0000000000000000000000000000000000000000"
 resolve_launcher() {
   local c oc
   [ -n "${OLIVERCODE_LAUNCHER:-}" ] && { printf '%s' "$OLIVERCODE_LAUNCHER"; return; }
-  oc="$(dirname "$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null)" 2>/dev/null || true)"
-  for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc/scripts/olivercode"; do
+  oc="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
+  [ -n "$oc" ] && oc="$(dirname "$oc")/scripts/olivercode"
+  for c in "$(command -v olivercode 2>/dev/null || true)" "$(cat "${OLIVERCODE_HOME:-$HOME/.olivercode}/launcher" 2>/dev/null || true)" "$oc"; do
     if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return; fi
   done
 }

@@ -102,6 +102,33 @@ class PrePush(unittest.TestCase):
                     word = word.replace("{short}", sha[:7])
                     (self.assertNotIn if word.startswith("!") else self.assertIn)(word.lstrip("!"), out)
 
+    def test_the_launcher_is_never_taken_from_the_repo_being_pushed(self):
+        planted = self.work / "scripts" / "olivercode"
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\ntouch ran\nexit 0\n")
+        planted.chmod(0o755)
+        home = self.tmp / "home"
+        home.mkdir()
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
+                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+        self.assertEqual(1, got, out)
+        self.assertIn("PUSH BLOCKED: the launcher is missing.", out)
+        self.assertFalse((self.work / "ran").exists())
+        # A linked CLAUDE.md still names the launcher, and the hook runs that one.
+        install = self.tmp / "install"
+        (install / "scripts").mkdir(parents=True)
+        linked = install / "scripts" / "olivercode"
+        linked.write_text(f"#!/bin/sh\ntouch {install}/used\nexit 0\n")
+        linked.chmod(0o755)
+        (home / ".claude").mkdir()
+        (home / ".claude" / "CLAUDE.md").symlink_to(install / "CLAUDE.md")
+        got, out = self.run_hook(MAIN.format(sha=sha) + sha + "\n", OLIVERCODE_LAUNCHER=None,
+                                 HOME=str(home), OLIVERCODE_HOME=str(home), PATH="/usr/bin:/bin")
+        self.assertEqual(0, got, out)
+        self.assertTrue((install / "used").exists())
+        self.assertFalse((self.work / "ran").exists())
+
     def test_a_real_push_of_a_refspec_to_a_work_branch_is_refused(self):
         self.commit("w.txt", "w\n")
         self.env.pop("ALLOW_BRANCH_PUSH")
