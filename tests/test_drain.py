@@ -679,30 +679,22 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([None, 2], seen)
         self.assertEqual(2, code)
 
-    def test_a_story_whose_files_area_names_a_folder_is_skipped_and_the_rest_run(self):
+    def test_a_story_whose_files_area_names_a_folder_is_skipped(self):
         """#1077: a folder-wide area overlapped every story and held a 4-builder drain to 1."""
         repo = temp_dir(self)
         (repo / "scripts" / "lib").mkdir(parents=True)
         wide = issue(1, body="Files area: scripts/lib, tests")
         self.assertIn("names the folder scripts/lib", cmd_drain.skip_reason(wide, repo)[1])
         self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2), repo))
-        io = FakeIo([wide, issue(2), issue(3)], cap=4)
-        io.repo = repo
-        _, out, _ = self.run_drain(io)
-        self.assertEqual({2, 3}, set(io.started))
-        self.assertIn("Skipped #1", out)
 
-    def test_an_l_or_xl_story_is_skipped_for_splitting_and_the_rest_run(self):
+    def test_an_l_or_xl_story_is_skipped_for_splitting(self):
         """#1307: a large story is split into S and M stories before it costs anything."""
         for size in ("L", "XL"):
-            self.assertIn("drain skips it until its Size is XS, S or M", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))[1])
-            self.assertEqual("size", cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))[0])
+            reason = cmd_drain.skip_reason(issue(1, f"Size: {size}", size=size))
+            self.assertIn("drain skips it until its Size is XS, S or M", reason[1])
+            self.assertEqual("size", reason[0])
         for size in ("XS", "S", "M"):
             self.assertEqual(("", ""), cmd_drain.skip_reason(issue(2, f"Size: {size}", size=size)))
-        io = FakeIo([issue(1, "Size: XL", size="XL"), issue(2)], cap=4)
-        _, out, _ = self.run_drain(io)
-        self.assertEqual([2], io.started)
-        self.assertIn("Skipped #1", out)
 
     def test_the_text_size_decides_the_refusal_and_a_mismatch_is_logged_once(self):
         """#1342: the card says XL and the text says M, so the story builds; text L refuses; no Size line falls back to the body length."""

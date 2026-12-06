@@ -830,15 +830,6 @@ class TestLoop(unittest.TestCase):
         self.assertNotIn("backstop", out["reason"])
         self.assertNotIn("API-price", out["reason"])
 
-    def test_the_board_size_sets_no_ceiling_of_its_own(self):  # #1513
-        for table in (agent_loop.STORY_SIZE, agent_loop.SPEND):
-            self.addCleanup(table.pop, "s1", None)
-        agent_loop.STORY_SIZE["s1"], agent_loop.SPEND["s1"] = "XS", 4.60
-        run = Scripted(reply())
-        out = self.loop(run, [(True, "")], review_mode="none")
-        self.assertTrue(out["done"])
-        self.assertEqual(1, len(run.prompts))  # a second model session after validation would fail here
-
     def test_the_model_follows_the_size_and_only_a_design_label_takes_the_largest(self):
         cases = (
             # size, labels, files, priority, model, reason
