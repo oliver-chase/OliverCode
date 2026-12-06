@@ -1,26 +1,7 @@
 """`olivercode maintain`: check this machine's harness and repair what is safe to repair.
 
 Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work: it re-points
-a dangling activation link, prunes a worktree whose folder is gone, deletes merged local branches, downloads git files that iCloud evicted
-from disk, moves .git out of a synced folder, and clears numbered sync-conflict copies (hygiene.py). It also keeps the OliverCode home to what is live: a lock no process holds, the output of a removed job and a log over its size limit are removed or cut, and the run folders a crashed run left in the temp folder are removed. A problem that is not safe to change on its own (hooks
-that drifted, a repo inside a synced folder, a checkout outside repoRoot, a doc that trails its code, a failing health check) is reported, written to the failure log, and left alone.
-With --fix the daily run keeps one run-log row with each health failure and warning. On a maintainer's install (one whose settings name an engineBranch) it also tests a fresh clone of OliverCode's HEAD with scripts/run-tests.sh, records the commit, exit code and test count for `olivercode health`, and adds them to that row.
-`--schedule` installs a daily launchd job that runs `maintain --fix`, and `olivercode install` loads it too.
-It warns of an issue or comment by an outside account in the last 7 days, without its text or links, and of a comment limit that ends within 30 days.
-It gives one owner line to each open pull request of a backlog repo and merges or closes none.
-It reports low memory and a process that holds too much as health does, and after fixes made under memory pressure, the pressure and swap before and after.
-It reports health's temp folder warning without counting it as a failure, and with --fix removes this user's test leftovers and run folders with no process number
-that no process holds and where nothing changed for 3 days.
-Each problem that needs a decision gets one owner queue line, and a run with --fix closes the line once no problem carries its text.
-With --fix it removes old land logs and left-behind base worktrees and runs the cleanup of each tool cache the user chose, and it reports the size of the
-other large folders without counting that as a failure (storage).
-Each adopted repo is fetched, whether the setting below is on or off.
-With --fix each finished epic closes, in every repo with a backlog config that bug intake covers and every adopted private repo (check_epics).
-The daily job fast-forwards and commits in adopted repos, and files their repair stories only when dailyRepoChanges is true in
-olivercode.local.json, which is off by default. Without it the report names what was held back and the setting, and counts that as no failure.
-With it on:
-With --fix each adopted repo is fast-forwarded when it is clean on its default branch, and it gets one repair story for its setup gaps under its errorEpic (repo_repair).
-With --fix its managed files, permission policy and ignore rules are repaired in a local commit that cites that story, and no owner queue line asks about those gaps, health failures included.
+The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance.
 """
 
 from __future__ import annotations
@@ -43,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib.cli import MIN_PYTHON, newer_python
+from lib.cli import MIN_PYTHON, newer_python, python_version
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
 from lib import local_config, policy
 from lib.local_config import OC_ROOT, claude_dir
@@ -509,7 +490,6 @@ def check_job_python(agents: Path | None = None) -> list[Problem]:
     if not args:
         return []
     exe = args[0]
-    from lib.cli import python_version
     found = python_version(exe)
     if found is not None and found >= MIN_PYTHON:
         return []
@@ -736,26 +716,20 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {_names(locks)}", fixable=True,
                              fixed=fix and not any(p.exists() for p in locks), removed=_gone(locks, "lock file(s)")))
     dead = [home / name for name in sorted(_removed_outputs()) if (home / name).is_file()]
-    if dead:
-        if fix:
-            for path in dead:
-                path.unlink(missing_ok=True)
-        found.append(Problem(STATE_STEP, f"{len(dead)} output file(s) of removed jobs: {_names(dead)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in dead), removed=_gone(dead, "output file(s) of removed jobs")))
     unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
-    if unread:
-        if fix:
-            for path in unread:
-                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
-        found.append(Problem(STATE_STEP, f"{len(unread)} file(s) no code reads: {', '.join(p.name for p in unread)}", fixable=True,
-                             fixed=fix and not any(p.exists() for p in unread), removed=_gone(unread, "file(s) no code reads")))
     old = [p for p in (home / "marks").glob("*") if time.time() - p.stat().st_mtime > MARK_DAYS * 86400]  # status_hint's markers, one per chat and handed-back item
-    if old:
+    kinds = [  # (paths, problem text, removed text, whether a folder is removed as a tree)
+        (dead, f"{len(dead)} output file(s) of removed jobs: {_names(dead)}", "output file(s) of removed jobs", False),
+        (unread, f"{len(unread)} file(s) no code reads: {', '.join(p.name for p in unread)}", "file(s) no code reads", True),
+        (old, f"{len(old)} marker(s) in marks older than {MARK_DAYS} days", "old marker(s)", False),
+    ]
+    for paths, text, what, tree in kinds:
+        if not paths:
+            continue
         if fix:
-            for path in old:
-                path.unlink(missing_ok=True)
-        found.append(Problem(STATE_STEP, f"{len(old)} marker(s) in marks older than {MARK_DAYS} days", fixable=True,
-                             fixed=fix and not any(p.exists() for p in old), removed=_gone(old, "old marker(s)")))
+            for path in paths:
+                shutil.rmtree(path) if tree and path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
+        found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix and not any(p.exists() for p in paths), removed=_gone(paths, what)))
     logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
     quiet = [p for p in logs if time.time() - _size_mtime(p)[1] >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
     big = [p for p in quiet if cap and _size_mtime(p)[0] > cap and p not in dead]
@@ -856,7 +830,7 @@ def sweep(fix: bool, folders: list, what: str, ours: Callable[[Path], bool], rem
     return problems
 
 
-def _remove_temp(path: Path) -> None:
+def remove_temp(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         run_scope.remove(path)
     else:
@@ -865,7 +839,7 @@ def _remove_temp(path: Path) -> None:
 
 def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
     """`sweep` for the old temp entries of one name form."""
-    return sweep(fix, folders, what, lambda path: _is_old(path, name, folders_only), _remove_temp, TEMP_SWEEP_STEP)
+    return sweep(fix, folders, what, lambda path: _is_old(path, name, folders_only), remove_temp, TEMP_SWEEP_STEP)
 
 
 def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:

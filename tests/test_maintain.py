@@ -64,9 +64,9 @@ class TestEpicsAndJobPython(Base):
     def test_a_daily_job_on_an_old_python_is_one_jobpython_problem(self):  # #2048
         agents = temp_dir(self)
         (agents / f"{maintain.LABEL}.plist").write_bytes(plistlib.dumps({"ProgramArguments": ["/old/python3"]}))
-        with mock.patch("lib.cli.python_version", return_value=(3, 9)):
+        with mock.patch.object(maintain, "python_version", return_value=(3, 9)):
             self.assertEqual(["jobpython"], [p.step for p in maintain.check_job_python(agents)])
-        with mock.patch("lib.cli.python_version", return_value=maintain.MIN_PYTHON):
+        with mock.patch.object(maintain, "python_version", return_value=maintain.MIN_PYTHON):
             self.assertEqual([], maintain.check_job_python(agents))
 
 

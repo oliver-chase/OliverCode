@@ -153,12 +153,12 @@ def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
     rule = policy.standing("maintain-backups")
     if rule and rule["action"] == BACKUP_ACTION:
         names = {p.name for p in old}
-        return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain._remove_temp, BACKUP_STEP,
+        return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain.remove_temp, BACKUP_STEP,
                               lambda paths: f" ({readable(_size(paths))})")
     listing = ", ".join(f"{p.name} {readable(measure(p))}" for p in old)
-    return [maintain.Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than 7 days, "
+    return [maintain.Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than {KEEP_SECONDS // 86400} days, "
                              f"{readable(_size(old))} in all: {listing}. Recommended: `olivercode owner done maintain-backups --always {BACKUP_ACTION}`, "
-                             f"which keeps the newest {KEEP_NEWEST} and any under 7 days and removes the rest")]
+                             f"which keeps the newest {KEEP_NEWEST} and any under {KEEP_SECONDS // 86400} days and removes the rest")]
 
 
 def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
