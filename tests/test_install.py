@@ -235,6 +235,15 @@ class MemoryFollowsCheckout(unittest.TestCase):
         self.assertFalse(mine.is_symlink())
         self.assertEqual("mine\n", (mine / "MEMORY.md").read_text())
 
+    def test_a_checkout_with_no_memory_folder_links_to_the_prior_checkouts_and_names_it(self):
+        prior_memory = self.prior / ".claude-optimization" / "memory"
+        prior_memory.mkdir(parents=True)
+        _, out = quiet(cmd_install._inherit_memory, self.oc, self.claude)
+        memory = self.oc / ".claude-optimization" / "memory"
+        self.assertTrue(memory.is_symlink())
+        self.assertEqual(os.path.realpath(prior_memory), os.path.realpath(memory))
+        self.assertIn(f"[LINKED] .claude-optimization/memory to {os.path.realpath(prior_memory)}", out)
+
     def test_a_first_install_with_no_prior_checkout_links_nothing(self):
         cmd_install._inherit_memory(self.oc, self.claude)
         self.assertFalse((self.oc / ".claude-optimization" / "memory").exists())
