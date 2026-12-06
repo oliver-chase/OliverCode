@@ -1,4 +1,4 @@
-"""Launcher command `owner`: the one queue of steps only the owner can take (#629).
+"""Launcher command `owner`: the one queue of steps only the owner can take.
 
 ~/.olivercode/owner-queue.jsonl (OLIVERCODE_HOME overrides the folder) holds one JSON line per change:
 
@@ -6,10 +6,10 @@
 
 A step is queued with the command the session ran and the error it returned, marked a decision the session
 could not make, or prepared to its final screen: the signed-in browser tab where only the owner's secret and submit
-remain, what happens after submit and how to check the result (#635). A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
-With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more (#1659).
-Daily maintenance closes its own lines once it no longer reports them (#1723).
-`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once (#2009).
+remain, what happens after submit and how to check the result. A secret in any field is refused. `done ID` appends a line with the same id and status done, and the latest line per id wins.
+With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
+Daily maintenance closes its own lines once it no longer reports them.
+`summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once. `done ID|KIND --always ACTION` also writes a standing rule that applies ACTION to that kind.
 Standard library only.
 """
 
@@ -127,7 +127,7 @@ def close(item_id: int, reason: str = "", answer: str = "") -> None:
 
 
 def mark_gone(item_id: int) -> None:
-    """Record on a closed line that its problem stopped being reported, so a return of it is queued again (#1723)."""
+    """Record on a closed line that its problem stopped being reported, so a return of it is queued again."""
     _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})
 
 
@@ -137,13 +137,13 @@ def open_items() -> list[dict]:
 
 
 def queue_denied(session: str, key: str, step: str, command: str, error: str, resolve: dict) -> dict | None:
-    """The one writer for a step the permission classifier denied (#781, #787): one open line per key, carrying the exact
+    """The one writer for a step the permission classifier denied: one open line per key, carrying the exact
     command and the `resolve` check that closes it. Returns None when the key already has an open line."""
     return add(session, step, command, error, extra={"key": key, "resolve": resolve}, key=key)
 
 
 def kind(item: dict) -> str:
-    """The label before the first colon, e.g. "maintain branches:" is maintain-branches. The owner names a kind in `done KIND` and in standing rules (#2008, #2009)."""
+    """The label before the first colon, e.g. "maintain branches:" is maintain-branches. The owner names a kind in `done KIND` and in standing rules."""
     return str(item.get("step", "")).split(":")[0].replace(" ", "-")
 
 
@@ -156,7 +156,7 @@ def _show(item: dict) -> str:
 
 
 def resume_steps(item: dict) -> str:
-    """What the agent does once the owner says a prepared step is done: check the result, then carry on (#635)."""
+    """What the agent does once the owner says a prepared step is done: check the result, then carry on."""
     check = item.get("check") or "the page in the tab or the service's API"
     return f"Resume: check the result in {check}, then carry on with the work that waited on it: {item.get('after')}."
 

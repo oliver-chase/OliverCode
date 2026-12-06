@@ -1,14 +1,15 @@
-"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main (#608).
+"""Launcher command `land`: `olivercode land WORKTREE STORY` puts a story's commit on origin/main.
 
-It squashes a branch of several commits into one whose message is the first commit's title and the story number (#898), adds that number to a lone commit that names no story (#1819), rebases that on origin/main, so a merge of main on the branch keeps its resolution (#1585), runs the repo's validation up to twice unless a passing run already recorded the same tree (#910), pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
+It squashes a branch of several commits into one whose message is the first commit's title and the story number, adds that number to a lone commit that names no story, rebases that on origin/main, so a merge of main on the branch keeps its resolution, runs the repo's validation up to twice unless a passing run already recorded the same tree, pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
-A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name (#1665) and skips moved with a deleted test file into a new one (#1819) and an assertion moved into an existing test file the commit edits (#1951); a story that cannot be read over REST ends with `RESULT scope-unchecked` (#1073).
-A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it (#1484). A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses (#1955).
-A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it (#1566), unless the section starts with `Nothing` (#1796).
+with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files), `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes or Removes story whose commits add more lines than they remove), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
+A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one and an assertion moved into an existing test file the commit edits; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
+A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it. A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses.
+A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
 
-A landed story is cleaned up here (#712): the worktree, the local branch and the remote branch are deleted, so no session needs a removal permission. Work that did not land
+A landed story is cleaned up here: the worktree, the local branch and the remote branch are deleted. Work that did not land
 stays in its worktree, and no branch is pushed for it.
+`promote` in this module moves the owner's staging branch to main after CI, the upgrade rehearsal and one validation, and refuses before the push on an open P0 story, unread audit files or tracked lines over the size goal.
 """
 
 from __future__ import annotations
@@ -80,9 +81,9 @@ class _Stop(Exception):
 
 
 def _validates(wt: Path, log, after_wait=None) -> bool:
-    """Validate up to twice, each run holding a validation turn (#1714), in a temp folder of its own and held to the runner's time limit (#1615). Every
+    """Validate up to twice, each run holding a validation turn, in a temp folder of its own and held to the runner's time limit. Every
     line goes to the log, and each gate's start, finish and budget line, and a wait for a turn, also print at that moment. A run that waited calls
-    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log (#1730)."""
+    `after_wait` with the seconds, and is not needed when that returns True. Each run that starts adds its validation row to the run log."""
     def waiting(line: str, flush: bool = True) -> None:
         log.write(line + "\n")
         log.flush()
@@ -139,8 +140,8 @@ def validate_tests(wt: Path, base: str) -> list[str]:
 
 
 def link_venv(main: Path, wt: Path) -> bool:
-    """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter (#752) and
-    dependencies (#1294). Returns True when it linked either. A repo without a folder, or a worktree that already has one, is left alone."""
+    """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter and
+    dependencies. Returns True when it linked either. A repo without a folder, or a worktree that already has one, is left alone."""
     linked = False
     for name in (".venv", "node_modules"):
         source, target = main / name, wt / name
@@ -164,7 +165,7 @@ def link_venv(main: Path, wt: Path) -> bool:
 
 def _hooks_folder(main: Path, wt: Path) -> str:
     """The folder the repo's core.hooksPath names, relative to the worktree, when it lies inside the repo and the worktree's branch holds a git
-    hook there. Else .githooks (#1576).
+    hook there. Else .githooks.
     shortcut: an untracked hooks folder such as .husky/_ is not copied into a worktree, so .githooks is set, upgrade when a repo generates its hooks."""
     named = Path(gitfiles.run(main, "config", "--type=path", "--get", "core.hooksPath").stdout.strip())
     if named.is_absolute() and named.is_relative_to(main):
@@ -174,7 +175,7 @@ def _hooks_folder(main: Path, wt: Path) -> str:
 
 
 def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:
-    """Make a worktree accept its first commit (#786): hooksPath set for this worktree alone (plain `git config` does not override
+    """Make a worktree accept its first commit: hooksPath set for this worktree alone (plain `git config` does not override
     config.worktree) to the folder the repo uses, the hooks built, the virtualenv linked. Returns what failed, each with its words."""
     main, problems = main or _main_checkout(wt), []
     if main and main != wt:
@@ -206,7 +207,7 @@ HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this b
 
 
 def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str], str]:
-    """Make story/N's worktree for a builder (#877). A fresh story gets a new branch from base. When the branch or worktree already exists
+    """Make story/N's worktree for a builder. A fresh story gets a new branch from base. When the branch or worktree already exists
     (an earlier session stopped), the branch is reused: the worktree is attached when missing, commits and uncommitted changes stay, and the
     branch is rebased onto base when that is clean. Returns (problems, note for the builder's brief), the note empty for a fresh story."""
     first = add_worktree(repo, wt, n, base)
@@ -237,9 +238,9 @@ def _main_checkout(wt: Path) -> Path | None:
 
 def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
-    story (#898) and a conflict a merge commit resolved stays resolved through the rebase (#1585). Its message is the first non-merge commit's subject
-    with the story number, passing over saved partial work, so a finished branch never reads as unfinished (#1642). A branch of one commit keeps its own message
-    when that names the story, and else gains the number and keeps its body (#1819). Returns False when the squash failed."""
+    story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
+    with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
+    when that names the story, and else gains the number and keeps its body. Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
     alone = len(commits) == 1
@@ -261,7 +262,7 @@ def squash(wt: Path, story: str, log) -> bool:
 
 def refusal(wt: Path) -> tuple[str, str]:
     """(result word, message) when wt must not land: it holds uncommitted files, which the push would leave behind, or it has no validation command,
-    which no run can pass (#1011). ("", "") when it may land."""
+    which no run can pass. ("", "") when it may land."""
     dirty = [line[3:] for line in gitfiles.run(wt, "status", "--porcelain").stdout.splitlines() if line.strip()]
     if dirty:
         return "dirty-worktree", f"Refused: {wt} has uncommitted files, so nothing landed: {', '.join(dirty[:10])}. Commit them by explicit path or remove them."
@@ -271,7 +272,7 @@ def refusal(wt: Path) -> tuple[str, str]:
 
 
 def _story_slug(wt: Path) -> str:
-    """owner/name of the repo the story lives in: the origin remote names it, so a fork's inherited config does not (#754, #1012). "" when none is found."""
+    """owner/name of the repo the story lives in: the origin remote names it, so a fork's inherited config does not. "" when none is found."""
     main = _main_checkout(wt) or wt
     try:
         origin = backlog_setup.origin_owner_name(main)
@@ -284,7 +285,7 @@ def _story_slug(wt: Path) -> str:
 
 
 def _gh(*args: str) -> str | None:
-    """The output of one `gh api` REST call, which spends no GraphQL points (#1073). None when it fails. A write is recorded, never refused."""
+    """The output of one `gh api` REST call, which spends no GraphQL points. None when it fails. A write is recorded, never refused."""
     gh_budget.record_if_write(["gh", "api", *args])
     try:
         done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
@@ -301,8 +302,8 @@ def story_body(wt: Path, story: str) -> str | None:
 
 def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None:
     """Post text on the story unless this land already did, as `told` records, so a retry repeats no comment. A failed post changes nothing about
-    the landing, whose log already says it (#1073). Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
-    why once and the landing goes on (#1744)."""
+    the landing, whose log already says it. Where OliverCode may write nothing (log_action.write_refusal), the log and the terminal say
+    why once and the landing goes on."""
     if text not in told and (slug := _story_slug(wt)):
         told.add(text)
         from log_action import write_refusal  # noqa: PLC0415 -- backlog_setup puts the backlog scripts on the path
@@ -317,9 +318,8 @@ def _story_comment(wt: Path, story: str, text: str, told: set[str], log) -> None
 
 
 def pending_step(wt: Path, story: str, body: str, log) -> None:
-    """For a body with an after-landing section, queue one open owner line naming the story and the step, and say it in the log and on the terminal
-    (#1566). A section whose text starts with "Nothing" has no step
-    (#1796). Its key is its own, so it never holds back the story's stop line. The push is done, so a queue that cannot be written fails nothing."""
+    """For a body with an after-landing section, queue one open owner line naming the story and the step, and say it in the log and on the terminal.
+    A section whose text starts with "Nothing" has no step. Its key is its own, so it never holds back the story's stop line. The push is done, so a queue that cannot be written fails nothing."""
     found = [text for text in AFTER_LANDING.findall(body) if not re.match(r"[\W_]*Nothing\b", text, re.I)]
     if not found:
         return
@@ -341,7 +341,7 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
 
 def _changed_lines(diff: str) -> list[tuple[str, int, str, str, int]]:
     """(path, line, sign, text, was) for each changed line of a zero-context diff. The line is its number in the file after the commit, so a
-    removed line names the spot it left (#1073). `was` is a removed line's number in the file before the commit, and 0 for an added one (#1484)."""
+    removed line names the spot it left. `was` is a removed line's number in the file before the commit, and 0 for an added one."""
     rows, old, path, new, was, header = [], "", "", 0, 0, False
     for raw in diff.splitlines():
         if raw.startswith("diff --git "):
@@ -380,7 +380,7 @@ def _test_functions(source: str) -> dict[str, tuple[int, int]] | None:
 
 
 def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str], dict[str, set[int]]]:
-    """(the declared tests this commit deletes whole, {file: the base line numbers of the assertions in them}) (#1484). A test is deleted whole
+    """(the declared tests this commit deletes whole, {file: the base line numbers of the assertions in them}). A test is deleted whole
     when exactly one function on the base answers to its name, none in the commit does and the commit adds none of its bare name, so a test that
     stays, moves to another class or shares its name excuses nothing; `Class::name` tells two of one name apart.
     shortcut: only Python files parse, so a declared test in another language is still refused; upgrade when a story has to remove one."""
@@ -411,7 +411,7 @@ CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 
 
 def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[str, int, str, str, int]]) -> dict[str, set[int]]:
-    """{file: the base line of the assertion each `Removes assertions: file::test` entry lets go} (#1955). An entry excuses the first assertion
+    """{file: the base line of the assertion each `Removes assertions: file::test` entry lets go}. An entry excuses the first assertion
     the diff removes from that test, only when one function answers to its name on the base and still does at HEAD; a second removal is refused.
     shortcut: Python files only, one assertion per entry; upgrade when a story must cut several from one test, by naming the entry twice."""
     excused = {}
@@ -434,7 +434,7 @@ def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[
 def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list[int]]]:
     """(path, key, assertion line numbers) of each statement holding an assertion in the Python sources that parse. A line belongs to the innermost
     statement around it. The key is the statement's whole lines without their indentation, and its syntax tree, so indentation inside a string
-    still counts (#1577)."""
+    still counts."""
     found = []
     for path, source in sources.items():
         try:
@@ -455,7 +455,7 @@ def _asserting(sources: dict[str, str]) -> list[tuple[str, tuple[str, str], list
 
 
 def _renamed(old: tuple[str, str], new: tuple[str, str], was: set[str], made: set[str]) -> bool:
-    """Whether statement key `new` is `old` with nothing changed but words in `was` that became words in `made` (#1584). Empty sets mean equal keys."""
+    """Whether statement key `new` is `old` with nothing changed but words in `was` that became words in `made`. Empty sets mean equal keys."""
     for a, b in zip(old, new):
         if a != b:
             x, y = re.split(r"(\w+)", a), re.split(r"(\w+)", b)
@@ -540,7 +540,7 @@ def _module_files(paths: list[str], module: str) -> list[str]:
 
 
 def _follows_re_export(wt: Path, since: str, path: str, gone: tuple[int, str], came: tuple[int, str]) -> bool:
-    """Whether skip decorator `came` (line, text) is `gone` calling `name` from the module the old one only re-exported it from (#1625)."""
+    """Whether skip decorator `came` (line, text) is `gone` calling `name` from the module the old one only re-exported it from."""
     swap = _swapped(gone[1], came[1])
     if not swap:
         return False
@@ -570,7 +570,7 @@ def _follows_re_export(wt: Path, since: str, path: str, gone: tuple[int, str], c
 
 def _followed_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]]) -> set[tuple[str, int]]:
     """(path, line) of each added skip decorator in a Python test file that only follows a removed re-export. It takes the place of a removed
-    line of its own hunk, and a removed line pays for one added line (#1625)."""
+    line of its own hunk, and a removed line pays for one added line."""
     added = {(path, line) for path, line, sign, _, _ in rows if sign == "+"}
     spare = [row for row in rows if row[2] == "-" and SKIP.search(row[3])]
     followed = set()
@@ -588,7 +588,7 @@ def _followed_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, i
 
 
 def _moved_skips(rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> set[tuple[str, int]]:
-    """(path, line) of each added skip in a new test file that a deleted test file held: each deleted copy of the line pays for one (#1819)."""
+    """(path, line) of each added skip in a new test file that a deleted test file held: each deleted copy of the line pays for one."""
     status = {path: letter for letter, path in changed}
     spare = Counter(text.strip() for path, _, sign, text, _ in rows
                     if sign == "-" and status.get(path) == "D" and TEST_FILE.search(path) and SKIP.search(text))
@@ -619,7 +619,7 @@ def _outside_names(call: ast.expr) -> set[str]:
 
 def _shares_skip(path: str, line: int, before: str, after: dict[str, str], removed: set[int]) -> bool:
     """Whether added line `line` of test file `path` only names a skip that two or more removed decorators held, and each use of the name takes the
-    place of one of them (#1665). `after` holds the commit's Python files and `removed` the numbers of the lines it takes out of `path`."""
+    place of one of them. `after` holds the commit's Python files and `removed` the numbers of the lines it takes out of `path`."""
     tree, old = _parsed(after[path]), _parsed(before)
     assign = next((node for node in tree.body if node.lineno == line), None) if tree and old else None
     if not (isinstance(assign, ast.Assign) and len(assign.targets) == 1 and isinstance(assign.targets[0], ast.Name)):
@@ -663,7 +663,7 @@ def _shares_skip(path: str, line: int, before: str, after: dict[str, str], remov
 
 
 def _shared_skips(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> set[tuple[str, int]]:
-    """(path, line) of each added line in a Python test file that only gives repeated skips one name (#1665)."""
+    """(path, line) of each added line in a Python test file that only gives repeated skips one name."""
     asked = [(path, line) for path, line, sign, text, _ in rows
              if sign == "+" and path.endswith(".py") and TEST_FILE.search(path) and SKIP.search(text)]
     if not asked:
@@ -722,7 +722,7 @@ def _stop_body(lines: list[str], first: int, column: int) -> tuple[list[int], se
 
 
 def _stop_guards(path: str, source: str) -> set[int]:
-    """The numbers of the lines of a shell validation script on which each `|| true` ends a guard in a stop function (#1665).
+    """The numbers of the lines of a shell validation script on which each `|| true` ends a guard in a stop function.
     shortcut: a definition from a sourced file, eval or PATH is not seen, nor an opener inside an earlier open quote or heredoc; parse the shell when
     one hides a result."""
     shell = SHELL_SHEBANG.match(source) if source.startswith("#!") else path.endswith((".sh", ".bash"))
@@ -749,7 +749,7 @@ def _stop_guards(path: str, source: str) -> set[int]:
 
 def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], changed: list[list[str]]) -> tuple[set[tuple[str, int]], list[str]]:
     """((path, line) of each guard line the changed validation scripts hold after the commit, the refusal of each kept line that was a guard before
-    it and is none now) (#1665)."""
+    it and is none now)."""
     guarded, found = set(), []
     for _, path in changed:
         if not VALIDATION_FILE.search(path):
@@ -767,7 +767,7 @@ def _guards(wt: Path, since: str, rows: list[tuple[str, int, str, str, int]], ch
 
 def _entries(path: str, olds: list[int], before: dict[str, str] | None, after: dict[str, str] | None, area: list[str]) -> str:
     """The story lines that excuse the tests holding the base lines `olds` of `path`, each with the count of assertions it cuts, in the form the gate reads,
-    and the Files area line when the area omits `path`, or "" when the file does not parse (#2095, #2098).
+    and the Files area line when the area omits `path`, or "" when the file does not parse.
     A test gone from the file is a `Removes tests` entry and one that stays is `Removes assertions`; a renamed test excuses nothing."""
     old, new = _test_functions((before or {}).get(path, "")), _test_functions((after or {}).get(path, ""))
     if old is None or new is None:
@@ -782,17 +782,17 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
              before: dict[str, str] | None = None, added: dict[str, str] | None = None, after: dict[str, str] | None = None,
              modules: tuple[set[str], set[str]] = (frozenset(), frozenset()), followed: set[tuple[str, int]] = frozenset(),
              guarded: set[tuple[str, int]] = frozenset(), area: list[str] = ()) -> list[str]:
-    """What in a commit weakens a test, each as `file:line reason` (#1073): a skip added to a test file, `|| true` added to a test or validation
+    """What in a commit weakens a test, each as `file:line reason`: a skip added to a test file, `|| true` added to a test or validation
     file, or assertions removed from a test file net of the ones added to it. Assertions may go when the commit deletes more non-blank code
     outside the tests than it adds there, since that is the code they covered. A one-line edit nets to zero, so it covers nothing.
     `excused` holds the assertion lines of the declared tests the commit deletes whole. Only those the diff removes are left out of the count, and an
-    added assertion with the text of one is that line moved, so it makes up for no other removal (#1484).
+    added assertion with the text of one is that line moved, so it makes up for no other removal.
     `before` and `after` hold the sources of the Python test files the commit deletes or edits, as they were and as the edited ones are now, and
     `added` those of the new ones the test runner collects. A removed statement that appears whole in a new one, or added to an edited one, has moved: each new statement
-    covers one removal and offsets nothing else (#1577). `modules` names the base's modules and the ones the commit creates, and a statement
-    still matches when only such a base name became such a new one (#1584). `followed` holds the (file, line) of each added skip that
-    only follows a removed re-export (#1625), names repeated skips once or moved with its file (#1819), and `guarded` that of each line whose every `|| true` ends a guard in a
-    stop function (#1665). Neither is counted."""
+    covers one removal and offsets nothing else. `modules` names the base's modules and the ones the commit creates, and a statement
+    still matches when only such a base name became such a new one. `followed` holds the (file, line) of each added skip that
+    only follows a removed re-export, names repeated skips once or moved with its file, and `guarded` that of each line whose every `|| true` ends a guard in a
+    stop function. Neither is counted."""
     found, lost, excused = [], {}, excused or {}
     moved = Counter(text.strip() for path, _, sign, text, was in rows if sign == "-" and ASSERT.search(text) and was in excused.get(path, ()))
     code = [sign for path, _, sign, text, _ in rows if not TEST_FILE.search(path) and text.strip()]
@@ -858,7 +858,7 @@ def weakened(rows: list[tuple[str, int, str, str, int]], excused: dict[str, set[
 
 def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     """(the refusal of the commit since `since` for a weakened test, or "", the tests the story names that it deletes whole). The drain's loop asks it
-    of the merge base before the reader (#1551), and land asks it of the base it rebased on."""
+    of the merge base before the reader, and land asks it of the base it rebased on."""
     area, declared = intake.files_area(body), intake.removed_tests(body)
     # a Removes tests entry excuses a test only in a file the Files area lists by name, and a test file listed nowhere there refuses the commit (#1484)
     cuts = [t for line in CUTS.findall(body or "") for t in intake._tokens(line) if "::" in t]
@@ -888,7 +888,7 @@ CUT_LINE = re.compile(r"^\W*(?:Deletes|Removes[^:\n]*):[ \t]*(?!(?:none|nothing)
 
 
 def growth(wt: Path, since: str, body: str) -> str:
-    """The refusal of a story with a Deletes or Removes line whose commits add more lines than they remove in all tracked files, or "" (#2118)."""
+    """The refusal of a story with a Deletes or Removes line whose commits add more lines than they remove in all tracked files, or ""."""
     if not CUT_LINE.search(body or ""):
         return ""
     rows = [line.split("\t") for line in gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout.splitlines()]
@@ -952,7 +952,7 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
         return bool(passed)
 
     def waited(seconds: float) -> bool:
-        """After a wait for a turn, validate what the base holds now, and leave the wait out of the retry budget (#1714)."""
+        """After a wait for a turn, validate what the base holds now, and leave the wait out of the retry budget."""
         nonlocal deadline
         deadline += seconds
         _run(wt, log, "git", "fetch", "-q", "origin")
@@ -987,7 +987,7 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
 
 def stack(items: list[tuple[Path, str]]) -> bool:
     """Stack the commits of several finished stories on the landing branch in a scratch worktree, run the repo's quick validation once on the stack,
-    and record that pass for the tree after each story, so each story's own land reuses it and validates nothing again (#1317). The stories' worktrees are
+    and record that pass for the tree after each story, so each story's own land reuses it and validates nothing again. The stories' worktrees are
     never touched. A story whose commits conflict with the stack is left out and lands alone. Returns True when two or more stories stacked and the
     stack passed. On False nothing is recorded, so each land validates its own story.
     shortcut: a pass is recorded for each intermediate tree without running it, since the tip's pass covers them, and a story that breaks only a
@@ -1056,7 +1056,7 @@ def log_dir() -> Path:
 
 @contextlib.contextmanager
 def _claim(lock: Path):
-    """Hold the story's lock while the block runs (#880). Yields "" once it is held here, else the pid of the land that holds it. The kernel drops a
+    """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid of the land that holds it. The kernel drops a
     flock when its holder exits, so no lock goes stale. The file stays, since removing it would let two lands each lock their own copy."""
     with open(lock, "a+") as handle:
         try:
@@ -1076,9 +1076,9 @@ def _stamp(at: float) -> str:
 
 
 def log_chat_build(wt: Path, story: str, session: str, size: str, began: float) -> None:
-    """Write a chat build's run-log rows (#1533): claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
-    reflog entry) to now, less what the session's earlier landings counted, so each message is in one story (#1621).
-    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens. Each names the repo's GitHub origin as `slug`, when it has one (#1623)."""
+    """Write a chat build's run-log rows: claimed, the lead thread's tokens, one row per subagent transcript, and landed. The tokens run from BEGAN (the branch's first
+    reflog entry) to now, less what the session's earlier landings counted, so each message is in one story.
+    The rows carry no cost_usd, since a transcript holds no price, and a `round` so status counts their tokens. Each names the repo's GitHub origin as `slug`, when it has one."""
     key, repo = f"story-{story}", _repo_name(wt)
     agent_loop.STORY_SIZE[key] = size
     slug = repo_state.origin(wt)
@@ -1153,7 +1153,7 @@ def command_land(argv: list[str]) -> int:
 
 
 def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
-    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh (#1389)."""
+    """(passed, output) of the update a main user runs, rehearsed to head in a sandbox HOME by scripts/qa/rehearse-upgrade.sh."""
     try:
         ran = subprocess.run(["bash", str(wt / "scripts" / "qa" / "rehearse-upgrade.sh"), str(repo), head], capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as err:
@@ -1162,7 +1162,7 @@ def _rehearse_upgrade(repo: Path, wt: Path, head: str) -> tuple[bool, str]:
 
 
 def _ci_refusal(slug: str, sha: str) -> str:
-    """The check and its state when CI has not passed on sha, else "" (#1305)."""
+    """The check and its state when CI has not passed on sha, else ""."""
     try:
         out = _gh(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", "--paginate", "--jq", ".check_runs[] | tojson")
         runs = None if out is None else [json.loads(line) for line in out.splitlines()]
@@ -1177,7 +1177,7 @@ def _ci_refusal(slug: str, sha: str) -> str:
 
 
 def _p0_refusal(slug: str) -> str:
-    """The refusal naming every open P0 story, or when the open stories cannot be read, else "" (#2184)."""
+    """The refusal naming every open P0 story, or when the open stories cannot be read, else ""."""
     issues = open_issues.fetch(slug) if slug else None
     if issues is None:
         return "Refused: the open stories could not be read, so nothing was promoted."
@@ -1186,7 +1186,7 @@ def _p0_refusal(slug: str) -> str:
 
 
 def _unread(wt: Path) -> int:
-    """How many files the audit ledger has not marked since they changed (#2089). An unreadable ledger counts every file as unread."""
+    """How many files the audit ledger has not marked since they changed. An unreadable ledger counts every file as unread."""
     try:
         out = subprocess.run([sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "audit_ledger.py"), str(wt), "--pending"], capture_output=True, text=True, timeout=120).stdout
     except (OSError, subprocess.TimeoutExpired):
@@ -1196,14 +1196,14 @@ def _unread(wt: Path) -> int:
 
 
 def _size_goal(slug: str) -> int | None:
-    """The line limit in an open epic's `Size goal: at most N lines`, else None (#2089)."""
+    """The line limit in an open epic's `Size goal: at most N lines`, else None."""
     out = _gh(f"repos/{slug}/issues?labels=epic&state=open&per_page=100", "--jq", ".[].body // empty") if slug else None
     m = re.search(r"Size goal:\s*at most ([\d,]+) lines", out or "")
     return int(m.group(1).replace(",", "")) if m else None
 
 
 def _size_refusal(wt: Path, slug: str) -> str:
-    """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures (#2089)."""
+    """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures."""
     if unread := _unread(wt):
         return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
     names = gitfiles.run(wt, "ls-files", "-z").stdout.split("\0")
@@ -1215,9 +1215,9 @@ def _size_refusal(wt: Path, slug: str) -> str:
 
 
 def promote(repo: Path) -> int:
-    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within intake.VALIDATION_BUDGET seconds (#1822), so every story keeps its own commit, and label each story it carries `on-main`.
-    The stories closed when they landed on staging, so none is reopened or closed again (#1305). Everything that can refuse runs before the push, so a
-    refusal leaves main, staging and every label as they were. A label write GitHub refuses after the push is queued for `gh-limit replay` (#1807)."""
+    """Fast-forward main to staging's head after CI, the upgrade rehearsal and one validation within intake.VALIDATION_BUDGET seconds, so every story keeps its own commit, and label each story it carries `on-main`.
+    The stories closed when they landed on staging, so none is reopened or closed again. Everything that can refuse runs before the push, so a
+    refusal leaves main, staging and every label as they were. It refuses on an open P0 story, on files the audit has not read since they changed, on tracked lines over the open epic's size goal, and tags main's old head archive/main-DATE before the push. A label write GitHub refuses after the push is queued for `gh-limit replay`."""
     staging, slug = local_config.setting("engineBranch") or "", _story_slug(repo)
     if not staging or not agent_loop.is_engine_repo(repo):
         print("Refused: promote moves the owner's engineBranch to main, and this machine's settings name none for this repo.")

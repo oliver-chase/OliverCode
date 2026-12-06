@@ -1,22 +1,22 @@
-"""A heads down run: it works several repos' backlogs for a set time or until they are empty, so no chat has to start a drain again (#1651).
+"""A heads down run: it works several repos' backlogs for a set time or until they are empty.
 
-`start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file (#1650), in the order
+`start` writes the run record and starts the run in its own process. The run starts each repo's drain, detached, with an end-time file, in the order
 the repos are named, which is their priority order. It follows each drain through its process, the run lock and the run log, and starts it again after a
-landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing (#1952), but while buildable stories remain it is held and drained again, up to
-three holds (#2027). The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
+landing or after the run returned a story to Ready. A repo is done after two drains in a row that land nothing, but while buildable stories remain it is held and drained again, up to
+three holds. The first empty drain puts the stories it judged to be left stopped back on Ready, once each.
 A usage limit holds every repo's drain until the latest reset a drain named, and with no usable reset one drain with one builder tries each hour, a few times
-at most (#1681). A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
+at most. A drain that ended while `gh_budget` reports GitHub held, or its points under the reserve, starts again at the reset, and once more after
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
 wait, its cause and its reset.
-Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped (#1655, settle_stopped.py), and one more call checks
-a rewrite before it replaces a body (#1657). Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
-backlog (#1667, settle_stopped.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready (#2040), and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (#1658, settle_stopped.goal_check). The run then writes one report of every repo
-to `headsdown/report.md` and prints its path (#1662), with that verdict.
-`start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies (#1653). The record notes
+Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
+a rewrite before it replaces a body. Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
+backlog (settle_stopped.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready, and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of every repo
+to `headsdown/report.md` and prints its path, with that verdict.
+`start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
 (`held_seconds` is None).
-A chat the owner says heads down in calls this module (#1659): `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
+A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
 background, which prints nothing until the run queues a question for the owner or ends. With no argument the module is the run's own process.
 """
 
@@ -89,7 +89,7 @@ def write(record: dict) -> None:
 
 def reap(now: float, io=None) -> dict:
     """The newest run's record. A run whose process is gone, with no drain of its repos live, has died: it is ended here as DIED, each claim its drains
-    left is released (each retried when GitHub refuses it), and the report says what is left to the timeout (#2158)."""
+    left is released (each retried when GitHub refuses it), and the report says what is left to the timeout."""
     io = io or Io()
     record = read()
     if not record or record.get("ended") or run_lock.pid_alive(record.get("pid", 0)) or any(run_lock.active(r["slug"], now) for r in record["repos"]):
@@ -131,7 +131,7 @@ class Io:
     points = staticmethod(partial(gh_budget.points_reading, fresh=True))
 
     def settle(self, record: dict, repo: dict, may_review) -> list[int]:
-        """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready (#1655). A fault in it never ends the run."""
+        """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready. A fault in it never ends the run."""
         try:
             return settle_stopped.settle(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
         except Exception as exc:  # noqa: BLE001 -- the other repos' work goes on, and the log says why
@@ -139,7 +139,7 @@ class Io:
             return []
 
     def groom(self, record: dict, repo: dict, may_review) -> bool:
-        """Groom the repo's backlog before the run's first drain and again once it grows by a quarter (#1667). A fault in it never ends the run."""
+        """Groom the repo's backlog before the run's first drain and again once it grows by a quarter. A fault in it never ends the run."""
         try:
             return settle_stopped.groom(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
@@ -147,7 +147,7 @@ class Io:
             return False
 
     def relaunch(self, repo: dict, numbers: list[int]) -> None:
-        """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board (#1952)."""
+        """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board."""
         board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
         for n in numbers:
             board.set_card(n, {"status": "Ready"})
@@ -155,11 +155,11 @@ class Io:
         board.send_cards()
 
     def send_cards(self, repo: dict) -> None:
-        """Send the board writes queued so far, so the read a drain or the run makes next shows them (#2096)."""
+        """Send the board writes queued so far, so the read a drain or the run makes next shows them."""
         cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
 
     def promote(self, repo: dict) -> list[int]:
-        """Move the repo's Backlog stories that are not epics and not owner-gated to Ready before its first drain, and name them (#2040). The rest stay in Backlog, and the report names them."""
+        """Move the repo's Backlog stories that are not epics and not owner-gated to Ready before its first drain, and name them. The rest stay in Backlog, and the report names them."""
         try:
             stories, why = self.open_stories(repo)
         except Exception as exc:  # noqa: BLE001 -- a board that raises never ends the run
@@ -178,7 +178,7 @@ class Io:
         return numbers
 
     def goal(self, record: dict) -> dict:
-        """Judge the run's stated goal as it ends (#1658). A fault in the check never fails the run, and the report says the goal is unknown."""
+        """Judge the run's stated goal as it ends. A fault in the check never fails the run, and the report says the goal is unknown."""
         try:
             return settle_stopped.goal_check(record, self.open_stories)
         except Exception as exc:  # noqa: BLE001 -- the run has ended, so the check's fault is said in its log
@@ -186,7 +186,7 @@ class Io:
             return {"verdict": "unknown", "evidence": f"The check failed: {type(exc).__name__}."}
 
     def release_claim(self, repo: dict, n: int) -> bool:
-        """Release a claim a dead drain left on the repo, through the drain's own release: the comment is posted and the local claim dropped (#2158)."""
+        """Release a claim a dead drain left on the repo, through the drain's own release: the comment is posted and the local claim dropped."""
         return cmd_drain.Io(Path(repo["path"]), repo["slug"]).release(n)
 
     def keep_awake(self, pid: int) -> bool:
@@ -299,7 +299,7 @@ def may_review(io, record: dict, counted: set, pause: str, answered: bool = Fals
 
 
 def unjudged(io, record: dict, repo: dict, offered: set[int]) -> set[int]:
-    """The repo's answered questions the run may still pass to `settle` now (#1659)."""
+    """The repo's answered questions the run may still pass to `settle` now."""
     if record["cap_reached"] or record["limit"] or io.now() < repo.get("resume", 0) or gh_budget.refusal():
         return set()
     return {item["id"] for item in settle_stopped.answers(repo, record["start"]).values()} - offered
@@ -307,7 +307,7 @@ def unjudged(io, record: dict, repo: dict, offered: set[int]) -> set[int]:
 
 def close_answers(io, record: dict, offered: set[int]) -> bool:
     """With every repo done, record that the run takes no more answers, so `owner done` judges a later one itself, and return True. False while one waits
-    for the run. `judge_answer` reads the record under the same lock, so no answer falls between this look and that note (#1659)."""
+    for the run. `judge_answer` reads the record under the same lock, so no answer falls between this look and that note."""
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
@@ -321,7 +321,7 @@ def end_rows(repo: dict) -> list[dict]:
 
 
 def drain_running(io, repo: dict, process, before: list[dict]) -> bool:
-    """True while the drain the run started works the repo: its process lives, or it restarted itself on new code (#1480) and the new drain has not ended."""
+    """True while the drain the run started works the repo: its process lives, or it restarted itself on new code and the new drain has not ended."""
     if process.poll() is None:
         return True
     rows = [row for row in intake.run_rows() if row.get("repo") == repo["name"] and row.get("stage") and row.get("slug", repo["slug"]) == repo["slug"]]
@@ -350,7 +350,7 @@ def buildable(io, repo: dict) -> list[int]:
 
 
 def refused_waiting(io, record: dict) -> list[str]:
-    """Each story a drain of this run saw refused by the landing gate that still waits open, with what it needs (#2095)."""
+    """Each story a drain of this run saw refused by the landing gate that still waits open, with what it needs."""
     found = []
     for repo in record["repos"]:
         try:
@@ -397,7 +397,7 @@ def next_try(io, record: dict) -> None:
 
 
 def check_limit(io, record: dict, repo: dict, ends: list[dict], drain: dict) -> bool:
-    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit (#1681). A reset is usable when it is
+    """Open, move or lift the run's usage-limit wait for how a drain ended, and return True when it ended for the limit. A reset is usable when it is
     after the drain's own start, and the latest one holds every repo's drain. With none, `limit` counts the tries and holds the time of the next. A try that
     landed a story or ended for another reason lifts the wait."""
     limit, now = record["limit"], io.now()
@@ -443,7 +443,7 @@ def github_reset(io) -> float:
 
 
 def left_stopped(repo: dict, drain: dict) -> list[int]:
-    """The stories this drain stopped that the run judged to be left, and has not yet put back on Ready once (#1952)."""
+    """The stories this drain stopped that the run judged to be left, and has not yet put back on Ready once."""
     judged = repo.get("judgements", {})
     return [n for n in settle_stopped.stopped_stories(repo, drain["started"])
             if judged.get(str(n), {}).get("outcome") == "leave" and n not in repo.get("relaunched", [])]
@@ -570,7 +570,7 @@ def run(io=None) -> int:
 
 def follow(after: int = 0, io=None) -> int:
     """Print nothing until the run queues a question for the owner numbered above `after`, or ends. Then print it and return, so a chat that runs this in
-    the background wakes only then (#1659). It changes nothing."""
+    the background wakes only then. It changes nothing."""
     io = io or Io()
     if not (start := read().get("start")):
         print("No heads down run is recorded.")
@@ -597,7 +597,7 @@ def follow(after: int = 0, io=None) -> int:
 
 
 def main(argv: list[str], io=None) -> int:
-    """The module's entry point: no argument is the run's own process, as `start` spawns it, and a chat calls `start` and `follow` (#1659)."""
+    """The module's entry point: no argument is the run's own process, as `start` spawns it, and a chat calls `start` and `follow`."""
     if not argv:
         return run(io)
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}

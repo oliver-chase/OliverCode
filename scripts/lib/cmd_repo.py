@@ -14,15 +14,7 @@ from lib.local_config import claude_dir as _claude_dir
 
 
 def _report_claude_dir(oc_root: Path) -> None:
-    """Inventory ~/.claude, classifying what is OliverCode's and what is not.
-
-    An existing setup accumulates a mix: symlinks into this checkout, symlinks into
-    somewhere else entirely, real directories holding untracked content, and broken
-    links pointing at things that moved. `install` only manages the first kind and
-    deliberately leaves the rest alone -- which is safe, but silent. Adoption needs the
-    full picture, because the foreign and real entries are exactly the ones a human has
-    to make a decision about.
-    """
+    """Print an inventory of ~/.claude: links into this checkout, links elsewhere, real directories holding untracked content and broken links."""
     claude_dir = _claude_dir()
     print("\n~/.claude inventory")
     print("-" * 40)
@@ -94,13 +86,7 @@ def _git_entries(root: Path):
 
 
 def command_discover(oc_root: Path, roots: list[Path]) -> int:
-    """Find git repos under the given roots and report what governance they already have.
-
-    Adoption docs assume you know where your repos are. Someone folding this into an
-    existing, un-tidy setup often does not: repos spread over several directories,
-    agent-rules files under three different names, hooks installed in some places and
-    not others. This is the inventory step made mechanical. It changes no repo.
-    """
+    """Find git repos under the given roots and report which agent-rules files and hooks each has. It changes no repo."""
     print("OliverCode discover — read-only scan")
     print("=" * 40)
     found: list[tuple[str, Path, str, str]] = []
@@ -151,7 +137,7 @@ def repo_visibility(slug: tuple[str, str] | None) -> tuple[str, str]:
 
 
 def _report_protections(slug: tuple[str, str] | None, visibility: str, unread: str) -> None:
-    """A public repo's comment limit and privacy advice (#1675). It only reads: the adoption skill asks before it sets a limit."""
+    """A public repo's comment limit and privacy advice. It only reads: the adoption skill asks before it sets a limit."""
     if unread:
         print(f"\nPublic repo protections were not checked, because {unread}.")
         return
@@ -181,7 +167,7 @@ def _outside(root: Path, rel: str) -> str:
 
 def hand_changes(root: Path, incoming: dict[str, bytes]) -> list[str]:
     """One line for each path in INCOMING that must not be written: one that leads outside the repo, or one that differs from its incoming
-    bytes and is a link or holds uncommitted work, an ignored file included. A deleted file is neither (#1785)."""
+    bytes and is a link or holds uncommitted work, an ignored file included. A deleted file is neither."""
     lines = []
     for rel, new in incoming.items():
         path, why = root / rel, _outside(root, rel)
@@ -375,7 +361,7 @@ def command_place() -> int:
 
 
 def rebuild_stale_hooks(apply: bool) -> list[str]:
-    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate origin/main (#902): rebase it onto the landing branch, then build its hooks again.
+    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate origin/main: rebase it onto the landing branch, then build its hooks again.
     A merged worktree is retired by `clean` itself, and a dirty one is kept. A rebase that conflicts is aborted and named."""
     from lib import agent_loop, cmd_land, health_checks, placement
     lines = []
@@ -405,7 +391,7 @@ def command_clean(apply: bool) -> int:
 
 
 def command_worktree(argv: list[str]) -> int:
-    """`olivercode worktree add N` makes story N's worktree ready to commit, `fix [PATH]` repairs one made by hand (#786)."""
+    """`olivercode worktree add N` makes story N's worktree ready to commit, `fix [PATH]` repairs one made by hand."""
     from lib import cmd_land, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
