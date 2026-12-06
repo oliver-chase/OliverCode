@@ -5,7 +5,7 @@
     repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
-Both print what validate.sh printed when it forked wc, head, grep and python3 once per file, and exit 1 on a failure. The
+Each prints what validate.sh printed when it forked wc, head, grep and python3 once per file, and exit 1 on a failure. The
 checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
 """
 
@@ -103,15 +103,16 @@ def _syntax_error(path: Path) -> bool:
 def quality(dir_: str) -> int:
     print("=== validate: checking code quality ===")
     issues = 0
-    for rel in tracked(dir_, "*.ts", "*.tsx") or []:
-        if re.search(r"\.test\.", rel):
+    files = tracked(dir_, "*.ts", "*.tsx", "*.py") or []
+    for rel in files:
+        if not rel.endswith((".ts", ".tsx")) or re.search(r"\.test\.", rel):
             continue
         n = _lines(Path(dir_) / rel)
         if n > TS_LINE_LIMIT:
             print(f"  [FAIL] {dir_}/{rel} has {n} lines (limit {TS_LINE_LIMIT})")
             issues += 1
-    for rel in tracked(dir_, "*.py") or []:
-        if _syntax_error(Path(dir_) / rel):
+    for rel in files:
+        if rel.endswith(".py") and _syntax_error(Path(dir_) / rel):
             print(f"  [FAIL] syntax error in {dir_}/{rel}")
             issues += 1
     lib, tests = Path(dir_) / "scripts" / "lib", Path(dir_) / "tests"

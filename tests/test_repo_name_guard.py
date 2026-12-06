@@ -57,6 +57,7 @@ class GuardTests(unittest.TestCase):
     def test_a_failed_read_exits_two(self):
         err = io.StringIO()
         self.assertEqual(guard.main(["--scan-issues", "--repo", "o/r"], out=io.StringIO(), err=err, fetch=lambda *a: None, names=NAMES), 2)
+        with mock.patch.object(guard.repo_state, "origin", return_value=None): self.assertEqual(guard.main(["--scan-issues"], out=io.StringIO(), err=err, names=NAMES), 2)
 
 
 class CommitMsgHookTests(unittest.TestCase):

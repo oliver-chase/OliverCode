@@ -52,10 +52,6 @@ def settings() -> dict:
     return load_local().get("schedules", {})
 
 
-def retired_names() -> tuple[str, ...]:
-    return tuple(settings().get("retiredNames", ()))
-
-
 def label_prefixes() -> tuple[str, ...]:
     return tuple(settings().get("labelPrefixes", ()))
 
@@ -176,7 +172,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
     home = home or Path.home()
     tasks_dir = tasks_dir or home / ".claude" / "scheduled-tasks"
     agents_dir = agents_dir or launchd.agents_dir(home)
-    retired = retired_names()
+    retired = tuple(settings().get("retiredNames", ()))
     prefixes = tuple(prefixes if prefixes is not None else label_prefixes())
     if repo_root is None:
         from lib import placement

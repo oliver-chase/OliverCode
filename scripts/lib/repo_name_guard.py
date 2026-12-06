@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from lib import repo_state  # noqa: E402
 from lib.fleet_name_check import fleet_names  # noqa: E402
 REPLACEMENT = 'another repo'
 
@@ -107,11 +108,10 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
             print(f"repo_name_guard: {reason}", file=err)
         return 1 if reason else 0
     if args.scan_issues:
-        repo = args.repo
+        repo = args.repo or repo_state.origin(ROOT)
         if not repo:
-            url = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"], capture_output=True, text=True).stdout
-            repo = re.sub(r"\.git$", "", url.strip().rstrip("/"))
-            repo = "/".join(re.split(r"[/:]", repo)[-2:])
+            print("repo_name_guard: this checkout has no GitHub origin, so pass --repo OWNER/NAME.", file=err)
+            return 2
         if not names:
             print("No registry names to look for, so no issue can be listed.", file=out)
             return 0

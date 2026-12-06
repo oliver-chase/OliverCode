@@ -82,7 +82,7 @@ def has_gates(root: Path) -> bool:
     """The repo ships its own commit gates."""
     # lexists: a dangling link is a gate that is broken, which gate_problem names, and no gate at all would hide it.
     hook = root / ".githooks" / "pre-commit"
-    return hook.is_file() or os.path.lexists(hook)
+    return os.path.lexists(hook)
 
 
 def fix_command(root: Path) -> str:
