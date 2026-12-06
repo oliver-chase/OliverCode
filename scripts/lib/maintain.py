@@ -115,7 +115,6 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 
 STALE_BRANCH_HOURS = 24
-PROTECTED_BRANCHES = {"main", "master", "develop"}
 
 
 def _base_ref(repo: Path) -> str | None:
@@ -152,11 +151,11 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     for repo in _repos(cfg):
         if (base := _base_ref(repo)) is None:
             continue
-        busy = _checked_out(repo) | PROTECTED_BRANCHES
+        busy = _checked_out(repo) | placement.PROTECTED_REMOTE_BRANCHES
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
         mergeable = sorted(merged - busy)
         remote = sorted(b for b in gitfiles.run(repo, "branch", "-r", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split()
-                        if "/HEAD" not in b and b.split("/", 1)[-1] not in PROTECTED_BRANCHES and b != "origin")
+                        if b.startswith("origin/story/"))
         if mergeable or remote:
             text = f"{repo.name}: {len(mergeable)} merged local branch(es)" + (f" ({', '.join(mergeable[:4])})" if mergeable else "")
             text += f" and {len(remote)} merged remote branch(es) on origin, deleted only when deleteMergedRemoteBranches is true in olivercode.local.json" if remote else ""

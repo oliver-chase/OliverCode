@@ -308,6 +308,16 @@ class TestBranches(Base):
         branches = git(repo, "branch", "--format=%(refname:short)").stdout.split()
         self.assertEqual(["main", "old"], sorted(branches))
 
+    def test_only_a_merged_story_branch_on_origin_counts_as_a_deletable_remote_branch(self):
+        repo = self.make()
+        tip = git(repo, "rev-parse", "main").stdout.strip()
+        for name in ("story/9", "someone/else"):
+            git(repo, "update-ref", f"refs/remotes/origin/{name}", tip)
+        git(repo, "branch", "-d", "done")
+        self.assertIn("1 merged remote branch", maintain.check_branches(self.cfg, False)[0].text)
+        git(repo, "update-ref", "-d", "refs/remotes/origin/story/9")
+        self.assertEqual([], maintain.check_branches(self.cfg, False))  # someone else's branch alone is no problem
+
     def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
