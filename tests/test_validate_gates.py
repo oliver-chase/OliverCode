@@ -158,18 +158,15 @@ class SmokeRunner(unittest.TestCase):
             self.assertIn("Ran 2 tests across 2 modules, all passed", out.getvalue())
             self.assertEqual({"a-unit-test_same", "b-unit-test_same"}, set(smoke_runner.load_timings(root)))
 
-    def test_a_named_folder_with_no_module_fails_and_says_where(self):
+    def test_a_folder_or_repo_with_no_module_fails_and_says_where_it_looked(self):
         root = self.make("pass")
         (root / "empty").mkdir()
-        out = io.StringIO()
-        self.assertEqual(1, smoke_runner.run(root, out, folders=[root / "empty"]))
-        self.assertIn(f"No test module found in {root / 'empty'}", out.getvalue())
-
-    def test_a_run_that_finds_no_module_fails_and_says_where_it_looked(self):
-        root = temp_dir(self, "olivercode-smoke-")
-        out = io.StringIO()
-        self.assertEqual(1, smoke_runner.run(root, out))
-        self.assertIn("No test module found in", out.getvalue())
+        bare = temp_dir(self, "olivercode-smoke-")
+        for repo, folders, where in ((root, [root / "empty"], root / "empty"), (bare, None, bare / "tests")):
+            with self.subTest(where=str(where)):
+                out = io.StringIO()
+                self.assertEqual(1, smoke_runner.run(repo, out, folders=folders))
+                self.assertIn(f"No test module found in {where}", out.getvalue())
 
     def test_a_module_still_running_is_named_with_its_time_and_left_running(self):
         root = self.make("import time; time.sleep(1.5)")
@@ -244,14 +241,20 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         memory.return_value = 64
         self.assertEqual(8, smoke_runner.jobs())
 
-    def test_almost_no_memory_still_runs_two_and_one_on_a_single_core(self):
-        memory = fake_machine(self, memory=1)
-        self.assertEqual(2, smoke_runner.jobs())
-        memory.return_value = 0
-        self.assertEqual(2, smoke_runner.jobs())
-        with mock.patch("os.cpu_count", return_value=1):
-            self.assertEqual(1, smoke_runner.jobs())
-        self.assertEqual(1, smoke_runner.jobs(1, read=lambda: 0))  # beside another run, almost no memory still runs one
+    def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
+        rows = (  # GB available, cores, GB a process takes, other runs' slots, the count
+            (1, 8, 1.0, 0, 2),  # almost no memory still runs two on several cores
+            (0, 8, 1.0, 0, 2),
+            (1, 1, 1.0, 0, 1),  # and one on a single core
+            (0, 8, 1.0, 1, 1),  # beside another run, almost no memory still runs one
+            (4, 8, 0.5, 0, 8),  # four GB at half a GB a process
+            (None, 8, 1.0, 0, 8),  # memory that cannot be read runs one process per core
+        )
+        for memory, cores, process_gb, others, want in rows:
+            with self.subTest(memory=memory, cores=cores, process_gb=process_gb, others=others):
+                fake_machine(self, memory=memory, cores=cores)
+                with mock.patch.object(smoke_runner, "PROCESS_GB", process_gb):
+                    self.assertEqual(want, smoke_runner.jobs(others))
 
     def test_another_run_is_counted_once_against_the_cores_and_the_memory_bounds_the_rest(self):
         fake_machine(self, memory=64, cores=8)
@@ -265,15 +268,6 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         with smoke_runner.share(), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_JOBS": "11"}):
             out = self.run_two_modules()
         self.assertIn("Test processes at once: 11, set by OLIVERCODE_VALIDATE_JOBS", out)
-
-    def test_four_gb_at_half_a_gb_a_process_runs_eight_at_once(self):
-        fake_machine(self, memory=4)
-        with mock.patch.object(smoke_runner, "PROCESS_GB", 0.5):
-            self.assertEqual(8, smoke_runner.jobs())
-
-    def test_memory_that_cannot_be_read_runs_one_process_per_core(self):
-        fake_machine(self, memory=None)
-        self.assertEqual(8, smoke_runner.jobs())
 
     def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
         done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
