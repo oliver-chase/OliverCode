@@ -245,9 +245,9 @@ class TestInstallNotice(unittest.TestCase):
         self.assertEqual([self.LINE], self.notes())
         with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
             self.assertEqual([], self.notes())
-        self.assertEqual(self.LINE, session.payload([self.LINE], [self.LINE])["systemMessage"])
+        self.assertEqual(self.LINE, session.payload([self.LINE], [session.Note(self.LINE, True)])["systemMessage"])
         update = "3 OliverCode updates are available. Run `olivercode update`."
-        out = session.payload(["OliverCode session check: " + update], [update])
+        out = session.payload(["OliverCode session check: " + update], [session.Note(update, True)])
         self.assertEqual(update, out["systemMessage"])
         self.assertIn(update, out["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("systemMessage", session.payload(["OliverCode session check: other"], ["other"]))
@@ -330,6 +330,8 @@ class TestSessionCheck(RepoCase):
         (self.repo / "fresh.txt").write_text("x")
         text = " ".join(session.notes(self.repo, self.claude))
         self.assertIn("2 uncommitted file(s), the oldest edit 12 days old", text)
+        self.assertIn(f"git -C {self.repo} checkout -- . && git -C {self.repo} clean -fd", text)
+        self.assertNotIn("reset --hard", text)
         self.assertIn("(#<story>)", text)
         self.assertNotIn("-m WIP", text)
         self.assertIn("clean -fd", text)

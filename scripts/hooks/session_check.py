@@ -38,6 +38,15 @@ import repo_gates  # noqa: E402
 RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
 
 
+class Note(str):
+    """A note that says whether the owner sees it too, and not only the session."""
+
+    def __new__(cls, text: str, shown: bool = False):
+        self = super().__new__(cls, text)
+        self.shown = shown
+        return self
+
+
 def notes(cwd: Path, claude_dir: Path) -> list[str]:
     out = []
     try:
@@ -78,7 +87,7 @@ def old_changes(root: Path) -> list[str]:
         return []
     return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
             f"Land them with `git -C {root} add -A && git -C {root} commit -m 'Describe the change (#<story>)'` on a story branch, "
-            f"or discard them with `git -C {root} reset --hard && git -C {root} clean -fd`."]
+            f"or discard them with `git -C {root} checkout -- . && git -C {root} clean -fd`."]
 
 
 def failed_open(what: str, exc: Exception) -> None:
@@ -154,7 +163,7 @@ def job_notes() -> list[str]:
         return []
     try:
         from lib.health_checks import missing_job_lines
-        return [f"{line}." for line in missing_job_lines()]
+        return [Note(f"{line}.", shown=True) for line in missing_job_lines()]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: scheduled job check", exc)
         return []
@@ -182,7 +191,7 @@ def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: install check", exc)
         return []
-    return ["OliverCode changed and install has not run. Run `olivercode update`."] if behind else []
+    return [Note("OliverCode changed and install has not run. Run `olivercode update`.", shown=True)] if behind else []
 
 
 STALE_FETCH_SECONDS = 24 * 60 * 60
@@ -205,7 +214,7 @@ def update_notes(root: Path | None = None) -> list[str]:
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: update check", exc)
         return []
-    return [f"{count} OliverCode update{' is' if count == 1 else 's are'} available. Run `olivercode update`."] if count > 0 else []
+    return [Note(f"{count} OliverCode update{' is' if count == 1 else 's are'} available. Run `olivercode update`.", shown=True)] if count > 0 else []
 
 
 def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
@@ -221,12 +230,8 @@ def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
 
 
 def start_fetch(root: Path) -> None:
-    detach(["git", "-C", str(root), "fetch", "--quiet"])
-
-
-def detach(argv: list[str]) -> None:
-    """Start one command that outlives the hook; the hook never waits on it."""
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    """Start one `git fetch` that outlives the hook; the hook never waits on it."""
+    subprocess.Popen(["git", "-C", str(root), "fetch", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def gh_notes() -> list[str]:
@@ -259,7 +264,7 @@ def payload(parts: list[str], found: list[str], report: str = "") -> dict:
     system message, since context alone reaches only the model (#1285, #1597). A run's report is a system message too, and its text stays out of the
     context, which gets only the path (#1662, #1722)."""
     out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
-    shown = [n for n in found if n.endswith(". Run `olivercode update`.") or (n.startswith("The ") and " --schedule`" in n)]  # whole sentences, since a checkout note names the command inside its own text
+    shown = [n for n in found if getattr(n, "shown", False)]
     if shown or report:
         out["systemMessage"] = "\n".join(shown + ([report] if report else []))
     return out
