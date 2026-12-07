@@ -1,7 +1,6 @@
 """The code a drain shares from cmd_dispatch: the builder brief, the story's own comments, claims and the origin repo. No network."""
 
 import os
-import subprocess
 import sys
 import unittest
 
@@ -45,18 +44,11 @@ class TestBriefComments(unittest.TestCase):
         self.assertIn(f"(the oldest 1 left out and the newest cut to its first {limit:,} of {limit + 5:,} characters, for length)", section)
         self.assertEqual((limit, False), (section.count("Z"), "old one" in section))
 
-    def test_every_brief_tells_the_builder_to_read_no_comments_from_github(self):
-        brief = cmd_dispatch.headless_brief(77, STORY)
-        self.assertIn("Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`", brief)
-        self.assertNotIn("/comments", brief)
-        self.assertIn("a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name", brief)  # #2025
-
 
 class TestForkOrigin(unittest.TestCase):
     def slug_for(self, url):
-        repo = temp_dir(self)
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", url], check=True)
+        repo = scratch_repo(temp_dir(self))
+        git(repo, "remote", "add", "origin", url)
         return cmd_dispatch.origin_slug(repo, "o/r")
 
     def test_the_origin_slug_reads_the_origin_remotes_repo(self):
@@ -102,8 +94,11 @@ class TestBriefRules(unittest.TestCase):
                        "add the assertion or a subTest row to that test and write no new test function",
                        "add no test and name that assertion in your summary",
                        "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared",
-                       "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT)):
+                       "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT),
+                       "Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`",
+                       "a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name"):  # #2025
             self.assertIn(phrase, brief)
+        self.assertNotIn("/comments", brief)
 
     def test_the_check_before_landing_is_left_to_the_runner_for_the_whole_suite_and_run_for_a_targeted_check(self):
         cases = (("`bash scripts/validate.sh`", "runs scripts/validate.sh or the whole test suite, which the runner runs after your commit, so skip it", "Before you commit, run the Check before landing command"),

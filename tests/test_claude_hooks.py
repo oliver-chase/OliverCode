@@ -1,8 +1,7 @@
-"""Tests for the Claude Code hooks in scripts/hooks/ and their settings merge.
+"""Tests for the Claude Code hooks commit_guard, session_check, pretool_guard and watch_guard in scripts/hooks/.
 
 These guard the fail-open one level above git: a repo that ships commit gates while git is
-not pointed at them, and a commit that skips the gates on purpose. Each case runs against a
-real temporary git repo.
+not pointed at them, and a commit that skips the gates on purpose.
 """
 
 import json
@@ -239,13 +238,7 @@ class TestInstallNotice(unittest.TestCase):
     def notes(self):
         return session.install_notes(self.claude, self.root)
 
-    def test_only_a_change_to_what_install_sets_up_prints_the_line_until_install_runs_again(self):
-        self.assertEqual([], self.notes())  # never installed
-        cmd_install._write_record(self.claude, {})  # an older release's record holds no stamp
-        self.assertEqual([self.LINE], self.notes())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
-            self.assertEqual([], self.notes())
-        self.assertEqual(self.LINE, session.payload([self.LINE], [session.Note(self.LINE, True)])["systemMessage"])
+    def test_payload_routes_a_flagged_note_to_system_message_and_the_rest_to_context_only(self):
         update = "3 OliverCode updates are available. Run `olivercode update`."
         out = session.payload(["OliverCode session check: " + update], [session.Note(update, True)])
         self.assertEqual(update, out["systemMessage"])
@@ -253,6 +246,13 @@ class TestInstallNotice(unittest.TestCase):
         self.assertNotIn("systemMessage", session.payload(["OliverCode session check: other"], ["other"]))
         inside = "Run `git checkout main`, then run `olivercode update`"  # a note that holds the command in its own text is not the update line
         self.assertNotIn("systemMessage", session.payload([inside], [inside]))
+
+    def test_only_a_change_to_what_install_sets_up_prints_the_line_until_install_runs_again(self):
+        self.assertEqual([], self.notes())  # never installed
+        cmd_install._write_record(self.claude, {})  # an older release's record holds no stamp
+        self.assertEqual([self.LINE], self.notes())
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual([], self.notes())
         for name in (*cmd_install.SETUP_FILES, "skills/two/SKILL.md"):
             with self.subTest(name):
                 cmd_install._write_record(self.claude, {}, cmd_install.setup_stamp(self.root))

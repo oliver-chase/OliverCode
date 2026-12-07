@@ -1,19 +1,13 @@
 """A blank clone installs and passes health with none of the owner's data (the fast half of scripts/qa/rehearse-install.sh)."""
 
 import os
-import re
 import subprocess
 import unittest
 from pathlib import Path
 
-from _support import REAL_HOME, REPO_ROOT, git, git_env, temp_dir
+from _support import REAL_HOME, REPO_ROOT, git_env, load_script
 
-
-def owner_leaks(root: Path, markers: list[str]) -> list[str]:
-    """Tracked files under `root` that hold one of the owner's markers."""
-    names = git(root, "ls-files").stdout.splitlines()
-    pattern = re.compile("|".join(re.escape(m) for m in markers))
-    return [n for n in names if (root / n).is_file() and pattern.search((root / n).read_text(encoding="utf-8", errors="ignore"))]
+leak_scan = load_script("scripts/qa/leak_scan.py")
 
 
 class TestCleanCloneInstall(unittest.TestCase):
@@ -45,11 +39,4 @@ class TestCleanCloneInstall(unittest.TestCase):
         home = (REAL_HOME or "").rstrip("/")
         if len(home) < 2:
             self.skipTest("this machine's HOME is unset or the filesystem root, so it names no owner")
-        self.assertEqual(owner_leaks(self.clone, [home]), [])
-
-    def test_the_leak_scan_names_a_file_that_holds_a_marker(self):
-        repo = temp_dir(self)
-        git(repo, "init", "-q")
-        (repo / "notes.md").write_text("see /Users/example/private")
-        git(repo, "add", ".")
-        self.assertEqual(owner_leaks(repo, ["/Users/example"]), ["notes.md"])
+        self.assertEqual(leak_scan.tracked_hits(self.clone, leak_scan._pattern([home])), [])
