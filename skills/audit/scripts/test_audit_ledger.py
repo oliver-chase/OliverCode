@@ -55,6 +55,7 @@ class LedgerTest(unittest.TestCase):
         audit_ledger.mark(root, list(audit_ledger.blobs(root)))
         commit(root, {"a.py": "x = 2\n", "c.py": "z = 3\n"})
         self.assertEqual(audit_ledger.pending(root), ["a.py", "c.py"])
+        self.assertEqual(audit_ledger.pending(root, everything=True), ["a.py", "b.py", "c.py"])  # --all ignores the ledger
 
     def test_marking_only_some_files_leaves_the_rest_pending(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})

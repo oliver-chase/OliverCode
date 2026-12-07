@@ -3,7 +3,8 @@
 
 Usage:
     audit_ledger.py [repo] --pending            # files new or changed since the ledger, then their count, total lines and the paths gone
-    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader
+    audit_ledger.py [repo] --pending --all      # every tracked file, ignoring the ledger, for a read of everything
+    audit_ledger.py [repo] --batches N          # the pending files in batches of about N lines, one batch per reader (--all batches every file)
     audit_ledger.py [repo] --mark FILE          # record the files listed in FILE (one path per line) at HEAD
     audit_ledger.py [repo] --mark FILE --findings N   # also add a run line with today's date and the finding count
     audit_ledger.py [repo] --reject FILE --claim TEXT        # remember a claim a fresh reader refuted, against FILE's current hash
@@ -108,8 +109,9 @@ def write_ledger(repo, entries, run=None, extra=(), live=None):
                  + "".join(f"{h} {p}\n" for p, h in sorted(entries.items())), encoding="utf-8")
 
 
-def pending(repo):
-    have, now = read_ledger(repo), blobs(repo)
+def pending(repo, everything=False):
+    """The files new or changed since the ledger. `everything` ignores the ledger and lists every file."""
+    have, now = ({} if everything else read_ledger(repo)), blobs(repo)
     return sorted(p for p, h in now.items() if have.get(p) != h)
 
 
@@ -118,11 +120,11 @@ def line_count(repo, path):
     return len(f.read_text(encoding="utf-8", errors="ignore").splitlines()) if f.is_file() else 0
 
 
-def batches(repo, size):
+def batches(repo, size, everything=False):
     """The pending files as [(paths, lines)], in path order so a folder's files stay together. A batch closes
     before it passes `size` lines, and a file longer than `size` gets a batch of its own."""
     out, cur, n = [], [], 0
-    for p in pending(repo):
+    for p in pending(repo, everything):
         k = line_count(repo, p)
         if cur and n + k > size:
             out.append((cur, n))
@@ -158,17 +160,19 @@ def main(argv):
     args = argv[1:]
     repo = scan_root([a for i, a in enumerate(args) if not (a.startswith("--") or (i and args[i - 1] in ("--mark", "--findings", "--batches", "--reject", "--check-claim", "--claim")))], Path("."))
     if "--pending" in args:
-        rows = pending(repo)
+        everything = "--all" in args
+        rows = pending(repo, everything)
         lines = sum(line_count(repo, p) for p in rows)
         print("\n".join(rows))
         total = len(blobs(repo))
-        print(f"pending: {len(rows)} of {total} files, {lines} lines" + ("" if read_ledger(repo) else " (no ledger yet: a full audit)"))
+        note = " (--all: ignored the ledger)" if everything else ("" if read_ledger(repo) else " (no ledger yet: a full audit)")
+        print(f"pending: {len(rows)} of {total} files, {lines} lines{note}")
         for p in gone(repo):
             print(f"gone since the audit: {p}")
         return 0
     if "--batches" in args:
         size = int(args[args.index("--batches") + 1])
-        found = batches(repo, size)
+        found = batches(repo, size, "--all" in args)
         for i, (paths, n) in enumerate(found, 1):
             print(f"# batch {i}: {len(paths)} files, {n} lines")
             print("\n".join(paths))
