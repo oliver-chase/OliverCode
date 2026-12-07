@@ -246,7 +246,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
     losses = repo_gates.hook_losses(target, templates_dir, visibility != "public", strict_hooks)
-    live = "pre-commit" if visibility == "public" else "pre-commit-private"
+    live = repo_gates.live_hook(visibility != "public")
     for name in strict_hooks:
         src = templates_dir / (live if name == "pre-commit" else name)
         path = target / ".githooks" / name

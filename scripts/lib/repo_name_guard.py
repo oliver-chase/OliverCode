@@ -24,7 +24,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from lib import repo_state  # noqa: E402
 from lib.fleet_name_check import fleet_names  # noqa: E402
-REPLACEMENT = 'another repo'
 
 
 def is_olivercode(repo: str) -> bool:
@@ -32,17 +31,12 @@ def is_olivercode(repo: str) -> bool:
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
 
 
-def _pattern(names: list[str]):
-    if not names:
-        return None
-    return re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
-
-
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
     """(line number, matched name) for each line of `text` that names a fleet repo."""
-    pattern = _pattern(fleet_names(root) if names is None else names)
-    if pattern is None:
+    names = fleet_names(root) if names is None else names
+    if not names:
         return []
+    pattern = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         match = pattern.search(line)
@@ -58,7 +52,7 @@ def refusal(text: str, names: list[str] | None = None, root: Path = ROOT) -> str
         return ""
     lines = ", ".join(str(n) for n, _ in found[:10])
     return (f"this text names another repo on line {lines}. OliverCode issues, comments and commits "
-            f'write "{REPLACEMENT}" instead. Reword those lines and try again.')
+            f'write "another repo" instead. Reword those lines and try again.')
 
 
 def _gh_pages(path: str, params: list[str]) -> list[dict] | None:
@@ -124,7 +118,6 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
         print(f"{len(numbers)} issue(s) in {repo} name another repo. Reword them by hand.", file=err)
         return 1 if numbers else 0
     p.error("pass --text-file FILE or --scan-issues")
-    return 2
 
 
 if __name__ == "__main__":

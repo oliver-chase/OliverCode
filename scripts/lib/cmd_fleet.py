@@ -64,7 +64,7 @@ def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool)
     hooks_dir = repo_path / ".githooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
-    live_source = templates_dir / ("pre-commit-private" if private_repo else "pre-commit")
+    live_source = templates_dir / repo_gates.live_hook(private_repo)
     live_target = hooks_dir / "pre-commit"
     live_target.write_bytes(live_source.read_bytes())
     live_target.chmod(0o755)
@@ -85,10 +85,7 @@ def _set_hooks_path(repo_path: Path) -> None:
     subprocess.run(["git", "-C", str(repo_path), "config", "core.hooksPath", ".githooks"], check=True)
 
 
-HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # every file a sync can write or delete
-
-
-MANAGED_PATHS = tuple(f".githooks/{n}" for n in HOOK_FILES)
+MANAGED_PATHS = tuple(f".githooks/{n}" for n in repo_gates.HOOK_FILES)
 
 VALIDATE = "scripts/validate.sh"
 RUNNER = "scripts/smoke_runner.py"  # a repo's copy of the parallel test runner, which sync updates and never creates (#1610)
@@ -145,9 +142,9 @@ def _update_runner(oc_root: Path, repo_path: Path) -> None:
 
 def _incoming(oc_root: Path, repo_path: Path, templates_dir: Path, private_repo: bool) -> dict[str, bytes]:
     """The bytes a sync leaves at each path it may write or delete, for hand_changes."""
-    live = "pre-commit-private" if private_repo else "pre-commit"
+    live = repo_gates.live_hook(private_repo)
     new = {rel: (templates_dir / (live if name.startswith("pre-commit") else name)).read_bytes()
-           for name, rel in zip(HOOK_FILES, MANAGED_PATHS) if name != "pre-commit-private" or os.path.lexists(repo_path / rel)}
+           for name, rel in zip(repo_gates.HOOK_FILES, MANAGED_PATHS) if name != "pre-commit-private" or os.path.lexists(repo_path / rel)}
     if _has_queue_block(repo_path):  # sync takes out only the block and every edit stays, so only a link out of the repo stops it
         new[VALIDATE] = (repo_path / VALIDATE).read_bytes()
     if os.path.lexists(repo_path / RUNNER) and _runner_state(oc_root, repo_path) != "edited":  # an edited runner is never written
@@ -387,7 +384,7 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             unsynced += 1
             continue
         try:
-            losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, HOOK_FILES)
+            losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, repo_gates.HOOK_FILES)
                                              + repo_gates.stranded_hooks(root))
             losses += hand_changes(root, _incoming(oc_root, root, templates_dir, is_private))
         except (OSError, subprocess.CalledProcessError) as exc:
@@ -449,7 +446,7 @@ def hook_plan(oc_root: Path, root: Path, listed: bool, templates: Path) -> HookP
     if dirty:
         return HookPlan(False, False, private, notes + [f"{root.name}: {', '.join(dirty)} holds uncommitted work, so its hooks and test runner are not updated"])
     try:
-        losses = (repo_gates.hook_losses(root, templates, private, HOOK_FILES) + repo_gates.stranded_hooks(root)) if hooks else []
+        losses = (repo_gates.hook_losses(root, templates, private, repo_gates.HOOK_FILES) + repo_gates.stranded_hooks(root)) if hooks else []
         losses += hand_changes(root, _incoming(oc_root, root, templates, private))  # uncommitted work returned above, so this finds links
     except (OSError, subprocess.CalledProcessError) as exc:
         return HookPlan(False, False, private, notes + [f"{root.name}: its hooks could not be read ({exc}), so they are not updated"])

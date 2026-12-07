@@ -3,7 +3,7 @@
 A repo that ships `.githooks/pre-commit` is only protected while `core.hooksPath` points
 at a directory holding an executable `pre-commit`. When it does not, git runs no hooks
 and says nothing, so a commit with a secret in it goes straight through. The Claude Code
-hooks in `scripts/hooks/` call this at session start and before every `git commit`, so
+hooks in scripts/hooks call this at session start and before every `git commit`, so
 the fail-open is caught in the session that would commit, in any repo, registered or not.
 
 Standard library only: these checks run inside a hook on every Bash call, but shipped_hook, which reads the history, runs only in adopt and maintenance.
@@ -24,6 +24,14 @@ except ImportError:  # loaded bare, with scripts/lib on the path
     import gitfiles
 
 
+HOOK_FILES = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")  # every hook file a sync can write or delete
+
+
+def live_hook(private_repo: bool) -> str:
+    """The template a repo's live pre-commit is copied from."""
+    return "pre-commit-private" if private_repo else "pre-commit"
+
+
 def hook_templates(oc_root: Path) -> Path:
     """core/templates/project with its hooks freshly built. The built hooks are untracked
     (HOOK-OUTPUTS-1), so every reader builds them first. A checkout with no builder is used as it is."""
@@ -39,8 +47,7 @@ def hook_templates(oc_root: Path) -> Path:
 def shipped_hook(oc_root: Path, copy: Path) -> bool:
     """True when COPY is byte for byte a hook an OliverCode commit shipped: a tracked template, or the build of that commit's hook sources
     (HOOK-OUTPUTS-1), newest first. A history git cannot read holds none (#1785)."""
-    names = ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")
-    if any(gitfiles.shipped(oc_root, f"core/templates/project/{name}", copy) for name in names):
+    if any(gitfiles.shipped(oc_root, f"core/templates/project/{name}", copy) for name in HOOK_FILES):
         return True
     text, sources = copy.read_bytes(), ("core/hooks", "scripts/build-hooks.py")
     if not _BUILT.search(text.decode("utf-8", errors="replace")):
@@ -55,7 +62,7 @@ def shipped_hook(oc_root: Path, copy: Path) -> bool:
             if archive.returncode or subprocess.run(["tar", "-xf", "-", "-C", folder], input=archive.stdout, capture_output=True).returncode:
                 continue
             subprocess.run([sys.executable, str(Path(folder) / sources[1])], capture_output=True, timeout=60)
-            if any((built / name).is_file() and (built / name).read_bytes() == text for name in names):
+            if any((built / name).is_file() and (built / name).read_bytes() == text for name in HOOK_FILES):
                 return True
     return False
 
@@ -134,7 +141,7 @@ def hook_losses(root: Path, templates_dir: Path, private_repo: bool, names: tupl
     A leftover pre-commit-private, which a sync deletes, is compared with the new pre-commit. A file the shared source did not build,
     and a pre-commit or commit-msg that names no check, cannot be listed, so it counts as a loss too.
     docs/GATES.md ("Kept hooks") holds the rule."""
-    live = "pre-commit-private" if private_repo else "pre-commit"
+    live = live_hook(private_repo)
     losses = []
     for name in names:
         hook = root / ".githooks" / name
@@ -193,7 +200,7 @@ def hook_problems(repo_root: Path, templates_dir: Path, private_repo: bool, comm
         return [gate]
 
     hooks_dir = repo_root / ".githooks"
-    expected = {"pre-commit": "pre-commit-private" if private_repo else "pre-commit",
+    expected = {"pre-commit": live_hook(private_repo),
                 "pre-push": "pre-push", "commit-msg": "commit-msg"}
 
     problems = []

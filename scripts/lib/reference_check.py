@@ -18,10 +18,11 @@ import re
 from pathlib import Path
 
 from lib.gitfiles import tracked_files
+from lib.repo_gates import HOOK_FILES
 
 BACKTICK = re.compile(r"`([^`\n]+)`")
 
-# First path segment must be one of these for a token to be treated as a repo path.
+# A token is a repo path when it starts with one of these.
 TRACKED_ROOTS = (
     "scripts/",
     "core/",
@@ -34,23 +35,18 @@ TRACKED_ROOTS = (
     ".claude-optimization/",
 )
 
-# `$OC/...` is how CLAUDE.md names a path inside this repo from any working directory, so it
-# is a real reference once the prefix comes off. Any other `$` still marks a placeholder.
+# `$OC/` names a path inside this repo from any directory.
 OC_PREFIX = "$OC/"
 
-# A JSON string under one of these keys names a skill: a bare name is checked as skills/<name>/SKILL.md.
+# A JSON string under these keys names a skill, checked as skills/<name>/SKILL.md.
 SKILL_KEYS = frozenset({"skill", "skills"})
 
-# A JSON value under one of these keys names where a file lands in a downstream repo (the bootstrap manifest's
-# `target`), so it is correct as written and absent here, like DOWNSTREAM_RELATIVE.
+# A JSON value under these keys names a path in a downstream repo.
 DOWNSTREAM_KEYS = frozenset({"target"})
 
-# Placeholder syntax — the token names a shape, and no such file exists.
 PLACEHOLDER_CHARS = set("<>*|$")
 
-# Paths that are correct as written but resolve inside a downstream repo, outside this
-# one. A contract that tells another repo where to put its files necessarily names
-# paths absent here; flagging them would make the contract unwritable.
+# Paths correct as written that resolve in a downstream repo.
 DOWNSTREAM_RELATIVE = frozenset(
     {
         "docs/repo-structure-contract.md",
@@ -58,29 +54,22 @@ DOWNSTREAM_RELATIVE = frozenset(
     }
 )
 
-# Hooks that scripts/build-hooks.py builds and git ignores (HOOK-OUTPUTS-1), and OliverCode's own
-# .githooks links to them. A fresh clone holds none of them until a command builds them.
+# Built hooks git ignores (HOOK-OUTPUTS-1), absent in a fresh clone.
 BUILT_HOOKS = frozenset(
-    [f"core/templates/project/{name}" for name in ("pre-commit", "pre-commit-private", "pre-push", "commit-msg")]
+    [f"core/templates/project/{name}" for name in HOOK_FILES]
     + [f".githooks/{name}" for name in ("pre-commit", "pre-push", "commit-msg")]
 )
 
-# Everything under here describes the repo a template is stamped INTO.
+# Describes the repo a template is stamped into.
 TEMPLATE_PREFIX = "core/templates/"
 
-# A plan's whole job is describing paths that don't exist yet (what Step N will build)
-# or that exist in a different repo the plan is centered on (the vault, a fleet repo) --
-# neither case is a real claim about this repo's current tree. A plan doc describing a
-# not-yet-built path would otherwise fail like a real broken reference.
+# A plan names paths that do not exist yet or live in another repo.
 PLANS_PREFIX = "docs/plans/"
 
-# A skill's own tests build fake skills in a temporary folder and name paths inside them,
-# so their paths describe that fixture, never this repo's tree.
+# A skill test names paths inside its own fixture.
 SKILL_TEST = re.compile(r"^skills/[^/]+/scripts/test_[^/]+\.py$")
 
-# Gitignored local layers. Documenting them is correct, and a fresh clone lacks them --
-# these must stay exempt or `validate.sh` fails for everyone who forks this repo
-# (verified against a clean clone: memory/ and state/ are created per user, never tracked).
+# Gitignored local layers, absent in a fresh clone.
 OPTIONAL_PREFIXES = (
     ".claude-optimization/memory/",
     ".claude-optimization/state/",
@@ -89,12 +78,7 @@ OPTIONAL_PREFIXES = (
 
 
 def _tracked_files(repo_root: Path) -> list[str]:
-    """Tracked files PLUS untracked-but-not-ignored ones.
-
-    `--others --exclude-standard` matters: a brand-new file is untracked until the
-    commit that adds it, so a tracked-only listing cannot see broken references in
-    the very change being made.
-    """
+    """Tracked files plus untracked-but-not-ignored ones, so a brand-new file is seen before its commit."""
     return sorted(set(tracked_files(repo_root, "--cached", "--others", "--exclude-standard")))
 
 

@@ -5,8 +5,7 @@
     repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
-Each prints what validate.sh printed when it forked wc, head, grep and python3 once per file, and exit 1 on a failure. The
-checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
+Each exits 1 on a failure. The checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
 """
 
 from __future__ import annotations

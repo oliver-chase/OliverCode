@@ -9,7 +9,7 @@ from pathlib import Path
 from _support import REPO_ROOT, git_env, scratch_repo
 
 # What `validate.sh --gate refs` reads: the script, and the reference check with the git helper it imports.
-GATE_FILES = ("scripts/validate.sh", "scripts/lib/__init__.py", "scripts/lib/gitfiles.py", "scripts/lib/reference_check.py")
+GATE_FILES = ("scripts/validate.sh", "scripts/lib/__init__.py", "scripts/lib/gitfiles.py", "scripts/lib/repo_gates.py", "scripts/lib/reference_check.py")
 
 
 class QuotedCheckout(unittest.TestCase):
