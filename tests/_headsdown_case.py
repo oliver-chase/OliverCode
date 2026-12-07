@@ -10,7 +10,7 @@ from pathlib import Path
 from _support import REPO_ROOT, HomeCase, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_headsdown  # noqa: E402
+from lib import agent_loop, cmd_headsdown, cmd_owner  # noqa: E402
 
 
 class FakeProcess:
@@ -126,3 +126,13 @@ class HeadsDownCase(HomeCase):
 
     def end_time(self):
         return datetime.fromisoformat(cmd_headsdown.end_path().read_text()).timestamp()
+
+
+def ask(n=7, slug="o/a", **extra):
+    """A question as a run queues it."""
+    return cmd_owner.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
+                         extra={"key": f"settle:{slug}#{n}", "story": n, **extra})
+
+
+def answer(item, text="Yes, allow it."):
+    return quiet(cmd_owner.command_owner, ["done", str(item["id"]), "--answer", text])

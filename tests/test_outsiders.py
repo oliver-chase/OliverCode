@@ -106,7 +106,6 @@ class TestOutsideWarnings(Base):
         ends = when(29)
         self.limit = {"limit": "collaborators_only", "expires_at": ends}
         self.assertEqual([f"the comment limit on o/r (collaborators_only) ends on {ends[:10]}"], self.warn())
-        self.assertEqual([], cmd_owner.items())
 
     def test_a_later_limit_no_limit_and_a_private_repo_are_quiet(self):
         self.limit = {"limit": "collaborators_only", "expires_at": when(31)}

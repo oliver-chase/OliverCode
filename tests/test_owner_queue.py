@@ -13,11 +13,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
 from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
-import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
-from _headsdown_case import FakeDrains, HeadsDownCase  # noqa: E402  the fake heads down run
+from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # noqa: E402  the fake heads down run and the questions it queues
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_headsdown, cmd_owner, cmd_status, local_config, maintain, policy, settle_stopped  # noqa: E402
+from lib import cmd_headsdown, cmd_owner, local_config, maintain, policy, settle_stopped  # noqa: E402
 from lib.health_checks import stale_hook_text  # noqa: E402
 
 
@@ -178,99 +177,6 @@ class TestPreparedOwnerSteps(unittest.TestCase):
         self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
 
 
-def ask(n=7, slug="o/a", **extra):
-    """A question as a run queues it."""
-    return cmd_owner.add("headsdown", f"Story #{n} waits on your answer (permission): May it?",
-                         extra={"key": f"settle:{slug}#{n}", "story": n, **extra})
-
-
-def answer(item, text="Yes, allow it."):
-    return quiet(cmd_owner.command_owner, ["done", str(item["id"]), "--answer", text])
-
-
-class TestHeadsDownPhrase(HeadsDownCase):
-    def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
-        for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0), (["--cap", "5"], None, 5.0), (["--cap", "5", "--hours", "2"], 2, 5.0)):
-            cmd_headsdown.record_path().unlink(missing_ok=True)
-            io_ = FakeDrains()
-            self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
-            record = cmd_headsdown.read()
-            self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
-            self.assertEqual(["-m", "lib.cmd_headsdown"], io_.runs[0][0][-2:])
-
-    def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
-        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"], ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
-                     ["follow", self.repos[0]], ["follow", "--after", "x"], ["follow", "--hours", "1"]):
-            code, out = quiet(cmd_headsdown.main, argv, FakeDrains())
-            self.assertEqual((2, True), (code, "Usage:" in out), argv)
-        self.assertEqual({}, cmd_headsdown.read())
-
-
-class Following(cmd_headsdown.Io):
-    """A fake clock for `follow`: one of `ticks` runs at each sleep, and the run's process lives until `gone`."""
-
-    def __init__(self, *ticks):
-        self.clock, self.ticks, self.gone, self.slept = cmd_headsdown.read()["start"], list(ticks), False, 0
-
-    def now(self):
-        return self.clock
-
-    def alive(self, pid):
-        return not self.gone
-
-    def sleep(self, seconds):
-        self.slept += 1
-        self.ticks.pop(0)(self)
-
-
-class TestFollow(HeadsDownCase):
-    def setUp(self):
-        super().setUp()
-        self.start(FakeDrains())
-
-    def follow(self, io_, after=0):
-        return quiet(cmd_headsdown.follow, after, io_)[1]
-
-    def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
-        def others(io_):
-            cmd_owner.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
-            cmd_owner.add("s1", "Pick a price")
-
-        quiet_so_far = []
-
-        def question(io_):
-            quiet_so_far.append(sys.stdout.getvalue())
-            ask(recommend="Allow it once.", waits="#7, #8")
-
-        io_ = Following(others, question)
-        out = self.follow(io_)
-        self.assertEqual([""], quiet_so_far)
-        for part in ("Question 3: Story #7 waits on your answer", "Recommendation: Allow it once.", "Waits on it: #7, #8 in o/a", "follow --after 3"):
-            self.assertIn(part, out)
-        self.assertNotIn("Pick a price", out)
-        self.assertNotIn("Story #5", out)
-        self.assertIsNone(cmd_headsdown.read()["ended"])
-
-    def test_an_asked_question_wakes_no_one_again_and_the_end_is_said_once_the_process_is_gone(self):
-        first = ask()
-
-        def ended(io_):
-            cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
-            cmd_status.report_path().write_text("report")
-
-        io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
-        out = self.follow(io_, after=first["id"])
-        self.assertEqual(2, io_.slept)
-        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
-
-    def test_a_run_that_died_is_said(self):
-        io_ = Following()
-        io_.gone = True
-        self.assertIn("stopped without ending: its process", self.follow(io_))
-        code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
-        self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
-
-
 class TestOwnerAnswer(HeadsDownCase):
     def test_the_line_closes_with_the_answer_and_a_secret_is_refused(self):  # #1659
         item = cmd_owner.add("s1", "Pick a price")
@@ -338,61 +244,6 @@ class TestOwnerAnswer(HeadsDownCase):
         self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "usage limit", True))
         record["cap_reached"] = True
         self.assertFalse(cmd_headsdown.may_review(io_, record, set(), "", True))
-
-
-class TestOneMoreJudgement(unittest.TestCase):
-    """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""
-
-    setUp, stop, review, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "queued"))
-
-    def settle(self, io_):
-        return settle_stopped.settle(self.record, self.repo, io_, lambda *_: True, review=self.review, say=lambda _: None)
-
-    def test_the_answered_story_is_judged_once_more_with_the_answer_and_goes_back_to_ready(self):
-        io_ = test_drain.SettleIo([test_drain.issue(1, "Do it.", status="Backlog"), test_drain.issue(2, status="Backlog")])
-        self.stop(1, f"{settle_stopped.cmd_drain.POLICY}: a gate.")
-        self.stop(2)
-        cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
-        self.settle(io_)
-        question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
-        del self.asked[:]
-        self.replies["story-1"] = test_drain.RETRY
-        said = []
-        judge = functools.partial(settle_stopped.judge_answer, say=said.append)
-        real = functools.partial(settle_stopped.settle, review=self.review)
-        with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
-                mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
-                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
-            self.assertEqual(0, answer(question)[0])
-        self.assertEqual(["story-1"], [a[0] for a in self.asked])
-        self.assertIn("The owner answered: Yes, allow it.", self.asked[0][2])
-        self.assertIn("> The owner answered: Yes, allow it.", io_.notes[1][-1]["body"])
-        self.assertEqual([(1, {"status": "Ready"})], io_.cards)
-        self.assertEqual([], [i for i in self.queued() if i["story"] == 1])  # the drain's line for the same ask closed too
-        self.assertEqual(["Judged #1 in o/r: retry."], said)
-
-    def test_an_answer_about_a_repo_oliver_code_may_not_write_in_is_not_judged_and_one_line_says_why(self):  # #1744
-        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
-        io_.write_refusal = lambda: "this account cannot push to o/r"
-        said = []
-        with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
-                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
-            settle_stopped.judge_answer({"id": 3, "key": "settle:o/r#1", "step": "Q", "answer": "Yes."}, say=said.append)
-        self.assertEqual(["#1 was not judged: this account cannot push to o/r. The answer stays on owner step #3."], said)
-        self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
-
-    def test_a_run_judges_an_answer_once(self):
-        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
-        self.stop(1)
-        self.replies["story-1"] = test_drain.OWNER_ASK
-        self.settle(io_)
-        with mock.patch.object(settle_stopped, "judge_answer"):
-            answer(self.queued()[0])
-        self.replies["story-1"] = test_drain.judgement()
-        self.settle(io_)
-        self.settle(io_)
-        self.assertEqual(2, len(self.asked))
-        self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
 
 
 if __name__ == "__main__":

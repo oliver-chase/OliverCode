@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest test
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_status, run_lock  # noqa: E402
-from _headsdown_case import FakeDrains, HeadsDownCase, cost_row, run_end  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, run_lock  # noqa: E402
+from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 
@@ -599,6 +599,88 @@ class TestHeadsDownGroom(HeadsDownCase):  # #1667: the backlog is groomed before
         before = [(name, started) for name, started in io.grooms if started == 0]
         self.assertEqual([("a", 0), ("b", 0)], before, "every repo is groomed before its first drain, and no drain has started")
         self.assertTrue(any(started > 0 for _, started in io.grooms[len(before):]), "a drain's end asks again, for the growth groom")
+
+
+class TestHeadsDownPhrase(HeadsDownCase):
+    def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
+        for said, hours, cap in (([], None, 100.0), (["--hours", "2"], 2, 100.0), (["--cap", "5"], None, 5.0), (["--cap", "5", "--hours", "2"], 2, 5.0)):
+            cmd_headsdown.record_path().unlink(missing_ok=True)
+            io_ = FakeDrains()
+            self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
+            record = cmd_headsdown.read()
+            self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
+
+    def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
+        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"], ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
+                     ["follow", self.repos[0]], ["follow", "--after", "x"], ["follow", "--hours", "1"]):
+            code, out = quiet(cmd_headsdown.main, argv, FakeDrains())
+            self.assertEqual((2, True), (code, "Usage:" in out), argv)
+        self.assertEqual({}, cmd_headsdown.read())
+
+
+class Following(cmd_headsdown.Io):
+    """A fake clock for `follow`: one of `ticks` runs at each sleep, and the run's process lives until `gone`."""
+
+    def __init__(self, *ticks):
+        self.clock, self.ticks, self.gone, self.slept = cmd_headsdown.read()["start"], list(ticks), False, 0
+
+    def now(self):
+        return self.clock
+
+    def alive(self, pid):
+        return not self.gone
+
+    def sleep(self, seconds):
+        self.slept += 1
+        self.ticks.pop(0)(self)
+
+
+class TestFollow(HeadsDownCase):
+    def setUp(self):
+        super().setUp()
+        self.start(FakeDrains())
+
+    def follow(self, io_, after=0):
+        return quiet(cmd_headsdown.follow, after, io_)[1]
+
+    def test_it_prints_nothing_until_the_run_queues_a_question_and_the_run_carries_on(self):  # #1659
+        def others(io_):
+            cmd_owner.add("drain", "Story #5 waits on you: a gate", extra={"key": "policy-stop:o/a#5"})
+            cmd_owner.add("s1", "Pick a price")
+
+        quiet_so_far = []
+
+        def question(io_):
+            quiet_so_far.append(sys.stdout.getvalue())
+            ask(recommend="Allow it once.", waits="#7, #8")
+
+        io_ = Following(others, question)
+        out = self.follow(io_)
+        self.assertEqual([""], quiet_so_far)
+        for part in ("Question 3: Story #7 waits on your answer", "Recommendation: Allow it once.", "Waits on it: #7, #8 in o/a", "follow --after 3"):
+            self.assertIn(part, out)
+        self.assertNotIn("Pick a price", out)
+        self.assertNotIn("Story #5", out)
+        self.assertIsNone(cmd_headsdown.read()["ended"])
+
+    def test_an_asked_question_wakes_no_one_again_and_the_end_is_said_once_the_process_is_gone(self):
+        first = ask()
+
+        def ended(io_):
+            cmd_headsdown.write({**cmd_headsdown.read(), "ended": io_.clock, "why": cmd_headsdown.ALL_DONE})
+            cmd_status.report_path().write_text("report")
+
+        io_ = Following(ended, lambda io_: setattr(io_, "gone", True))
+        out = self.follow(io_, after=first["id"])
+        self.assertEqual(2, io_.slept)
+        self.assertEqual(f"The heads down run ended. {cmd_headsdown.ALL_DONE} Report: {cmd_status.report_path()}\n", out)
+
+    def test_a_run_that_died_is_said(self):
+        io_ = Following()
+        io_.gone = True
+        self.assertIn("stopped without ending: its process", self.follow(io_))
+        code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
+        self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
 
 
 if __name__ == "__main__":

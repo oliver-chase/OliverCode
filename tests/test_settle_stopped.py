@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittes
 from _support import REPO_ROOT, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude Code and its reply
+from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_owner, settle_stopped  # noqa: E402
@@ -552,6 +553,61 @@ class TestGroom(unittest.TestCase):
         self.assertEqual([], settle_stopped.groom_ops("VERDICT: nothing"))
         ops = settle_stopped.groom_ops("VERDICT: groom\nMOVE: #1 to P1 | a\nMOVE: nonsense\nASK: #2 | Keep it? | Keep")
         self.assertEqual([("MOVE", [1, "P1"]), ("ASK", [2])], [(o["op"], o["args"]) for o in ops])
+
+
+class TestOneMoreJudgement(unittest.TestCase):
+    """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""
+
+    setUp, stop, review, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "queued"))
+
+    def settle(self, io_):
+        return settle_stopped.settle(self.record, self.repo, io_, lambda *_: True, review=self.review, say=lambda _: None)
+
+    def test_the_answered_story_is_judged_once_more_with_the_answer_and_goes_back_to_ready(self):
+        io_ = test_drain.SettleIo([test_drain.issue(1, "Do it.", status="Backlog"), test_drain.issue(2, status="Backlog")])
+        self.stop(1, f"{settle_stopped.cmd_drain.POLICY}: a gate.")
+        self.stop(2)
+        cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
+        self.settle(io_)
+        question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
+        del self.asked[:]
+        self.replies["story-1"] = test_drain.RETRY
+        said = []
+        judge = functools.partial(settle_stopped.judge_answer, say=said.append)
+        real = functools.partial(settle_stopped.settle, review=self.review)
+        with mock.patch.object(settle_stopped, "judge_answer", judge), mock.patch.object(settle_stopped, "settle", real), \
+                mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+            self.assertEqual(0, answer(question)[0])
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertIn("The owner answered: Yes, allow it.", self.asked[0][2])
+        self.assertIn("> The owner answered: Yes, allow it.", io_.notes[1][-1]["body"])
+        self.assertEqual([(1, {"status": "Ready"})], io_.cards)
+        self.assertEqual([], [i for i in self.queued() if i["story"] == 1])  # the drain's line for the same ask closed too
+        self.assertEqual(["Judged #1 in o/r: retry."], said)
+
+    def test_an_answer_about_a_repo_oliver_code_may_not_write_in_is_not_judged_and_one_line_says_why(self):  # #1744
+        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        io_.write_refusal = lambda: "this account cannot push to o/r"
+        said = []
+        with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
+                mock.patch.object(settle_stopped.cmd_drain, "resolve_repo", return_value=settle_stopped.Path("/x/r")):
+            settle_stopped.judge_answer({"id": 3, "key": "settle:o/r#1", "step": "Q", "answer": "Yes."}, say=said.append)
+        self.assertEqual(["#1 was not judged: this account cannot push to o/r. The answer stays on owner step #3."], said)
+        self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
+
+    def test_a_run_judges_an_answer_once(self):
+        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        self.stop(1)
+        self.replies["story-1"] = test_drain.OWNER_ASK
+        self.settle(io_)
+        with mock.patch.object(settle_stopped, "judge_answer"):
+            answer(self.queued()[0])
+        self.replies["story-1"] = test_drain.judgement()
+        self.settle(io_)
+        self.settle(io_)
+        self.assertEqual(2, len(self.asked))
+        self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
 
 
 if __name__ == "__main__":

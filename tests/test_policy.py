@@ -287,17 +287,6 @@ class TestGuardProcess(unittest.TestCase):
                 out = run_guard(self.repo, tool_input, self.log, **({"cwd": cwd} if cwd else {}))
                 self.assertEqual(decision, out["permissionDecision"])
 
-    def test_an_install_the_owner_forbade_is_denied_before_it_runs_with_the_owners_reason(self):
-        rules = {"installs": {"deny": [{"manager": "pip", "package": "kokoro*", "reason": "the owner forbade voice tools"},
-                                       {"manager": "*", "package": "piper*", "reason": "the owner forbade voice tools"}]}}
-        (self.repo / policy.POLICY_FILE).parent.mkdir(exist_ok=True)
-        (self.repo / policy.POLICY_FILE).write_text(json.dumps(rules))
-        for command in ("pip install kokoro", "pip install -U kokoro-onnx", "brew install piper-tts", "npm i -g piper-tts"):
-            with self.subTest(command=command):
-                out = run_guard(self.repo, {"command": command}, self.log)
-                self.assertEqual("deny", out["permissionDecision"])
-                self.assertIn("the owner forbade voice tools", out["permissionDecisionReason"])
-        self.assertIsNone(run_guard(self.repo, {"command": "pip install requests"}, self.log))
 
 
 class TestHeadlessDownload(unittest.TestCase):

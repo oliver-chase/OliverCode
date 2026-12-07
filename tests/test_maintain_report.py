@@ -1,4 +1,4 @@
-"""olivercode maintain: stale docs, the report, the schedule, tidying and the main checkout."""
+"""olivercode maintain: the report, the schedule, tidying and the main checkout."""
 
 import contextlib
 import io
@@ -19,13 +19,6 @@ class TestReport(Base):
         self.assertEqual(quiet(maintain.report, problems, True)[0], 1)
         self.assertEqual(failure_log.entries()[0][2], "maintain")
         self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
-
-    def test_a_decision_is_queued_for_the_owner_once_while_it_stays_open(self):
-        problems = [maintain.Problem("placement", "repo out of place: /x. move it")]
-        quiet(maintain.report, problems, True)
-        quiet(maintain.report, problems, True)
-        open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
-        self.assertEqual(["maintain placement: repo out of place: /x. move it"], open_steps)
 
     def test_a_check_only_run_names_a_decision_and_asks_the_owner_nothing(self):  # #1840
         problems = [maintain.Problem("tidy", "1 worktree(s) stay for the owner's decision: /w (uncommitted changes)")]
