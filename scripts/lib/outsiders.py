@@ -31,10 +31,6 @@ def _rows(path: str, jq: str = ".[]|tojson") -> list | None:
         return None
 
 
-def _issues(slug: str) -> list[dict] | None:
-    return _rows(f"repos/{slug}/issues?state=all&since={_since()}&per_page=100")
-
-
 def comment_limit(slug: str) -> dict | None:
     """The limit on who may comment on a repo, {} when none is set, or None on a GitHub hold or a failed read. It only reads."""
     found = _rows(f"repos/{slug}/interaction-limits", ".|tojson")
@@ -61,7 +57,7 @@ def warn(boards: list[tuple[str, str]]) -> list[str]:
     from log_action import own_people  # noqa: PLC0415
     since, lines = _since(), []
     for _, slug in boards:
-        issues, comments = _issues(slug), _rows(f"repos/{slug}/issues/comments?since={since}&per_page=100")
+        issues, comments = _rows(f"repos/{slug}/issues?state=all&since={since}&per_page=100"), _rows(f"repos/{slug}/issues/comments?since={since}&per_page=100")
         if issues is None or comments is None:
             lines.append(f"the outside check did not run for {slug}: GitHub is held or a read failed")
         found = [("issue", i["number"], i, f"{i.get('title') or ''}\n{i.get('body') or ''}") for i in issues or [] if "pull_request" not in i]

@@ -75,8 +75,7 @@ def daily_repo_changes() -> bool:
 def private_repos() -> dict[str, Path]:
     """Private repos, by name: each gets the private hook variant, a hook
     check, a push and a backlog search."""
-    repos = {name: Path(p).expanduser() for name, p in load_local().get("privateRepos", {}).items()}
-    return repos
+    return {name: Path(p).expanduser() for name, p in load_local().get("privateRepos", {}).items()}
 
 
 def skills_root() -> Path | None:

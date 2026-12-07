@@ -10,9 +10,10 @@ import subprocess
 from pathlib import Path
 
 from lib import update_state
-EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")  # the tools that change a file
 from lib.local_config import OC_ROOT, private_repos
 from lib import gitfiles
+
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")  # the tools that change a file
 
 MARKERS = r"^(<<<<<<<|>>>>>>>) "
 
@@ -103,10 +104,7 @@ def drift(root: Path) -> list[str]:
     """One line per way this main checkout has drifted from origin/main, each with its fix. Reads only refs already fetched."""
     if not (root / ".git").is_dir():
         return []
-    lines = []
-    for found in (ahead_refusal(root), stale_refusal(root)):
-        if found:
-            lines.append(found)
+    lines = [found for found in (ahead_refusal(root), stale_refusal(root)) if found]
     for folder in ("rebase-merge", "rebase-apply"):
         if (root / ".git" / folder).is_dir():
             if subprocess.run(["pgrep", "-x", "git"], capture_output=True).returncode == 0:
