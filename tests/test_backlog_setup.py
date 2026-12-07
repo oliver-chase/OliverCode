@@ -127,13 +127,10 @@ class FakeGitHub:
             return self.mutate(q, v)
         if q.startswith("query{repository(owner"):  # batch_project.py's card lookups, aliased per issue
             found = {}
-            for alias, number, what in re.findall(r"(i\d+):issue\(number:(\d+)\)\{(\w+)", q):
-                if what == "id":
-                    found[alias] = {"id": f"I_{number}"}
-                else:
-                    cards = [{"id": it["id"], "isArchived": False, "project": {"id": p["id"]}}
-                             for p in self.projects.values() for it in p["items"] if it["number"] == int(number)]
-                    found[alias] = {"projectItems": {"nodes": cards}}
+            for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
+                cards = [{"id": it["id"], "isArchived": False, "project": {"id": p["id"]}}
+                         for p in self.projects.values() for it in p["items"] if it["number"] == int(number)]
+                found[alias] = {"id": f"I_{number}", "projectItems": {"nodes": cards}}
             return {"repository": found}
         if "projectsV2(" in q:
             nodes = [{"id": p["id"], "number": p["number"], "title": p["title"], "closed": p.get("closed", False)}
@@ -620,7 +617,7 @@ class TestQueuedFieldIds(unittest.TestCase):  # #1755
             query = args[-1].split("query=", 1)[1]
             if "projectItems" in query:
                 count = len(re.findall(r"i\d+:issue", query))
-                nodes = {f"i{n}": {"projectItems": {"nodes": [{"id": f"item{n}", "isArchived": False, "project": {"id": "P1"}}]}}
+                nodes = {f"i{n}": {"id": f"C{n}", "projectItems": {"nodes": [{"id": f"item{n}", "isArchived": False, "project": {"id": "P1"}}]}}
                          for n in range(count)}
                 return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"repository": nodes}}), "")
             if 'fieldId:"DEAD"' in query:

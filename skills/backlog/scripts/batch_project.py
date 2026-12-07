@@ -101,19 +101,21 @@ def request(runner, query, write=True):
 
 
 def discovery(cfg, issues, runner):
-    """Return each issue's card ID in this project (None when it has none) and the numbers whose card is archived."""
-    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{projectItems(first:50){{nodes{{id isArchived project{{id}}}}}}}}"
+    """Return each issue's card ID in this project (None when it has none), the numbers whose card is archived,
+    and each issue's node ID."""
+    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{id projectItems(first:50){{nodes{{id isArchived project{{id}}}}}}}}"
                        for n, issue in enumerate(issues))
     query = f"query{{repository(owner:\"{cfg['repoOwner']}\",name:\"{cfg['repoName']}\"){{{aliases}}}}}"
     data = request(runner, query, write=False)["data"]["repository"]
-    found, archived = {}, set()
+    found, archived, ids = {}, set(), {}
     for n, issue in enumerate(issues):
+        ids[issue["number"]] = data[f"i{n}"]["id"]
         nodes = data[f"i{n}"]["projectItems"]["nodes"]
         node = next((node for node in nodes if node["project"]["id"] == cfg["projectId"]), None)
         found[issue["number"]] = node["id"] if node else None
         if node and node["isArchived"]:
             archived.add(issue["number"])
-    return found, archived
+    return found, archived, ids
 
 
 def mutation_add(project, numbers):
@@ -152,18 +154,14 @@ def unsent(issues, sent, dropped):
 def drain(cfg, issues, runner, sent, dropped):
     """Send the issues' fields and return how many issues it sent. An archived card goes into dropped before any write,
     and each (number, field) GitHub accepts goes into sent so a later send leaves it out."""
-    item_ids, archived = discovery(cfg, issues, runner)
+    item_ids, archived, ids = discovery(cfg, issues, runner)
     for issue in issues:
         if issue["number"] in archived:
             dropped[issue["number"]] = f"#{issue['number']}: its card is archived, so it cannot be changed"
     issues = [issue for issue in issues if issue["number"] not in archived]
     missing = [issue for issue in issues if not item_ids[issue["number"]]]
     if missing:
-        # A new issue's node ID is exposed by the discovery query only indirectly. Query aliases again for IDs.
-        aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{id}}" for n, issue in enumerate(missing))
-        query = f"query{{repository(owner:\"{cfg['repoOwner']}\",name:\"{cfg['repoName']}\"){{{aliases}}}}}"
-        data = request(runner, query, write=False)["data"]["repository"]
-        content = [(n, data[f"i{n}"]["id"]) for n, issue in enumerate(missing)]
+        content = [(n, ids[issue["number"]]) for n, issue in enumerate(missing)]
         added = request(runner, mutation_add(cfg["projectId"], content))["data"]
         for n, issue in enumerate(missing):
             item_ids[issue["number"]] = added[f"a{n}"]["item"]["id"]

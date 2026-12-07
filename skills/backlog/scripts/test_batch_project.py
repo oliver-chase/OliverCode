@@ -21,25 +21,26 @@ CFG = {"repoOwner": "o", "repoName": "r", "projectId": "P", "fields": {
 }}
 
 
+def ready(*numbers):
+    return [{"number": n, "fields": {"status": "Ready"}} for n in numbers]
+
+
 class Runner:
     """A fake gh: archived (a set of numbers) gives every issue a card, and refuse(index, query) may fail an update."""
     def __init__(self, archived=None, refuse=None): self.calls, self.archived, self.refuse = [], archived, refuse
     def __call__(self, args):
         q = args[-1]
         self.calls.append(q)
-        if "projectItems" in q and self.archived is not None:
-            data = {"repository": {}}
-            for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
-                node = {"id": f"I{number}", "isArchived": int(number) in self.archived, "project": {"id": "P"}}
-                data["repository"][alias] = {"projectItems": {"nodes": [node]}}
-            return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
         if "updateProject" in q and self.refuse:
             failure = self.refuse(len(self.writes()) - 1, q)
             if failure: return failure
         if "projectItems" in q:
-            data = {"repository": {f"i{i}": {"projectItems": {"nodes": []}} for i in range(q.count("projectItems"))}}
-        elif "issue(number" in q:
-            data = {"repository": {f"i{i}": {"id": f"C{i}"} for i in range(q.count(":issue("))}}
+            data = {"repository": {}}
+            for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
+                node = {"id": f"I{number}", "isArchived": int(number) in (self.archived or ()), "project": {"id": "P"}}
+                cards = [] if self.archived is None else [node]
+                data["repository"][alias] = {"id": f"C{number}", "projectItems": {"nodes": cards}}
+            return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
         elif "addProject" in q:
             # GitHub names the add payload field `item`, so the fake refuses the old name like the API does.
             data = {f"a{i}": {"item": {"id": f"I{i}"}} for i in range(q.count("addProject"))} if "{item{id}}" in q else {"errors": "projectV2Item"}
@@ -60,71 +61,71 @@ class BatchProject(unittest.TestCase):
         self.cfg, self.input = Path(self.tmp.name) / "c.json", Path(self.tmp.name) / "i.json"
         self.cfg.write_text(json.dumps(CFG))
 
-    def test_twelve_new_cards_use_one_add_and_four_update_mutations(self):
-        self.input.write_text(json.dumps({"issues": [{"number": n, "fields": {"status": "Ready", "priority": "P1", "size": "L", "workType": "Story"}}
-                                                     for n in range(1, 13)]}))
+    def send(self, issues, **kw):
+        self.input.write_text(json.dumps({"issues": issues}))
+        return bp.main(["--config", str(self.cfg), "--input", str(self.input)], **kw)
+
+    def test_twelve_new_cards_use_one_read_one_add_and_four_update_mutations(self):
         runner, out = Runner(), io.StringIO()
-        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=out))
+        self.assertEqual(0, self.send([{"number": n, "fields": {"status": "Ready", "priority": "P1", "size": "L", "workType": "Story"}}
+                                       for n in range(1, 13)], runner=runner, out=out))
+        reads = [call for call in runner.calls if "mutation" not in call]
+        self.assertEqual(1, len(reads))  # the discovery read also returns each issue's node ID
         mutations = [call for call in runner.calls if "mutation" in call]
-        self.assertEqual(1, sum("addProject" in call for call in mutations))
+        adds = [call for call in mutations if "addProject" in call]
+        self.assertEqual(1, len(adds))
+        self.assertIn('contentId:"C12"', adds[0])
         self.assertEqual(4, sum("updateProject" in call for call in mutations))  # 48 updates, chunks of 15
         self.assertIn("48 field update(s)", out.getvalue())
 
     def test_a_hold_keeps_work_in_the_shared_queue_without_calling_gh(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         bp.gh_budget.note_limit(seconds=60)
         runner, out = Runner(), io.StringIO()
-        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=out))
+        self.assertEqual(0, self.send(ready(1), runner=runner, out=out))
         self.assertEqual([], runner.calls)
         self.assertIn("queued 1", out.getvalue())
 
     def test_a_truncated_queue_is_kept_in_a_bad_copy(self):
         (Path(self.tmp.name) / "gh-project-queue.json").write_text('[{"cfg": {')
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=Runner(), out=io.StringIO())
+            self.send(ready(1), runner=Runner(), out=io.StringIO())
         self.assertEqual('[{"cfg": {', (Path(self.tmp.name) / "gh-project-queue.json.bad").read_text())
         self.assertIn("kept as gh-project-queue.json.bad", stderr.getvalue())
 
     def test_a_hung_gh_call_times_out_and_the_change_stays_queued(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         err = io.StringIO()
         with mock.patch.object(bp.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)) as run:
-            bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=err, out=io.StringIO())
+            self.send(ready(1), err=err, out=io.StringIO())
         self.assertEqual(120, run.call_args.kwargs["timeout"])
         self.assertIn("kept #1 queued", err.getvalue())
         self.assertEqual([1], [i["number"] for job in self.queue() for i in job["issues"]])
 
     def test_one_bad_number_leaves_the_queue_and_the_good_work_queued_with_it_applies(self):
         bp.gh_budget.note_limit(seconds=60)
-        self.input.write_text(json.dumps({"issues": [{"number": 5, "fields": {"status": "Ready"}}]}))
-        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=Runner(), out=io.StringIO())
+        self.send(ready(5), runner=Runner(), out=io.StringIO())
         bp.gh_budget.clear()
         good = Runner()
         def runner(args):
             if "999999" in args[-1]:
                 return subprocess.CompletedProcess(args, 1, "", "Could not resolve to an Issue")
             return good(args)
-        self.input.write_text(json.dumps({"issues": [{"number": 999999, "fields": {"status": "Ready"}}]}))
         out, err = io.StringIO(), io.StringIO()
-        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=out, err=err)
+        code = self.send(ready(999999), runner=runner, out=out, err=err)
         self.assertEqual(1, code)
         self.assertIn("across 1 queued issue(s)", out.getvalue())
         self.assertIn("dropped #999999", err.getvalue())
         self.assertEqual([], json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text()))
 
     def test_unknown_config_value_refuses_before_queueing(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Nope"}}]}))
-        self.assertEqual(2, bp.main(["--config", str(self.cfg), "--input", str(self.input)], err=io.StringIO()))
+        self.assertEqual(2, self.send([{"number": 1, "fields": {"status": "Nope"}}], err=io.StringIO()))
 
     def queue(self):
         return json.loads((Path(self.tmp.name) / "gh-project-queue.json").read_text())
 
     def test_the_replay_waits_for_a_hold_then_sends_the_queued_writes(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         bp.gh_budget.note_limit(seconds=60)
-        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=Runner(), out=io.StringIO())
+        self.send(ready(1), runner=Runner(), out=io.StringIO())
         held = Runner()
         self.assertEqual(0, bp.replay(runner=held, out=io.StringIO(), err=io.StringIO()))
         self.assertEqual([], held.calls)
@@ -136,20 +137,18 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], self.queue())
 
     def test_the_write_cap_keeps_queued_work_without_a_write(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         runner = Runner()
         with mock.patch.object(bp.gh_budget, "WRITES_PER_HOUR", 1):
             bp.gh_budget.reserve_write()
-            self.assertEqual(1, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=io.StringIO(), err=io.StringIO()))
+            self.assertEqual(1, self.send(ready(1), runner=runner, out=io.StringIO(), err=io.StringIO()))
         self.assertFalse([call for call in runner.calls if "addProject" in call or "updateProject" in call])
         self.assertEqual(1, len(self.queue()))
 
     def test_an_archived_card_leaves_the_queue_on_one_line_and_is_not_sent_again(self):
         archived = "The item is archived and cannot be updated"
         runner = Runner(archived=(), refuse=lambda i, q: subprocess.CompletedProcess(None, 1, "", archived))
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}]}))
         err = io.StringIO()
-        self.assertEqual(1, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=io.StringIO()))
+        self.assertEqual(1, self.send(ready(1), runner=runner, err=err, out=io.StringIO()))
         dropped = [line for line in err.getvalue().splitlines() if "dropped" in line]
         self.assertEqual(1, len(dropped))
         self.assertIn("dropped #1: The item is archived and cannot be updated", dropped[0])
@@ -159,11 +158,9 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], runner.writes())
 
     def test_an_archived_card_is_left_out_before_any_write_and_the_rest_go_in_chunks_of_fifteen(self):
-        numbers = list(range(1, 21))
-        self.input.write_text(json.dumps({"issues": [{"number": n, "fields": {"status": "Ready"}} for n in numbers]}))
         err, out = io.StringIO(), io.StringIO()
         runner = Runner(archived={2})
-        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=out)
+        code = self.send(ready(*range(1, 21)), runner=runner, err=err, out=out)
         self.assertEqual(1, code)
         self.assertNotIn("grouped send failed", err.getvalue())
         dropped = [line for line in err.getvalue().splitlines() if "dropped" in line]
@@ -175,24 +172,22 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], self.queue())
 
     def test_the_grouped_error_is_printed_before_the_fallback(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}, {"number": 2, "fields": {"status": "Ready"}}]}))
         refuse = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid")
         err = io.StringIO()
         runner = Runner(archived=(), refuse=refuse)
-        bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=io.StringIO())
+        self.send(ready(1, 2), runner=runner, err=err, out=io.StringIO())
         lines = err.getvalue().splitlines()
         self.assertIn("grouped send failed: Field value is invalid", lines[0])
         self.assertIn("kept #1", lines[1])
         self.assertEqual(2, len(self.queue()[0]["issues"]))
 
     def test_an_update_GitHub_accepted_is_not_sent_again_by_the_fallback(self):
-        numbers = range(1, 9)  # 8 issues x 4 fields = 32 updates, so the grouped send makes chunks of 15, 15 and 2
+        # 8 issues x 4 fields = 32 updates, so the grouped send makes chunks of 15, 15 and 2
         fields = {"status": "Ready", "priority": "P1", "size": "L", "workType": "Story"}
-        self.input.write_text(json.dumps({"issues": [{"number": n, "fields": fields} for n in numbers]}))
         refuse_second = lambda index, query: subprocess.CompletedProcess([], 1, "", "Field value is invalid") if index == 1 else None
         out, err = io.StringIO(), io.StringIO()
         runner = Runner(archived=(), refuse=refuse_second)
-        self.assertEqual(0, bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, out=out, err=err))
+        self.assertEqual(0, self.send([{"number": n, "fields": fields} for n in range(1, 9)], runner=runner, out=out, err=err))
         writes = runner.writes()
         # Grouped: the first chunk (15 updates) was accepted, the second was refused. The fallback sends only the other 17.
         self.assertEqual([15, 15], [count for count, _ in writes[:2]])
@@ -203,7 +198,6 @@ class BatchProject(unittest.TestCase):
         self.assertEqual([], self.queue())
 
     def test_a_limit_after_a_dropped_issue_still_prints_the_drop_and_keeps_the_rest_queued(self):
-        self.input.write_text(json.dumps({"issues": [{"number": 1, "fields": {"status": "Ready"}}, {"number": 2, "fields": {"status": "Ready"}}]}))
         def refuse(index, query):
             if index == 0:
                 return subprocess.CompletedProcess([], 1, "", "Field value is invalid")
@@ -212,10 +206,9 @@ class BatchProject(unittest.TestCase):
             return subprocess.CompletedProcess([], 1, "", "API rate limit exceeded")
         err, out = io.StringIO(), io.StringIO()
         runner = Runner(archived=(), refuse=refuse)
-        code = bp.main(["--config", str(self.cfg), "--input", str(self.input)], runner=runner, err=err, out=out)
+        code = self.send(ready(1, 2), runner=runner, err=err, out=out)
         self.assertEqual(1, code)
         self.assertIn("dropped #1: Could not resolve to an Issue", err.getvalue())
         self.assertIn("rate-limited work stays queued", err.getvalue())
         queued = self.queue()
         self.assertEqual([2], [i["number"] for job in queued for i in job["issues"]])
-
