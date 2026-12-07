@@ -49,14 +49,15 @@ class StagedGate(unittest.TestCase):
         self.assertIn("private fleet repo", done.stdout)
 
     def test_a_staged_config_is_refused(self):
-        repo = make_repo(self, {"olivercode.local.json": "{}\n"})
-        done = gate(repo, self.config)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("olivercode.local.json", done.stdout)
+        for path, why in (("olivercode.local.json", "olivercode.local.json"), (".secrets/key", "is a secret")):
+            with self.subTest(path):
+                done = gate(make_repo(self, {path: "{}\n"}), self.config)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(why, done.stdout)
 
     def test_generic_files_pass(self):
         repo = make_repo(self, {"scripts/tool.py": "print(1)\n", "docs/guide.md": f"The {CHECKOUT_NAME} holds the totals.\n",
-                                "olivercode.local.example.json": "{}\n"})
+                                "olivercode.local.example.json": "{}\n", ".secrets/README.md": "Keys stay here.\n"})
         done = gate(repo, self.config)
         self.assertEqual((done.returncode, done.stdout), (0, ""))
 

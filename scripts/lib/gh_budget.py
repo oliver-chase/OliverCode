@@ -107,8 +107,8 @@ def _rate_limit(jq: str) -> list[str]:
 
 def _fetch_rates() -> dict:
     """The account's REST and GraphQL budgets."""
-    out = _rate_limit(".resources|[.core.remaining,.core.reset,.graphql.remaining,.graphql.reset]|@tsv")
-    return {"rest": {"remaining": int(out[0]), "reset": int(out[1])}, "graphql": {"remaining": int(out[2]), "reset": int(out[3])}}
+    got = _fetch_points()
+    return {"rest": {"remaining": got["rest"], "reset": got["rest_reset"]}, "graphql": {"remaining": got["remaining"], "reset": got["reset"]}}
 
 
 def limit_resources(command: str, output: str) -> tuple[str, ...]:
@@ -411,9 +411,14 @@ def reserve_call(now: float | None = None) -> str:
 
 
 def _fetch_points() -> dict:
-    """GraphQL points left and their reset, plus the REST (core) requests left. Reading the rate limit costs nothing."""
-    out = _rate_limit("[.resources.graphql.remaining,.resources.graphql.reset,.resources.core.remaining,.resources.graphql.limit]|@tsv")
-    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2]), "limit": int(out[3])}
+    """GraphQL points left and their reset, plus the REST (core) requests left and their reset. Reading the rate limit costs nothing."""
+    out = _rate_limit(".resources|[.graphql.remaining,.graphql.reset,.core.remaining,.graphql.limit,.core.reset]|@tsv")
+    return {"remaining": int(out[0]), "reset": int(out[1]), "rest": int(out[2]), "limit": int(out[3]), "rest_reset": int(out[4])}
+
+
+def _floor() -> int:
+    """The GraphQL points floor."""
+    return int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
 
 
 def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:
@@ -447,7 +452,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
 def points_refusal(fetch=None, now: float | None = None) -> str:
     """Stop a GraphQL call while GitHub reports the account's GraphQL points under the floor, before GitHub refuses it. Each
     call reads GitHub's own count, so agents outside this session that spend the points are seen. Fails open."""
-    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    floor = _floor()
     if floor <= 0:
         return ""
     now = now or time.time()
@@ -546,7 +551,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
 def share_refusal(session: str, now: float | None = None, fetch=None) -> str:
     """Hold a session that has spent more than its fair share of the hour's points while others are also active. Only spend since
     GitHub's hourly count last reset counts, because GitHub's count starts again at each reset."""
-    floor = int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    floor = _floor()
     if not session or floor <= 0:
         return ""
     now = now or time.time()
