@@ -81,9 +81,9 @@ def check_baseline(fields, baseline, config=None):
     return problems
 
 
-def run(fields, config=None, baseline_path=BASELINE_PATH, out=print):
+def run(fields, config=None, out=print):
     """Print the result and return the number of differences."""
-    problems = check_baseline(fields, load_baseline(baseline_path), config)
+    problems = check_baseline(fields, load_baseline(BASELINE_PATH), config)
     if not problems:
         out("kanban baseline: the board matches.")
     else:

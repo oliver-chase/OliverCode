@@ -572,7 +572,7 @@ class CloseEpics(unittest.TestCase):
         self.assertIn("Live: proof.", self.posted()[0])
 
     def test_a_refused_read_or_write_leaves_the_story_closed_names_it_in_one_line_and_is_tried_again(self):
-        for fail in ("issues?state=open", "issues/5/sub_issues", "--slurp repos/o/r/issues/5/comments", "repos/o/r/issues/5 --jq .body",
+        for fail in ("issues?state=open", "issues/5/sub_issues", "repos/o/r/issues/5/comments", "repos/o/r/issues/5 --jq .body",
                      "issues/5/comments -f", "PATCH repos/o/r/issues/5 "):
             with self.subTest(fail=fail):
                 self.issues, self.subs = {}, {}

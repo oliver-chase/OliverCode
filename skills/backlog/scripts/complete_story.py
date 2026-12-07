@@ -31,6 +31,7 @@ from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
+from lib import cmd_dispatch  # noqa: E402
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
 ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
@@ -44,47 +45,36 @@ CLOSE_MARKER = "Closed by complete_story.py."  # the last line of the evidence c
 
 
 def parse_action(body):
-    """Return (agent, role, result) from an agent-action comment, or None for any other comment."""
+    """Return the lower-case role of an agent-action comment, or None for any other comment."""
     if not body.lstrip().startswith("Agent action"):
         return None
-    fields = {k.lower(): v for k, v in re.findall(r"^\s*-?\s*(Agent|Role|Result):\s*(.*?)\s*$", body, re.M)}
+    fields = {k.lower(): v for k, v in re.findall(r"^\s*-?\s*(Agent|Role):\s*(.*?)\s*$", body, re.M)}
     if "agent" not in fields or "role" not in fields:
         return None
-    return fields["agent"], fields["role"].lower(), fields.get("result", "")
+    return fields["role"].lower()
 
 
 def builder_commits(bodies):
     """The commits named by the builder entries, in order."""
     found = []
     for body in bodies:
-        action = parse_action(body)
         match = COMMIT.search(body)
-        if action and action[1] == "builder" and match:
+        if parse_action(body) == "builder" and match:
             found.append(match.group(1))
     return found
 
 
-def closed_by_script(data) -> bool:
+def closed_by_script(comments) -> bool:
     """True when a comment ends with the marker line itself. A quote or a mention of it does not count."""
-    return any(b.rstrip().splitlines()[-1:] == [CLOSE_MARKER] for b in flatten(data))
+    return any(c["body"].rstrip().splitlines()[-1:] == [CLOSE_MARKER] for c in comments)
 
 
-def flatten(data):
-    """Accept a list of comments or a list of pages and return the comment bodies in order."""
-    bodies = []
-    for item in data:
-        if isinstance(item, list):
-            bodies.extend(flatten(item))
-        elif isinstance(item, dict) and isinstance(item.get("body"), str):
-            bodies.append(item["body"])
-    return bodies
-
-
-def fetch(repo, story, runner, want_body=True):
-    """The story's comments and body, read through REST. Raises RuntimeError on a failed read. `want_body=False` skips the body call and returns ""."""
-    comments = call(runner, ["--paginate", "--slurp", f"repos/{repo}/issues/{story}/comments"])
-    body = call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"]) if want_body else ""
-    return json.loads(comments or "[]"), body
+def fetch(repo, story, runner):
+    """The bodies of the story's comments by the repo's own people, and its body, read through REST. Raises RuntimeError on a failed read."""
+    comments, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), repo, story)  # drops the `api` word read_comments adds
+    if why:
+        raise RuntimeError(" ".join(why.split()))  # one line, as call reports a failure
+    return [c["body"] for c in comments], call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"])
 
 
 def sub_issues(repo, story, runner):
@@ -241,11 +231,6 @@ def call(runner, args):
     return done.stdout
 
 
-def own_bodies(pages):
-    """The bodies of the comments by the repo's own people: nobody else's builder entry or commit counts."""
-    return flatten([c for page in pages for c in page if own_people(c)])
-
-
 def unlanded(story, root):
     """Why branch story/N, here or as last fetched from origin, holds work a close on a report would leave behind, or None."""
     base = f"origin/{agent_loop.default_branch(root)}"
@@ -308,26 +293,24 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         print(f"complete_story: cannot read the config: {exc}", file=err)
         return 2
     try:
-        data, body = fetch(repo, args.story, runner)
+        bodies, body = fetch(repo, args.story, runner)
         subs = sub_issues(repo, args.story, runner)
     except (RuntimeError, ValueError) as exc:
         print(f"complete_story: cannot read #{args.story}: {exc}", file=err)
         return 1
-    bodies = own_bodies(data)
-    roles = {a[1] for a in (parse_action(b) for b in bodies) if a}
+    builder = any(parse_action(b) == "builder" for b in bodies)
     still_open = [f"#{s['number']}" for s in subs if s["state"] != "closed"]
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
         return 1
-    if "builder" not in roles and not subs and not args.report and log_landed_builder(args.story, Path(args.config).resolve().parent.parent, args.config):
-        data, body = fetch(repo, args.story, runner)  # the entry the close just wrote counts
-        bodies = own_bodies(data)
-        roles = {a[1] for a in (parse_action(b) for b in bodies) if a}
-    if "builder" not in roles and not subs and not args.report:
+    if not builder and not subs and not args.report and log_landed_builder(args.story, Path(args.config).resolve().parent.parent, args.config):
+        bodies, body = fetch(repo, args.story, runner)  # the entry the close just wrote counts
+        builder = any(parse_action(b) == "builder" for b in bodies)
+    if not builder and not subs and not args.report:
         print(f"complete_story: #{args.story} has no builder entry by an owner, member or collaborator; log one with log_action.py --role builder", file=out)
         print(f"complete_story: #{args.story} not completed", file=out)
         return 1
-    if "builder" not in roles and subs and (reason := epic_refusal(subs, args.evidence)):
+    if not builder and subs and (reason := epic_refusal(subs, args.evidence)):
         print(f"complete_story: #{args.story} not completed: {reason}", file=out)
         return 1
     if line := failed_run(args.evidence):
@@ -479,8 +462,8 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                 if not any(s["state_reason"] == "completed" for s in subs):
                     print(f"complete_story: {name} stays open: no sub-issue closed as completed", file=err)
                     continue
-                data, body = fetch(repo, number, runner)
-                commits = builder_commits(own_bodies(data))  # an epic someone built in keeps the checks of its commits
+                bodies, body = fetch(repo, number, runner)
+                commits = builder_commits(bodies)  # an epic someone built in keeps the checks of its commits
                 reason = next((r for c in commits if (r := pushed(c, root))), None) or rename_check.refusal(body, root)
                 evidence = epic_evidence(repo, subs)
                 if not reason and commits and is_olivercode(root):

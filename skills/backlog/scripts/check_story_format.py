@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that an issue body follows references/story-template.md.
 
-Usage: check_story_format.py [BODY_FILE|-] [--kind story|epic] [--title TITLE] [--offline] [--new]
+Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new]
 Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
@@ -310,7 +310,6 @@ def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, fi
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("body_file", nargs="?", default="-", help="issue body file, or - for stdin")
-    ap.add_argument("--kind", choices=("story", "epic"), help="check as this kind; default reads Work type")
     ap.add_argument("--title", default="", help="issue title, read by the size check")
     ap.add_argument("--offline", action="store_true", help="skip the read of open stories that lists the overlaps")
     ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable and Left out lines")
@@ -325,8 +324,8 @@ def main(argv=None):
         return 1
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     root = (top.stdout.strip() or None) if top.returncode == 0 else None
-    problems = check_body(body, args.kind, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
-    if not args.offline and kind_of(body, args.kind) == "Story":
+    problems = check_body(body, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
+    if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root)
             if args.title and not args.new:  # a rewrite of a filed story is not an overlap with itself
