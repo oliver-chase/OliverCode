@@ -108,8 +108,8 @@ def load_config(path: Path) -> dict | None:
         raise SetupError(f"{path.name} cannot be read as JSON. Fix the file or delete it, then run backlog-setup again.")
     if not isinstance(config, dict) or not (config.get("repoOwner") and config.get("repoName")):
         raise SetupError(f"{path.name} names no repoOwner and repoName. Copy shared/backlog-config.example.json over it.")
-    text = json.dumps(config)
-    if "your-github-org-or-user" in text or '"PVT_..."' in text or '"..."' in text or not config.get("projectId"):
+    import check_board_hygiene  # noqa: PLC0415 -- a top-level import cycles through log_action and cmd_dispatch
+    if check_board_hygiene.placeholder_values(config) or not config.get("projectId"):
         return None
     return config
 
