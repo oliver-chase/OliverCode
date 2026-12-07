@@ -197,6 +197,33 @@ class BatchProject(unittest.TestCase):
         self.assertIn("applied 32 field update(s) across 8 queued issue(s)", out.getvalue())
         self.assertEqual([], self.queue())
 
+    def test_two_queued_jobs_for_one_issue_send_as_one_update_mutation_with_both_fields(self):
+        bp.gh_budget.note_limit(seconds=60)
+        self.send([{"number": 1, "fields": {"status": "Ready"}}], runner=Runner(), out=io.StringIO())
+        bp.gh_budget.clear()
+        runner, out = Runner(), io.StringIO()
+        self.assertEqual(0, self.send([{"number": 1, "fields": {"priority": "P1"}}], runner=runner, out=out))
+        writes = runner.writes()
+        self.assertEqual(1, len(writes))
+        self.assertIn('fieldId:"FS"', writes[0][1])
+        self.assertIn('fieldId:"FP"', writes[0][1])
+        self.assertIn("applied 2 field update(s) across 1 queued issue(s)", out.getvalue())
+
+    def test_a_502_once_is_retried_as_the_same_grouped_write_without_the_per_issue_fallback(self):
+        failed = [True]
+        def refuse_once(index, query):
+            if failed[0]:
+                failed[0] = False
+                return subprocess.CompletedProcess([], 1, "", "HTTP 502: Bad Gateway")
+        err, out = io.StringIO(), io.StringIO()
+        runner = Runner(archived=(), refuse=refuse_once)
+        self.assertEqual(0, self.send(ready(1, 2), runner=runner, err=err, out=out))
+        queries = [query for _, query in runner.writes()]
+        self.assertEqual(2, len(queries))  # the 502 and its one retry
+        self.assertEqual(queries[0], queries[1])
+        self.assertNotIn("grouped send failed", err.getvalue())
+        self.assertIn("applied 2 field update(s) across 2 queued issue(s)", out.getvalue())
+
     def test_a_limit_after_a_dropped_issue_still_prints_the_drop_and_keeps_the_rest_queued(self):
         def refuse(index, query):
             if index == 0:
