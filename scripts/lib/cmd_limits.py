@@ -1,7 +1,4 @@
-"""Launcher command `limits`: `olivercode limits check [--root DIR]` prints the tracked line count against the ceiling in docs/LIMITS.json (#879, #882).
-
-It warns when the count is over and exits 0 always, so size never blocks a commit or a land. Rules are in lib/limits.py.
-"""
+"""Launcher command "limits"; rules in lib/limits.py"""
 
 from __future__ import annotations
 

@@ -26,13 +26,19 @@ def tracked_lines(root: Path, ref: str) -> dict[str, int]:
     return counts
 
 
-def ceiling(root: Path) -> int | None:
-    """The number in docs/LIMITS.json, or None when the file is missing or unreadable."""
+def read_limits(root: Path) -> dict:
+    """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
     try:
         data = json.loads((root / LIMITS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    return data["limit"] if isinstance(data, dict) and isinstance(data.get("limit"), int) else None
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def ceiling(root: Path) -> int | None:
+    """The number in docs/LIMITS.json, or None when the file is missing or unreadable."""
+    cap = read_limits(root).get("limit")
+    return cap if isinstance(cap, int) else None
 
 
 def check(root: Path) -> list[str]:

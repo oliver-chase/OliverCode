@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from lib import claude_settings, run_scope
+from lib.local_config import claude_dir
 
 TIMEOUT = 900
 ALLOWED_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -42,7 +43,7 @@ def available() -> bool:
 
 
 def user_settings() -> Path:
-    return Path.home() / ".claude" / "settings.json"
+    return claude_dir() / "settings.json"
 
 
 def project_settings() -> str:

@@ -17,6 +17,7 @@ from _support import clean_compact_env, git, load_script, scratch_repo, quiet, t
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
+from lib.limits import LIMITS_FILE  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
 FIX_COMMAND = "brew install python@" if sys.platform == "darwin" else "apt install python"
@@ -909,7 +910,7 @@ class StateLimits(unittest.TestCase):
         root = temp_dir(self)
         none = {key: None for key in health.STATE_KEYS}
         self.assertEqual(none, health.state_limits(root))  # missing
-        path = root / health.LIMITS_FILE
+        path = root / LIMITS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("[1]")
         self.assertEqual(none, health.state_limits(root))

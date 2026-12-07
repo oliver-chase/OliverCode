@@ -24,7 +24,7 @@ from lib import claude_settings as _claude_settings
 from lib import failure_log, gitfiles, launchd
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
 from lib.local_config import claude_dir as _claude_dir
-from lib.limits import LIMITS_FILE
+from lib.limits import read_limits
 from lib.usage_sessions import TOKENS
 from lib import repo_gates, repo_profiles, repo_state, run_scope
 from lib.cmd_repo import wanted
@@ -745,7 +745,7 @@ TEMP_LINE = "temp folder "  # each temp folder line starts with it, so maintain 
 
 def state_limits(root: Path | None = None) -> dict:
     """The state folder's ceilings in docs/LIMITS.json (#997). A key the file lacks reads as None, which switches its check off."""
-    data = _read_json((root or OC_ROOT) / LIMITS_FILE)
+    data = read_limits(root or OC_ROOT)
     return {key: data.get(key) for key in STATE_KEYS}
 
 
