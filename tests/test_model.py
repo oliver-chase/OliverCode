@@ -39,26 +39,26 @@ class TestRunCli(unittest.TestCase):
         self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & set(run.call_args_list[0][1]["env"]))
         self.assertEqual(["claude", "-p", "task"], run.call_args_list[0][0][0][:3])
 
-    def test_resume_system_and_model_reach_the_command(self):
-        run, _ = self.call(resume="abc", system="be brief", model="m-1", allowed_tools="Bash")
-        argv = run.call_args_list[0][0][0]
-        for flag, value in (("--resume", "abc"), ("--append-system-prompt", "be brief"), ("--model", "m-1"), ("--allowedTools", "Bash")):
-            self.assertEqual(value, argv[argv.index(flag) + 1])
+    def argv(self, **kw):
+        return self.call(**kw)[0].call_args_list[0][0][0]
 
-    def test_no_connector_loads_and_the_six_tools_are_allowed(self):
-        run, _ = self.call()
-        argv = run.call_args_list[0][0][0]
-        self.assertIn("--strict-mcp-config", argv)
-        self.assertEqual({"mcpServers": {}}, json.loads(argv[argv.index("--mcp-config") + 1]))
-        self.assertEqual("Read,Edit,Write,Bash,Grep,Glob", argv[argv.index("--allowedTools") + 1])
-
-    def test_the_tools_flag_loads_only_the_allowed_tools(self):
-        run, _ = self.call(allowed_tools="Read,Grep,Glob")
-        argv = run.call_args_list[0][0][0]
-        self.assertEqual("Read,Grep,Glob", argv[argv.index("--tools") + 1])
-        self.assertEqual("Read,Grep,Glob", argv[argv.index("--allowedTools") + 1])
-        run, _ = self.call(allowed_tools="")
-        argv = run.call_args_list[0][0][0]
+    def test_each_flag_reaches_the_command_and_the_default_tools_load(self):
+        rows = (
+            ({"resume": "abc"}, "--resume", "abc"),
+            ({"system": "be brief"}, "--append-system-prompt", "be brief"),
+            ({"model": "m-1"}, "--model", "m-1"),
+            ({"allowed_tools": "Bash"}, "--allowedTools", "Bash"),
+            ({}, "--mcp-config", '{"mcpServers":{}}'),
+            ({}, "--allowedTools", "Read,Edit,Write,Bash,Grep,Glob"),
+            ({"allowed_tools": "Read,Grep,Glob"}, "--tools", "Read,Grep,Glob"),
+            ({"allowed_tools": "Read,Grep,Glob"}, "--allowedTools", "Read,Grep,Glob"),
+        )
+        for kw, flag, value in rows:
+            with self.subTest(flag=flag, value=value):
+                argv = self.argv(**kw)
+                self.assertEqual(value, argv[argv.index(flag) + 1])
+        self.assertIn("--strict-mcp-config", self.argv())
+        argv = self.argv(allowed_tools="")
         self.assertNotIn("--tools", argv)
         self.assertNotIn("--allowedTools", argv)
 

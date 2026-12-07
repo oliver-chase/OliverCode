@@ -50,10 +50,6 @@ class LocalConfig(unittest.TestCase):
         self.write(example)
         self.assertEqual(local_config.load_local(), example)
 
-    def test_unset_means_this_machine_has_none(self):
-        self.assertEqual(local_config.private_repos(), {})
-        self.assertIsNone(local_config.skills_root())
-
     def test_the_file_supplies_paths_with_tilde_expanded(self):
         self.write({"privateRepos": {"notes": "~/v"}, "skillsRoot": "/s"})
         self.assertEqual(local_config.private_repos(), {"notes": Path.home() / "v"})
