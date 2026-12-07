@@ -49,11 +49,6 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(audit_ledger.pending(root), [name])
         self.assertEqual(audit_ledger.mark(root, [name]), 1)
         self.assertEqual(audit_ledger.pending(root), [])
-        # A ledger written before the fix holds git's quoted form, and it still counts as read.
-        ledger = root / audit_ledger.LEDGER
-        blob = ledger.read_text(encoding="utf-8").split(" ", 1)[0]
-        ledger.write_text(f'{blob} "AI\\342\\200\\231s plan \\342\\200\\224 v2.md"\n', encoding="utf-8")
-        self.assertEqual(audit_ledger.pending(root), [])
 
     def test_a_changed_and_a_new_file_are_pending_and_an_untouched_file_is_not(self):
         root = repo({"a.py": "x = 1\n", "b.py": "y = 2\n"})

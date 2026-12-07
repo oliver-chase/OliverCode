@@ -14,7 +14,6 @@ while its blob hash is unchanged, so an edit, a rename or a new file is pending 
 Tests: python3 -m unittest test_audit_ledger
 """
 
-import codecs
 from datetime import date
 import re
 import sys
@@ -39,13 +38,6 @@ def blobs(repo, rev="HEAD"):
     return {p: h for p, h in out.items() if p not in SKIP and not p.endswith((".png", ".jpg", ".ico", "package-lock.json"))}
 
 
-def _unquote(path):
-    """A ledger line written before ls-tree used -z may hold git's quoted form, such as "AI\\342\\200\\231s.md"."""
-    if len(path) > 1 and path[0] == path[-1] == '"':
-        return codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8", errors="replace")
-    return path
-
-
 def _common_dir(path):
     return git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
 
@@ -62,7 +54,7 @@ def ledger_file(repo):
 def read_ledger(repo):
     f = ledger_file(repo)
     pairs = [l.split(" ", 1) for l in f.read_text(encoding="utf-8").splitlines() if " " in l and not l.startswith("#")] if f.exists() else []
-    return {_unquote(path): h for h, path in pairs}
+    return {path: h for h, path in pairs}
 
 
 def run_lines(repo):
