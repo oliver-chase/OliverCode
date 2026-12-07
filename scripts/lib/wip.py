@@ -6,7 +6,7 @@ tree under one repo (the repo itself and each of its worktrees) into a commit un
 real index and every branch stay as they were. A clean tree makes no ref, a tree equal to the
 session's last snapshot of it makes no new ref, and a repo holding an index.lock is skipped.
 Each save prunes refs older than 7 days. `restore` checks a snapshot's changed files out into a
-new folder and never writes into a working tree. Standard library only.
+new folder and never writes into a working tree.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from lib import failure_log, gitfiles
+
 PRUNE_DAYS = 7
 NS = "refs/wip"
 _IDENT = {"GIT_AUTHOR_NAME": "wip", "GIT_AUTHOR_EMAIL": "wip" + chr(64) + "olivercode.invalid",
@@ -27,11 +29,10 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def _run(repo: Path, *args: str, env: dict | None = None, timeout: float = 20, check: bool = True) -> str:
-    full = {**os.environ, **(env or {})}
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=full, timeout=timeout)
-    if check and proc.returncode:
-        raise RuntimeError(f"git {args[0]} failed: {proc.stderr.strip()[:200]}")
-    return proc.stdout
+    done = gitfiles.run(repo, *args, timeout=timeout, env={**os.environ, **(env or {})})
+    if (check and done.returncode) or done.returncode == 124:  # 124: gitfiles.run's timeout, which would read as empty output
+        raise RuntimeError(f"git {args[0]} failed: {done.stderr.strip()[:200]}")
+    return done.stdout
 
 
 def label_for(session: str | None) -> str:
@@ -174,7 +175,7 @@ def restore(start: Path, ref: str, target: Path | None = None) -> Path:
     if not sha:
         raise ValueError(f"no snapshot named {ref}; `olivercode wip list` shows them")
     if target is None:
-        base = Path(os.environ.get("OLIVERCODE_HOME") or Path.home() / ".olivercode") / "wip-restore"
+        base = failure_log.home_path() / "wip-restore"
         target = base / f"{repo.name}-{ref.rstrip('/').rsplit('/', 1)[-1]}"
     target = Path(target).expanduser().resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):

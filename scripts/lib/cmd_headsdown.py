@@ -146,10 +146,10 @@ class Io:
             print(f"The stopped stories of {repo['slug']} were not judged: {type(exc).__name__}: {exc}", file=sys.stderr)
             return []
 
-    def groom(self, record: dict, repo: dict, may_review) -> bool:
+    def groom(self, repo: dict, may_review) -> bool:
         """Groom the repo's backlog before the run's first drain and again once it grows by a quarter. A fault in it never ends the run."""
         try:
-            return settle_stopped.groom(record, repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+            return settle_stopped.groom(repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
             return False
@@ -465,7 +465,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
         note_wait(io, record, repo, HOLD, reset)
     pause = bool(limited or reset or record["limit"])
     io.settle(record, repo, partial(may_review, io, record, counted, pause))
-    io.groom(record, repo, partial(may_review, io, record, counted, pause))  # the backlog is groomed again once it has grown by a quarter (#1667)
+    io.groom(repo, partial(may_review, io, record, counted, pause))  # the backlog is groomed again once it has grown by a quarter (#1667)
     if landed:
         repo["empty"] = 0  # a landing starts the count of empty drains again
     repo["state"], repo["why"] = "waiting", ""
@@ -502,7 +502,7 @@ def run(io=None) -> int:
     counted: set[str] = set()
     offered: set[int] = set()  # the answered questions a look between drains has passed to `settle`
     for repo in record["repos"]:  # each repo's backlog is groomed before the first drain starts (#1667), and its Backlog stories a drain can build go to Ready (#2040)
-        io.groom(record, repo, partial(may_review, io, record, counted, ""))
+        io.groom(repo, partial(may_review, io, record, counted, ""))
         io.promote(repo)
     while True:
         record["beat"] = io.now()

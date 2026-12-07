@@ -4,7 +4,6 @@ import contextlib
 import io
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
@@ -72,13 +71,12 @@ class TestLeakScan(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("notes.md", out.getvalue())
 
-    def test_this_repo_has_no_hit_in_a_tracked_file(self):
-        if not leak_scan.identifiers(REPO_ROOT):
+    def test_this_repo_has_no_hit_in_a_tracked_file(self):  # #1716: tracked files only, so no commit diff is read
+        ids = leak_scan.identifiers(REPO_ROOT)
+        if not ids:
             self.skipTest("this checkout has no history or origin to name an owner, so the scan has nothing to look for")
-        with mock.patch.object(leak_scan.gitfiles, "out", wraps=leak_scan.gitfiles.out) as read:
-            result = leak_scan.scan(REPO_ROOT, history=False)  # #1716: tracked files only, so no commit diff is read
-        self.assertNotIn("-p", [arg for call in read.call_args_list for arg in call.args])
-        self.assertEqual(result["files"], [], "an owner identifier sits in a tracked file; remove it or derive it from docs/backlog-config.json")
+        hits = [n for n in leak_scan.tracked_hits(REPO_ROOT, leak_scan._pattern(ids)) if n not in leak_scan.BOARD_FILES]
+        self.assertEqual(hits, [], "an owner identifier sits in a tracked file; remove it or derive it from docs/backlog-config.json")
 
 
 if __name__ == "__main__":

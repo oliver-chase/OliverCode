@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A repo's test run: every tests/test_*.py module and every skills/*/scripts/test_*.py module, each in its own process (#757).
 
-OliverCode keeps this file at scripts/lib/smoke_runner.py. `olivercode bootstrap` copies it to a repo's scripts/smoke_runner.py and
-`olivercode sync-hooks` keeps that copy the same (#1610), so it imports the standard library only.
+OliverCode keeps this file at scripts/lib/smoke_runner.py. A repo that holds scripts/smoke_runner.py gets this file's current copy from
+`olivercode sync-hooks` (#1610), so it imports the standard library only.
 
     smoke_runner.py [REPO_ROOT [FOLDER_OR_FILE...]]
 

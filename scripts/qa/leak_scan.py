@@ -58,9 +58,8 @@ def tracked_hits(repo: Path, pat) -> list[str]:
             if (repo / n).is_file() and pat.search((repo / n).read_text(encoding="utf-8", errors="ignore"))]
 
 
-def scan(repo: Path, history: bool = True) -> dict:
-    """{'files': [paths], 'commits': [short hashes], 'authors': N, 'board': [paths]} for a repo. With history=False only the
-    tracked files are read: no author line and no commit diff."""
+def scan(repo: Path) -> dict:
+    """{'files': [paths], 'commits': [short hashes], 'authors': N, 'board': [paths]} for a repo."""
     ids = identifiers(repo)
     pat = _pattern(ids)
     out = {"files": [], "board": [], "commits": [], "authors": 0}
@@ -68,8 +67,6 @@ def scan(repo: Path, history: bool = True) -> dict:
         return out
     for name in tracked_hits(repo, pat):
         (out["board"] if name in BOARD_FILES else out["files"]).append(name)
-    if not history:
-        return out
     out["authors"] = len({l for l in gitfiles.out(repo, "log", "--all", "--format=%an\t%ae").splitlines()
                           if pat.search(l)})
     for entry in gitfiles.out(repo, "log", "--all", "-p", "--format=%x01%h", "--no-color").split("\x01")[1:]:

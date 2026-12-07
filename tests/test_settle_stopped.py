@@ -409,7 +409,7 @@ class TestGroom(unittest.TestCase):
         return {"verdict": "none", "text": "usage limit", "usage_limit": True} if text is None else {"verdict": "findings", "text": text}
 
     def groom(self, io, may=True, findings=()):
-        return settle_stopped.groom(self.record, self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
+        return settle_stopped.groom(self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
 
     def queued(self, n):
         return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]

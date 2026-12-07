@@ -726,7 +726,7 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     return f"Closed #{n} as a duplicate of #{m}."
 
 
-def groom(record: dict, repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
+def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
     """Groom the repo's open stories once when the run starts, and once more when their number has grown by a quarter (#1667). One fresh reviewer, never
     below Sonnet, reads the repo's own stories and the board sweep's findings, and proposes operations. Each is read again and its claim checked before it
     is written, and a reply with no verdict, a secret or another repo's name changes nothing. `may_review` is asked before the reviewer starts. Where

@@ -2,7 +2,7 @@
 """Run validate.sh's independent gates together, report each as it starts and finishes, replay each one's output in order, and
 hold the run to a time budget (#757, #776).
 
-    validate_gates.py [--timeout SECONDS] [--max-gates N] NAME=COMMAND...
+    validate_gates.py NAME=COMMAND...
 
 Each argument is a gate: a name, then `=`, then a shell command. Up to OLIVERCODE_VALIDATE_GATES gates run at once (default: the
 core count), each writing to its own file, and the rest start as running gates finish. A line goes to stderr the moment a gate
@@ -155,26 +155,11 @@ def run_gates(gates: list[tuple[str, str]], timeout: float | None = None, out=sy
 
 
 def main(argv: list[str]) -> int:
-    timeout = max_gates = None
-    gates: list[tuple[str, str]] = []
-    it = iter(argv)
-    try:
-        for arg in it:
-            if arg == "--timeout":
-                timeout = float(next(it))
-            elif arg == "--max-gates":
-                max_gates = int(next(it))
-            elif "=" in arg:
-                name, command = arg.split("=", 1)
-                gates.append((name, command))
-            else:
-                raise ValueError(arg)
-        if not gates:
-            raise ValueError("no gate")
-    except (StopIteration, ValueError):  # a flag with no value, a value that is no number, an argument that is no gate, or none
+    gates = [tuple(arg.split("=", 1)) for arg in argv if "=" in arg]
+    if not gates or len(gates) != len(argv):  # an argument that is no NAME=COMMAND, or none
         print(__doc__.strip())
         return 2
-    return run_gates(gates, timeout, max_gates=max_gates)
+    return run_gates(gates)
 
 
 if __name__ == "__main__":
