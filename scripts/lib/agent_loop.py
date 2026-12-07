@@ -143,20 +143,30 @@ def turns() -> int:
     return max(1, min((os.cpu_count() or 1) // 8, gb // 8, 4))
 
 
-def busiest() -> str:
-    """The three processes using the most CPU with their percentages, and whether this run's own processes are among them, or "" when ps cannot be read."""
-    ran = subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True)
-    rows = [r.split(None, 3) for r in ran.stdout.splitlines() if len(r.split(None, 3)) == 4]
+def processes() -> list[tuple[str, float, bool]]:
+    """(name, CPU percent, whether it is OliverCode's own) for each process, or [] when ps cannot be read. Its own descend from this run or name
+    a story worktree, its main checkout's name and the story number, in their command or environment, as a landing's validation does through PWD."""
+    from lib import placement
+    worktree = re.compile(rf"/_worktrees/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
+    rows = [r.split(None, 3) for r in subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True).stdout.splitlines()]
+    rows = [r for r in rows if len(r) == 4]
+    shown = subprocess.run(["ps", "-E", "-ww", "-Ao", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+    marked = {line.split(None, 1)[0] for line in shown if worktree.search(line)}
     parent = {int(r[0]): int(r[1]) for r in rows}
     def ours(pid):
         while pid > 1 and pid != os.getpid():
             pid = parent.get(pid, 0)
         return pid == os.getpid()
-    top = sorted(rows, key=lambda r: -float(r[2]))[:3]
+    return [(Path(r[3]).name, float(r[2]), r[0] in marked or ours(int(r[0]))) for r in rows]
+
+
+def busiest() -> str:
+    """The three processes using the most CPU with their percentages, and whether OliverCode's own processes are among them, or "" when ps cannot be read."""
+    top = sorted(processes(), key=lambda p: -p[1])[:3]
     if not top:
         return ""
-    names = ", ".join(f"{Path(r[3]).name} {float(r[2]):.0f}%" for r in top)
-    return f"{names}; " + ("OliverCode's own processes are among them" if any(ours(int(r[0])) for r in top) else "OliverCode's own processes are not among them")
+    names = ", ".join(f"{name} {cpu:.0f}%" for name, cpu, _ in top)
+    return f"{names}; " + ("OliverCode's own processes are among them" if any(own for *_, own in top) else "OliverCode's own processes are not among them")
 
 
 @contextlib.contextmanager

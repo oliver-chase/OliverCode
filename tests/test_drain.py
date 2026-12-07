@@ -714,6 +714,12 @@ class DrainCase(unittest.TestCase):
             self.assertIn("Chrome 190%, mds 40%, builder 5%; OliverCode's own processes are among them", io_out.getvalue())
             self.assertEqual(1, io_out.getvalue().count("Holding"))
             self.assertIn("held for load for 10 minutes", io.hold_told)
+        for own, allowed in ((True, 2), (False, 1)):  # #2422: OliverCode's own validations leave the load, outside load still holds
+            with self.subTest(own=own), mock.patch.object(cmd_drain.os, "getloadavg", return_value=((os.cpu_count() or 1) + 5.0, 0, 0)), \
+                    mock.patch.object(cmd_drain.agent_loop, "processes", return_value=[("python3", 900.0, own)]), \
+                    mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=0), \
+                    mock.patch.object(cmd_drain.agent_loop, "busiest", return_value=""), contextlib.redirect_stdout(__import__("io").StringIO()):
+                self.assertEqual(allowed, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
             self.assertEqual([0, 0], [cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
         seen = []
@@ -1195,6 +1201,7 @@ class BuilderCount(unittest.TestCase):
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
                         mock.patch("lib.health_checks._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
                         mock.patch("lib.health_checks._top_text", lambda: ""),  # no real `top -l 1` run
+                        mock.patch.object(cmd_drain.agent_loop, "processes", lambda: []),  # no real ps run
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)
 

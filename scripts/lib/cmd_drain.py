@@ -507,24 +507,25 @@ class Io:
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N, else the machine limit less what other repos' runs
         are building. With none held it allows one, however busy the computer is. Otherwise it allows one more only when START_GAP seconds have passed
-        since this run last started one, the 1-minute load is at most the core count and memory pressure reads below warning. Pressure that cannot be
-        read counts as normal."""
+        since this run last started one, the 1-minute load less the CPU of OliverCode's own processes is at most the core count and memory pressure
+        reads below warning. Pressure that cannot be read counts as normal."""
         free = self.parallel or max(0, local_config.max_builders() - run_lock.building_elsewhere(self.slug))
         if not held:
             return min(free, 1)
         from lib.health_checks import LOW, memory_pressure
-        busy = os.getloadavg()[0] > (os.cpu_count() or 1)
+        rest = os.getloadavg()[0] - sum(cpu for _, cpu, own in agent_loop.processes() if own) / 100
+        busy = rest > (os.cpu_count() or 1)
         room = (time.monotonic() - self.last_start >= START_GAP and not busy and (memory_pressure()[0] or 0) < LOW)
-        self.note_load_hold(busy)
+        self.note_load_hold(busy, rest)
         return min(free, held + 1 if room else held)
 
-    def note_load_hold(self, busy: bool) -> None:
+    def note_load_hold(self, busy: bool, rest: float) -> None:
         """Say once, with its cause, that a start waits for the load, and keep the cause when the hold passes HOLD_REPORT seconds for the run report."""
         if not busy:
             self.hold_since = None
         elif self.hold_since is None:
             self.hold_since, self.hold_cause = time.monotonic(), agent_loop.busiest()
-            print(f"Holding new builders: the load is above the core count. Busiest: {self.hold_cause}.", flush=True)
+            print(f"Holding new builders: the load less OliverCode's own processes is {rest:.1f}, above the core count. Busiest: {self.hold_cause}.", flush=True)
         elif not self.hold_told and time.monotonic() - self.hold_since >= HOLD_REPORT:
             self.hold_told = f"A start was held for load for {HOLD_REPORT // 60} minutes. Busiest: {self.hold_cause}."
 

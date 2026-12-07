@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -17,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittes
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_status, intake, model, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_status, intake, model, placement, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -162,6 +163,16 @@ class TestValidationRow(unittest.TestCase):
         (self.home / "run-log.jsonl").mkdir()
         code, tail = self.validate("done\n", code=3)
         self.assertEqual((3, "done"), (code, tail))
+
+
+class TestBusiest(unittest.TestCase):
+    def test_a_landings_validation_in_a_story_worktree_is_oliver_codes_own(self):
+        """#2422: the landing's validation is no descendant of this run, but PWD names an OliverCode story worktree."""
+        self.enterContext(mock.patch.object(placement, "main_checkout", return_value=Path("/r/OliverCode")))
+        for folder, own in (("/r/_worktrees/OliverCode-7", "are among them"), ("/r/_worktrees/Other-7", "are not among them")):
+            tables = [mock.Mock(stdout="50 1 400.0 /usr/bin/python3\n9 1 20.0 /Apps/Chrome\n"), mock.Mock(stdout=f"50 python3 -m unittest PWD={folder}\n")]
+            with self.subTest(folder=folder), mock.patch.object(agent_loop.subprocess, "run", side_effect=tables):
+                self.assertEqual(f"python3 400%, Chrome 20%; OliverCode's own processes {own}", agent_loop.busiest())
 
 
 class TestValidationTurns(unittest.TestCase):
