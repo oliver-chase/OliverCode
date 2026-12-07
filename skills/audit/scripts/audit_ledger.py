@@ -26,12 +26,12 @@ LEDGER = "docs/AUDITED.txt"
 SKIP = (LEDGER,)
 
 
-def blobs(repo, rev="HEAD"):
-    """{path: blob hash} for every file at `rev`."""
+def blobs(repo):
+    """{path: blob hash} for every file at HEAD."""
     out = {}
     # -z keeps a non-ASCII path as its real name; without it git prints an octal-quoted form
     # that a --mark listing of real names never matches.
-    for line in git(repo, "ls-tree", "-r", "-z", rev).split("\0"):
+    for line in git(repo, "ls-tree", "-r", "-z", "HEAD").split("\0"):
         if "\t" not in line:
             continue
         meta, path = line.split("\t", 1)

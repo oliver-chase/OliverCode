@@ -245,13 +245,24 @@ class Pipeline(Base):
         rejects = [c for c in calls if "--reject" in c]
         self.assertEqual(len(rejects), 1)
         self.assertIn("b.py", rejects[0])
+        (claims / "B2-R1.txt").write_text("- **B2-R1** Accuracy, suspected. `c.py:4` counts wrong.\n")
+        src.write_text("B2-R1 | confirmed | P2 | ran the count | fix it\n")
+        with mock.patch.object(findings, "run", fake_run([])):
+            code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
+        self.assertEqual(code, 0, out)  # a later batch files its rows on the same ledger and crosses them again
+        self.assertEqual(len(findings.load(self.path)["findings"]), 3)
 
     def test_group_is_one_story_per_folder_and_at_most_five_files(self):
         two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
         self.assertEqual(len(two_folders), 2)
         six = findings.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
         self.assertEqual([len(files) for _, files in six], [5, 1])
-        text = findings.body(1, [fnd("F1", "skills/a.md:1")], ["skills/a.md"])
+        other_lens = findings.group([fnd("F1", "skills/a.md:1"), dict(fnd("F2", "skills/b.md:2"), lens="leftovers")])
+        self.assertEqual(len(other_lens), 2)
+        four = [fnd(f"F{i}", "skills/a.md:1") for i in range(1, 5)]
+        self.assertIn("Size: M.", findings.body(1, four, ["skills/a.md"]))
+        text = findings.body(1, [dict(fnd("F1", "skills/a.md:1"), defect="see <name> at Line 17")], ["skills/a.md"])
+        self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
         self.assertNotIn("closed stories", text)
 
@@ -276,6 +287,18 @@ class Pipeline(Base):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "POST" in c])
+
+    def test_a_long_fix_becomes_a_title_cut_at_a_word(self):
+        fix = "rewrite the count " * 8 + "so it reads the file once"
+        findings.add(self.led, "skills", item(where="skills/a.md:1", fix=fix))
+        self.cross_all()
+        confirm(self.led, "F1")
+        findings.save(self.path, self.led)
+        with mock.patch.object(findings, "run", fake_run([])):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run")
+        title = next(l for l in out.splitlines() if " | " in l).split(" | ")[2]
+        self.assertLessEqual(len(title), 80)
+        self.assertTrue(fix.startswith(title) and fix[len(title)] == " ", title)  # a whole word, not a cut mid-word
 
     def test_a_batch_failure_after_an_error_keeps_the_first_error(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")

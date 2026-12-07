@@ -196,6 +196,14 @@ def _cell(text):
     return " ".join(str(text).replace("|", "\\|").split())
 
 
+TABLE_HEAD = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+
+
+def _row(lens, priority, ids, where, defect, evidence, fix, issue):
+    """One row of the Findings table, each cell escaped and on one line."""
+    return f"| {lens.capitalize()} | {priority} | {ids} | {_cell(where)} | {_cell(defect)} | {_cell(evidence)} | {_cell(fix)} | {issue} |"
+
+
 def _unproven_row(f):
     """The Findings row of an unproven finding: its blocker where the priority goes, and no issue."""
     return (f"| {f['lens'].capitalize()} | Unproven, no priority | {f['id']} | {_cell(', '.join(f['where']))} | "
@@ -234,10 +242,9 @@ def report(led, session):
         raise Refused(f"findings with no issue: {', '.join(unfiled)}. Fix: file each one")
     unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
     order = sorted((f for f in led["findings"] if f["verdict"]["status"] == "confirmed"), key=lambda f: (f["priority"], int(f["id"][1:])))
-    lines = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+    lines = list(TABLE_HEAD)
     for f in order:
-        lines.append(f"| {f['lens'].capitalize()} | {f['priority']} | {f['id']} | {_cell(', '.join(f['where']))} | "
-                     f"{_cell(f['defect'])} | {_cell(f['evidence'])} | {_cell(f['fix'])} | #{f['issue']} |")
+        lines.append(_row(f["lens"], f["priority"], f["id"], ", ".join(f["where"]), f["defect"], f["evidence"], f["fix"], f"#{f['issue']}"))
     lines += [_unproven_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
     lines += _clean_rows([lens for lens in LENSES if lens not in seen], led["target"], led["chunks"])
@@ -250,9 +257,11 @@ def run(args, cwd=None, input=None):
 
 
 def _clean(text):
-    """One line of story text: backticks become quotes and file:line becomes the file, since check_story_format refuses line numbers."""
+    """One line of story text: backticks become quotes, file:line becomes the file and <word> the word, since check_story_format
+    refuses line numbers and unfilled placeholders."""
     text = " ".join(text.replace("`", '"').split())
-    return re.sub(r"\blines? \d+\b", "line", re.sub(r"(\.\w+):\d+\b", r"\1", text))
+    text = re.sub(r"<(\w+)>", r"\1", re.sub(r"(\.\w+):\d+\b", r"\1", text))
+    return re.sub(r"\blines? \d+\b", "line", text, flags=re.I)
 
 
 def _path(where):
@@ -260,11 +269,11 @@ def _path(where):
 
 
 def group(findings):
-    """Confirmed findings to stories: one top folder each, at most 5 files and 9 findings per story."""
+    """Confirmed findings to stories: one top folder and one lens each, at most 5 files and 9 findings per story."""
     by = {}
     for f in sorted((f for f in findings if (f["verdict"] or {}).get("status") == "confirmed" and not f["issue"]),
-                    key=lambda f: (_folder(f), int(f["id"][1:]))):
-        by.setdefault(_folder(f), []).append(f)
+                    key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
+        by.setdefault((_folder(f), f["lens"]), []).append(f)
     stories = []
     for fs in by.values():
         cur, files = [], []
@@ -285,8 +294,8 @@ def _folder(f):
 
 
 def _size_pri(cur):
-    """A story's priority, the highest of its findings, and its size: XS for one finding, else S."""
-    return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S"
+    """A story's priority, the highest of its findings, and its size: XS for one finding, S for up to three, else M."""
+    return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S" if len(cur) <= 3 else "M"
 
 
 def body(epic, cur, files):
@@ -341,7 +350,8 @@ def stories(path, led, session, epic, dry_run=False):
         failed = False
         try:
             for cur, files in plan:
-                title = _clean(cur[0]["fix"]).rstrip(".")[:80]
+                title = _clean(cur[0]["fix"]).rstrip(".")
+                title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title  # cut at a word, not mid-word
                 pri, size = _size_pri(cur)
                 text = Path(tmp) / "story.md"
                 text.write_text(body(epic, cur, files), encoding="utf-8")
@@ -412,6 +422,8 @@ def verdicts(led, session, source, claims):
                      "lens": lens, "where": code.group(1) if code else "", "text": text})
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
+    if live:
+        led["cross"] = False  # this batch's rows reopen the ledger, so add takes them and cross runs again over all of them
     for r in live:
         chunk = r["id"].split("-")[0]  # B1-R1 is chunk B1; its verdict line means the chunk has finished reading
         led["chunks"].setdefault(chunk, {"done": True})["done"] = True
@@ -444,7 +456,6 @@ def report_full(led, session, prose, target):
         raise Refused(f"gh could not list the issues of {repo}: {r.stderr.strip()}. Fix: check gh auth, then run again")
     state = {x["number"]: "Done" if x["state"] == "CLOSED" and x["stateReason"] != "NOT_PLANNED"
              else "Closed, not planned" if x["state"] == "CLOSED" else "Open" for x in json.loads(r.stdout)}
-    cell = _cell
     by_issue = {}
     for f in led["findings"]:
         if f["issue"]:
@@ -453,13 +464,13 @@ def report_full(led, session, prose, target):
     findings_lines = []
     for lens in LENSES:
         findings_lines += ["", prose[lens], ""]
-        rows = ["| Lens | Priority | Id | Where | Defect | Evidence | Fix | Issue |", "|---|---|---|---|---|---|---|---|"]
+        rows = list(TABLE_HEAD)
         for issue, fs in sorted(by_issue.items()):
             mine = [f for f in fs if f["lens"] == lens]
             if mine:
-                rows.append(f"| {lens.capitalize()} | {min(f['priority'] for f in mine)} | {', '.join(f['id'] for f in mine)} | "
-                            f"{cell(', '.join(dict.fromkeys(w for f in mine for w in f['where'])))} | {cell('; '.join(f['defect'] for f in mine))} | "
-                            f"{cell('; '.join(f['evidence'] for f in mine))} | {cell('; '.join(f['fix'] for f in mine))} | #{issue} |")
+                rows.append(_row(lens, min(f["priority"] for f in mine), ", ".join(f["id"] for f in mine),
+                                 ", ".join(dict.fromkeys(w for f in mine for w in f["where"])), "; ".join(f["defect"] for f in mine),
+                                 "; ".join(f["evidence"] for f in mine), "; ".join(f["fix"] for f in mine), f"#{issue}"))
         rows += [_unproven_row(f) for f in unproven if f["lens"] == lens]
         if len(rows) == 2:
             rows += _clean_rows([lens], target, led["chunks"])
@@ -468,10 +479,10 @@ def report_full(led, session, prose, target):
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
         pri, size = _size_pri(fs)
-        board.append(f"| #{issue} | {cell(fs[0]['defect'])[:160]} | {pri} | {size} | {state.get(issue, 'Not found')} |")
-        coverage.append(f"| #{issue} | {cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {state.get(issue, 'Not found')} |")
+        board.append(f"| #{issue} | {_cell(fs[0]['defect'])[:160]} | {pri} | {size} | {state.get(issue, 'Not found')} |")
+        coverage.append(f"| #{issue} | {_cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {state.get(issue, 'Not found')} |")
     for f in unproven:
-        coverage.append(f"| {cell(f.get('claim') or f['id'])} | Unproven: {cell(f['verdict']['blocker'])} | unproven, not filed |")
+        coverage.append(f"| {_cell(f.get('claim') or f['id'])} | Unproven: {_cell(f['verdict']['blocker'])} | unproven, not filed |")
     sections = [("What it is", prose["what it is"]), ("Goal", prose["goal"]), ("Size today", prose["size today"]),
                 ("Findings", "\n".join(findings_lines).strip()), ("Cuts and simplifications", prose["cuts"]),
                 ("Outcomes", prose["outcomes"]), ("Added to the board", "\n".join(board)),

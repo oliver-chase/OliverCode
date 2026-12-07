@@ -118,7 +118,6 @@ def check(text, repo=None):
     for lens, rx in LENSES.items():
         if not re.search(rx, body, re.I):
             problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
-    for lens, rx in LENSES.items():
         # A table row is clean only when its status cell starts with Checked, so a finding that quotes the words stays a finding.
         clean = [l for l in section if "nothing found" in status(l).lower() and re.search(rx, lead(l), re.I)]
         if lens in SCRIPT_LENSES:
@@ -126,8 +125,7 @@ def check(text, repo=None):
                 problems.append(f"clean lens has no script run: {lens}. Fix: name the sweep.py or cut_measure.py command and its row count for that lens")
         elif clean and not all(BATCH.search(l) for l in clean):
             problems.append(f"clean lens has no reader batch: {lens}. Fix: name the fresh reader's batch id, such as batch 1, for that lens")
-    # Each lens opens with one or two plain sentences before its first table row, so the owner reads its meaning first.
-    for lens, rx in LENSES.items():
+        # Each lens opens with one or two plain sentences before its first table row, so the owner reads its meaning first.
         opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith(("|", "#")) and re.search(rx, l[:80], re.I)), None)
         row = next((i for i, l in enumerate(section) if l.lstrip().startswith("|") and re.search(rx, l.strip("| ").split("|")[0], re.I)), None)
         if opener is None or (row is not None and row < opener):
@@ -183,11 +181,6 @@ def unread(repo, text=""):
 SMALL_ROUTES = ("plan", "docs", "changes")
 
 
-def check_small(text):
-    """A small route's report is a findings list: at least one line, and a report with nothing found says what was checked."""
-    return [] if text.strip() else ["the report is empty. Fix: list each finding with its file:line and fix, or write \"Checked, nothing found\" with what was checked"]
-
-
 def main(argv):
     repo, route = None, None
     if "--route" in argv:
@@ -209,7 +202,10 @@ def main(argv):
         print("REPORT: the report was delivered as a file. Fix: pipe it on stdin with `check_report.py -` and print it as one message in the thread")
         return 1
     text = sys.stdin.read()
-    problems = check_small(text) if route else check(text, repo) + (unread(repo, text) if repo else [])
+    if route:  # a small route's report is a findings list: at least one line, and a report with nothing found says what was checked
+        problems = [] if text.strip() else ["the report is empty. Fix: list each finding with its file:line and fix, or write \"Checked, nothing found\" with what was checked"]
+    else:
+        problems = check(text, repo) + (unread(repo, text) if repo else [])
     for p in problems:
         print("REPORT: " + p)
     if not problems:
