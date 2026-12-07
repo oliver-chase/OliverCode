@@ -268,6 +268,18 @@ class TestViolation(unittest.TestCase):
                 self.cwd = folder
                 self.assertIn(text, self.check(command))
 
+    def test_a_scratch_file_in_a_guarded_folder_is_refused_and_a_deliverable_or_the_work_folder_is_not(self):  # #2361
+        home = self.cfg.root.parent
+        with mock.patch.object(Path, "home", return_value=home):
+            for command, request, refused in (
+                    ("echo x > out-1.txt", "", True), ("cp a.txt a-backup.txt", "", True), ("touch tmp-x", "", True), ("cat a >scratch-b", "", True),
+                    (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
+                    ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
+                    (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False)):
+                with self.subTest(command=command):
+                    self.assertEqual(refused, bool(placement.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
+        self.assertIn(".olivercode/work", placement.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+
 
 class TestGuardScript(unittest.TestCase):
     def run_guard(self, command, cwd):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a clone, worktree or `gh repo create` made outside its home.
+"""Claude Code PreToolUse hook (Bash): refuses a clone, worktree or `gh repo create` made outside its home, and a scratch file (out-*, scratch-*, tmp-*, *-copy, *-backup*) written into the session folder, ~/Documents or the worktrees folder.
 
 Repos live under repoRoot and worktrees under repoRoot/_worktrees (scripts/lib/placement.py).
 The hook reads every simple command in the line and refuses `git clone` and `git worktree add`
@@ -10,6 +10,7 @@ blocks a legitimate command on its own bug costs more than the case it misses.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,16 +19,18 @@ sys.path.insert(0, str(HERE.parent))
 from lib import placement, policy  # noqa: E402
 
 
-def reason(command: str, cwd: Path) -> str:
+def reason(command: str, cwd: Path, request: Callable[[], str] = lambda: "") -> str:
+    scratch = ">" in command or any(w in command for w in ("touch", "tee", "cp", "mv", "mkdir"))
     clone = "git" in command and ("clone" in command or "worktree" in command)
     create = "gh" in command and "create" in command
-    if not (clone or create):
+    if not (clone or create or scratch):
         return ""
     try:
         for words in policy.lex(command):
             words = policy.unwrap(words)[1]  # the command a wrapper runs, so `echo git clone x` names no clone
             why = (placement.violation(words, cwd) if clone and words[:1] == ["git"] else "") or (
                 placement.repo_create_violation(words, cwd) if create and words[:1] == ["gh"] else "")
+            why = why or (placement.scratch_violation(words, cwd, request=request) if scratch else "")
             if why:
                 return why
     except ValueError:

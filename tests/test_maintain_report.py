@@ -264,13 +264,20 @@ class TestTidy(Base):
         (folder / "out-b.txt").write_text("x")
         (folder / "keep").mkdir()
         (folder / "out-new.txt").write_text("x")
+        work = self.root / "work"  # #2361: the work folder goes by the same sweep at 7 days
+        work.mkdir()
+        (work / "a.txt").write_text("x")
         later = time.time() + 4 * 86400  # ctime cannot be set back, so the clock moves on and out-new is touched after it
-        with mock.patch.object(maintain.time, "time", return_value=later):
+        with mock.patch.object(maintain.time, "time", return_value=later), mock.patch.object(placement, "work_dir", return_value=work):
             os.utime(folder / "out-new.txt", (later + 60, later + 60))
             found = maintain.stray_worktree_files(self.cfg, True)
+            self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])
         self.assertIn("scratch-a", found[0].text)
         self.assertIn("out-b.txt", found[0].text)
         self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
+        with mock.patch.object(maintain.time, "time", return_value=time.time() + 8 * 86400), mock.patch.object(placement, "work_dir", return_value=work):
+            self.assertIn("a.txt", maintain.stray_worktree_files(self.cfg, True)[0].text)
+        self.assertEqual([], list(work.iterdir()))
 
     def test_a_closed_story_whose_commits_are_on_the_engine_branch_is_reclaimed_and_an_open_or_unlanded_one_stays(self):  # #2360
         _, work = self.origin_and_work("a.txt", "a")

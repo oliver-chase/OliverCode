@@ -69,6 +69,7 @@ Managed files stay byte-identical across repos where `shared/project-bootstrap-m
 | System or architecture document | `<repo>/docs/<TOPIC>.md` |
 | Credential or secret | `.env.local` (gitignored). `.env.example` shows variable names and placeholders |
 | Voice and tone rules | `OliverCode/docs/VOICE.md`, linked to `~/.claude/VOICE.md` by `olivercode install` and imported by `CLAUDE.md` |
+| Scratch, output or backup file (`out-*`, `scratch-*`, `tmp-*`, `*-copy`, `*-backup*`) | The work folder in your OliverCode home, which maintain clears after 7 days unchanged. The placement guard refuses these names in the session folder, Documents and `_worktrees` |
 | Agent skill | `OliverCode/skills/` for engineering-method and framework-tooling skills, per "Skill placement". Personal and business skills go to `skillsRoot` in `olivercode.local.json`, and product or vendor skills are real untracked directories under `~/.claude/skills/` |
 | Runtime artifact or output | A gitignored directory the repo declares in its `docs/repo-structure-contract.md`. It is generated, never hand-edited and never tracked |
 

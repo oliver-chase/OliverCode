@@ -403,11 +403,19 @@ STRAY_FILE = re.compile(r"out-.*")
 STRAY_FOLDER = re.compile(r"scratch-.*")
 
 
+WORK_SECONDS = 7 * 86400  # nothing in the work folder changed for this long before a sweep removes it
+
+
 def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days. With --fix each is removed and named."""
+    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days, and each entry of the work
+    folder (~/.olivercode/work) that nothing changed for 7 days. With --fix each is removed and named."""
+    work = Path(os.path.realpath(placement.work_dir()))
+
     def ours(path: Path) -> bool:
+        if path.parent == work:
+            return unchanged_since(path, time.time() - WORK_SECONDS)
         return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
-    return sweep(fix, [cfg.worktrees], "stray file(s) or folder(s) in the worktrees folder", ours, remove_temp, TEMP_SWEEP_STEP)
+    return sweep(fix, [cfg.worktrees, work], "stray file(s) or folder(s) in the worktrees or work folder", ours, remove_temp, TEMP_SWEEP_STEP)
 
 
 def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tasks_dir: Path | None = None, today: str | None = None) -> list[Problem]:

@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -61,6 +62,36 @@ def config() -> Config:
     watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
     return Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive",
                   watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
+
+
+def work_dir() -> Path:
+    """The one home for scratch, output and backup files a session makes; maintain clears what sits unchanged for 7 days."""
+    return Path.home() / ".olivercode" / "work"
+
+
+# A scratch name: out-*, scratch-*, tmp-*, *-copy or *-backup*. A word whose directory is a guarded folder and whose name fits is refused.
+SCRATCH_NAME = re.compile(r"(out-.*|scratch-.*|tmp-.*|.*-copy|.*-backup.*)", re.IGNORECASE)
+_WRITERS = {"touch", "tee", "cp", "mv", "mkdir"}
+
+
+def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = None, request: Callable[[], str] = lambda: "") -> str:
+    """The refusal text when a command writes or redirects a scratch-named file into the session folder, ~/Documents or the worktrees folder, or ''.
+    A name the owner's `request` (read only when a name fits) mentions is a deliverable and stays allowed."""
+    cfg = cfg or config()
+    words = list(command_words)
+    targets = []
+    for i, word in enumerate(words):
+        if word.lstrip("0123456789&").startswith(">"):
+            target = word.lstrip("0123456789&").lstrip(">") or (words[i + 1] if i + 1 < len(words) else "")
+            targets.append(target)
+    if words[:1] and Path(words[0]).name in _WRITERS:
+        targets += [w for w in words[1:] if not w.startswith("-") and not w.startswith(">")]
+    guarded = [cwd.resolve(), (Path.home() / "Documents").resolve(), cfg.worktrees.resolve()]
+    for target in targets:
+        dest = (cwd / _p(target)).resolve()
+        if SCRATCH_NAME.fullmatch(dest.name) and dest.parent in guarded and dest.name not in request():
+            return f"{dest.name} is a scratch file, so write it in {work_dir()}/ instead. See docs/RULES.md, File locations."
+    return ""
 
 
 def inside(path: Path, parent: Path) -> bool:
