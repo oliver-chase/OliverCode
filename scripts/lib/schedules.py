@@ -3,7 +3,7 @@
 A scheduled task (~/.claude/scheduled-tasks/NAME/SKILL.md) or a launchd job (~/Library/LaunchAgents/*.plist)
 that points at a moved script or a retired repo fails on every run and nobody sees it. `check()` reads both,
 pulls out the absolute and ~-relative paths, and reports a FAIL for a missing path, a retired name or an
-archived or deleted repo, and a WARN for a script no repo tracks. It also WARNs when a task's last three runs
+archived repo, and a WARN for a script no repo tracks. It also WARNs when a task's last three runs
 all ended interrupted or failed. Run history is read from the Claude desktop app's session files, one per run,
 or from an injected source. Standard library only; GitHub is asked only through repo_state's daily cache.
 """
@@ -168,7 +168,7 @@ def _git_root(path: Path) -> Path | None:
 
 def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None,
           prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> list[Finding]:
-    """Findings for every scheduled task and launchd job. `runs` is a dict of task to Run lists, a callable returning one, or None to read the app's files."""
+    """Findings for every scheduled task and launchd job. `runs` is a dict of task to Run lists or None to read the app's files."""
     home = home or Path.home()
     tasks_dir = tasks_dir or home / ".claude" / "scheduled-tasks"
     agents_dir = agents_dir or launchd.agents_dir(home)
@@ -213,7 +213,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
                 resolved_root, files = tracked[root]
                 if str(path.resolve().relative_to(resolved_root)) not in files:
                     out.append(Finding("WARN", name, f"{raw} is not tracked by git in {root.name}"))
-    history = runs() if callable(runs) else runs if runs is not None else task_runs()
+    history = runs if runs is not None else task_runs()
     for task, lst in sorted((history or {}).items()):
         last = lst[-LAST_RUNS:]
         if len(last) == LAST_RUNS and all(r.state != "ok" for r in last):
@@ -221,7 +221,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
     return out
 
 
-def summary(tasks_dir: Path | None = None, agents_dir: Path | None = None, home: Path | None = None) -> int:
+def summary() -> int:
     """How many tasks and jobs `check` reads, for the OK line."""
-    home = home or Path.home()
-    return len(jobs(tasks_dir or home / ".claude" / "scheduled-tasks", agents_dir or launchd.agents_dir(home), home, label_prefixes()))
+    home = Path.home()
+    return len(jobs(home / ".claude" / "scheduled-tasks", launchd.agents_dir(home), home, label_prefixes()))

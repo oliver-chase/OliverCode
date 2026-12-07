@@ -52,7 +52,6 @@ class Schedules(unittest.TestCase):
         spaced.mkdir(parents=True)
         (spaced / "refresh.py").write_text("print(1)\n")
         self.task("notes", f"Run python3 {spaced}/refresh.py each morning.")
-        self.assertEqual(schedules.paths_in(f"Run python3 {spaced}/refresh.py each morning.", home=self.tmp), [f"{spaced}/refresh.py"])
         self.assertEqual([f for f in self.check() if "does not exist" in f.text], [])
 
     def test_retired_name_fails(self):

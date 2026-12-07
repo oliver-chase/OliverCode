@@ -1,4 +1,4 @@
-"""A repo GitHub archived or deleted is skipped by every fleet command and refused by a hook at a commit or push.
+"""A repo GitHub archived is skipped by every fleet command and refused by a hook at a commit or push.
 
 GitHub is never called: a fake `gh` first on PATH answers from the test, counts its calls and can fail like a
 real one, and the helper tests inject a runner instead.
@@ -72,10 +72,10 @@ class TestRepoState(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", "git@github.com:acme/app.git")
         self.calls = []
 
-    def runner(self, code=0, out='{"isArchived": true}', err=""):
+    def runner(self, code=0, out='{"isArchived": true}'):
         def run(args):
             self.calls.append(args)
-            return code, out, err
+            return code, out
         return run
 
     def test_answers_cache_and_the_cases_that_fail_open(self):
@@ -92,16 +92,9 @@ class TestRepoState(unittest.TestCase):
         self.assertEqual(2, len(self.calls))
         clock[0] += repo_state.TTL_SECONDS + 1
         before = len(self.calls)
-        self.assertIsNone(ask(code=1, err="GraphQL: Could not resolve to a Repository with the name 'acme/app'."))
-        self.assertIsNone(ask(code=1, err="GraphQL: Could not resolve to a Repository with the name 'acme/app'."))
-        self.assertEqual(before + 2, len(self.calls), "an unresolvable repo may be a wrong account, so it is never cached as deleted")
-        clock[0] += repo_state.TTL_SECONDS + 1
-        before = len(self.calls)
-        for failure in ({"code": 1, "err": "error connecting to api.github.com"}, {"code": 1, "err": "HTTP 403: API rate limit exceeded"},
-                        {"code": 1, "err": "HTTP 404: Not Found"}, {"code": 1, "err": "gh: repository not found"},
-                        {"out": "not json"}, {"out": '{"other": 1}'}):
+        for failure in ({"code": 1}, {"out": "not json"}, {"out": '{"other": 1}'}):
             self.assertIsNone(ask(**failure), failure)
-        self.assertEqual(before + 6, len(self.calls), "a failed lookup is never cached")
+        self.assertEqual(before + 3, len(self.calls), "a failed lookup is never cached")
         boom = mock.Mock(side_effect=OSError("no gh"))
         self.assertIsNone(repo_state.archived(self.repo, runner=boom, clock=lambda: clock[0]))
         no_origin = scratch_repo(self.tmp / "local")

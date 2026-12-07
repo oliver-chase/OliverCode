@@ -29,9 +29,9 @@ GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")
 _said: set[str] = set()
 
 
-def _gh(args: list[str]) -> tuple[int, str, str]:
+def _gh(args: list[str]) -> tuple[int, str]:
     done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=3)
-    return done.returncode, done.stdout, done.stderr
+    return done.returncode, done.stdout
 
 
 def origin(repo_path: Path | str, *, timeout: float = 1.5) -> str | None:
@@ -63,7 +63,7 @@ def _remember(slug: str, state: str, now: float) -> None:
 
 
 def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
-    """"archived" when GitHub says so, else None. `runner(args)` returns (code, stdout, stderr)."""
+    """"archived" when GitHub says so, else None. `runner(args)` returns (code, stdout)."""
     if os.environ.get(OFF_ENV, "").lower() == "off":
         return None
     slug = origin(repo_path)
@@ -75,7 +75,7 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     if isinstance(hit, dict) and hit.get("state") in ("active", "archived") and now - float(hit.get("at", 0)) < TTL_SECONDS:
         return None if hit.get("state") == "active" else hit.get("state")
     try:
-        code, out, err = (runner or _gh)(["repo", "view", slug, "--json", "isArchived"])
+        code, out = (runner or _gh)(["repo", "view", slug, "--json", "isArchived"])
     except (OSError, subprocess.SubprocessError):
         return None
     if code != 0:
@@ -91,14 +91,14 @@ def archived(repo_path: Path | str, runner=None, clock=time.time) -> str | None:
     return None if state == "active" else state
 
 
-def skipped(name: str, repo_path: Path | str, out=print, runner=None) -> bool:
-    """True when the repo is archived; says so once per repo per process, on `out`."""
-    state = archived(repo_path, runner=runner)
+def skipped(name: str, repo_path: Path | str) -> bool:
+    """True when the repo is archived; says so once per repo per process, on stdout."""
+    state = archived(repo_path)
     if not state:
         return False
     if str(repo_path) not in _said:
         _said.add(str(repo_path))
-        out(f"  skip {name}: {state} on GitHub")
+        print(f"  skip {name}: {state} on GitHub")
     return True
 
 
