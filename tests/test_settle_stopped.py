@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 from _support import REPO_ROOT, temp_dir  # noqa: E402
-import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
+import _drain_case  # noqa: E402  its fake drain and the helpers of the judging tests
+from _drain_case import OWNER_ASK, RETRY, SettleIo, issue, judgement, reads, said  # noqa: E402
 from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude Code and its reply
 from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
@@ -50,16 +51,16 @@ def rewrite(body=NEW_BODY):
 
 
 def second_opinion(verdict="agree", reason="It asks no less.", **lines):
-    return test_drain.judgement(verdict, "", reason, **lines)
+    return _drain_case.judgement(verdict, "", reason, **lines)
 
 
-class RewriteIo(test_drain.SettleIo):
+class RewriteIo(_drain_case.SettleIo):
     """A SettleIo whose REST write replaces a story's body, as a fresh row, which each read of GitHub gives."""
 
     refuse = False
 
     def __init__(self, body=OLD_BODY, **story):
-        super().__init__([test_drain.issue(1, body, **{"status": "Backlog", **story})])
+        super().__init__([_drain_case.issue(1, body, **{"status": "Backlog", **story})])
         self.writes, self.cards = [], []
 
     def body(self):
@@ -78,7 +79,7 @@ class RewriteIo(test_drain.SettleIo):
 class TestRewrite(unittest.TestCase):
     """#1657: a rewrite is checked by a second fake reviewer and applied."""
 
-    setUp, stop, review, settle, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "settle", "queued"))
+    setUp, stop, review, settle, queued = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle", "queued"))
 
     def judge(self, io, *replies, may=True):
         """Stop story 1 and judge it, with the replies in the order the reviewers are asked. A callable reply runs when it is asked."""
@@ -231,7 +232,7 @@ class TestRewrite(unittest.TestCase):
         for name, note, row in (("saved work", f"{cmd_drain.SAVED} story/1.", {}), ("a policy ask", "", {"reason": f"{cmd_drain.POLICY}: it asked."})):
             with self.subTest(name):
                 io = RewriteIo()
-                io.notes[1] = test_drain.said(note) if note else []
+                io.notes[1] = _drain_case.said(note) if note else []
                 self.repo.pop("judgements", None)
                 self.replies["story-1"] = rewrite()
                 self.asked.clear()
@@ -258,12 +259,12 @@ class TestRewrite(unittest.TestCase):
 class TestSplit(unittest.TestCase):
     """#2042: a stop that reports items done keeps its finished part and files the rest as stories of at most 20 scenarios, and no reviewer starts for it."""
 
-    setUp, stop, review, settle = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "settle"))
+    setUp, stop, review, settle = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle"))
 
     def test_a_stop_reporting_items_done_is_split_and_a_stop_with_none_done_is_judged_as_before(self):
         scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
         body = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n", scenarios)
-        io = test_drain.SettleIo([test_drain.issue(1, body, status="Backlog"), test_drain.issue(2, status="Backlog"), test_drain.issue(3, OLD_BODY, status="Backlog")])
+        io = _drain_case.SettleIo([_drain_case.issue(1, body, status="Backlog"), _drain_case.issue(2, status="Backlog"), _drain_case.issue(3, OLD_BODY, status="Backlog")])
         self.stop(1, reason="Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done, then it ran out of turns.")
         self.stop(2, reason="Drain stopped: 0 of 50 items done, and the rounds failed.")
         self.stop(3, reason="Drain stopped: 1 of 1 items done, and nothing is left.")
@@ -359,7 +360,7 @@ class TestGoalCheck(unittest.TestCase):
         self.assertEqual("unknown", self.check()["verdict"])
 
 
-class GroomIo(test_drain.SettleIo):
+class GroomIo(_drain_case.SettleIo):
     """A board for a groom: a PATCH edits the story it names, and `gh` answers each closed story's state reason."""
 
     def __init__(self, *issues):
@@ -415,7 +416,7 @@ class TestGroom(unittest.TestCase):
         return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
 
     def test_the_start_grooms_once_with_the_own_stories_and_the_findings(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P1."), test_drain.issue(2, "Priority: P2."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P1."), _drain_case.issue(2, "Priority: P2."))
         self.assertTrue(self.groom(io, findings=["[fields] #2 has no Size"]))
         ((task, tail),) = self.asked
         self.assertIn("Story #1:", task)
@@ -424,7 +425,7 @@ class TestGroom(unittest.TestCase):
         self.assertEqual(2, self.repo["groom"]["count"])
 
     def test_a_repo_oliver_code_may_not_write_in_is_not_groomed_and_a_later_call_grooms_it(self):  # #1744
-        io = GroomIo(test_drain.issue(1, "Priority: P1."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P1."))
         io.write_refusal = lambda: "this account cannot push to o/r"
         self.reply = "VERDICT: groom\nASK: #1 | Keep it? | Keep"
         self.assertFalse(self.groom(io))
@@ -434,21 +435,21 @@ class TestGroom(unittest.TestCase):
         self.assertTrue(self.groom(io))
 
     def test_a_first_groom_without_a_budget_is_not_spent(self):  # #1869
-        io = GroomIo(test_drain.issue(1, "Priority: P1."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P1."))
         self.assertEqual((False, True, 1), (self.groom(io, may=False), self.groom(io), len(self.asked)))
 
     def test_a_backlog_that_grows_by_a_quarter_is_groomed_once_more_and_no_more(self):
-        io = GroomIo(*(test_drain.issue(n, "Priority: P1.") for n in range(1, 5)))
+        io = GroomIo(*(_drain_case.issue(n, "Priority: P1.") for n in range(1, 5)))
         self.groom(io)
         self.assertFalse(self.groom(io), "no growth, so no groom")
-        io.issues.append(test_drain.issue(5, "Priority: P1."))
+        io.issues.append(_drain_case.issue(5, "Priority: P1."))
         self.assertTrue(self.groom(io), "4 grew to 5, a quarter")
-        io.issues.extend(test_drain.issue(n, "Priority: P1.") for n in range(6, 9))
+        io.issues.extend(_drain_case.issue(n, "Priority: P1.") for n in range(6, 9))
         self.assertFalse(self.groom(io), "one growth groom only, in the run")
         self.assertEqual(2, len(self.asked))
 
     def test_a_move_between_p1_and_p2_changes_the_body_line_and_the_card_together(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P2. Size: S. Work type: Story."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P2. Size: S. Work type: Story."))
         self.reply = "VERDICT: groom\nMOVE: #1 to P1 | it is next"
         self.groom(io)
         self.assertIn("Priority: P1.", io.body(1))
@@ -456,8 +457,8 @@ class TestGroom(unittest.TestCase):
         self.assertEqual([{"story": 1, "field": "Priority", "old": "P2", "new": "P1"}], self.repo["changes"])
 
     def test_a_blocker_is_added_and_a_completed_one_is_removed(self):
-        io = GroomIo(test_drain.issue(1, "Blocked by: none.\nPriority: P1."), test_drain.issue(2, "Priority: P1."),
-                     test_drain.issue(3, "Blocked by: #4.\nPriority: P2."))
+        io = GroomIo(_drain_case.issue(1, "Blocked by: none.\nPriority: P1."), _drain_case.issue(2, "Priority: P1."),
+                     _drain_case.issue(3, "Blocked by: #4.\nPriority: P2."))
         io.closed.append(4)
         io.completed[4] = "completed"
         self.reply = "VERDICT: groom\nBLOCK: #1 by #2 | it needs it\nUNBLOCK: #3 from #4 | it landed"
@@ -470,8 +471,8 @@ class TestGroom(unittest.TestCase):
     def test_an_exact_duplicate_repoints_its_waiting_story_then_closes_as_not_planned_with_a_comment(self):
         shared = ("Scenario: a thing\n  Given x\n  When y\n  Then z\n"
                   "Removes tests: test_a\nCreates: scripts/a.py\nFiles area: scripts/a.py")
-        io = GroomIo(test_drain.issue(1, shared + "\nPriority: P2."), test_drain.issue(2, shared + "\nScenario: more\n  Given q\nPriority: P1."),
-                     test_drain.issue(3, "Blocked by: #1.\nPriority: P1."))
+        io = GroomIo(_drain_case.issue(1, shared + "\nPriority: P2."), _drain_case.issue(2, shared + "\nScenario: more\n  Given q\nPriority: P1."),
+                     _drain_case.issue(3, "Blocked by: #1.\nPriority: P1."))
         self.reply = "VERDICT: groom\nDUPLICATE: #1 of #2 | identical work"
         self.groom(io)
         self.assertTrue(io.body(3).startswith("Blocked by: #2."))
@@ -492,7 +493,7 @@ class TestGroom(unittest.TestCase):
         for label, (dup, kept, labels) in cases.items():
             with self.subTest(label):
                 self.repo.pop("groom", None)  # each case is a groom of its own, not a growth check
-                io = GroomIo(test_drain.issue(1, dup, labels=labels), test_drain.issue(2, kept))
+                io = GroomIo(_drain_case.issue(1, dup, labels=labels), _drain_case.issue(2, kept))
                 self.reply = "VERDICT: groom\nDUPLICATE: #1 of #2 | same work"
                 self.groom(io)
                 self.assertEqual(([], []), (io.closed, io.writes))
@@ -501,7 +502,7 @@ class TestGroom(unittest.TestCase):
                     cmd_owner.close(item["id"], "done")
 
     def test_anything_else_asks_the_owner_and_changes_nothing(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P0."), test_drain.issue(2, "Priority: P1."), test_drain.issue(3, "Blocked by: #2.\nPriority: P2."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P0."), _drain_case.issue(2, "Priority: P1."), _drain_case.issue(3, "Blocked by: #2.\nPriority: P2."))
         self.reply = "VERDICT: groom\nMOVE: #1 to P1 | cheaper\nUNBLOCK: #3 from #2 | done"
         self.groom(io)
         self.assertEqual([], io.writes)
@@ -509,9 +510,9 @@ class TestGroom(unittest.TestCase):
         self.assertEqual(1, len(self.queued(3)))
 
     def test_left_alone_stories_get_no_write(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P2.", labels=("epic",)), test_drain.issue(2, "Priority: P2.", labels=("owner-action",)),
-                     test_drain.issue(3, "Priority: P2."), test_drain.issue(4, "Priority: P2.", status="In Progress"),
-                     {**test_drain.issue(5, "Priority: P2."), "author_association": "NONE"}, test_drain.issue(6, "Priority: P2."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P2.", labels=("epic",)), _drain_case.issue(2, "Priority: P2.", labels=("owner-action",)),
+                     _drain_case.issue(3, "Priority: P2."), _drain_case.issue(4, "Priority: P2.", status="In Progress"),
+                     {**_drain_case.issue(5, "Priority: P2."), "author_association": "NONE"}, _drain_case.issue(6, "Priority: P2."))
         io.claims.add(3)
         self.reply = "VERDICT: groom\n" + "\n".join(f"MOVE: #{n} to P1 | x" for n in range(1, 6))
         self.groom(io)
@@ -519,7 +520,7 @@ class TestGroom(unittest.TestCase):
         self.assertEqual(5, sum("left alone" in s for s in self.said))
 
     def test_a_story_changed_since_the_reviewer_read_it_is_left_alone(self):
-        io = GroomIo(test_drain.issue(6, "Priority: P2."))
+        io = GroomIo(_drain_case.issue(6, "Priority: P2."))
 
         def edit():
             io.by(6)["body"] += " edited"
@@ -530,7 +531,7 @@ class TestGroom(unittest.TestCase):
         self.assertTrue(any("changed since it was read" in s for s in self.said))
 
     def test_a_failed_groom_changes_nothing(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P2."))
+        io = GroomIo(_drain_case.issue(1, "Priority: P2."))
         for label, reply, may in (("no verdict", "I would move #1", True), ("usage limit", None, True),
                                   ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False),
                                   ("private repo", "VERDICT: groom\nMOVE: #1 to P1 | see secretproj", True)):
@@ -557,20 +558,20 @@ class TestGroom(unittest.TestCase):
 class TestOneMoreJudgement(unittest.TestCase):
     """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""
 
-    setUp, stop, review, queued = (vars(test_drain.SettleStopped)[name] for name in ("setUp", "stop", "review", "queued"))
+    setUp, stop, review, queued = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "queued"))
 
     def settle(self, io_):
         return settle_stopped.settle(self.record, self.repo, io_, lambda *_: True, review=self.review, say=lambda _: None)
 
     def test_the_answered_story_is_judged_once_more_with_the_answer_and_goes_back_to_ready(self):
-        io_ = test_drain.SettleIo([test_drain.issue(1, "Do it.", status="Backlog"), test_drain.issue(2, status="Backlog")])
+        io_ = _drain_case.SettleIo([_drain_case.issue(1, "Do it.", status="Backlog"), _drain_case.issue(2, status="Backlog")])
         self.stop(1, f"{settle_stopped.cmd_drain.POLICY}: a gate.")
         self.stop(2)
         cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
         self.settle(io_)
         question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
         del self.asked[:]
-        self.replies["story-1"] = test_drain.RETRY
+        self.replies["story-1"] = _drain_case.RETRY
         said = []
         judge = functools.partial(settle_stopped.judge_answer, say=said.append)
         real = functools.partial(settle_stopped.settle, review=self.review)
@@ -586,7 +587,7 @@ class TestOneMoreJudgement(unittest.TestCase):
         self.assertEqual(["Judged #1 in o/r: retry."], said)
 
     def test_an_answer_about_a_repo_oliver_code_may_not_write_in_is_not_judged_and_one_line_says_why(self):  # #1744
-        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        io_ = _drain_case.SettleIo([_drain_case.issue(1, status="Backlog")])
         io_.write_refusal = lambda: "this account cannot push to o/r"
         said = []
         with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
@@ -596,17 +597,268 @@ class TestOneMoreJudgement(unittest.TestCase):
         self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
 
     def test_a_run_judges_an_answer_once(self):
-        io_ = test_drain.SettleIo([test_drain.issue(1, status="Backlog")])
+        io_ = _drain_case.SettleIo([_drain_case.issue(1, status="Backlog")])
         self.stop(1)
-        self.replies["story-1"] = test_drain.OWNER_ASK
+        self.replies["story-1"] = _drain_case.OWNER_ASK
         self.settle(io_)
         with mock.patch.object(settle_stopped, "judge_answer"):
             answer(self.queued()[0])
-        self.replies["story-1"] = test_drain.judgement()
+        self.replies["story-1"] = _drain_case.judgement()
         self.settle(io_)
         self.settle(io_)
         self.assertEqual(2, len(self.asked))
         self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
+
+
+class SettleStopped(_drain_case.SettleStoppedCase):
+    """#1655: a second reviewer judges the stories a heads down run's drains stopped, with a fake reviewer and the owner queue in a home of its own."""
+
+    def assertUntouched(self, io):
+        self.assertEqual(([], [], []), (io.comments, getattr(io, "cards", []), self.queued()))
+
+    def test_a_stopped_story_in_backlog_or_ready_gets_one_reviewers_recommendation_and_reason(self):
+        io = SettleIo([issue(1, "Do it.", status="Backlog"), issue(2), issue(3, status="In Progress")])
+        io.notes[1] = said("Drain blocked: it failed.") + said("Claim\n- Session: drain\n- Time: x")
+        for n in (1, 2, 3, 4):  # 4 is closed
+            self.stop(n)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual(["story-1", "story-2"], [a[0] for a in self.asked])
+        session, task, tail, kw = self.asked[0]
+        for part in ("Do it.", "Drain blocked: it failed.", "Repos in scope: o/r"):
+            self.assertIn(part, task)
+        self.assertNotIn("Claim", task)
+        self.assertIn("failed validation the same way", tail)
+        self.assertEqual((settle_stopped.JUDGE_BRIEF, 1), (kw["brief"], kw["attempts"]))
+        self.assertEqual("o/r", agent_loop.STORY_SLUG["story-1"])
+        self.assertEqual([1, 2], [n for n, _ in io.comments])
+        body = io.comments[0][1]
+        self.assertTrue(body.startswith(cmd_drain.JUDGED))
+        for part in ("Recommended: Split the story.", "Reason: It is too wide."):
+            self.assertIn(part, body)
+        self.assertEqual(([], [], "Do it.\nFiles area: scripts/story_1.py"), (getattr(io, "cards", []), self.queued(), io.issues[0]["body"]))
+
+    def test_a_row_of_a_chat_another_repo_or_before_the_run_is_not_judged(self):
+        io = SettleIo([issue(1), issue(2), issue(3)])
+        self.stop(1, runner="chat")
+        self.stop(2, slug="o/other")
+        self.stop(3, at="2000-01-01T00:00:00Z")
+        self.assertEqual(([], [], 0), (self.settle(io), self.asked, io.sent))
+
+    def test_a_judged_story_that_stops_again_queues_one_owner_line_and_starts_no_reviewer(self):
+        io = SettleIo([issue(1), issue(2)])
+        io.notes[2] = said(f"{cmd_drain.JUDGED}, earlier.")
+        self.stop(1)
+        self.stop(2)
+        self.settle(io)
+        self.settle(io)  # the same stops are recorded, so nothing is said twice
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertEqual(["settle-again:o/r#2"], [i["key"] for i in self.queued()])
+        for _ in range(2):
+            self.stop(1)
+            self.settle(io)
+        self.assertEqual(1, len(self.asked))
+        self.assertEqual(["settle-again:o/r#2", "settle-again:o/r#1"], [i["key"] for i in self.queued()])
+        self.assertEqual(1, len([n for n, _ in io.comments if n == 1]))
+
+    def test_a_story_tried_once_gets_no_second_reviewer(self):
+        io = SettleIo([issue(1)])
+        self.replies["story-1"] = {"verdict": "none", "text": "claude exited 1."}
+        for _ in range(2):
+            self.stop(1)
+            self.settle(io)
+        self.assertEqual(1, len(self.asked))
+        self.assertUntouched(io)
+
+    def test_no_reviewer_reads_a_gated_blocked_claimed_or_outside_story(self):
+        io = SettleIo([issue(1, labels=["owner-gate"]), issue(2), issue(3), {**issue(4), "author_association": "NONE"}, issue(5)])
+        io.deps, io.claims = {2: [5]}, {3}
+        for n in (1, 2, 3, 4):
+            self.stop(n)
+        self.settle(io)
+        self.assertEqual([], self.asked)
+        self.assertUntouched(io)
+
+    def test_a_groom_answer_is_judged_once_and_restarts_the_repo_only_when_a_story_can_build(self):  # #1788
+        def answer(n, status):
+            cmd_owner.close(cmd_owner.add("headsdown", f"Story #{n} needs your decision: keep?", extra={"key": f"groom:o/r#{n}", "story": n})["id"], answer="Yes, keep it.")
+            return SettleIo([issue(n, status=status)])
+
+        with self.subTest("the answer sends the story back to Ready"):
+            io = answer(1, "Backlog")
+            self.replies["story-1"] = RETRY
+            self.assertEqual(([1], ["story-1"]), (self.settle_answered(io), [a[0] for a in self.asked]))
+        with self.subTest("the cards were already moved and a story can build"):
+            io = answer(2, "Ready")
+            self.assertEqual(([2], ["story-2"]), (self.settle_answered(io), [a[0] for a in self.asked][1:]))
+        with self.subTest("nothing can build, so the repo stays done and says why"):
+            io = answer(3, "Backlog")
+            self.replies["story-3"] = judgement("leave")
+            self.assertEqual(([], ["o/r stays done: no story is Ready and can build after the answer."]), (self.settle_answered(io), self.said[-1:]))
+        with self.subTest("a judged answer is not read again"):
+            self.assertEqual(([], 3), (self.settle_answered(SettleIo([issue(1)])), len(self.asked)))
+        with self.subTest("a review with no verdict keeps the answer and the policy line for the next run"):
+            cmd_owner.close(cmd_owner.add("headsdown", "Story #4 needs your decision: keep?", extra={"key": "settle:o/r#4", "story": 4})["id"], answer="Yes, keep it.")
+            cmd_owner.add("drain", "Story #4 waits on you.", extra={"key": "policy-stop:o/r#4"})
+            io = SettleIo([issue(4, status="Backlog")])
+            self.replies["story-4"] = {"verdict": "none", "text": "no reply"}
+            self.assertEqual(([], {4}), (self.settle_answered(io), set(settle_stopped.answers(self.repo, self.record["start"]))))
+            self.assertEqual(["policy-stop:o/r#4"], [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"])
+            self.replies["story-4"] = RETRY
+            self.assertEqual(([4], []), (self.settle_answered(io), [i["key"] for i in cmd_owner.open_items() if i.get("key") == "policy-stop:o/r#4"]))
+
+    def settle_answered(self, io):
+        return settle_stopped.settle(self.record, self.repo, io, lambda *_: True, review=self.review, say=self.said.append)
+
+    def test_a_stuck_blocker_this_run_stopped_is_the_one_judged(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2)])
+        io.deps = {2: [1]}
+        self.replies["story-1"] = RETRY
+        self.stop(1)
+        self.stop(2)
+        self.assertEqual([1], self.settle(io))
+        self.assertEqual((["story-1"], [(1, {"status": "Ready"})]), ([a[0] for a in self.asked], io.cards))
+
+    def test_with_nothing_to_spend_or_no_verdict_the_story_is_unchanged(self):
+        io = SettleIo([issue(1)])
+        self.stop(1)
+        self.settle(io, may=False)
+        self.refusal.return_value = "held"
+        self.settle(io)
+        self.refusal.return_value = ""
+        agent_loop.append_run_log({"story": "story-1-review", "slug": "o/r", "round": 1, "cost_usd": agent_loop.BACKSTOP})
+        self.settle(io)
+        self.assertEqual([], self.asked)
+        self.assertUntouched(io)
+        for number, reply in enumerate(({"verdict": "none", "text": "no reply"}, {"verdict": "findings", "text": "I am not sure."},
+                                        judgement("owner"), judgement("retry", reason="")), start=2):
+            with self.subTest(reply=reply):
+                io = SettleIo([issue(number)])
+                self.replies[f"story-{number}"] = reply
+                self.stop(number)
+                self.assertEqual([], self.settle(io))
+                self.assertUntouched(io)
+                self.assertEqual({"outcome": "no verdict", "posted": False}, self.repo["judgements"][str(number)])
+
+    def test_after_a_usage_limit_no_further_reviewer_starts(self):
+        io = SettleIo([issue(1), issue(2)])
+        self.replies["story-1"] = {"verdict": "none", "text": "usage limit", "usage_limit": True}
+        self.stop(1)
+        self.stop(2)
+        self.settle(io)
+        self.assertEqual(["story-1"], [a[0] for a in self.asked])
+        self.assertNotIn("2", self.repo["judgements"])  # it is still to be judged
+
+    def test_a_reply_with_a_secret_or_a_private_name_is_not_posted_and_the_record_says_so(self):
+        replies = {1: (judgement("retry", reason="Set password: hunter2 first.", changed="x"), "a secret"),
+                   2: (judgement(reason="The key is " + "ghp_" + "a" * 36), "a secret"),
+                   3: (judgement("owner", category="spending", question="Does secretproj pay?"), "a private repo")}
+        io = SettleIo([issue(n, status="Backlog") for n in replies])
+        for n, (reply, _) in replies.items():
+            self.replies[f"story-{n}"] = reply
+            self.stop(n)
+        self.assertEqual([], self.settle(io))
+        self.assertUntouched(io)
+        for n, (_, why) in replies.items():
+            self.assertIn(f"not posted, since it {'holds' if 'secret' in why else 'names'} {why}", self.repo["judgements"][str(n)]["outcome"])
+        self.assertNotIn("hunter2", json.dumps(self.record) + "".join(self.said))
+
+    def test_an_owner_question_is_queued_with_its_category_recommendation_and_what_waits(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2), issue(3)])
+        io.deps = {2: [1]}
+        self.replies["story-1"] = OWNER_ASK
+        self.replies["story-3"] = RETRY
+        for n in (1, 3):
+            self.stop(n)
+        self.assertEqual([3], self.settle(io))  # the question holds no other story back
+        (item,) = self.queued()
+        self.assertEqual(("settle:o/r#1", 1, "Buy the licence.", "#1, #2"),
+                         tuple(item[k] for k in ("key", "story", "recommend", "waits")))
+        self.assertIn("(spending): May the run buy the licence? It holds #2.", item["step"])
+        self.assertEqual([(3, {"status": "Ready"})], io.cards)
+        self.assertIn("Question: May the run buy the licence?", io.comments[0][1])
+
+    def test_a_policy_ask_is_queued_for_the_owner_whatever_the_verdict(self):
+        io = SettleIo([issue(1, status="Backlog")])
+        self.replies["story-1"] = RETRY
+        self.stop(1, cmd_drain.policy_stop_comment({"rule": "triggers.deleteFiles", "gate": "", "finding": "", "file": ""}))
+        self.assertEqual([], self.settle(io))
+        (item,) = self.queued()
+        self.assertEqual(("settle:o/r#1", "Build it again."), (item["key"], item["recommend"]))
+        self.assertEqual([], getattr(io, "cards", []))
+
+    def test_a_retry_that_names_what_changed_returns_the_story_to_ready_once(self):
+        io = SettleIo([issue(1, status="Backlog"), issue(2), issue(3, status="Backlog")])
+        self.replies = {"story-1": RETRY, "story-2": RETRY, "story-3": judgement("retry", changed="Nothing changed.")}
+        for n in (1, 2, 3):
+            self.stop(n)
+        self.assertEqual([1, 2], self.settle(io))
+        self.assertEqual([(1, {"status": "Ready"}), (2, {"status": "Ready"})], io.cards)
+        self.assertIn("Changed since the stop: #9 landed after the stop.", io.comments[0][1])
+        self.assertIn("names no change", io.comments[2][1])
+        self.assertEqual([{"story": 1, "field": "Status", "old": "Backlog", "new": "Ready"}], self.repo["changes"])
+        self.assertEqual(2, io.sent)  # sent before the read, and again so the next drain sees Ready
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual((3, 2), (len(self.asked), len(io.cards)))
+
+    def test_a_retry_never_lifts_a_stop_only_the_owner_may_lift(self):
+        saved = f"{cmd_drain.SAVED} story/1, which no drain lands by itself."
+        weak = f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\nRefused."
+        for name, note, key in (("saved work", saved, ""), ("weakened test", weak, ""), ("an open question", "", "policy-stop:o/r#1")):
+            with self.subTest(name):
+                self.repo.pop("judgements", None)
+                io = SettleIo([issue(1, status="Backlog")])
+                io.notes[1] = said(note) if note else []
+                if key:
+                    cmd_owner.add("drain", "Story #1 waits on you.", key=key)
+                self.replies["story-1"] = RETRY
+                self.stop(1)
+                self.assertEqual([], self.settle(io))
+                self.assertEqual([], getattr(io, "cards", []))
+                self.assertIn("The card stays where it is", io.comments[0][1])
+
+    def test_a_label_a_blocker_or_a_claim_that_appears_during_the_review_writes_nothing(self):
+        changes = {"an owner label": lambda io: io.issues[0].update(labels=[{"name": "owner-action"}]),
+                   "a Blocked by line": lambda io: io.deps.update({1: [2]}), "a claim": lambda io: io.claims.add(1)}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.repo.pop("judgements", None)
+                io = SettleIo([issue(1, status="Backlog"), issue(2)])
+                self.replies["story-1"] = lambda io=io, change=change: change(io) or RETRY
+                self.stop(1)
+                self.assertEqual([], self.settle(io))
+                self.assertUntouched(io)
+
+    def test_a_comment_github_refuses_moves_no_card(self):
+        io = SettleIo([issue(1, status="Backlog")])
+        io.comment = lambda n, body: False
+        self.replies["story-1"] = RETRY
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertUntouched(io)
+
+    def test_a_judgement_comment_that_quotes_refusal_words_moves_no_card(self):
+        quoted = (f"{cmd_drain.JUDGED}, after a stop.\n\n> Reason: it shares a.py in its Files area, "
+                  f"{cmd_drain.REFUSED} no commit for (#7) on main.")
+        io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads(said(quoted)))
+        landed = subprocess.CompletedProcess([], 0, "COMMIT\tabc\tOther work (#8)\n\nscripts/story_7.py\n", "")
+        with mock.patch.object(io, "branch", return_value="main"), mock.patch.object(cmd_drain.subprocess, "run", return_value=landed):
+            self.assertIsNone(io.landed_lead({**issue(7), "comments": 1}))
+
+    def test_a_comment_says_whether_it_was_posted_or_queued(self):
+        for code, stderr, posted in ((0, "", True), (1, "HTTP 422", False), (1, "API rate limit exceeded", True)):
+            io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, code, "", stderr))
+            with mock.patch.object(cmd_drain.gh_budget, "enqueue"):
+                self.assertEqual(posted, io.comment(1, "x"), stderr)
+
+    def test_a_repo_oliver_code_may_not_write_in_gets_no_reviewer_and_no_write_and_one_line_says_why(self):  # #1744
+        io = SettleIo([issue(1)])
+        io.write_refusal = lambda: "this account cannot push to o/r"
+        self.stop(1)
+        self.assertEqual([], self.settle(io))
+        self.assertEqual(([], 0, {}), (self.asked, io.sent, self.repo["seen"]))
+        self.assertEqual(["No stopped story of o/r is judged: this account cannot push to o/r."], self.said)
+        self.assertUntouched(io)
 
 
 if __name__ == "__main__":

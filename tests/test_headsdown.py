@@ -11,7 +11,7 @@ from unittest import mock
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, run_lock  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, run_lock, settle_stopped  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
@@ -548,6 +548,25 @@ class TestHeadsDownHeld(HeadsDownCase):
         repo = self.run_it(FakeDrains(ticks=[lose, release]), repos=self.repos[:1])["repos"][0]
         self.assertEqual((3, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
 
+    def test_a_backlog_story_a_drain_can_build_goes_to_ready_and_the_rest_stay(self):  # #2040
+        rows = [{"number": 4, "status": "Backlog", "labels": [], "body": ""},
+                {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
+                {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
+                {"number": 7, "status": "Ready", "labels": [], "body": ""}]
+        for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
+            with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
+                board = cmd_headsdown.Io()
+                board.open_stories = lambda repo, issues=issues: (issues, "")
+                result, printed = quiet(board.promote, {"slug": "o/r", "path": "/repo"})
+                self.assertEqual(moved, result)
+                self.assertEqual([mock.call(n, {"status": "Ready"}) for n in moved], card.call_args_list)
+                self.assertEqual(bool(moved), send.called)
+                self.assertIn(said, printed)
+
+    def test_a_fault_in_the_judging_never_ends_the_run(self):
+        with mock.patch.object(settle_stopped, "settle", side_effect=ValueError("boom")), mock.patch.object(sys, "stderr") as err:
+            self.assertEqual([], cmd_headsdown.Io().settle({"start": time.time(), "repos": []}, {"name": "r", "slug": "o/r", "path": "/repo"}, lambda: True))
+        self.assertIn("boom", "".join(c.args[0] for c in err.write.call_args_list))
 
 class TestHeadsDownCap(HeadsDownCase):
     def test_the_cap_ends_the_drains_now_and_starts_nothing_more(self):

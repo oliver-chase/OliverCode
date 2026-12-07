@@ -42,6 +42,11 @@ class LocalConfig(unittest.TestCase):
                 self.write({"maxBuilders": bad})
                 self.assertEqual(4, local_config.max_builders(), bad)
 
+    def test_the_default_builder_limit_is_four_at_most(self):
+        """#1672: the default is at most 4 builders, however many cores and how much memory the machine has."""
+        with mock.patch.object(local_config, "default_builders", return_value=8):
+            self.assertEqual(4, local_config.max_builders())
+
     def test_the_example_sets_no_key_that_changes_a_default_and_still_loads(self):
         """#1872, #2076, #2374: the example holds every key the code reads at its DEFAULTS value, so copied as the local file it changes no default."""
         example = json.loads((Path(__file__).resolve().parent.parent / "olivercode.local.example.json").read_text())

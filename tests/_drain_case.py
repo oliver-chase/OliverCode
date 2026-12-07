@@ -1,0 +1,214 @@
+"""The fakes and helpers the drain tests share: the fake drain (FakeIo), the settle fakes (SettleIo, judgement) and the stopped-story fixture (SettleStoppedCase)."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from _support import REPO_ROOT, temp_dir
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import agent_loop, cmd_drain, cmd_owner, settle_stopped  # noqa: E402
+
+
+OWN = {"author_association": "OWNER"}
+
+def issue(n, body="", labels=(), title=None, status="Ready", size="S"):
+    """A story Ready on the board and sized, with a Files area of its own unless the body names one (#1014)."""
+    if "Files area:" not in body:
+        body = f"{body}\nFiles area: scripts/story_{n}.py".lstrip()
+    return {**OWN, "number": n, "title": title or f"Story {n}", "body": body, "labels": [{"name": l} for l in labels], "comments": 0, "status": status, "size": size}
+
+def said(*bodies, who="OWNER"):
+    """Comment rows by an author of association `who`."""
+    return [{"body": body, "author_association": who} for body in bodies]
+
+def reads(*pages):
+    """A runner that answers a paged comment read with `pages`, as `gh api --paginate --slurp` prints them."""
+    return lambda args: subprocess.CompletedProcess(args, 0, json.dumps(list(pages)), "")
+
+class FakeIo:
+    def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
+        self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
+        self.ghost_land = False
+        self.kept_reasons = []
+        self.refuse_close = ""
+        self.slug, self.issues, self.cap, self.builds, self.land_ok, self.tokens = "o/r", list(issues), cap, builds or {}, land_ok, 10
+        self.saved = set()  # stories whose card goes to Backlog (#1328, #1531)
+        self.stops, self.owner = stops or {}, []  # story number -> the policy stop its builder hit; the owner-queue lines written
+        self.closed, self.comments, self.started, self.claims, self.lock = [], [], [], set(), threading.Lock()
+        self.active, self.peak_overlap = set(), []
+        self.deps = {}  # story number -> the numbers of the stories that block it (#1064)
+        self.leads = {}  # story number -> (sha, subject) of the lead commit its work landed under (#988)
+
+    def add_files_area(self, i):
+        self.asked = getattr(self, "asked", []) + [i["number"]]
+        if i["number"] not in self.found:
+            return False
+        i["body"] += "\nFiles area: " + self.found[i["number"]]
+        return True
+
+    found = {}  # story number -> the Files area the model names for it (#1316)
+    def landed_lead(self, i): return self.leads.get(i["number"])
+    def newly_gated(self, issues): return []
+    def staged(self): return False
+    def write_refusal(self): return ""
+    def stopped(self, n, reason): self.stops_logged = getattr(self, "stops_logged", []) + [(n, reason)]
+
+    def blockers(self, i, still_open):
+        """The blockers of a story that are still open, as GitHub's dependency link would name them."""
+        return [b for b in self.deps.get(i["number"], []) if b not in self.closed]
+
+    def list_open(self):
+        return [i for i in self.issues if i["number"] not in self.closed]
+
+    def claimed(self, i): return "claimed by b1 at 2026-01-02T03:04:05Z" if i["number"] in self.claims else ""
+    last_start = float("-inf")
+    def capacity(self, held):
+        return self.cap.pop(0) if isinstance(self.cap, list) and len(self.cap) > 1 else (self.cap[0] if isinstance(self.cap, list) else self.cap)
+    def limit(self): return 4
+    def claim(self, n, size=""): pass
+    def beat(self, building): self.beats = getattr(self, "beats", []) + [list(building)]
+    def worktree(self, n): return Path(f"/wt/{n}")
+    def read_waves(self, wt): return [], []
+    repo = Path("/repo")
+    def pending(self, n): return False
+    no_validation = False
+    red = []  # the failing line the base check returns on each call, "" once the list is spent (#1431)
+    def base_failure(self, fresh=False):
+        self.fresh_checks = [*getattr(self, "fresh_checks", []), fresh]
+        self.base_checks = getattr(self, "base_checks", 0) + 1
+        return self.red.pop(0) if self.red else ""
+    fix = None  # the story the failing base's check files, once (#1787)
+    def fix_story(self, line, issues):
+        self.asked_fix = [*getattr(self, "asked_fix", []), line]
+        filed, self.fix = self.fix, None
+        if isinstance(filed, Exception):
+            raise filed
+        if filed:
+            self.issues.append(filed)
+            return filed["number"]
+    ci = []  # the failed CI run each read returns, "" once the list is spent (#1482)
+    def ci_failure(self): return self.ci.pop(0) if self.ci else ""
+    def validation(self): return None if self.no_validation else ["bash", "scripts/validate.sh"]
+    disk = []  # the free bytes each read returns, the last one from then on; with none the read fails, which counts as room (#1712)
+    def free_space(self):
+        return (self.disk.pop(0) if len(self.disk) > 1 else self.disk[0]) if self.disk else None
+    leftovers = []  # the problem lines the removals return, or the exception they raise
+    def clear_leftovers(self):
+        self.cleared = getattr(self, "cleared", 0) + 1
+        if isinstance(self.leftovers, Exception):
+            raise self.leftovers
+        return list(self.leftovers)
+    intakes = 0
+    def find_bugs(self): self.intakes += 1
+    moves_on_land = False  # True makes each landed story move OliverCode's head (#1480)
+    def code_head(self): return f"head{len(self.on_main) if self.moves_on_land else 0}"
+    clock = 0.0  # the fake time an end time is compared with (#1650)
+    def now(self): return self.clock
+
+    def build(self, i, wt, note):
+        n = i["number"]
+        with self.lock:
+            self.started.append(n)
+            self.active.add(n)
+            self.peak_overlap.append(set(self.active))
+        script = self.builds.get(n)
+        out = script.pop(0) if script else {"done": True, "reason": "ok", "tokens": self.tokens}
+        with self.lock:
+            self.active.discard(n)
+        return {"tokens": self.tokens, "summary": "Run output: ok", **out}
+
+    def commits(self, wt): return getattr(self, "commit_count", 1)
+    def stack(self, items):
+        self.stacked = getattr(self, "stacked", []) + [[n for _, n in items]]
+    land_refusals = []  # the gate's refusal text each landing returns before it lands (#1957)
+    def land(self, wt, n):
+        if self.land_refusals:
+            return False, f"{cmd_drain.REFUSED} weakened-test\n\n{self.land_refusals.pop(0)}"
+        if self.land_ok and not self.ghost_land:
+            self.on_main.add(n)
+        return self.land_ok, "RESULT pushed abc1234" if self.land_ok else "RESULT validate-failed"
+    def comment(self, n, body): self.comments.append((n, body))
+    def declare(self, n, lines): self.declared = [*getattr(self, "declared", []), (n, lines)]
+    def close_by_script(self, wt, n, why, stage="landed"):
+        self.close_args = (why, stage)
+        if self.refuse_close:
+            return False, self.refuse_close
+        self.closed.append(n)
+        self.moved.append(n)
+        return True, ""
+    def release(self, n): self.released.append(n)
+    def checkout_blocker(self): return getattr(self, "blocker", "")
+    def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
+    def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
+    def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))
+    def save_work(self, wt, n): return self.saves.get(n, [])
+    saves = {}  # story number -> the files its stopped builder's work was saved with (#1328)
+    def landed(self, n): return self.already or (n in self.on_main)
+    def policy_stop(self, n, wt): return self.stops.get(n)
+    def read_report(self, i, wt, report): return self.verdict
+    def queue_owner(self, n, stop): self.owner.append((n, stop))
+
+class SettleIo(FakeIo):
+    """A FakeIo as settle_stopped reads it: each story's comments, which the judgement joins, and the queued card writes it asks to send."""
+
+    def __init__(self, issues):
+        super().__init__(issues)
+        self.agent, self.notes, self.sent = "headsdown", {}, 0
+
+    def own_comments(self, n):
+        return list(self.notes.get(n, [])), ""
+
+    def comment(self, n, body):
+        super().comment(n, body)
+        self.notes.setdefault(n, []).append(said(body)[0])
+
+    def send_cards(self):
+        self.sent += 1
+
+def judgement(verdict="leave", recommend="Split the story.", reason="It is too wide.", **lines):
+    text = "\n".join([f"VERDICT: {verdict}", f"RECOMMENDED: {recommend}", f"REASON: {reason}", *(f"{k.upper()}: {v}" for k, v in lines.items())])
+    return {"verdict": "findings", "text": text}
+
+OWNER_ASK = judgement("owner", "Buy the licence.", category="spending", question="May the run buy the licence?")
+
+RETRY = judgement("retry", "Build it again.", "Its blocker landed.", changed="#9 landed after the stop.")
+
+
+class SettleStoppedCase(unittest.TestCase):
+    """#1655: the fake reviewer, the settle pass and the owner queue that the stopped-story tests share, with a home of their own."""
+
+    def setUp(self):
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
+        mock.patch.dict(agent_loop.STORY_SLUG).start()
+        self.addCleanup(mock.patch.stopall)
+        self.repo = {"name": "r", "slug": "o/r"}
+        self.record = {"start": time.time() - 60, "repos": [self.repo]}
+        self.asked, self.replies, self.said = [], {}, []
+        self.stamps = 0
+
+    def stop(self, n, reason="Drain stopped: Stuck: rounds 1 and 2 failed validation the same way.", **row):
+        self.stamps += 1
+        at = datetime.fromtimestamp(time.time() - 30 + self.stamps, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+        agent_loop.append_run_log({"story": f"story-{n}", "repo": "r", "slug": "o/r", "stage": "stopped", "at": at, "reason": reason, **row})
+
+    def review(self, task, cwd, session, tail, **kw):
+        self.asked.append((session, task, tail, kw))
+        reply = self.replies.get(session, judgement())
+        return reply() if callable(reply) else reply
+
+    def settle(self, io, may=True):
+        return settle_stopped.settle(self.record, self.repo, io, lambda: may, review=self.review, say=self.said.append)
+
+    def queued(self):
+        return [i for i in cmd_owner.items() if i["status"] == "open"]

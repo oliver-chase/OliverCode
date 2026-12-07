@@ -11,7 +11,7 @@ from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, run_lock  # noqa: E402
-from test_drain import FakeIo  # noqa: E402
+from _drain_case import FakeIo  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
 NOW = 1_700_000_000.0
