@@ -10,10 +10,19 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status` finds _support
-from _support import REPO_ROOT, queue, stage, temp_dir
+from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_drain, cmd_status  # noqa: E402
+
+
+def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
+    return {"story": story, "repo": repo, "stage": name, "at": f"2026-11-22T{hhmm}:00Z", "seconds": seconds}
+
+
+def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
+    repo = slug.rsplit("/", 1)[-1]
+    return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
 
 
 class TestRunLog(unittest.TestCase):

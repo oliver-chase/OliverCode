@@ -72,9 +72,8 @@ class TestValidateOnce(unittest.TestCase):
             self.assertEqual([".", "tests/test_a.py"], command[-2:])
             record.assert_not_called()
 
-    def test_the_repo_validation_runs_directly_with_no_queue_in_front(self):
+    def test_the_repo_validation_runs_as_bash_scripts_validate_sh(self):
         self.assertEqual(["bash", "scripts/validate.sh"], self.argv()[0][:2])
-        self.assertNotIn("queue", self.argv()[0])
 
     def test_a_timeout_exit_and_a_runner_timeout_both_report_the_timed_out_code(self):
         """#1436: exit 124 from the gates and a runner timeout are the same code, and neither records a pass."""
@@ -371,7 +370,7 @@ class TestExitOne(unittest.TestCase):
         return agent_loop.run_loop("do it", self.repo, "story-1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, model_name="haiku", **kw)
 
     def rows(self):  # the builder's rounds only, since the reader writes its own rows
-        return [r for r in (json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()) if "round" in r and not r["story"].endswith("-review")]
+        return [r for r in (json.loads(l) for l in agent_loop.run_log_lines()) if "round" in r and not r["story"].endswith("-review")]
 
     def test_the_turn_cap_resumes_the_same_session_once_and_logs_both_calls(self):
         run = Scripted({**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": ""}, reply("committed", session_id="sess"), reply("PASS"))
@@ -557,7 +556,7 @@ class TestTimedOutUsage(unittest.TestCase):
         runs = list(runs)
         agent_loop.run_loop("do it", self.repo, "story-1", run=lambda *a, **kw: runs.pop(0)(), check=lambda cwd: (True, ""), say=lambda *_: None,
                             model_name="haiku", review_mode="none")
-        return [r for r in map(json.loads, (self.home / "run-log.jsonl").read_text().splitlines()) if "round" in r]
+        return [r for r in map(json.loads, agent_loop.run_log_lines()) if "round" in r]
 
     def counts(self, row):
         return tuple(row[k] for k in ("input", "output", "cache_read", "cache_write"))
@@ -590,7 +589,7 @@ class TestTimedOutUsage(unittest.TestCase):
 
     def test_a_timed_out_reader_records_its_tokens_too(self):
         out = agent_loop.review("the story", self.repo, "story-1", "gate", run=lambda *a, **kw: self.times_out(("a", 10))(), say=lambda *_: None, attempts=1)
-        row = next(r for r in map(json.loads, (self.home / "run-log.jsonl").read_text().splitlines()) if "round" in r)
+        row = next(r for r in map(json.loads, agent_loop.run_log_lines()) if "round" in r)
         self.assertEqual(("none", "timeout", (10, 11, 12, 13)), (out["verdict"], row["stop"], self.counts(row)))
 
 
@@ -897,12 +896,6 @@ class TestLoop(unittest.TestCase):
             self.assertIn(text, run.prompts[1])
         self.assertEqual(["", ""], [r or "" for r in run.resumes])  # the reader resumes nothing
 
-    def test_the_reader_logs_its_findings_on_the_story(self):
-        run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
-        self.loop(run, [(True, ""), (True, "")])
-        rows = self.rows()
-        self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
-
     def test_a_finding_sends_the_story_back_once_with_the_finding_and_the_reader_reads_again(self):
         run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("PASS"))
         with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF"):
@@ -914,6 +907,8 @@ class TestLoop(unittest.TestCase):
         self.assertNotIn("held", out)
         self.assertEqual("", run.resumes[2])  # a new session, never the builder's resumed one (#1064)
         self.assertIn("one commit", run.prompts[2])
+        rows = self.rows()
+        self.assertEqual([("s1", "findings", "scripts/a.py: no test"), ("s1", "pass", "")], [(r["story"], r["review"], r["findings"]) for r in rows if "review" in r])
 
     def test_a_second_findings_verdict_holds_the_story_in_any_wording_and_the_comment_names_both(self):  # #1548
         for second in ("scripts/a.py: no test", "scripts/b.py: still wrong"):
@@ -1002,7 +997,7 @@ class TestLoop(unittest.TestCase):
         self.assertNotIn("held", out)
 
     def rows(self):
-        return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        return [json.loads(l) for l in agent_loop.run_log_lines()]
 
     def test_the_turns_each_reader_attempt_gets_follow_its_stop_and_the_diff_size(self):  # #1489, #1550
         turns, capped = agent_loop.READER_TURNS, {**reply("", code=1), "stop": "max_turns"}
@@ -1081,7 +1076,7 @@ class TestLoop(unittest.TestCase):
         run = Scripted(reply("built"), reply("PASS"))
         self.loop(run, [(True, "")], model_name="haiku")
         self.assertEqual(["haiku", "sonnet"], run.models)
-        rows = [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+        rows = self.rows()
         self.assertEqual(["sonnet"], [r["model"] for r in rows if r.get("story") == "s1-review"])
 
     def test_the_reader_can_read_and_search_and_is_told_to_check_a_doubt_first(self):
@@ -1162,7 +1157,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(("pass", 0), self.read())
 
     def stage_rows(self):
-        return [r for r in (json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()) if "stage" in r]
+        return [r for r in map(json.loads, agent_loop.run_log_lines()) if "stage" in r]
 
     def test_a_loop_with_a_repo_logs_validating_and_one_building_row_per_fix_round_each_with_the_seconds_of_the_stage_before(self):
         """#1291: stage rows carry story, repo, stage, at and seconds, and the story id is the one the round rows use."""

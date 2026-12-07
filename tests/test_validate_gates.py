@@ -193,6 +193,12 @@ class SmokeRunner(unittest.TestCase):
                 self.assertEqual(smoke_runner.timings_file(tree), smoke_runner.timings_file(first))
                 self.assertNotEqual(smoke_runner.timings_file(first), smoke_runner.timings_file(second))
 
+    def test_saved_timings_drop_modules_that_no_longer_exist(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # save_timings writes only into an existing home
+        smoke_runner.save_timings({"old": 1.0, "kept": 2.0})
+        smoke_runner.save_timings({"kept": 3.0})
+        self.assertEqual({"kept": 3.0}, smoke_runner.load_timings())
+
 
 
 def taken(mine):

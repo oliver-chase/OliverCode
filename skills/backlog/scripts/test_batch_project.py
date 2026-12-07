@@ -239,3 +239,56 @@ class BatchProject(unittest.TestCase):
         self.assertIn("rate-limited work stays queued", err.getvalue())
         queued = self.queue()
         self.assertEqual([2], [i["number"] for job in queued for i in job["issues"]])
+
+
+class TestQueuedFieldIds(unittest.TestCase):  # #1755
+    """A queued update whose field ID the Project no longer has is named once and dropped; the other entries still apply."""
+    CFG = {"repoOwner": "acme", "repoName": "app", "projectId": "P1",
+           "fields": {"status": {"id": "GOOD", "options": {"Ready": "o1"}}, "lane": {"id": "DEAD", "options": {"Ready": "o2"}}}}
+
+    def send(self, queued):
+        bp.with_queue(lambda queue: (None, [{"cfg": self.CFG, "issues": issues} for issues in queued]))
+        applied = []
+
+        def runner(args):
+            query = args[-1].split("query=", 1)[1]
+            if "projectItems" in query:
+                count = len(re.findall(r"i\d+:issue", query))
+                nodes = {f"i{n}": {"id": f"C{n}", "projectItems": {"nodes": [{"id": f"item{n}", "isArchived": False, "project": {"id": "P1"}}]}}
+                         for n in range(count)}
+                return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"repository": nodes}}), "")
+            if 'fieldId:"DEAD"' in query:
+                return subprocess.CompletedProcess(args, 1, "", "GraphQL: Could not resolve to a node with the global id of 'DEAD'")
+            applied.append(query)
+            return subprocess.CompletedProcess(args, 0, json.dumps({"data": {}}), "")
+
+        err, out = io.StringIO(), io.StringIO()
+        # The write cap is shared by every test in this process, so the send is not held by earlier tests' writes.
+        with mock.patch.object(bp.gh_budget, "refusal", return_value=""), \
+                mock.patch.object(bp.gh_budget, "reserve_write", return_value=""):
+            code = bp.report(bp.send(self.CFG, runner, err), out, err)
+        queue = bp.with_queue(lambda queue: (queue, queue))
+        return code, err.getvalue(), out.getvalue(), applied, queue
+
+    def test_a_dead_field_is_named_once_dropped_and_the_other_entries_still_apply(self):
+        code, err, out, applied, queue = self.send([
+            [{"number": 1405, "fields": {"lane": "Ready"}}],
+            [{"number": 1421, "fields": {"lane": "Ready"}}],
+            [{"number": 1500, "fields": {"status": "Ready"}}],
+        ])
+        self.assertEqual(1, code)
+        self.assertEqual(1, err.count("dropped #1405"))
+        self.assertEqual(1, err.count("dropped #1421"))
+        self.assertIn("applied 1 field update(s) across 1 queued issue(s)", out)
+        self.assertEqual(1, sum('fieldId:"GOOD"' in query for query in applied))
+        self.assertEqual([], queue)
+
+    def test_a_clean_queue_applies_every_entry_and_empties(self):
+        code, err, out, applied, queue = self.send([
+            [{"number": 1500, "fields": {"status": "Ready"}}],
+            [{"number": 1501, "fields": {"status": "Ready"}}],
+        ])
+        self.assertEqual(0, code)
+        self.assertEqual("", err)
+        self.assertIn("applied 2 field update(s) across 2 queued issue(s)", out)
+        self.assertEqual([], queue)

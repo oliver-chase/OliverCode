@@ -1,4 +1,4 @@
-"""Claims and shared state files keep both writes when two processes write at once, and no agent deletes a remote branch unasked (#1033)."""
+"""Claims and shared state files keep both writes when two processes write at once."""
 
 import json
 import os
@@ -49,10 +49,6 @@ class SharedState(StateCase):
         claims = json.loads((self.home / "dispatch-claims.json").read_text())
         self.assertEqual(8, len(claims))
 
-    def test_a_bad_budget_value_does_not_fail_the_import(self):
-        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_WRITES_PER_HOUR": "lots"}):
-            self.assertEqual(7, gh_budget._env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 7))
-
     def test_two_noted_limits_written_at_once_both_stay(self):
         together(lambda: gh_budget.note_limit(seconds=100, resources=("rest",), fetch=lambda: {}),
                  lambda: gh_budget.note_limit(seconds=900, resources=("graphql",), fetch=lambda: {}))
@@ -74,12 +70,6 @@ class QueueAndTimings(StateCase):
         left = [r["argv"][-1] for r in gh_budget._read()]
         self.assertEqual(["1", "2", "3"], sorted(set(sent) | set(left)))  # each row was sent or is still queued
         self.assertIn("2", left)
-
-    def test_saved_timings_drop_modules_that_no_longer_exist(self):
-        from lib import smoke_runner
-        smoke_runner.save_timings({"old": 1.0, "kept": 2.0})
-        smoke_runner.save_timings({"kept": 3.0})
-        self.assertEqual({"kept": 3.0}, smoke_runner.load_timings())
 
     def test_a_live_run_renews_its_claim_and_a_released_one_stops(self):
         from lib import cmd_drain

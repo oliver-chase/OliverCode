@@ -13,11 +13,33 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
-from _support import REPO_ROOT, access, git, git_env, recorded_writes, scheduled_runs, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, access, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import backlog_setup, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
 from check_story_format import check_body  # noqa: E402
+
+
+def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: str = "claude-sonnet-5-5"):
+    """The desktop app's session files (under HOME/sessions) and the transcripts (under HOME/.claude/projects) of runs of scheduled task TASK. Run N, from FIRST,
+    starts N hours after 2026-11-20 00:00 UTC. TOKENS gives each run's tokens, None for a run with no transcript."""
+    app, projects = home / "sessions" / "a" / "b", home / ".claude" / "projects" / "p"
+    app.mkdir(parents=True, exist_ok=True)
+    projects.mkdir(parents=True, exist_ok=True)
+    for n, used in enumerate(tokens, first):
+        at, session = datetime(2026, 11, 20, tzinfo=timezone.utc) + timedelta(hours=n), f"{task}-{n}"
+        (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
+                                                              "completedTurns": 1}))
+        if used is not None:
+            reply(projects / f"{session}.jsonl", f"m-{session}", used, model)
+
+
+def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5"):
+    """Add one assistant reply of TOKENS input tokens to the transcript at PATH."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
+                             "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
 
 
 class TestSizeAndPriority(unittest.TestCase):

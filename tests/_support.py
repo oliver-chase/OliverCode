@@ -18,7 +18,6 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from unittest import mock
@@ -179,28 +178,6 @@ def run_hook(script, payload, env=None, raw=False):
                           capture_output=True, text=True, env=env if env is not None else os.environ.copy())
 
 
-def scheduled_runs(home: Path, task: str, tokens: list, first: int = 0, model: str = "claude-sonnet-5-5"):
-    """The desktop app's session files (under HOME/sessions) and the transcripts (under HOME/.claude/projects) of runs of scheduled task TASK. Run N, from FIRST,
-    starts N hours after 2026-11-20 00:00 UTC. TOKENS gives each run's tokens, None for a run with no transcript."""
-    app, projects = home / "sessions" / "a" / "b", home / ".claude" / "projects" / "p"
-    app.mkdir(parents=True, exist_ok=True)
-    projects.mkdir(parents=True, exist_ok=True)
-    for n, used in enumerate(tokens, first):
-        at, session = datetime(2026, 11, 20, tzinfo=timezone.utc) + timedelta(hours=n), f"{task}-{n}"
-        (app / f"local_{session}.json").write_text(json.dumps({"scheduledTaskId": task, "cliSessionId": session, "createdAt": int(at.timestamp() * 1000),
-                                                              "completedTurns": 1}))
-        if used is not None:
-            reply(projects / f"{session}.jsonl", f"m-{session}", used, model)
-
-
-def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5"):
-    """Add one assistant reply of TOKENS input tokens to the transcript at PATH."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-11-20T00:00:00Z",
-                             "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
-
-
 def run_install(claude, owner=False, **extra_patches):
     """Run `olivercode install` into CLAUDE with the scheduler, launcher, board and inherit steps patched out and no input to read.
 
@@ -226,15 +203,6 @@ def run_install(claude, owner=False, **extra_patches):
 def clean_compact_env():
     """The environment without the variables that set or turn off Claude Code's auto-compaction."""
     return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}
-
-
-def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
-    return {"story": story, "repo": repo, "stage": name, "at": f"2026-11-22T{hhmm}:00Z", "seconds": seconds}
-
-
-def queue(ready: list, slug: str = "o/r", hhmm: str = "09:00") -> dict:
-    repo = slug.rsplit("/", 1)[-1]
-    return {**stage(f"run-{repo}", "queue", hhmm, repo=repo), "slug": slug, "ready": ready}
 
 
 class HomeCase(unittest.TestCase):

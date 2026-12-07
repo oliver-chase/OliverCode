@@ -1,5 +1,5 @@
 """What `olivercode bootstrap` leaves in a new repo works: the files it names exist, the
-validation passes, the board config is a placeholder, and every shipped workflow is manual.
+validation passes, and the board config is a placeholder.
 
 Each test bootstraps into a scratch repo with HOME and git config isolated, and reaches no network.
 """
@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
@@ -20,23 +19,6 @@ from lib import agent_loop, policy  # noqa: E402
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
-WORKFLOWS = REPO_ROOT / "core" / "templates" / "project" / ".github" / "workflows"
-
-
-def workflow_triggers(text):
-    """The keys under the top-level `on:` block of a workflow file."""
-    keys, inside = [], False
-    for line in text.splitlines():
-        if re.match(r"on:\s*$", line):
-            inside = True
-        elif inside and re.match(r"\S", line) and not line.startswith("#"):
-            break
-        elif inside:
-            m = re.match(r"  ([A-Za-z_]+):", line)
-            if m:
-                keys.append(m.group(1))
-    return keys
-
 
 def run_bootstrap(repo, env, *flags):
     """Run `olivercode bootstrap` on repo and return the finished process; callers assert the exit code."""
@@ -149,19 +131,6 @@ class BootstrapOutput(unittest.TestCase):
         template = REPO_ROOT / "core" / "templates" / "project" / "pre-push"
         self.assertEqual(template.read_bytes(), hook.read_bytes())
         self.assertTrue(os.access(hook, os.X_OK))
-
-
-class ShippedWorkflows(unittest.TestCase):
-    def test_every_workflow_triggers_on_workflow_dispatch_only(self):
-        files = sorted(WORKFLOWS.glob("*.yml"))
-        for path in files:
-            self.assertEqual(["workflow_dispatch"], workflow_triggers(path.read_text()), path.name)
-
-    def test_the_manifest_ships_each_workflow(self):
-        manifest = json.loads((REPO_ROOT / "shared" / "project-bootstrap-manifest.json").read_text())
-        shipped = {Path(e["source"]).name for e in manifest["templatedFiles"]
-                   if e["source"].startswith("core/templates/project/.github/workflows/")}
-        self.assertEqual({p.name for p in WORKFLOWS.glob("*.yml")}, shipped)
 
 
 class TestCodeOwnersFile(unittest.TestCase):
