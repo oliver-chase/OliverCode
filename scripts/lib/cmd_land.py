@@ -30,7 +30,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, open_issues, repo_profiles, repo_state, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -172,7 +172,7 @@ def _hooks_folder(main: Path, wt: Path) -> str:
     if named.is_absolute() and named.is_relative_to(main):
         named = named.relative_to(main)
     inside = named.parts and not named.is_absolute() and ".." not in named.parts
-    return str(named) if inside and any((wt / named / hook).is_file() for hook in repo_profiles.GIT_HOOKS) else ".githooks"
+    return str(named) if inside and any((wt / named / hook).is_file() for hook in repo_gates.GIT_HOOKS) else ".githooks"
 
 
 def prepare_worktree(wt: Path, main: Path | None = None) -> list[str]:

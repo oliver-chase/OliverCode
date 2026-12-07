@@ -26,7 +26,7 @@ from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
 from lib.usage_sessions import TOKENS
-from lib import repo_gates, repo_profiles, repo_state, run_scope
+from lib import repo_gates, repo_state, run_scope
 from lib.cmd_repo import wanted
 from lib.local_config import OC_ROOT, design_file, setting
 
@@ -305,10 +305,11 @@ def user_settings(claude_dir: Path) -> dict:
         return {}
 
 
-def compaction_choices(claude_dir: Path) -> list[str]:
+def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
-    the managed settings and the environment. Raises OSError or ValueError for user settings that cannot be read."""
-    user = _claude_settings._read(claude_dir / "settings.json")
+    the managed settings and the environment. `user` is settings.json already read. Raises OSError or ValueError for user settings
+    that cannot be read."""
+    user = _claude_settings._read(claude_dir / "settings.json") if user is None else user
     both = (user, _read_json(MANAGED_SETTINGS))
     found = []
     for settings in both:
@@ -333,11 +334,12 @@ def compaction_choices(claude_dir: Path) -> list[str]:
 def low_window(claude_dir: Path) -> int | None:
     """The window the user's settings set when it is under AUTO_COMPACT_WINDOW and nothing else sets a window or turns auto-compaction
     off, else None. Health and install both use it (#1816)."""
-    value = user_settings(claude_dir).get(AUTO_COMPACT_KEY)
     try:
-        choices = compaction_choices(claude_dir)
+        user = _claude_settings._read(claude_dir / "settings.json")
+        choices = compaction_choices(claude_dir, user)
     except (OSError, ValueError):
         return None
+    value = user.get(AUTO_COMPACT_KEY)
     if isinstance(value, int) and 0 < value < AUTO_COMPACT_WINDOW and choices == [f"{AUTO_COMPACT_KEY} {value}"]:
         return value
     return None
@@ -838,7 +840,7 @@ def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, tem
                  drift: list[str] | None = None) -> str:
     """Why git runs none of the repo's commit gates, or the commit hooks that differ from origin/main, or "" when both are right.
     A repo that runs its own hooks folder passes. `drift` is hook_drift(repo), passed in when the caller already read it."""
-    if repo_profiles.own_hooks_path(repo):
+    if repo_gates.own_hooks_path(repo):
         return ""
     if repo.resolve() == oc_root.resolve():
         # The engine's hooks are symlinks into core/templates, which hook_problems cannot compare, so only the gate is read here.

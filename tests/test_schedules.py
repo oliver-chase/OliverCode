@@ -39,7 +39,7 @@ class Schedules(unittest.TestCase):
     def check(self, **kw):
         kw.setdefault("runs", {})
         kw.setdefault("archived", lambda p: None)
-        return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)
+        return schedules.check(self.tasks, self.agents, repo_root=self.root, home=self.tmp, **kw)[0]
 
     def test_missing_path_fails(self):
         self.task("nightly", f"Run {self.repo}/gone.py now.")

@@ -52,10 +52,6 @@ def settings() -> dict:
     return load_local().get("schedules", {})
 
 
-def label_prefixes() -> tuple[str, ...]:
-    return tuple(settings().get("labelPrefixes", ()))
-
-
 def paths_in(text: str, home: Path | None = None) -> list[str]:
     """Absolute and ~-relative paths named in the text, expanded, in order, without repeats."""
     home = home or Path.home()
@@ -167,13 +163,13 @@ def _git_root(path: Path) -> Path | None:
 
 
 def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=None,
-          prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> list[Finding]:
-    """Findings for every scheduled task and launchd job. `runs` is a dict of task to Run lists or None to read the app's files."""
+          prefixes=None, repo_root: Path | None = None, home: Path | None = None, archived=None) -> tuple[list[Finding], int]:
+    """(findings for every scheduled task and launchd job, how many it read). `runs` is a dict of task to Run lists or None to read the app's files."""
     home = home or Path.home()
     tasks_dir = tasks_dir or home / ".claude" / "scheduled-tasks"
     agents_dir = agents_dir or launchd.agents_dir(home)
     retired = tuple(settings().get("retiredNames", ()))
-    prefixes = tuple(prefixes if prefixes is not None else label_prefixes())
+    prefixes = tuple(prefixes if prefixes is not None else settings().get("labelPrefixes", ()))
     if repo_root is None:
         from lib import placement
         repo_root = placement.config().root
@@ -218,10 +214,4 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
         last = lst[-LAST_RUNS:]
         if len(last) == LAST_RUNS and all(r.state != "ok" for r in last):
             out.append(Finding("WARN", task, f"its last {LAST_RUNS} runs ended {', '.join(r.state for r in last)}"))
-    return out
-
-
-def summary() -> int:
-    """How many tasks and jobs `check` reads, for the OK line."""
-    home = Path.home()
-    return len(jobs(home / ".claude" / "scheduled-tasks", launchd.agents_dir(home), home, label_prefixes()))
+    return out, len(listed)

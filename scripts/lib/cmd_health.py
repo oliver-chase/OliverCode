@@ -172,11 +172,11 @@ def command_health(daily_run: bool = False) -> int:
     # Scheduled tasks and launchd jobs: every path they name must exist, be tracked and name a live repo (lib/schedules.py).
     print("\nSchedules:")
     from lib import schedules
-    found = schedules.check()
+    found, count = schedules.check()
     for f in found:
         (t.fail if f.level == "FAIL" else t.warn)(f"{f.task}: {f.text}")
     if not found:
-        t.ok(f"{schedules.summary()} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")
+        t.ok(f"{count} scheduled tasks and launchd jobs name real tracked paths and ran without repeated interruptions")
 
     # Claude processes of this user that have run for a day or more (#1618), then low memory and any process over the limit (#1637). Reads only; ends nothing.
     t.add(*_check_long_claude())

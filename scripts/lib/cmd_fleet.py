@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import backlog_setup as _backlog_setup
-from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, repo_profiles, update_state
+from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, update_state
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag
 from lib.cmd_repo import hand_changes, repo_visibility
@@ -80,7 +80,7 @@ def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool)
 
 def _set_hooks_path(repo_path: Path) -> None:
     """Point git at the repo's .githooks, so every hook sync-hooks installs runs. A repo that already runs its own hooks folder keeps it."""
-    if repo_profiles.own_hooks_path(repo_path):
+    if repo_gates.own_hooks_path(repo_path):
         return
     subprocess.run(["git", "-C", str(repo_path), "config", "core.hooksPath", ".githooks"], check=True)
 
@@ -311,7 +311,7 @@ def _left_alone(name: str, root: Path, listed: bool) -> str:
         return "a linked worktree"
     if not listed and not (root / "QUALITY_BASELINE.md").is_file():
         return "no QUALITY_BASELINE.md, so it has not adopted these hooks"
-    own = repo_profiles.own_hooks_path(root)
+    own = repo_gates.own_hooks_path(root)
     if own:
         return f"it runs its own hooks path, {own}"
     if placement.belongs_to_other_device(name, _repo_state.origin(root)):

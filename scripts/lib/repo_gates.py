@@ -173,13 +173,9 @@ def stranded_hooks(root: Path) -> list[str]:
             for hook in sorted(folder.iterdir()) if "." not in hook.name and hook.is_file() and os.access(hook, os.X_OK)]
 
 
-def _tracked(repo_root: Path, filename: str) -> bool:
-    return gitfiles.run(repo_root, "ls-files", "--error-unmatch", f".githooks/{filename}", text=False).returncode == 0
-
-
-def _committed_bytes(repo_root: Path, installed: Path, filename: str) -> bytes:
+def _committed_bytes(repo_root: Path, installed: Path, filename: str, tracked: bool) -> bytes:
     """The hook as HEAD holds it, which is what every clone gets; an untracked hook is read from disk."""
-    if _tracked(repo_root, filename):
+    if tracked:
         shown = gitfiles.run(repo_root, "show", f"HEAD:.githooks/{filename}", text=False)
         return shown.stdout if shown.returncode == 0 else b""
     return installed.read_bytes()
@@ -211,9 +207,29 @@ def hook_problems(repo_root: Path, templates_dir: Path, private_repo: bool, comm
             problems.append(f"no {filename} in {hooks_dir}")
         elif not os.access(installed, os.X_OK):
             problems.append(f"{installed} is not executable, so git skips it")
-        elif committed and _tracked(repo_root, filename) and gitfiles.run(repo_root, "status", "--porcelain", "--", f".githooks/{filename}", text=False).stdout.strip():
+        elif committed and (tracked := gitfiles.run(repo_root, "ls-files", "--error-unmatch", f".githooks/{filename}", text=False).returncode == 0) \
+                and gitfiles.run(repo_root, "status", "--porcelain", "--", f".githooks/{filename}", text=False).stdout.strip():
             problems.append(f"{filename} is tracked but differs from HEAD, so it is hand-edited or uncommitted")
-        elif (_committed_bytes(repo_root, installed, filename) if committed else installed.read_bytes()) != canonical.read_bytes():
+        elif (_committed_bytes(repo_root, installed, filename, tracked) if committed else installed.read_bytes()) != canonical.read_bytes():
             problems.append(f"{filename} diverges from the {template} template")
 
     return problems
+
+
+# The client-side hooks a repo's own hooks folder runs on a commit or a push.
+GIT_HOOKS = ("pre-commit", "commit-msg", "prepare-commit-msg", "pre-push", "pre-merge-commit", "post-commit")
+
+
+def own_hooks_path(root: Path) -> str:
+    """The repo's own hooks folder, such as .husky, when core.hooksPath names a relative folder inside the repo other than .githooks that holds
+    a git hook file, else "". The stopped-hook check in health and the fleet sync use it.
+
+    Such a repo already runs its own hooks, so sync-hooks leaves the setting alone. A folder with no hook file, such as scripts or an
+    empty .husky, runs no hook at all, so health still reports the stopped gates."""
+    configured = hooks_path(root)
+    if not configured or Path(configured).expanduser().is_absolute():
+        return ""
+    folder = (root / configured).resolve()
+    inside = root.resolve() in folder.parents and ".git" not in folder.relative_to(root.resolve()).parts
+    has_hook = folder.is_dir() and any((folder / name).is_file() for name in GIT_HOOKS)
+    return configured if inside and folder != (root / ".githooks").resolve() and has_hook else ""

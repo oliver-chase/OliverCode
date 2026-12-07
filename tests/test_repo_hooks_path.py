@@ -9,7 +9,7 @@ import unittest
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, health_checks, repo_profiles  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, health_checks, repo_gates  # noqa: E402  (load_script put scripts/ on the path)
 
 
 def put(repo, name, text=""):
@@ -24,7 +24,7 @@ class HooksPathTests(unittest.TestCase):
         repo = scratch_repo(temp_dir(self))
         put(repo, ".husky/pre-commit", "true\n")
         git(repo, "config", "core.hooksPath", ".husky")
-        self.assertEqual(repo_profiles.own_hooks_path(repo), ".husky")
+        self.assertEqual(repo_gates.own_hooks_path(repo), ".husky")
         cmd_fleet._set_hooks_path(repo)
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".husky")
         self.assertEqual(health_checks.stopped_hook(repo, REPO_ROOT), "")
@@ -33,7 +33,7 @@ class HooksPathTests(unittest.TestCase):
         repo = scratch_repo(temp_dir(self))
         put(repo, "scripts/build.sh", "true\n")
         git(repo, "config", "core.hooksPath", "scripts")
-        self.assertEqual(repo_profiles.own_hooks_path(repo), "")
+        self.assertEqual(repo_gates.own_hooks_path(repo), "")
         self.assertTrue(health_checks.stopped_hook(repo, REPO_ROOT))
 
     def test_a_repo_with_no_hooks_path_gets_githooks(self):
