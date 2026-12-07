@@ -1,5 +1,4 @@
-"""Launcher command `drain`: `olivercode drain REPO` works a repo's open stories until none remain.
-"""
+"""Launcher command `drain`: `olivercode drain REPO` works a repo's open stories until none remain."""
 
 from __future__ import annotations
 
@@ -574,7 +573,7 @@ class Io:
             if line.startswith("# batch"):
                 cur = []
                 batches.append(cur)
-            elif cur is not None and line and not line.startswith("batches:"):
+            elif line and not line.startswith("batches:"):
                 cur.append(line)
         guide = AUDIT_SCRIPTS.parent / "references"
 
@@ -1437,8 +1436,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             landing[lander.submit(land_batch, io, batch, say)] = batch
 
     def step() -> None:
-        """Wait for a builder or the batch to finish, at most until the next recheck is due or START_GAP has passed since the last start
-, and take in what finished."""
+        """Wait for a builder or the batch to finish, at most until the next recheck is due or START_GAP has passed since the last start, and take in what finished."""
         nonlocal due
         now, gap_over = time.monotonic(), io.last_start + START_GAP
         end = min(due, gap_over) if gap_over > now else due
@@ -1611,7 +1609,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if not running and not landing:
                 if todo and not started and (waits < FULL_WAITS or base_red) and io.capacity(0) == 0 and not low and not stopped_for_restart and not state.get("limited"):
                     if not waits:  # said once, since `waits` never resets
-                        why = (f"for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
+                        why = ("for a builder held by another repo's run, checking every 5 minutes until the failing base is fixed (the base-fix story starts first)" if base_red
                                else f"for a builder held by another repo's run, checking every 5 minutes for at most {FULL_WAITS * 5} minutes")
                         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "waiting", reason=why)
                         say(f"Waiting {why}.")

@@ -63,8 +63,7 @@ class TestAutoModeSettings(unittest.TestCase):
                 self.assertEqual(json.loads(self.path.read_text()), bad)
 
     def test_the_rules_name_the_checkout(self):
-        rules = cs.automode_rules()
-        text = " ".join(r for group in rules.values() for r in group)
+        text = " ".join(r for group in cs.AUTOMODE.values() for r in group)
         self.assertIn(str(cs.OC_ROOT), text)
 
 

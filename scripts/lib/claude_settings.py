@@ -77,28 +77,24 @@ def allow_lines(settings_path: Path) -> list[str]:
 # The autoMode rules a builder start needs, so auto mode never denies the session that runs a backlog story. Only the
 # owner's own terminal run of install writes them (an agent editing its own oversight settings is what auto mode refuses),
 # so an agent run prints them for the owner to add.
-def automode_rules() -> dict:
-    """The autoMode rules, naming the checkout they were written for (#719)."""
-    root = str(OC_ROOT)
-    return {
-        "environment": (
-            "OliverCode runs on this machine as one owner thread. The owner's thread starts headless builder sessions "
-            "through OliverCode's runner (olivercode drain), each builder works one backlog story in its own "
-            "worktree and ends with a commit, and the runner validates and lands that commit. The user has approved this standing workflow.",
-            f"OliverCode's own repo is {root}. Its pre-push gate requires a passing scripts/validate.sh "
-            "run on the exact tree being pushed.",
-        ),
-        "allow": (
-            "Starting, messaging, titling, pinning, detaching or stopping Claude Code desktop sessions "
-            "(mcp__ccd_session__start_session, mcp__ccd_session_mgmt__*) to run a builder for a backlog story, "
-            "when the prompt names that story",
-            "Listing Claude Code desktop sessions (mcp__ccd_session_mgmt__list_sessions) to find the session that runs "
-            "a story's builder",
-        ),
-    }
+AUTOMODE = {  # names the checkout they were written for (#719)
+    "environment": (
+        "OliverCode runs on this machine as one owner thread. The owner's thread starts headless builder sessions "
+        "through OliverCode's runner (olivercode drain), each builder works one backlog story in its own "
+        "worktree and ends with a commit, and the runner validates and lands that commit. The user has approved this standing workflow.",
+        f"OliverCode's own repo is {OC_ROOT}. Its pre-push gate requires a passing scripts/validate.sh "
+        "run on the exact tree being pushed.",
+    ),
+    "allow": (
+        "Starting, messaging, titling, pinning, detaching or stopping Claude Code desktop sessions "
+        "(mcp__ccd_session__start_session, mcp__ccd_session_mgmt__*) to run a builder for a backlog story, "
+        "when the prompt names that story",
+        "Listing Claude Code desktop sessions (mcp__ccd_session_mgmt__list_sessions) to find the session that runs "
+        "a story's builder",
+    ),
+}
 
 
-AUTOMODE = automode_rules()
 DEFAULTS = "$defaults"
 
 
