@@ -66,7 +66,8 @@ class BootstrapOutput(unittest.TestCase):
         self.assertIn("\nBacklog config: `docs/backlog-config.json` names this repo's board.", claude)  # the line a session outside the repo reads (#1752)
         for rel in named:
             self.assertTrue((self.repo / rel).is_file(), rel)
-        # No code owner file is written, and no template names an npm script.
+
+    def test_no_code_owner_file_placeholder_or_npm_script_is_written(self):
         self.assertFalse((self.repo / ".github" / "CODEOWNERS").exists())
         self.assertNotIn("<Repo>", (self.repo / "CLAUDE.md").read_text())
         contract = (self.repo / "docs" / "repo-structure-contract.md").read_text()
