@@ -21,7 +21,3 @@ The route for "find leftovers", "what's outdated" and "remove old versions". It 
 7. **Report.** Print the findings table for lenses 11 and 12, each row with its issue number. Pipe it to `python3 $OC/skills/audit/scripts/check_report.py - --route changes`, fix each line it prints, and run it again. When it passes, print one line after the report:
 
    `Answer: N leftovers and M script candidates filed in epic #E. K candidates dropped.`
-
-## On the whole-target route
-
-The whole-target route runs steps 2 and 3 with its reading (`system.md`, step 6), and its readers apply lenses 11 and 12 as well. The findings sit in the same epic and the same full report, and are filed by the same step 6.

@@ -44,7 +44,7 @@ Every claim is checked against the code, and the code wins.
 - A mechanism bigger than its job: a mode no one selects, a baseline that never drops, a gate that cannot name the defect it prevents, a menu no real user takes, a workaround for a problem that no longer exists (rerun the problem to check), or a skill that fires on nothing a person says
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
 - Size: a file over 400 lines, tests or docs that outweigh the code they cover, a module with one consumer, two files that merge, a custom script a standard tool replaces, a config file that restates defaults. Each is a finding with its lines
-- **An abstraction with one caller.** A helper, class, option or layer with one caller that removes no repeated lines is a finding, named with the lines inlining it removes. **Protections are never cut** applies, so one that guards a trust boundary, data loss, security or an accessibility attribute is dropped and never filed
+- **An abstraction with one caller.** A helper, class, option or layer with one caller that removes no repeated lines is a finding, named with the lines inlining it removes
 - **Protections are never cut.** A finding that would delete trust-boundary validation, data-loss error handling, a security check or an accessibility attribute is dropped as a protection and never filed
 - **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `python3 $OC/skills/audit/scripts/sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
 

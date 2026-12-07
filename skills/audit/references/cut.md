@@ -4,7 +4,7 @@ Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with
 
 1. **Start size.** Run `olivercode limits check --root DIR` and count the tests. Open the report with both numbers.
 2. **Four usage checks.** Count the evidence a person can check, never a guess.
-   - *A command nobody typed.* Count each launcher or script command in the shell history and in the skills. Without OliverCode's launcher, count the repo's own entry points: package scripts, CLI commands, routes and scheduled jobs. Example: `status usage` typed 0 times against 118 for plain status.
+   - *A command nobody typed.* Count each launcher or script command in the shell history and in the skills. Without OliverCode's launcher, count the repo's own entry points: package scripts, CLI commands, routes and scheduled jobs.
    - *A block built in a burst.* Read a large module's history for many stories in a few days on one area, then look for use since.
    - *A state file with no reader.* Match each file in the state folder to the code that names it and to its last write date. A file a live feature last wrote long ago counts.
    - *A job written for a flow a later one replaced.* For each job or command that writes, check where it writes against today's rule.
@@ -12,7 +12,7 @@ Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with
 4. **Same job twice.** Read functions, commands and settings that do the same job. Name the pair and the one to keep.
 5. **Measure test mass.** Run `python3 $OC/skills/audit/scripts/cut_measure.py REPO`. It prints each test file's lines, tests, repeated lines (lines of 25 or more characters used again), text-only tests, document-reading tests and longest test, then net new tests per commit and burst modules. Those rows pick the work in steps 6 to 8. Add `--similar` to list function pairs in one file that are 70% or more alike, with the lines a merge saves, beside the repeated-line count.
 6. **Overlap screen.** Run `python3 $OC/skills/audit/scripts/test_overlap.py MODULE` on each test module with repeated lines or text-only tests. It lists each test whose covered lines every other test also covers. Judge every test it lists.
-7. **Judge each flagged test by reading it.** Read the test in full. Cut it only when a kept test makes the same assertion, and name that test. Overlap alone never cuts a test. Keep a test you are unsure of, and keep a documented entry point or add-on hook that looks uncalled when its addon.json or the docs name it. In the 5 Dec 2026 cut, reading kept 162 of 176 and 78 of 79 flagged tests, so a flag is a question, not an answer.
+7. **Judge each flagged test by reading it.** Read the test in full. Cut it only when a kept test makes the same assertion, and name that test. Overlap alone never cuts a test. Keep a test you are unsure of, and keep a documented entry point or add-on hook that looks uncalled when its addon.json or the docs name it.
 8. **Check ten cuts.** Sample ten of the judged cuts, or all of them when there are fewer. For each, remove the guarded code in a scratch copy and run the kept test that makes the same assertion: it must fail, or the cut is dropped. Run them one at a time, and only while `python3 $OC/skills/audit/scripts/load_guard.py` prints `mutations: yes`.
 9. **Test rule.** A cut edits or removes existing tests. A new test is written only when no existing test covers behavior a cut keeps.
 10. **Confirm each sign** in the code (grep for callers, rerun the command) before reporting it. A sign that fails the check is dropped.
