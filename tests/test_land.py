@@ -1016,7 +1016,8 @@ class TestDeclaredRemovals(Base):
         self.body = f"Removes assertions: {NAMED}\n\nFiles area: {GUIDE}"
         self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", "").replace("        self.assertIsNone(None)\n", ""))
         self.refused(f"{GUIDE}:")
-        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
+        # a split moves the first assertion and drops the second, so the entry excuses the dropped one (#2425)
+        self.commit(GUIDE_TESTS.replace(NAMED_TEST, "    def test_the_guide_names_every_command(self):\n        pass\n\n") + "        self.assertTrue(True)\n")
         with mock.patch.object(cmd_land, "_validates", return_value=True):
             self.landed()
 

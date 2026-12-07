@@ -411,7 +411,8 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
 
 def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[str, int, str, str, int]]) -> dict[str, set[int]]:
     """{file: the base line of the assertion each `Removes assertions: file::test` entry lets go}. An entry excuses the first assertion
-    the diff removes from that test, only when one function answers to its name on the base and still does at HEAD; a second removal is refused.
+    the diff removes from that test whose statement it does not add back, else the first it removes, so a split test's moved lines leave
+    the dropped one excused (#2425), only when one function answers to its name on the base and still does at HEAD; a second removal is refused.
     shortcut: Python files only, one assertion per entry; upgrade when a story must cut several from one test, by naming the entry twice."""
     excused = {}
     for entry in declared:
@@ -424,7 +425,9 @@ def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[
             continue
         first, last = old[was[0]]
         taken = excused.setdefault(path, set())
-        cut = next((n for p, _, sign, text, n in rows if p == path and sign == "-" and first <= n <= last and ASSERT.search(text) and n not in taken), None)
+        back = {text.strip() for _, _, sign, text, _ in rows if sign == "+"}
+        cuts = [(text.strip() in back, n) for p, _, sign, text, n in rows if p == path and sign == "-" and first <= n <= last and ASSERT.search(text) and n not in taken]
+        cut = min(cuts, key=lambda cut: cut[0], default=(False, None))[1]
         if cut:
             taken.add(cut)
     return excused
