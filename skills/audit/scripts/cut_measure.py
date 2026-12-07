@@ -12,9 +12,9 @@ Prints tab-separated rows:
     burst    file, most commits in any 14 days (non-test files with ten or more)
 repeated: lines of 25+ characters used again after their first use. text_only: tests that call nothing imported
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
-module: test lines that cover a module (from test_overlap.py --map, summed over test files) against its code lines.
+module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
 OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
-Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
+Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 """
 
 import ast
@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from _fleet import git, is_test, read, tracked
-from test_overlap import coverage_map
+from overlap import coverage_map
 
 WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
 KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
