@@ -7,8 +7,6 @@ import unittest
 
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-
 FLEET_NAME = "alpha-repo"
 CHECKOUT_NAME = "ledger"  # an ordinary word, named as a checkout under repoRoot
 
@@ -17,8 +15,6 @@ def make_repo(case, files):
     """A scratch engine checkout with FILES staged. Its machine config names one private repo, FLEET_NAME, and a checkout named CHECKOUT_NAME under repoRoot."""
     base = temp_dir(case)
     repo = scratch_repo(base / "repo")
-    (repo / "scripts" / "lib").mkdir(parents=True)
-    (repo / "scripts" / "lib" / "engine_only.py").write_text("")
     for rel, text in files.items():
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)

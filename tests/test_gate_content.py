@@ -17,7 +17,7 @@ class TestGate2PII(GateHarness):
                 self.assertIn(f"  {path}:1\n", out)
                 self.assertNotIn(text.split()[-1].split("=")[-1], out)  # the address or path is not printed
 
-    def test_placeholder_paths_and_values_pass_in_a_script_or_a_test_file(self):
+    def test_placeholders_pass_in_a_test_file_and_an_angle_bracket_path_in_a_script(self):
         for path, text in (("run.sh", "cd <vault-root>/projects\n"),
                            ("tests/test_fixture.py", "EMAIL = 't@example.com'\nHOME = '/Users/someone/code'\nREMOTE = 'git@github.com:o/r.git'\n")):
             with self.subTest(path=path):

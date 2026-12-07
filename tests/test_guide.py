@@ -1,4 +1,4 @@
-"""`olivercode guide tour` never prints a saved setting's value (#1333)."""
+"""`olivercode guide tour` (#1333): no saved setting's value is printed, the gate table parses, and each command's _lives file exists."""
 
 import json
 import os

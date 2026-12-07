@@ -1,137 +1,21 @@
 """#1651: a heads down run over several repos, with fake drains and a fake clock."""
 
-import json
 import os
 import shutil
 import sys
 import time
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_headsdown` finds _support
-from _support import REPO_ROOT, HomeCase, load_script, quiet, temp_dir
+from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_status, run_lock  # noqa: E402
+from _headsdown_case import FakeDrains, HeadsDownCase, cost_row, run_end  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
-
-
-class FakeProcess:
-    def __init__(self):
-        self.pid, self.code = os.getpid(), None
-
-    def poll(self):
-        return self.code
-
-
-def run_end(name, landed=0, stopped=0, carried=0, **extra):
-    agent_loop.log_stage(f"run-{name}", name, "run-end", slug=f"o/{name}", landed=landed, stopped=stopped, carried=carried, **extra)
-
-
-def cost_row(cost, slug="o/a", at=None, story="story-1"):
-    stamp = datetime.fromtimestamp(at or time.time() + 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    agent_loop.append_run_log({"story": story, "round": 1, "cost_usd": cost, "at": stamp, **({"slug": slug} if slug else {})})
-
-
-class FakeDrains(cmd_headsdown.Io):
-    """Fake drains and a fake clock. A started drain ends at the next sleep with its repo's next (landed, stopped[, carried]) in `plan`, or (0, 0) when none is left.
-    `ticks` are run one per sleep before that, and a drain a tick returns True for stays running."""
-
-    def __init__(self, plan=None, ticks=(), stops=None):
-        self.clock, self.plan, self.ticks = time.time(), plan or {}, list(ticks)
-        self.drains, self.runs, self.live, self.successor, self.slept = [], [], {}, False, 0
-        self.holds, self.awake, self.sent = [], True, []  # `sent`: (repo name, drains started so far) at each send of queued board writes (#2096)
-        self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
-        self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
-        self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
-
-    def now(self):
-        return self.clock
-
-    def groom(self, repo, may_review):
-        self.grooms.append((repo["name"], len(self.drains)))
-        return False
-
-    def keep_awake(self, pid):
-        self.holds.append(pid)
-        return self.awake
-
-    def points(self):
-        return self.reading
-
-    def spawn(self, argv, **kwargs):
-        process = FakeProcess()
-        if "drain" in argv:
-            name = Path(argv[argv.index("drain") + 1]).name
-            self.drains.append((name, kwargs))
-            self.flags.append(argv[argv.index("drain") + 2:])
-            self.live[name] = process
-            numbers = self.stops.get(name, []).pop(0) if self.stops.get(name) else []
-            stamp = datetime.fromtimestamp(self.clock, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            for n in numbers:
-                agent_loop.append_run_log({"story": f"story-{n}", "repo": name, "stage": "stopped", "reason": "stopped", "at": stamp})
-            self.judging[name] = numbers
-        else:
-            self.runs.append((argv, kwargs))
-        return process
-
-    def runner_alive(self):
-        return self.successor
-
-    def settle(self, record, repo, may_review):
-        for n in self.judging.pop(repo["name"], []):  # the reviewer judges each story this drain stopped to be left
-            repo.setdefault("judgements", {})[str(n)] = {"outcome": "leave", "posted": True}
-        return []
-
-    def send_cards(self, repo):
-        self.sent.append((repo["name"], len(self.drains)))
-
-    def relaunch(self, repo, numbers):
-        self.relaunched.append((repo["name"], list(numbers)))
-
-    def open_stories(self, repo):
-        return [], ""
-
-    def sleep(self, seconds):
-        self.clock += seconds
-        self.slept += 1
-        if self.slept > 100:
-            raise AssertionError("the run never ended")
-        if self.ticks and self.ticks.pop(0)(self):
-            return
-        for name, process in list(self.live.items()):
-            planned = self.plan.get(name) or [(0, 0)]
-            run_end(name, *planned.pop(0), clock=self.clock)  # `clock` keeps two rows of one second apart
-            process.code = 0
-            del self.live[name]
-
-    def started(self):
-        return [name for name, _ in self.drains]
-
-
-class HeadsDownCase(HomeCase):
-    def setUp(self):
-        super().setUp()
-        root = temp_dir(self, resolve=True)
-        self.repos = []
-        for name in ("a", "b"):
-            (root / name / "docs").mkdir(parents=True)
-            (root / name / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": name}))
-            self.repos.append(str(root / name))
-
-    def start(self, io, repos=None, **kwargs):
-        return quiet(cmd_headsdown.start, repos or self.repos, io=io, **kwargs)
-
-    def run_it(self, io, **kwargs):
-        self.assertEqual(0, self.start(io, **kwargs)[0])
-        quiet(cmd_headsdown.run, io)
-        return cmd_headsdown.read()
-
-    def end_time(self):
-        return datetime.fromisoformat(cmd_headsdown.end_path().read_text()).timestamp()
 
 
 class TestHeadsDown(HeadsDownCase):
@@ -628,9 +512,6 @@ class TestHeadsDownHold(HeadsDownCase):  # #1681
 
 
 class TestHeadsDownHeld(HeadsDownCase):
-    def one(self, io, **kwargs):
-        return self.run_it(io, repos=self.repos[:1], **kwargs)["repos"][0]
-
     def test_a_repo_another_run_held_gets_its_drain_when_that_run_ends(self):
         def held(io):
             record = cmd_headsdown.read()["repos"][0]
@@ -665,7 +546,7 @@ class TestHeadsDownHeld(HeadsDownCase):
             run_lock.release("o/a", os.getpid())
             return True
 
-        repo = self.one(FakeDrains(ticks=[lose, release]))
+        repo = self.run_it(FakeDrains(ticks=[lose, release]), repos=self.repos[:1])["repos"][0]
         self.assertEqual((3, [cmd_headsdown.HELD]), (repo["starts"], repo["waited"]))
 
 

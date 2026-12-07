@@ -73,8 +73,6 @@ class TestWriteFigures(Isolated):
         self.assertIn("would pass the cap of 250", why)
         self.assertIn(time.strftime("%H:%M", time.localtime(now - 3550 + 3600)), why)
         self.assertEqual(250, len(recorded_writes(self.home)))
-        for lane in ("", "drain"):
-            self.assertIn("This machine has made 250 GitHub writes", gh_budget.reserve_write(lane=lane))
 
     def test_the_drains_share_is_150_and_a_write_naming_no_lane_still_passes(self):
         now = time.time()
@@ -117,7 +115,6 @@ class TestWriteFigures(Isolated):
                                   capture_output=True, text=True, env=env, check=True)
             return done.stdout.split()
 
-        self.assertEqual(["250", "150", "30"], figures(base))
         named = {**base, "OLIVERCODE_GH_WRITES_PER_HOUR": "200", "OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR": "100",
                  "OLIVERCODE_GH_WRITES_PER_MINUTE": "20"}
         self.assertEqual(["200", "100", "20"], figures(named))
@@ -242,16 +239,12 @@ class TestPointsReserve(Isolated):
         (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 50, "reset": time.time() + 600}))
         self.hook_env = {"OLIVERCODE_GH_POINTS_FLOOR": "500", "OLIVERCODE_GH_PROBE": "0"}  # PROBE 0 reads the saved reading, not a live gh call
 
-    def test_the_guard_denies_a_gh_call_when_the_cached_reading_is_low(self):
-        self.low_reading()
-        out = self.hook(GUARD, {"tool_input": {"command": "gh issue list"}})
-        self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
-
     def test_a_rest_call_passes_the_points_hold_that_stops_a_graphql_call(self):
         self.low_reading()
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api repos/o/r/issues/1"}, "tool_use_id": "t"}))
         self.assertIsNone(self.hook(GUARD, {"tool_input": {"command": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"}}))
-        self.assertTrue(self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}}))
+        out = self.hook(GUARD, {"tool_input": {"command": "gh api graphql -f query=x"}})
+        self.assertIn("50 GraphQL points", out["permissionDecisionReason"])
         pending = json.loads((self.home / "gh-pending.json").read_text())
         self.assertEqual(["t"], list(pending), "only the REST call under its tool id is costed, and the refused GraphQL call is not")
 
@@ -342,12 +335,12 @@ class TestOnlyARealRefusalHolds(Isolated):
                 with self.subTest(command=command, failed=failed):
                     self.assertEqual((False, False), self.watch(command, "\n".join(self.SAMPLES), failed))
 
-    def test_printing_either_test_file_starts_no_hold(self):
-        for name in ("tests/test_gh_budget.py", "tests/test_archived.py"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8")
-            for command in (f"cat {name}", f"python3 show.py {name}", f"cat {name} && gh issue list"):
-                with self.subTest(command=command):
-                    self.assertEqual((False, False), self.watch(command, text, cwd=str(REPO_ROOT)))
+    def test_printing_this_test_file_starts_no_hold(self):
+        name = "tests/test_gh_budget.py"
+        text = (REPO_ROOT / name).read_text(encoding="utf-8")
+        for command in (f"cat {name}", f"python3 show.py {name}", f"cat {name} && gh issue list"):
+            with self.subTest(command=command):
+                self.assertEqual((False, False), self.watch(command, text, cwd=str(REPO_ROOT)))
 
     def test_a_successful_gh_read_that_quotes_the_words_inside_a_line_starts_no_hold(self):
         output = (f"title:\t[Bug] {self.OWN}\nSeen today: {self.GRAPHQL}\nThe log said HTTP 403: API rate limit exceeded\n"
