@@ -126,8 +126,7 @@ def command_health(daily_run: bool = False) -> int:
     # Everything here reads OUTSIDE OC_ROOT (private repos), so it
     # must degrade to WARN, never FAIL, when that context isn't present — a standalone
     # clone with no private repos around it is still a valid, healthy checkout.
-    passed, failed, skipped = _check_placement_drift(OC_ROOT)
-    t.add(passed, failed, skipped)
+    t.add(*_check_placement_drift(OC_ROOT))
 
     # Placement: every repo, worktree and backup under repoRoot (lib/placement.py).
     print("\nPlacement (repoRoot):")
@@ -141,8 +140,7 @@ def command_health(daily_run: bool = False) -> int:
         t.warn(line)
     if not spent:
         t.ok("no spent worktrees wait for removal")
-    passed, failed, skipped = _check_worktree_hooks()
-    t.add(passed, failed, skipped)
+    t.add(*_check_worktree_hooks())
 
     # Permission policy and the context budget (lib/policy.py, lib/context_budget.py).
     print("\nPolicy and context budget:")

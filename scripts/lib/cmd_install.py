@@ -74,7 +74,7 @@ OWNER_STEPS = """Steps only you can take, which install cannot do for you (skip 
   git config --global user.email "<your email>\""""
 
 
-def closing_lines(oc_root: Path) -> str:
+def closing_lines() -> str:
     """Install's last lines on every install: the status steps from `olivercode guide status` and a pointer to the adoption skill."""
     steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps())
     return f"""Follow a run from a terminal (`olivercode guide status` prints these steps again)
@@ -283,12 +283,6 @@ def _schedule_jobs() -> None:
 REMOVED_JOBS = tuple("com.olivercode." + name for name in ("city", "workmap", "idle-sessions", "review", "gap-sweep", "burndown", "sweep", "lessons", "fleet-sync", "issues-page", "board-sweep", "version-cut"))
 
 
-def _defined_labels() -> list[str]:
-    """The labels of the jobs this code creates."""
-    from lib import cmd_ghreplay, maintain
-    return [m.LABEL for m in (cmd_ghreplay, maintain)]
-
-
 def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:
     """The labels of com.olivercode.* plists in folder whose command runs this checkout's scripts/olivercode."""
     launchers = {str(oc_root / "scripts" / "olivercode"), str(oc_root.resolve() / "scripts" / "olivercode")}
@@ -321,7 +315,7 @@ def remove_jobs(oc_root: Path, run=subprocess.run, stale_only: bool = False) -> 
     if not launchd.supported():
         return []
     folder = launchd.agents_dir()
-    defined = _defined_labels()
+    defined = [job.module.LABEL for job in install_jobs()]
     labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
     return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)], run)
 
@@ -596,11 +590,6 @@ def command_install(oc_root: Path) -> int:
     """Activate this checkout: symlink CLAUDE.md, the voice and every skill into ~/.claude.
 
     This is the step that makes the rules load in every session from any directory.
-    Doing it by hand is four commands and fails silently in two ways -- `ln` into a
-    missing ~/.claude/skills dies with a bare "No such file or directory", and
-    replacing an existing real CLAUDE.md destroys rules the operator may not have
-    copied anywhere yet.
-
     Never destructive: a real file or any other link at a target path, a dangling one or
     one into another OliverCode checkout included, is moved aside to `<name>.pre-olivercode`
     and the path is reported, because that file is usually the operator's entire
@@ -818,7 +807,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
     else:
         print("Board step skipped here. Run `olivercode install` in your own terminal, or `olivercode backlog-setup DIR --apply` for each repo.")
     at[0] = "closing"
-    print(closing_lines(oc_root))
+    print(closing_lines())
     if features_text := new_features_text(features):
         print()
         print(features_text)

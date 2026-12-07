@@ -48,21 +48,18 @@ def command_backlog_setup(argv: list[str]) -> int:
 
 
 def _install_hook_pair(repo_path: Path, templates_dir: Path, private_repo: bool) -> None:
-    """Idempotently deploy the hook template(s) + hooksPath config to one repo.
+    """Idempotently deploy the hook template(s) and hooksPath config to one repo.
 
     A public repo gets the public template as its live `pre-commit`. A private repo
     (private_repo=True) gets the private template's content deployed AS `pre-commit`,
-    because git only auto-invokes that exact filename. No second copy is written, and a
-    leftover `pre-commit-private` from an earlier sync is deleted.
+    because git only auto-invokes that exact filename. A leftover `pre-commit-private`
+    from an earlier sync is deleted.
 
-    Also deploys `commit-msg` (story reference on every commit) and `pre-push` (force-push/history-rewrite block, secret scan on the push
-    range). It has no public/private variant: what is safe to push does not differ by
-    repo visibility the way commit-time PII checks do.
+    Also deploys `commit-msg` (story reference on every commit) and `pre-push` (force-push
+    block, secret scan on the push range), which have no public/private variant.
 
-    A repo's own pre-commit.local file is never written here. The private
-    hook runs it when it exists (GATE-LOCAL-1).
-
-    docs/GATES.md holds the per-variant gate table.
+    A repo's own pre-commit.local file is never written here. The private hook runs it
+    when it exists (GATE-LOCAL-1).
     """
     hooks_dir = repo_path / ".githooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
@@ -200,7 +197,7 @@ def _put_back(repo_path: Path, before: dict, rels: list[str]) -> None:
             path.chmod(0o755 if was["exec"] else 0o644)
 
 
-def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archived: str | None = None, kept: tuple[str, ...] = ()) -> None:
+def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: tuple[str, ...] = ()) -> None:
     """Commit the files sync changed in one repo, by explicit path, and print one line about it.
 
     Never pushes and never skips the repo's own hooks: a refusal is reported and the paths are unstaged. A path in KEPT is one sync
@@ -208,7 +205,7 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, archive
     def say(text: str) -> None:
         print(f"  [COMMIT] {name}: {text}")
 
-    state = archived or _repo_state.archived(repo_path)
+    state = _repo_state.archived(repo_path)
     if state:
         return say(f"not committed, {state} on GitHub")
     if gitfiles.run(repo_path, "rev-parse", "-q", "--verify", "HEAD").returncode != 0:
