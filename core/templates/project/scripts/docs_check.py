@@ -58,18 +58,13 @@ def check_named_commands(root: Path) -> list[str]:
     return problems
 
 
-def gate_titles(root: Path) -> dict[str, str]:
-    build = read(root, "scripts/build-hooks.py")
-    block = re.search(r"TITLES\s*=\s*\{(.*?)\}", build, re.S)
-    return dict(re.findall(r'"([a-z-]+)":\s*"([^"]+)"', block.group(1))) if block else {}
-
-
 def check_gates(root: Path) -> list[str]:
     gates_dir = root / "core" / "hooks" / "gates"
     doc = read(root, "docs/GATES.md")
     if not gates_dir.is_dir() or not doc:
         return []
-    titles = gate_titles(root)
+    block = re.search(r"TITLES\s*=\s*\{(.*?)\}", read(root, "scripts/build-hooks.py"), re.S)
+    titles = dict(re.findall(r'"([a-z-]+)":\s*"([^"]+)"', block.group(1))) if block else {}
     table = re.search(r"^## Commit gates\n(.*?)(?=^## |\Z)", doc, re.S | re.M)
     first = re.search(r"^\| Gate .*?(?:\n\n|\Z)", table.group(1) if table else "", re.S | re.M)  # the first table only
     rows = {m.group(1).strip() for m in re.finditer(r"^\| ([^|]+?) \|", first.group(0) if first else "", re.M)} - {"Gate"}

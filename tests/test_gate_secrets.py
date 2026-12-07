@@ -48,7 +48,7 @@ SECRETS = {
 }
 CLEAN = {
     ".env.example": 'API_KEY="sk-' + "EXAMPLE" + "0" * 20 + '"\n' f'TOKEN="{KEY}"  # secret-scan: allow\n',
-    "catalog.json": '{"key": "my-asset-name-5x7", "name": "Wildflower"}\n',
+    "catalog.json": '{"key": "my-asset-name-5x7-longer-value", "name": "Wildflower"}\n',  # a 20+ char slug reaches the slug drop
     "notes.md": "This file mentions a token conceptually.\n",
     "ok.py": 'api_key = "' + "x" * 24 + '"\n',
     "clean.txt": "nothing secret here\n",

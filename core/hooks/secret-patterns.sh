@@ -36,9 +36,11 @@ secret_not_slug() {
   while IFS= read -r m; do
     v=$(printf '%s' "$m" | sed -E "s/^[A-Za-z_]+[\"' :=]+//")
     # A UUID (8-4-4-4-12 hex) and a value after a password name are credentials, never slugs.
-    case "$pattern" in '(TOKEN|SECRET'*)
+    # Only the generic secret-named rule, which stays the last array entry, drops slugs.
+    if [ "$pattern" = "${SECRET_PATTERNS[${#SECRET_PATTERNS[@]}-1]}" ]; then
       [[ "$v" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || [[ "$m" =~ ^[Pp][Aa][Ss][Ss] ]] ||
-        { [[ "$v" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] && continue; } ;; esac
+        { [[ "$v" =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] && continue; }
+    fi
     printf '%s\n' "$m"
   done
 }

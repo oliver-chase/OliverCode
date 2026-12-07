@@ -7,18 +7,13 @@ Status: Active
 1. `OliverCode/docs/RULES.md` ("Project structure")
 2. `OliverCode/docs/CONTRACT.md`
 
-## Profile
-
-This repo uses the GitHub Project backlog profile. Its backlog is the GitHub Project named
-in `docs/backlog-config.json`, read and written by the `backlog` skill.
-
 ## Required structure
 
 1. Root docs:
 - `README.md`
 - `CLAUDE.md`
 - `docs/repo-structure-contract.md`
-2. Backlog:
+2. Backlog: the GitHub Project named in `docs/backlog-config.json`, read and written by the `backlog` skill
 - `docs/backlog-config.json` — the `backlog` skill's config for this repo's Project
 
 ## Branches
