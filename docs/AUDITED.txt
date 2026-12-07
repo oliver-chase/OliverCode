@@ -15,7 +15,6 @@
 # rejected a4bfd9cf7cf25f42944767b4367756cdec2d0000 scripts/lib/run_scope.py :: leftovers scripts lib run scope py 8 the sweep for run folders without a process number serves the folder name used before 1617 commit 456b1dc9 every run folder made since then carries the pid and tmp holds none of the old ones proof ls d tmp oc run wc l gives 0 and git log oneline s run prefix os getpid scripts lib run scope py names 1617 as the replacement smallest fix remove sweep bare run folders bare run name its two call sites maintain py 765 and storage py 126 and the last docstring sentence here this saves about 8 lines
 # rejected cb92b5355d9d604d5a3664145e6d62a79b2c4ef7 skills/audit/scripts/findings.py :: accuracy skills audit scripts findings py 410 skills audit scripts findings py 410 the verdicts command takes a finding s location from the first backticked token in the claim text a claim whose file line is not backticked as in the mandated heading b12 r1 lens file line therefore gets a command or path from the evidence as its location or no location at all with no location add refuses the whole run with finding lacks where the named code with a wrong location audit ledger py reject the named code records nothing and group the named code files the story under the wrong folder proof the named code code re search r s text then the named code where code group 1 if code else smallest fix read the file line cell of the heading first and fall back to the first backticked token
 # rejected cb92b5355d9d604d5a3664145e6d62a79b2c4ef7 skills/audit/scripts/findings.py :: accuracy skills audit scripts findings py 218 skills audit scripts findings py 218 clean rows writes a clean row for a script lens only when the script prints nothing neither script ever prints nothing sweep py prints a debt section whenever any shortcut comment exists sweep py 218 222 and this repo has three sweep txt 575 577 cut measure py prints a test row for every test file cut measure py 168 169 so a ledger with no finding for over engineering and unused parts leftovers or test necessity gets no row for that lens check report py 110 112 then fails the full report with findings never mention the lens proof run python3 skills audit scripts sweep py wc l and python3 skills audit scripts cut measure py wc l and both counts are above zero smallest fix count only the non debt rows for sweep for cut measure count its flagged rows meaning a test row with repeated or text only tests above zero
-# rejected f372180ba9287ec94b91c55774da918ee155e097 skills/audit/scripts/check_report.py :: accuracy skills audit scripts check report py 37 skills audit scripts check report py 37 a clean script lens must cite cut measure py n rows to pass but cut measure py never prints a row count its main function at the named code prints only rows a clean test necessity line therefore needs a number that the script never gives proof grep n rows skills audit scripts cut measure py finds no summary print smallest fix make cut measure py print cut measure n rows last the way sweep prints its count
 # rejected b86568cad0992baa07e28ed8c586a217a705b07e skills/audit/references/lenses.md :: one home per concept skills audit references lenses md 28 skills audit references lenses md 28 one rule cut a test only beside a kept test that fails on the mutation at most 10 mutations while load guard prints mutations yes appears in five places lenses md 28 in the lens 3 bullet lenses md test necessity around the named code skill md 45 the end of step 4 cut md 15 16 steps 7 and 8 system md 40 the whole target route loads all five files on every run about 46 7 kb or 11 7k tokens wc c skill md references lenses system leftovers cut md proof grep n scratch copy skills audit skill md skills audit references md smallest fix keep the rule in skill md step 4 and have the other four places point to it
 # rejected 49090f34187e28b2a123b871fee5ad891882a4e2 scripts/validate.sh :: over engineering and unused parts scripts validate sh 154 scripts validate sh 154 the rehearse mode only exec s rehearse install sh ci setup md and the adoption skill all call that script directly and only docs gates md 13 names the wrapper proof git grep n rehearse grep v scripts validate sh finds only gates md 13 smallest fix delete the named code and gates md 13
 # rejected 983e8d31713e0b54175bb3dd9cee54b676287aea skills/audit/scripts/test_check_skill_structure.py :: test necessity skills audit scripts test check skill structure py 336 skills audit scripts test check skill structure py 336 four baseline tests re prove portability s detection through a subprocess test local path and personal email 336 test outside read by parent path 341 test outside read of another skills files only outside olivercode 345 and test env example needs a setup mode 373 the baseline gets those rows from portability skill findings check skill structure py 248 and only renames the kind through skill rule names the named code each input is already a case in test portability py skillrulestest test cases the checks missed are refused home path email parent path another skill test ordinary content passes bare in prose test olivercodes own skills may read each other and test setup is needed only for what a fresh copy lacks the mutation that only these tests catch is a wrong entry in skill rule names smallest fix replace the four with one test that runs one fixture holding a home path an address a read and a env local example and asserts the three rule names saving about 14 lines and five subprocess runs
@@ -83,6 +82,7 @@ ddc8c6dd066f58002e66420e12270f74d9ae0d95 core/templates/project/docs/IDENTIFIER-
 ac4d860bec598a0b23547032bd12217b4f82adb0 core/templates/project/scripts/docs_check.py
 b92d9307e97b7285520c6d995a8e01a9447fbc0e core/templates/project/scripts/validate.sh
 9be8e2ba239950f6d18495d727c6701a499dd6a2 docs/AUDIT-ACCEPTED.md
+aa0e9fa9b68a025613d6a535c1ce784102d42bae docs/AUDIT-FINDINGS.json
 fbf9e95bac13cad63ed9e519c06e05c75d2cf599 docs/BACKLOG.md
 1d0bb2d5592c9df8695c539bb1b74655843420fe docs/CONTRACT.md
 7e1cf09ff16ef52b5d041820d820e4744e571259 docs/DESIGN.md
@@ -96,7 +96,7 @@ dabc1bdd3a1b754759bb4fc281beabd8af73a376 docs/RELEASE-NOTES.md
 3fda1ed5ad387a55f150ca58b2d5b00cd3f2d3cc docs/SETUP.md
 a27896451de2d80579d76f2846397d6bbd235a0f docs/SHARING.md
 b9d4c31d13cba78ff4b24dff1e31badbceef5dab docs/SUITE-CHECKS.json
-8a8f2b1e5e08ec0f331f6d1e53c8fa30b5908732 docs/SYSTEM-MAP.md
+0bd78b4df02e0feefbeaa0f56a06d81bf4e97243 docs/SYSTEM-MAP.md
 422087802a9590756ede1eed2934bdf9d2ab81e8 docs/VERSIONING.md
 cc4692b5de012d6ed1b9551147cee9b55f720b0f docs/VOICE.md
 123c23c1fdcb44cf4b048b82074b69c23a938ffa docs/backlog-config.json
@@ -162,7 +162,7 @@ d3f91d1df64d4e4c321420e31a8082f82c020fdd scripts/lib/open_issues.py
 fb8272f74ba6f563dc72917b69f7133557302035 scripts/lib/outsiders.py
 ba515c3d193074967cc2814a89bd02e07791f968 scripts/lib/placement.py
 94ec03ae909c482807ed73cdf042f8841d8cf2bd scripts/lib/policy.py
-bca67ec756373666d8e631ff419167ede4a81d58 scripts/lib/reference_check.py
+51d91a236fe052ac4518df0c43da3c24bea2c4de scripts/lib/reference_check.py
 d9a02b9714c48ab55e150c3b5912da71d1891ff9 scripts/lib/rename_check.py
 53802ef6fe85b8fdfdb7e9146c5079b91abb0e5f scripts/lib/repo_checks.py
 87c48496f1d3f8fef133238313c93382f40071e7 scripts/lib/repo_gates.py
@@ -209,7 +209,7 @@ e92e4727ad2adb662fd2a732d550f03fe78b611f skills/audit/references/skills.md
 2bd2c2e455f1e5b8f521ee06b03fac3bfe28010c skills/audit/references/system.md
 3acd0d15c01f36cc68f003f03ef39322fdc80596 skills/audit/scripts/_fleet.py
 9ad49ded10b241fcf19be208db8243a44db71d15 skills/audit/scripts/audit_ledger.py
-f372180ba9287ec94b91c55774da918ee155e097 skills/audit/scripts/check_report.py
+178d064c1c16424cc62f9e7aef4ea43b7aeab967 skills/audit/scripts/check_report.py
 e50ead7cada23661630b6b9a5690d493c225aaa2 skills/audit/scripts/check_skill_structure.py
 55fb799da5e04e3e7e14f2304a0783a697592cbf skills/audit/scripts/cut_measure.py
 31da441f0e9720ef1884a0cb8e36ba206e0295a9 skills/audit/scripts/done_check.py
@@ -220,7 +220,7 @@ e9c916e53dbefa70abf1f8571c810722b37e11b7 skills/audit/scripts/portability.py
 c5aae9e279d1f67701d0fab3da8eaf4bfec014e4 skills/audit/scripts/skill_weight.py
 de5b9eba9b8f1882a96daf2b6c6cefa60b4c925d skills/audit/scripts/sweep.py
 b26d55da6555d51dd15c834c115eba73e963c6a3 skills/audit/scripts/test_audit_ledger.py
-785cd72ec4e567f26c93261879e65448c1a573f4 skills/audit/scripts/test_check_report.py
+0ca5ca80323f5f738fe9f21a5b6ea2607f2d126f skills/audit/scripts/test_check_report.py
 983e8d31713e0b54175bb3dd9cee54b676287aea skills/audit/scripts/test_check_skill_structure.py
 1c34d2a22d57514f5ab1a6525c5f6fac746e287e skills/audit/scripts/test_done_check.py
 70cc4ff8dc79151f2f15fea6d0851c0c8573bc90 skills/audit/scripts/test_findings.py
@@ -333,7 +333,7 @@ d920f223a8a1f9355ab3438520261f82631d3f18 tests/test_pre_push.py
 50c58860966d356a3c33df260d0e79ade1037c55 tests/test_pretool_guard.py
 3ec3c82c3c3d3081654b886abb25e6e495ad5c5d tests/test_private_home.py
 1d0ed51e31c55bb5d20df7ec59ea4563517db9b1 tests/test_promote_upgrade.py
-b50ddfa20e8042e55a936204d6bb1976f0440204 tests/test_reference_check.py
+7a683ed5d2e2d9063379d8dba08cb5e772cefaa9 tests/test_reference_check.py
 b76eb3cb3cad02a1eb95b2f340802a0b158aa184 tests/test_remote_branches.py
 41010d9fd73fe6421f834b6621dd749b3a13bea7 tests/test_rename_check.py
 d26f0d14d04e1f326a5ab9b2a1cf00c9cd94e0f4 tests/test_repo_hooks_path.py
