@@ -145,10 +145,10 @@ def since(repo: str, start: str) -> list[tuple[str, str, str, str]]:
 REPEAT = 3
 
 
-def repeated(minimum: int = REPEAT) -> dict[tuple[str, str], list[str]]:
-    """(gate, reason) -> times, for each blocker the log holds `minimum` or more times. No model call; maintain findings are left out."""
+def repeated() -> dict[tuple[str, str], list[str]]:
+    """(gate, reason) -> times, for each blocker the log holds REPEAT or more times. No model call; maintain findings are left out."""
     seen: dict[tuple[str, str], list[str]] = {}
     for when, _repo, gate, reason in entries():
         if gate != "maintain":
             seen.setdefault((gate, reason), []).append(when)
-    return {k: v for k, v in seen.items() if len(v) >= minimum}
+    return {k: v for k, v in seen.items() if len(v) >= REPEAT}

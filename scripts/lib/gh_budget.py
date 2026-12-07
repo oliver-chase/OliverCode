@@ -53,8 +53,8 @@ WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_WRITES_PER_HOUR", 250)
 DRAIN_WRITES_PER_HOUR = _env_int("OLIVERCODE_GH_DRAIN_WRITES_PER_HOUR", 150)
 # And no more than this many writes in any 60 seconds, across every agent. GitHub documents 80 a minute (#1685).
 WRITES_PER_MINUTE = _env_int("OLIVERCODE_GH_WRITES_PER_MINUTE", 30)
-# Set to "drain" in each process the runner starts to write to GitHub, so that process knows whose share its writes are (#1692).
 CLOSE_WRITES = 3  # complete_story.py's close: the evidence comment, the close and one card write that moves and archives
+# Set to "drain" in each process the runner starts to write to GitHub, so that process knows whose share its writes are (#1692).
 LANE_ENV = "OLIVERCODE_GH_LANE"
 # Every gh call, read or write, counts against a per-minute cap so parallel agents slow down together.
 CALLS_PER_MINUTE = _env_int("OLIVERCODE_GH_CALLS_PER_MINUTE", 30)
@@ -83,11 +83,10 @@ RESOURCES = ("rest", "graphql")
 
 
 def blocked_until(resource: str = "", state: dict | None = None) -> float:
-    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free. A record
-    with no resource (written before the two were tracked apart) holds both."""
+    """The epoch time calls of one resource ("rest" or "graphql", or "" for either) are held until, 0 when free."""
     state = _state() if state is None else state
     names = RESOURCES if resource in ("", None) else (resource,)
-    times = [float(state.get(n, 0)) for n in names] + [float(state.get("until", 0))]
+    times = [float(state.get(n, 0)) for n in names]
     until = max(times)
     return until if until > time.time() else 0.0
 
@@ -141,7 +140,6 @@ def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str,
         until = reset if rate.get("remaining", 1) == 0 and reset > now else now + seconds
         state[name] = max(until, blocked_until(name, state))
         held = max(held, state[name])
-    state.pop("until", None)
     state.update({"seen": now, "by": who})
     with failure_log.locked(home() / "gh-limit.json"):
         # the file is read again under the lock, so a limit another agent noted meanwhile keeps its longer hold
@@ -387,10 +385,10 @@ def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> s
             f"under GitHub's burst limit. Write again after about {when}. See docs/RULES.md, Execution.")
 
 
-def record_write(lane: str = "", now: float | None = None) -> None:
+def record_write(lane: str = "") -> None:
     """Count one GitHub write that is sent whatever the caps say, such as the comment on a landed story, so the count shows
     what GitHub receives. The "drain" lane counts it in the drain's share too. A later `reserve_write` sees it."""
-    _reserve("gh-writes.json", 3600, sys.maxsize, now or time.time(), share=sys.maxsize if lane == "drain" else 0)
+    _reserve("gh-writes.json", 3600, sys.maxsize, time.time(), share=sys.maxsize if lane == "drain" else 0)
 
 
 def record_if_write(argv: list[str], lane: str = "") -> None:
@@ -440,7 +438,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     except Exception:  # noqa: BLE001 -- fail open: the last reading if it is under a minute old, else nothing to refuse on
         return saved if recent else {}
     try:
-        path.write_text(json.dumps(data), encoding="utf-8")
+        failure_log.write_private(path, json.dumps(data))
     except OSError:
         pass
     return data
@@ -540,8 +538,7 @@ def note_after(key: str, session: str, command: str, fetch=None, now: float | No
             if lines and _row_age(lines[0], now) > COST_KEEP + 3600:  # the oldest line is over 25 hours old, so rewrite without old ones
                 lines = [json.dumps(r) for r in _read_rows(now, COST_KEEP)]
                 failure_log.write_private(log, "".join(l + "\n" for l in lines))
-            with log.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(row) + "\n")
+            failure_log.append_private(log, json.dumps(row) + "\n")
     except Exception:  # noqa: BLE001 -- fail open
         pass
 

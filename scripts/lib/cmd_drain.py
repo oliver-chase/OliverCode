@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 from collections import Counter, deque
@@ -21,7 +22,7 @@ from functools import partial
 from pathlib import Path
 
 from lib import agent_loop, backlog_setup, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
-from lib.open_issues import fetch as fetch_open, owner_gated, rank
+from lib.open_issues import fetch as fetch_open, owner_gated, priority, rank
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
@@ -46,6 +47,7 @@ BLOCKED_BY = intake.BLOCKED_BY
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
+OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
 HEARTBEAT = 1800  # seconds without a notification before the drain says it is still running
 last_notice = time.monotonic()  # the monotonic clock at the last notification, which the heartbeat waits out
 
@@ -1360,8 +1362,9 @@ def _hangup_handler():
 def log_queue(io, state: dict, stories: list[dict]) -> None:
     """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
     from the latest row, so they never read the board themselves."""
-    from lib import cmd_status
-    ready = [[i["number"], cmd_status._story_line(i)[2:]] for i in stories[:cmd_status.OPEN_SHOWN]]  # the digest's own wording for a story
+    # each story as the next Ready line shows it: its priority, number and title cut to 90 characters
+    ready = [[i["number"], f"{priority(i) + ' ' if priority(i) else ''}#{i.get('number')} {textwrap.shorten(str(i.get('title') or ''), 90, placeholder='...')}"]
+             for i in stories[:OPEN_SHOWN]]
     if ready != state.get("ready"):
         state["ready"] = ready
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready)
@@ -1855,7 +1858,7 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                 why = f"{state['capped']} {why}".rstrip()
             left = {n: text for n, text in state["why"].items() if n not in state["closed"]}
             limit = {"usage_limit": True, **({"reset": state["reset"]} if "reset" in state else {})} if state.get("limited") else {}
-            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]), close_writes=gh_budget.CLOSE_WRITES,
+            agent_loop.log_stage(f"run-{repo.name}", repo.name, "run-end", slug=slug, landed=len(state["closed"]), stopped=len(state["blocked"]),
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))

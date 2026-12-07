@@ -28,16 +28,6 @@ run_build_hooks() {
   python3 "${SCRIPT_DIR}/build-hooks.py" || { echo "=== validate: hook build FAILED ==="; exit 1; }
 }
 
-run_consistency() {
-  # Fail-closed check that no tracked file names another of the owner's repos (scripts/lib/fleet_name_check.py)
-  echo "=== validate: checking fleet names ==="
-  if ! PYTHONPATH="${SCRIPT_DIR}" python3 -m lib.fleet_name_check "${REPO_ROOT}"; then
-    echo "=== validate: fleet name check FAILED ==="
-    exit 1
-  fi
-  echo "=== validate: fleet names passed ==="
-}
-
 run_docs_check() {
   # The docs match the code: launcher commands, the gates table and the skills index against README.md and docs/.
   echo "=== validate: checking docs against code ==="
@@ -89,12 +79,11 @@ run_smoke_tests() {
 }
 
 # The gates that share no state, in the order their output is replayed. Each is `bash validate.sh --gate NAME`.
-GATES=(precommit fleet bloat quality refs docs limits smoke)
+GATES=(precommit bloat quality refs docs limits smoke)
 
 run_gate() {
   case "$1" in
     precommit) run_precommit ;;
-    fleet) run_consistency ;;
     bloat) run_bloat_check || exit 1 ;;
     quality) run_code_quality || exit 1 ;;
     refs) run_reference_check ;;
@@ -124,7 +113,7 @@ main() {
       echo "Usage: bash scripts/validate.sh [OPTIONS]"
       echo ""
       echo "Options:"
-      echo "  (no args)              Run pre-commit gates, fleet names, reference integrity, bloat,"
+      echo "  (no args)              Run pre-commit gates, reference integrity, bloat,"
       echo "                         code quality, the docs and size limit checks, smoke tests (tests/ and the"
       echo "                         skills' own script tests, if present), in"
       echo "                         parallel, printing each gate as it starts and finishes"

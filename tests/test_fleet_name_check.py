@@ -1,4 +1,4 @@
-"""A tracked file that names another of the owner's repos fails validate.sh, and a clean tree passes.
+"""The fleet names and the pattern the engine-only gate refuses a file for.
 
 The names are the git checkouts directly under repoRoot and `privateRepos` in olivercode.local.json. Each test
 writes its own root and config into a scratch folder, so no real owner name is needed and this machine's config is never read.
@@ -18,24 +18,16 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import fleet_name_check  # noqa: E402
 
 
-def make_repo(case, checkouts, files, private=()):
-    """A scratch repo tracking `files`, under a repoRoot holding a checkout per name in `checkouts` and a config naming `private`."""
+def use_root(case, checkouts, private=()):
+    """A repoRoot holding a checkout per name in `checkouts`, and a config naming it and `private`."""
     root = temp_dir(case)
     for name in checkouts:
         (root / name / ".git").mkdir(parents=True)
-    repo = scratch_repo(root / "repo")
-    for rel, text in files.items():
-        path = repo / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "fixture")
     config = root / "local.json"
     config.write_text(json.dumps({"repoRoot": str(root), "privateRepos": {n: str(root / n) for n in private}}), encoding="utf-8")
     patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)})
     patch.start()
     case.addCleanup(patch.stop)
-    return repo
 
 
 def make_worktree(case, config=True, files=None):
@@ -74,7 +66,7 @@ def run_in(tree, code):
 
 
 NAMES_CODE = "print(json.dumps(names.fleet_names()))"
-CHECK_CODE = "print(json.dumps(names.check_all(Path(sys.argv[1]))))"
+CHECK_CODE = "print(json.dumps(bool(names.name_pattern(names.fleet_names()).search(Path(sys.argv[1], 'note.md').read_text()))))"
 
 
 class WorktreeTests(unittest.TestCase):
@@ -84,26 +76,23 @@ class WorktreeTests(unittest.TestCase):
         for source in (main / "scripts" / "lib").rglob("*.py"):
             source.write_text(f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8")
         self.assertFalse((tree / "olivercode.local.json").exists())
-        failures = run_in(tree, CHECK_CODE)
-        self.assertEqual(len(failures), 1)
-        self.assertTrue(failures[0].startswith("note.md:2 "), failures[0])
+        self.assertTrue(run_in(tree, CHECK_CODE))
         self.assertEqual(run_in(tree, NAMES_CODE), ["notes-vault", "widget-app"])
         self.assertFalse(ran.exists())  # older code in the main checkout never runs
 
     def test_a_machine_with_no_names_anywhere_passes(self):
         main, tree = make_worktree(self, config=False, files={"note.md": "see acme/notes-vault\n"})
-        self.assertEqual(run_in(tree, NAMES_CODE), [])
-        self.assertEqual(run_in(tree, CHECK_CODE), [])
+        self.assertEqual(run_in(tree, NAMES_CODE), [])  # no names, so the gate builds no pattern and passes
         (main.parent / "widget-app" / ".git").mkdir(parents=True)
         self.assertEqual(run_in(tree, NAMES_CODE), ["widget-app"])  # a checkout beside the main checkout is named
 
 
 class FleetNameCheckTests(unittest.TestCase):
-    # (checkouts, private names, files, the file:line prefix of each failure in order)
+    # (checkouts, private names, files, the files that name a fleet repo)
     ROWS = (
-        (["widget-app"], (), {"docs/note.md": "one\nsee acme/widget-app for the rest\n"}, ["docs/note.md:2 "]),
-        ([], ("notes-vault",), {"docs/note.md": "see acme/notes-vault\n"}, ["docs/note.md:1 "]),
-        (["docs", "site"], (), {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"}, ["b.md:1 "]),
+        (["widget-app"], (), {"docs/note.md": "one\nsee acme/widget-app for the rest\n"}, ["docs/note.md"]),
+        ([], ("notes-vault",), {"docs/note.md": "see acme/notes-vault\n"}, ["docs/note.md"]),
+        (["docs", "site"], (), {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"}, ["b.md"]),
         (["olivercode", "ab"], (), {"docs/note.md": "olivercode and ab appear\n"}, []),
         (["widget-app"], (), {"docs/note.md": "widget-apps are plural\n"}, []),
     )
@@ -111,10 +100,10 @@ class FleetNameCheckTests(unittest.TestCase):
     def test_each_name_check_row_fails_or_passes_as_its_files_say(self):
         for checkouts, private, files, expected in self.ROWS:
             with self.subTest(expected=expected):
-                failures = fleet_name_check.check_all(make_repo(self, checkouts, files, private=private))
-                self.assertEqual(len(expected), len(failures), failures)
-                for prefix, failure in zip(expected, failures):
-                    self.assertTrue(failure.startswith(prefix), failure)
+                use_root(self, checkouts, private=private)
+                names = fleet_name_check.fleet_names()
+                pattern = fleet_name_check.name_pattern(names) if names else None
+                self.assertEqual(expected, [rel for rel, text in files.items() if pattern and pattern.search(text)])
 
 
 if __name__ == "__main__":

@@ -547,7 +547,7 @@ class DrainCase(unittest.TestCase):
                          [tuple(r[k] for k in ("story", "kind", "session", "slug")) for r in rows])
         self.assertEqual((5, 0.1), (rows[0]["input"], rows[0]["cost_usd"]))
         self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
-        self.assertEqual([], cmd_status.building_block(0, {}, rows, True, 0)[1])  # a stopped overhead call names no story to resume
+        self.assertEqual([], cmd_status.building_block(0, {}, rows, True)[1])  # a stopped overhead call names no story to resume
 
     def with_real_blockers(self, io, linked=()):
         """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""

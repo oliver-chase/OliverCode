@@ -74,13 +74,10 @@ def commit_changes(repo: Path, paths: list[str], message: str) -> str:
 def commit_after(repo: Path, change, subject: str, body: str) -> str:
     """Run CHANGE (a callable that edits files in REPO) and commit every file it changed in one commit.
 
-    A repo with any local change is skipped before CHANGE runs.
-    Local changes elsewhere stay out of the commit."""
+    A repo with any local change is skipped before CHANGE runs."""
     has_head = run(repo, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
-    before = set(changed_paths(repo)) if has_head else set()
-    clash = sorted(before)
-    if clash:
+    if clash := (sorted(changed_paths(repo)) if has_head else []):
         return f"not committed, {', '.join(clash[:3])}{' and more' if len(clash) > 3 else ''} already had uncommitted changes"
     change()
     message = f"{subject}\n\n{body}\n\nNo test: files written by an OliverCode adoption command\nSize: XS\n"
-    return commit_changes(repo, [p for p in changed_paths(repo) if p not in before], message)
+    return commit_changes(repo, changed_paths(repo), message)

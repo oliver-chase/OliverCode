@@ -23,17 +23,12 @@ PERSONAL_GLOBS = (
 FIX = "move it to the private fleet repo and keep it out of this checkout"
 
 
-def _read(root: Path, rel: str, staged: bool) -> str:
-    if staged:
-        done = subprocess.run(["git", "-C", str(root), "show", f":{rel}"], capture_output=True, text=True, errors="replace", check=False)
-        return done.stdout if done.returncode == 0 else ""
-    try:
-        return (root / rel).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return ""
+def _read(root: Path, rel: str) -> str:
+    done = subprocess.run(["git", "-C", str(root), "show", f":{rel}"], capture_output=True, text=True, errors="replace", check=False)
+    return done.stdout if done.returncode == 0 else ""
 
 
-def personal_findings(root: Path, paths: list[str], staged: bool = False) -> list[str]:
+def personal_findings(root: Path, paths: list[str]) -> list[str]:
     """One line per personal file among PATHS: the file, why it is personal and the fix."""
     names = fleet_names()
     pattern = name_pattern(names) if names else None
@@ -44,7 +39,7 @@ def personal_findings(root: Path, paths: list[str], staged: bool = False) -> lis
             continue
         if any(fnmatch.fnmatch(rel, g) for g in PERSONAL_GLOBS) and not rel.endswith(".example.json"):
             why = "is personal to one owner"
-        elif pattern and rel not in SYNCED_GATES and (pattern.search(rel) or pattern.search(_read(root, rel, staged))):
+        elif pattern and rel not in SYNCED_GATES and (pattern.search(rel) or pattern.search(_read(root, rel))):
             why = "names a fleet repo"
         else:
             continue
@@ -60,7 +55,7 @@ def staged_paths(root: Path) -> list[str]:
 def main(argv: list[str]) -> int:
     """The commit gate: refuse the staged files named in ARGV (all staged files when none) that are personal."""
     root = Path.cwd()
-    found = personal_findings(root, argv or staged_paths(root), staged=True)
+    found = personal_findings(root, argv or staged_paths(root))
     for line in found:
         print(f"BLOCKED: {line}")
     return 1 if found else 0
