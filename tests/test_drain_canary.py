@@ -16,6 +16,9 @@ from _support import REPO_ROOT, git, git_env, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from complete_story import CLOSE_MARKER  # noqa: E402
 
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
+import validate_gates  # noqa: E402
+
 DEADLINE = 180  # seconds a story has to reach main, the longest a stalled drain may hold the backlog before the canary says so
 FAULT_DEADLINE = 15 # the runs with a known fault only need to show the failure, so they do not wait out DEADLINE
 STORY = 1
@@ -24,6 +27,11 @@ SLUG = "canary/throwaway"
 CONFIG = {"repoOwner": "canary", "repoName": "throwaway", "projectOwner": "canary", "projectNumber": 1, "projectId": "PVT_canary",
           "fields": {"status": {"id": "PVTSSF_canary", "options": {"Backlog": "b", "Ready": "r", "In Progress": "i", "Complete": "c"}}}}
 BODY = "As the owner, I want a.py.\n\nFiles area: a.py\nPriority: P2\nSize: XS\n"
+
+
+def load_scale() -> float:
+    """The gate's load scale: 1 on an idle machine, MAX_SCALE at four times the core count (validate_gates.default_timeout)."""
+    return validate_gates.default_timeout() / validate_gates.BASE_BUDGET  # shortcut: an OLIVERCODE_VALIDATE_TIMEOUT also sets this scale, <upgrade: move the load scale out of default_timeout>
 
 # The fake `gh api`: the REST calls the drain, land and complete_story.py make, answered from one JSON file that every process locks while it works.
 FAKE_GH = '''\
@@ -205,19 +213,24 @@ def canary(case, mode: str = "", deadline: float = DEADLINE) -> str:
     issue, notes = world.issue(), [c["body"] for c in world.issue()["comments"]]
     if world.on_main() and issue["state"] == "closed" and any(n.rstrip().splitlines()[-1:] == [CLOSE_MARKER] for n in notes) and finished:
         return ""
-    late = "" if finished else f" in {deadline:.0f} seconds"
-    return f"Story #{STORY} did not land and close{late} (ran {seconds:.0f}s).\n" + world.stopped_at(out)
+    late, busy = "", ""
+    if not finished:
+        load, cores = validate_gates._load(), os.cpu_count() or 1
+        late = f" in {deadline:.0f} seconds"
+        if load > cores:
+            busy = f"\nThe one-minute load was {load:.1f} on {cores} cores, above the core count, so this timeout is likely load and not a defect."
+    return f"Story #{STORY} did not land and close{late} (ran {seconds:.0f}s).{busy}\n" + world.stopped_at(out)
 
 
 class DrainCanaryCase(unittest.TestCase):
     def test_a_story_lands_from_drain_to_main_and_closes(self):
-        problem = canary(self)
+        problem = canary(self, deadline=DEADLINE * load_scale())
         self.assertEqual(problem, "", problem)
 
     # shortcut: the #1106 fault (a landing that waits on its own run's claim) is not modeled, because `olivercode land` is a subprocess that refuses at once when its lock is held by a live pid, <upgrade: hold the land lock in the canary and assert the drain's report of it>
     def test_a_refused_test_file_fails_and_names_the_refusal(self):
         """The #1073 fault: a landing refused tests/test_a.py and the builds restarted. A skipped test is still refused today, and the log names the file."""
-        problem = canary(self, "skip", FAULT_DEADLINE)
+        problem = canary(self, "skip", FAULT_DEADLINE * load_scale())
         self.assertIn("stopped at landing", problem)
         self.assertIn("RESULT weakened-test", problem)
         self.assertIn("tests/test_a.py", problem)
