@@ -10,7 +10,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import git, quiet, scratch_repo
-from lib import cmd_owner, failure_log, health_checks, maintain, placement, repo_repair
+from lib import cmd_owner, failure_log, health_checks, launchd, maintain, placement, repo_repair
 
 
 class TestReport(Base):
@@ -223,9 +223,9 @@ class TestSchedule(Base):
 
     def test_an_old_python_is_swapped_for_a_newer_one_or_the_python3_on_path_when_none_exists(self):
         for newer, expected in (("/opt/homebrew/bin/python3.15", "/opt/homebrew/bin/python3.15"), (None, "/opt/x/bin/python3")):
-            with self.subTest(newer), mock.patch.object(maintain.sys, "version_info", (3, 9, 6)), \
-                    mock.patch.object(maintain, "newer_python", return_value=newer), \
-                    mock.patch.object(maintain.shutil, "which", return_value="/opt/x/bin/python3"):
+            with self.subTest(newer), mock.patch.object(launchd.sys, "version_info", (3, 9, 6)), \
+                    mock.patch.object(launchd, "newer_python", return_value=newer), \
+                    mock.patch.object(launchd.shutil, "which", return_value="/opt/x/bin/python3"):
                 self.assertEqual(maintain.plist()["ProgramArguments"][0], expected)
 
 
@@ -368,9 +368,9 @@ class TestMainCheckout(Base):
     def test_an_edited_checkout_is_not_touched_and_health_counts_the_commits_behind(self):
         mine = self.clone()
         (mine / "a.txt").write_text("local edit")
-        problem = maintain.check_main_checkout(True, mine)[0]
+        [problem] = maintain.check_main_checkout(True, mine)  # drift alone names the lag
         self.assertFalse(problem.fixed)
-        self.assertIn("1 commit(s) behind origin/main and edited", problem.text)
+        self.assertIn("trails origin/main by 1 commit(s) and is edited", problem.text)
         self.assertEqual("local edit", (mine / "a.txt").read_text())
         self.assertEqual((1, "edited"), maintain.main_checkout_lag(mine))
 

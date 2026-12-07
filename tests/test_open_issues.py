@@ -7,7 +7,7 @@ from unittest import mock
 from _support import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import open_issues  # noqa: E402
+from lib import gh_budget, open_issues, outsiders  # noqa: E402
 
 
 def issue(n, title="T", body="", labels=()):
@@ -41,17 +41,18 @@ class TestOpenIssues(unittest.TestCase):
                 self.assertEqual(want, [i["number"] for i in sorted(stories, key=open_issues.rank)])
 
     def test_a_failed_or_unreadable_read_returns_none(self):
-        for name, reply in (("gh exits 1", mock.Mock(returncode=1, stdout='[[{"number":1}]]')), ("unreadable reply", mock.Mock(returncode=0, stdout="not json"))):
-            with self.subTest(name), mock.patch.object(open_issues.gh_budget, "refusal", return_value=""), mock.patch.object(open_issues.subprocess, "run", return_value=reply):
+        for name, reply in (("gh exits 1", mock.Mock(returncode=1, stdout='{"number":1}\n')), ("unreadable reply", mock.Mock(returncode=0, stdout="not json"))):
+            with self.subTest(name), mock.patch.object(gh_budget, "refusal", return_value=""), mock.patch.object(outsiders.subprocess, "run", return_value=reply):
                 self.assertIsNone(open_issues.fetch("o/a"))
 
     def test_fetch_skips_pull_requests_and_honours_a_hold(self):
-        out = '[[{"number":1,"title":"a"},{"number":2,"pull_request":{}}]]'
-        with mock.patch.object(open_issues.gh_budget, "refusal", return_value=""), mock.patch.object(open_issues.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)):
+        out = '{"number":1,"title":"a"}\n{"number":2,"pull_request":{}}\n'
+        with mock.patch.object(gh_budget, "refusal", return_value=""), mock.patch.object(outsiders.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)):
             self.assertEqual([1], [i["number"] for i in open_issues.fetch("o/a")])
-        with mock.patch.object(open_issues.gh_budget, "refusal", return_value="held"), mock.patch.object(open_issues.subprocess, "run") as ran:
+        with mock.patch.object(gh_budget, "refusal", return_value="held") as refusal, mock.patch.object(outsiders.subprocess, "run") as ran:
             self.assertIsNone(open_issues.fetch("o/a"))
             ran.assert_not_called()
+            refusal.assert_called_with("rest")
 
 
 if __name__ == "__main__":

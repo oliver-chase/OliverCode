@@ -66,7 +66,7 @@ with open(path + ".lock", "w") as lock:
         out = ""  # the story is no epic
     elif re.fullmatch(r"repos/[^/]+/[^/]+/issues", target):
         rows = [dict(issue, comments=len(comments))] if issue["state"] == "open" else []
-        out = json.dumps([rows] if slurp else rows)
+        out = "\\n".join(map(json.dumps, rows)) if flags["--jq"] == ".[]|tojson" else json.dumps([rows] if slurp else rows)
     elif re.fullmatch(r"repos/[^/]+/[^/]+/issues/\\d+", target):
         if method == "PATCH":
             issue.update({{k: v for k, v in fields.items() if k in ("state",)}})

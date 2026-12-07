@@ -123,7 +123,7 @@ def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
 def clear_leftovers() -> list[maintain.Problem]:
     """The removals daily `maintain --fix` makes of run folders, temp leftovers, land logs and base worktrees, under the same rules, for a drain
     to run (#1712)."""
-    return [*maintain.sweep_test_leftovers(True, [run_scope.user_temp(), run_scope.BASE]), *maintain.sweep_bare_run_folders(True, [run_scope.BASE]),
+    return [*maintain.sweep_test_leftovers(True, [run_scope.user_temp(), run_scope.BASE]), 
             *maintain.check_run_folders(True), *prune(True, failure_log.home() / "land", placement.config().worktrees)]
 
 

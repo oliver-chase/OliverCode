@@ -16,11 +16,11 @@ LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
 
 
-def tracked_lines(root: Path, ref: str) -> dict[str, int]:
-    """Path to line count of every text file at ref, test files included. The limits file and the generated changelog are left out: they are not the weight."""
+def tracked_lines(root: Path) -> dict[str, int]:
+    """Path to line count of every text file at HEAD, test files included. The limits file and the generated changelog are left out: they are not the weight."""
     counts: dict[str, int] = {}
-    for row in gitfiles.out(root, "grep", "-I", "-c", "", ref, timeout=120).splitlines():
-        path, _, n = row[len(ref) + 1:].rpartition(":")
+    for row in gitfiles.out(root, "grep", "-I", "-c", "", "HEAD", timeout=120).splitlines():
+        path, _, n = row[len("HEAD:"):].rpartition(":")
         if n.isdigit() and path not in (LIMITS_FILE, "CHANGELOG.md"):
             counts[path] = int(n)
     return counts
@@ -43,7 +43,7 @@ def ceiling(root: Path) -> int | None:
 
 def check(root: Path) -> list[str]:
     """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total. Nothing here fails a commit or a land."""
-    counts, cap = tracked_lines(root, "HEAD"), ceiling(root)
+    counts, cap = tracked_lines(root), ceiling(root)
     tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
     total, test_line = sum(counts.values()) - tests, f"Test files hold {tests} lines, which are not in that count."
     if cap is None:

@@ -155,8 +155,8 @@ def is_worktree(path: Path) -> bool:
         return False
 
 
-def checkouts(base: Path, depth: int = MAX_DEPTH):
-    """Yield every folder under base (to `depth`) that holds a `.git`, without descending into one."""
+def checkouts(base: Path):
+    """Yield every folder under base (to MAX_DEPTH) that holds a `.git`, without descending into one."""
     if not base.is_dir():
         return
     base_depth = len(base.parts)
@@ -166,7 +166,7 @@ def checkouts(base: Path, depth: int = MAX_DEPTH):
             dirs[:] = []
             yield here_path
             continue
-        if len(here_path.parts) - base_depth >= depth:
+        if len(here_path.parts) - base_depth >= MAX_DEPTH:
             dirs[:] = []
             continue
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (here_path / d).is_symlink()]
@@ -423,8 +423,7 @@ def reclaim(cfg: Config | None = None) -> list[str]:
             opened[wt.common] = None if rows is None else {str(r["number"]) for r in rows}
         if opened[wt.common] is None or story.group(1) in opened[wt.common]:
             continue
-        cherry = gitfiles.run(wt.path, "cherry", _default_ref(wt.path), "HEAD", timeout=60)
-        if cherry.returncode or any(l.startswith("+") for l in cherry.stdout.splitlines()):
+        if not held_by_default(wt.path, "HEAD", _default_ref(wt.path)):
             continue
         done = gitfiles.run(wt.common, "worktree", "remove", str(wt.path), timeout=30)
         if done.returncode == 0:
@@ -462,7 +461,7 @@ def _open_pr(repo: Path, name: str) -> bool:
 
 def held_by_default(repo: Path, ref: str, default: str) -> bool:
     """True when `default` holds every commit of `ref` or an equal change by patch id (git cherry), so deleting it loses nothing."""
-    done = gitfiles.run(repo, "cherry", default, ref, timeout=30)
+    done = gitfiles.run(repo, "cherry", default, ref, timeout=60)
     return done.returncode == 0 and not any(line.startswith("+") for line in done.stdout.splitlines())
 
 

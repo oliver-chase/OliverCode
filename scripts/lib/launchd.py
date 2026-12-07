@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from lib import failure_log
-from lib.cli import newer_python
+from lib.cli import MIN_PYTHON, newer_python
 from lib.local_config import OC_ROOT
 
 
@@ -69,10 +69,17 @@ def job_path() -> str:
     return os.pathsep.join(dict.fromkeys(folders))
 
 
+def job_python() -> str:
+    """The python3 every scheduled job runs: one that meets the minimum, else the system python3 so the job still installs."""
+    if sys.version_info[:2] >= MIN_PYTHON:
+        return sys.executable
+    return newer_python() or shutil.which("python3") or "/usr/bin/python3"
+
+
 def job(label: str, args: list[str], log: str, **timing) -> dict:
     """The plist of a job that runs `olivercode ARGS` and writes its output to LOG in the failure-log folder."""
     out = str(failure_log.home() / log)
-    return {"Label": label, "ProgramArguments": [newer_python() or sys.executable, str(OC_ROOT / "scripts" / "olivercode"), *args],
+    return {"Label": label, "ProgramArguments": [job_python(), str(OC_ROOT / "scripts" / "olivercode"), *args],
             "StandardOutPath": out, "StandardErrorPath": out, **timing}
 
 
@@ -80,8 +87,13 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false. Removing it leaves a marker that install and
     health read, and turning it on clears the marker (#1609)."""
     domain, path = f"gui/{os.getuid()}", agents_dir() / f"{label}.plist"
-    if not supported():
-        return _schedule_without_launchd(on, label, build, removed)
+    if not supported():  # off macOS nothing is installed: print the crontab line to add, or the one to remove
+        if not on:
+            print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
+            return 1
+        print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
+        print(cron_line(build()))
+        return 1
     marker = removed_path(label)
     if on:
         marker.unlink(missing_ok=True)
@@ -94,7 +106,6 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
         print(f"Removed the {removed} ({label}).")
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    failure_log.home().mkdir(parents=True, exist_ok=True)
     plist = build()
     plist.setdefault("EnvironmentVariables", {}).setdefault("PATH", job_path())
     path.write_bytes(plistlib.dumps(plist))
@@ -105,12 +116,3 @@ def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     print(f"Installed {label}: {installed}")
     return 0
 
-
-def _schedule_without_launchd(on: bool, label: str, build, removed: str) -> int:
-    """Off macOS nothing is installed: print the crontab line to add, or the one to remove, and exit 1."""
-    if not on:
-        print(f"Scheduling uses launchd, which only macOS has, so nothing is installed here. Delete the {removed} line ({label}) from `crontab -e` if you added one.")
-        return 1
-    print(f"Scheduling uses launchd, which only macOS has, so the {removed} is not installed. Add this line with `crontab -e`:")
-    print(cron_line(build()))
-    return 1

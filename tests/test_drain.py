@@ -2864,13 +2864,13 @@ class DiskAndLeftovers(DrainStubs):
             return lambda *args: calls.append((name, *args)) or [name]
 
         trees = self.home / "_worktrees"
-        with mock.patch.object(maintain, "sweep_test_leftovers", removal("tests")), mock.patch.object(maintain, "sweep_bare_run_folders", removal("bare")), \
+        with mock.patch.object(maintain, "sweep_test_leftovers", removal("tests")), \
                 mock.patch.object(maintain, "check_run_folders", removal("runs")), mock.patch.object(storage, "prune", removal("prune")), \
                 mock.patch.object(storage.placement, "config", return_value=mock.Mock(worktrees=trees)), \
                 mock.patch.object(storage.run_scope, "user_temp", return_value="/user-temp"), mock.patch.object(storage, "clear_tool_caches") as caches:
-            self.assertEqual(["tests", "bare", "runs", "prune"], cmd_drain.Io(Path("/nonexistent"), "o/r").clear_leftovers())
+            self.assertEqual(["tests", "runs", "prune"], cmd_drain.Io(Path("/nonexistent"), "o/r").clear_leftovers())
         base = storage.run_scope.BASE
-        self.assertEqual([("tests", True, ["/user-temp", base]), ("bare", True, [base]), ("runs", True), ("prune", True, self.home / "land", trees)], calls)
+        self.assertEqual([("tests", True, ["/user-temp", base]), ("runs", True), ("prune", True, self.home / "land", trees)], calls)
         caches.assert_not_called()
 
 

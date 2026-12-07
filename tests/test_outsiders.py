@@ -44,7 +44,7 @@ class TestOutsideWarnings(Base):
         return mock.Mock(returncode=1 if path in self.failing else 0, stdout=out)
 
     def warn(self):
-        return outsiders.warn([("Repo", "o/r")])
+        return outsiders.warn(["o/r"])
 
     def test_an_outside_comment_or_issue_is_named_with_repo_number_author_and_link(self):
         cases = [

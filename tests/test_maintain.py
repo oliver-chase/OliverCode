@@ -156,12 +156,12 @@ class TestPullRequests(Base):
         (repo / "docs").mkdir(exist_ok=True)
         (repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
         with contextlib.ExitStack() as patches:
-            patches.enter_context(mock.patch.object(outsiders, "_rows", return_value=rows))
+            patches.enter_context(mock.patch.object(outsiders, "rest_rows", return_value=rows))
             patches.enter_context(mock.patch.object(maintain, "OC_ROOT", self.root / "oc"))
             patches.enter_context(mock.patch.object(maintain.agent_loop, "origin_of", return_value="o/r"))
             patches.enter_context(mock.patch.object(maintain.repo_repair, "adopted", return_value=[]))
             patches.enter_context(mock.patch.object(maintain.intake, "engine_checkout", return_value=False))
-            yield outsiders._rows
+            yield outsiders.rest_rows
 
     def daily(self, fix=False):
         """A daily run on this machine's config, with every other check returning nothing, then its report."""
@@ -1316,7 +1316,7 @@ class TestRunFolders(Base):
 
 
 class TestTempSweep(Base):
-    """The daily run removes this user's old test leftovers and old run folders with no process number, and nothing else (#1638). Each test sweeps
+    """The daily run removes this user's old test leftovers, and nothing else (#1638). Each test sweeps
     only folders it built. A faked clock makes what it just made 4 days old, and a fake holder check stands in for lsof unless the test starts a holder."""
 
     def setUp(self):
@@ -1349,21 +1349,12 @@ class TestTempSweep(Base):
         self.assertIn("olivercode-gates-12345678", problem.removed)
         self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
 
-    def test_an_old_run_folder_with_no_process_number_is_removed_and_counted(self):
-        self.folder("oc-run-ab_9cd0e")
-        [problem] = maintain.sweep_bare_run_folders(True, [str(self.tmp)])
-        self.assertEqual([], self.names())
-        self.assertTrue(problem.fixed)
-        self.assertIn("oc-run-ab_9cd0e", problem.text)
-
     def test_young_entries_stay_and_so_does_a_folder_with_one_young_part(self):
         self.young(self.folder("olivercode-test-aaaaaaaa"))
         deep = self.folder("inner", self.folder("olivercode-test-bbbbbbbb"))
         self.young(deep / "file")
-        self.young(self.folder("oc-run-cccccccc") / "file")
         self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
-        self.assertEqual(["oc-run-cccccccc", "olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb"], self.names())
+        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb"], self.names())
 
     def test_an_entry_just_made_with_an_old_modification_time_stays(self):
         self.clock.stop()
@@ -1376,13 +1367,11 @@ class TestTempSweep(Base):
 
     def test_any_other_name_stays(self):
         names = ["olivercode-abcdefgh", "olivercode-test-abcdefg", "olivercode-test-abcdefghi", "olivercode-test-ABCDEFGH", "olivercode-test-abcdefgh.log",
-                 "my-olivercode-test-abcdefgh", "oc-run-abcdefg", "oc-run-abcdefghi", "oc-run-123-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
+                 "my-olivercode-test-abcdefgh", "oc-run-abcdefgh", "oc-wip-abcdefgh", "tmpabcdefgh"]
         for name in names:
             self.folder(name)
-        (self.tmp / "oc-run-filefile").write_text("x")  # a file, not a run folder
         self.assertEqual([], maintain.sweep_test_leftovers(True, [str(self.tmp)]))
-        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
-        self.assertEqual(sorted([*names, "oc-run-filefile"]), self.names())
+        self.assertEqual(sorted(names), self.names())
 
     def test_another_users_entry_stays(self):
         self.folder("olivercode-test-aaaaaaaa")
@@ -1394,11 +1383,9 @@ class TestTempSweep(Base):
         outside = temp_dir(self, resolve=True)
         kept = self.folder("olivercode-test-outside1", outside)
         (self.tmp / "olivercode-test-linklink").symlink_to(kept)
-        (self.tmp / "oc-run-linklink").symlink_to(kept)
         (self.folder("olivercode-test-aaaaaaaa") / "way-out").symlink_to(outside)
         maintain.sweep_test_leftovers(True, [str(self.tmp)])
-        self.assertEqual([], maintain.sweep_bare_run_folders(True, [str(self.tmp)]))
-        self.assertEqual(["oc-run-linklink", "olivercode-test-linklink"], self.names())
+        self.assertEqual(["olivercode-test-linklink"], self.names())
         self.assertEqual(["file"], self.names(kept))
 
     def test_a_held_entry_stays(self):
@@ -1426,14 +1413,13 @@ class TestTempSweep(Base):
 
     def test_a_failed_holder_check_removes_nothing_and_the_report_says_why(self):
         self.folder("olivercode-test-aaaaaaaa")
-        self.folder("oc-run-bbbbbbbb")
         self.held.side_effect = OSError("lsof exited 1")
         for fix in (True, False):
-            problems = [*maintain.sweep_test_leftovers(fix, [str(self.tmp)]), *maintain.sweep_bare_run_folders(fix, [str(self.tmp)])]
+            problems = maintain.sweep_test_leftovers(fix, [str(self.tmp)])
             self.assertIn("kept", problems[0].text)
             self.assertIn("lsof exited 1", problems[0].text)
-            self.assertEqual([False, False], [p.fixed for p in problems])
-        self.assertEqual(["oc-run-bbbbbbbb", "olivercode-test-aaaaaaaa"], self.names())
+            self.assertEqual([False], [p.fixed for p in problems])
+        self.assertEqual(["olivercode-test-aaaaaaaa"], self.names())
         self.assertIn("failed: lsof exited 1", quiet(maintain.report, problems, False)[1])
 
     def test_a_holder_check_that_fails_part_way_reports_what_went_and_why_the_rest_stayed(self):
@@ -1466,16 +1452,14 @@ class TestTempSweep(Base):
         user = temp_dir(self, resolve=True)
         self.folder("olivercode-test-useruser", user)
         self.folder("olivercode-test-basebase")
-        self.folder("oc-run-basebase")
-        self.folder("oc-run-useruser", user)
         with mock.patch.object(run_scope, "BASE", str(self.tmp)), mock.patch.object(run_scope, "user_temp", return_value=str(user)):
             self.assertEqual([], maintain.check_state(True, self.home, {"stateLogBytes": 0}))
-            self.assertEqual(2, len(self.names()))
+            self.assertEqual(1, len(self.names()))
             with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
                 problems = maintain.check_state(True, limits={"stateLogBytes": 0})
-        self.assertEqual(["temp sweep", "temp sweep"], [p.step for p in problems])
+        self.assertEqual(["temp sweep"], [p.step for p in problems])
         self.assertEqual([], self.names())
-        self.assertEqual(["oc-run-useruser"], self.names(user))
+        self.assertEqual([], self.names(user))
 
 
 class TestHealthStep(Base):

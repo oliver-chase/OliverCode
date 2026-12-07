@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib.cli import MIN_PYTHON, newer_python, python_version
+from lib.cli import MIN_PYTHON, python_version
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
 from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
@@ -41,8 +41,8 @@ UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
-         "placement", "docs", "hooks", "backups")
-MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep")  # run only on this machine's own config
+         "placement", "docs", "hooks")
+MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep", "backups")  # run only on this machine's own config
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
 GONE_REASON = "the daily job no longer reports it"
 
@@ -332,7 +332,7 @@ def fast_forward(root: Path, fetch: bool = False, branch: str = "main") -> tuple
 
 
 def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
-    """The OliverCode checkout that runs the hooks fast-forwards to origin/main when it is clean, and reports its lag when it has
+    """The OliverCode checkout that runs the hooks fast-forwards to origin/main when it is clean. main_checkout.drift reports its lag when it has
     local edits or its own commits, because the hooks and gates it runs are then older than main's."""
     root = root or OC_ROOT
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
@@ -340,10 +340,9 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     behind, state = main_checkout_lag(root)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
-    if not behind:
+    if not behind or state != "clean":  # drift names edited, off-main and diverged lag, and an unread lag counts 0 behind
         return drifted
-    problem = Problem("checkout", f"{root} is {behind} commit(s) behind origin/main and {state}" + ("" if state == "clean" else ", so it was not updated"),
-                      fixable=state == "clean")
+    problem = Problem("checkout", f"{root} is {behind} commit(s) behind origin/main and clean", fixable=True)
     if fix:
         problem.fixed = fast_forward(root)[2]
     return [problem, *drifted]
@@ -380,11 +379,10 @@ STRAY_COMMANDS = {"claude", "ffmpeg", "python", "python3", "Python"}
 ONE_TIME_DATE = re.compile(r"-(\d{4}-\d{2}-\d{2})$")
 
 
-def _stray_processes(ps_text: str, own_pid: int, user: str | None = None) -> list[str]:
+def _stray_processes(ps_text: str, own_pid: int) -> list[str]:
     """One line per claude, ffmpeg or python process of this user that has run for a day or more, from `ps -axo pid=,etime=,user=,comm=` text.
     Another account's processes are not this user's to report."""
-    user = user or getpass.getuser()
-    out = []
+    user, out = getpass.getuser(), []
     for line in ps_text.splitlines():
         parts = line.split(None, 3)
         if len(parts) < 4 or "-" not in parts[1] or parts[0] == str(own_pid) or parts[2] != user:
@@ -514,7 +512,7 @@ def check_job_python(agents: Path | None = None) -> list[Problem]:
     found = python_version(exe)
     if found is not None and found >= MIN_PYTHON:
         return []
-    return [Problem("jobpython", f"the daily job runs {exe} ({'.'.join(map(str, found)) if found else 'unknown version'}), below {'.'.join(map(str, MIN_PYTHON))}: run `olivercode maintain --schedule` to reinstall it with {job_python()}")]
+    return [Problem("jobpython", f"the daily job runs {exe} ({'.'.join(map(str, found)) if found else 'unknown version'}), below {'.'.join(map(str, MIN_PYTHON))}: run `olivercode maintain --schedule` to reinstall it with {launchd.job_python()}")]
 
 
 def check_queues(fix: bool) -> list[Problem]:
@@ -534,8 +532,8 @@ def check_outsiders(fix: bool) -> list[Problem]:
     from lib import cmd_sweep, outsiders
     try:
         cfgs = [json.loads(p.read_text()) for _, p in cmd_sweep.boards()] if fix else []
-        found = [(c["repoName"], f"{c['repoOwner']}/{c['repoName']}") for c in cfgs]
-        return [Problem("outsiders", line, fixable=True, unread=" did not run for " in line or " was not checked: " in line) for line in outsiders.warn(found)]
+        slugs = [f"{c['repoOwner']}/{c['repoName']}" for c in cfgs]
+        return [Problem("outsiders", line, fixable=True, unread=" did not run for " in line or " was not checked: " in line) for line in outsiders.warn(slugs)]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return [Problem("outsiders", f"the outsider check did not run: {error}", fixable=False, unread=True)]
 
@@ -568,7 +566,7 @@ def check_pull_requests(cfg: placement.Config) -> list[Problem]:
         if slug is None:
             found.append(Problem("pull requests", f"the open pull requests of {repo.name} were not checked: {board}", unread=True))
             continue
-        pulls = outsiders._rows(f"repos/{slug}/pulls?state=open&per_page=100")
+        pulls = outsiders.rest_rows(f"repos/{slug}/pulls?state=open&per_page=100")
         if pulls is None:
             found.append(Problem("pull requests", f"the open pull requests of {slug} were not checked: GitHub is held or the read failed", unread=True))
         for pr in pulls or []:
@@ -629,14 +627,14 @@ def run_clean_clone_suite(root: Path) -> dict:
     return suite_record(proc.returncode, out + err)
 
 
-def check_suite(fix: bool, root: Path | None = None, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
+def check_suite(fix: bool, record: Path | None = None, daily: dict | None = None) -> list[Problem]:
     """A maintainer's daily job runs the clean-clone suite once and writes its record for `olivercode health`. A failing run is a problem that
     names its modules. A user's install, whose settings name no engineBranch, runs none of OliverCode's tests. `daily` is given the tested
     commit, the exit code and the test count."""
     if not fix or not local_config.setting("engineBranch"):
         return []
     from lib.health_checks import suite_record_path
-    result = run_clean_clone_suite(root or OC_ROOT)
+    result = run_clean_clone_suite(OC_ROOT)
     if daily is not None:
         daily.update(suite_exit=result["exit"], tests=result["tests"])
         if result["commit"]:  # a clone that failed names none, so the row keeps the checkout's own
@@ -665,18 +663,11 @@ RUN_STEP = "run folders"
 TEMP_SWEEP_STEP = "temp sweep"
 OLD_SECONDS = 3 * 86400  # nothing under a temp entry changed for this long before a sweep removes it
 LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characters as tempfile draws them
-BARE_RUN_NAME = re.compile(rf"{run_scope.RUN_PREFIX}[a-z0-9_]{{8}}")
 OUTPUT_SUFFIXES = (".out", ".log", ".txt")
 UNREAD_STATE = ("owner-shown-*",)  # root-level markers from before status_hint moved them to marks/, which an old install may still hold
 MARK_DAYS = 30
 PREFIX = "com.olivercode."
 LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
-
-
-def _removed_outputs() -> set[str]:
-    """The file names a removed job wrote: its name with each output suffix."""
-    from lib.cmd_install import REMOVED_JOBS
-    return {label[len(PREFIX):] + suffix for label in REMOVED_JOBS for suffix in OUTPUT_SUFFIXES}
 
 
 def _free_lock(path: Path, remove: bool) -> bool:
@@ -736,7 +727,8 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     if locks:
         found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {_names(locks)}", fixable=True,
                              fixed=fix and not any(p.exists() for p in locks), removed=_gone(locks, "lock file(s)")))
-    dead = [home / name for name in sorted(_removed_outputs()) if (home / name).is_file()]
+    from lib.cmd_install import REMOVED_JOBS
+    dead = [home / name for name in sorted({label[len(PREFIX):] + s for label in REMOVED_JOBS for s in OUTPUT_SUFFIXES}) if (home / name).is_file()]  # what a removed job wrote
     unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
     old = [p for p in (home / "marks").glob("*") if time.time() - p.stat().st_mtime > MARK_DAYS * 86400]  # status_hint's markers, one per chat and handed-back item
     kinds = [  # (paths, problem text, removed text, whether a folder is removed as a tree)
@@ -762,7 +754,7 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
         found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {_names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {_names(cut)}" if cut else ""))
     if real:
-        found += [*sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE]), *sweep_bare_run_folders(fix, [run_scope.BASE])]
+        found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         from lib import storage  # here, because storage imports this module
         cfg = placement.config()
         found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last, after what was cleared
@@ -869,13 +861,9 @@ def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
     return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
 
 
-def sweep_bare_run_folders(fix: bool, folders: list[str]) -> list[Problem]:
-    """Each run folder in `folders` whose name carries no process number, so `check_run_folders` cannot tell whether its runner lives: this user's,
-    unchanged for 3 days and held by no process. With --fix each is removed and counted."""
-    return _sweep_old(fix, folders, "old run folder(s) with no process number", BARE_RUN_NAME, folders_only=True)
-
-
 def run(fix: bool, cfg: placement.Config | None = None, health: bool = True) -> list[Problem]:
+    """Every maintain step. `cfg` and `health=False` are test seams: a given config checks only its repoRoot and skips the machine steps,
+    memory and restart, and health=False skips the health step. `command_maintain` passes neither."""
     with placement.one_reading():  # the tidy, the hooks step and health read the worktree list once between them
         return _run(fix, cfg, health)
 
@@ -1006,27 +994,13 @@ def report(problems: list[Problem], fix: bool) -> int:
     if left or any(p.step == HELD_STEP for p in problems):  # a run that leaves no failure prints nothing unless it held a change back; the log still records it
         print(text)
     log = failure_log.home() / "maintenance.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
     failure_log.append_private(log, text + "\n")
     failure_log.trim(log)
     return 1 if left else 0
 
 
-def job_python() -> str:
-    """The python3 the daily job runs: one that meets the minimum, else the system python3 so the job still installs."""
-    if sys.version_info[:2] >= MIN_PYTHON:
-        return sys.executable
-    return newer_python() or shutil.which("python3") or "/usr/bin/python3"
-
-
 def plist() -> dict:
-    return {
-        "Label": LABEL,
-        "ProgramArguments": [job_python(), str(OC_ROOT / "scripts" / "olivercode"), "maintain", "--fix"],
-        "StartCalendarInterval": {"Hour": 6, "Minute": 30},
-        "StandardOutPath": str(failure_log.home() / "maintain.out"),
-        "StandardErrorPath": str(failure_log.home() / "maintain.out"),
-    }
+    return launchd.job(LABEL, ["maintain", "--fix"], "maintain.out", StartCalendarInterval={"Hour": 6, "Minute": 30})
 
 
 def schedule(on: bool) -> int:

@@ -253,7 +253,7 @@ class Sizes(Case):
             self.assertTrue(all(p.exists() for p in (*new, *old)))
             [gone] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
         self.assertEqual((True, "2 old backup(s) removed: e, f"), (gone.fixed, gone.text))
-        self.assertIn(storage.BACKUP_STEP, maintain.STEPS)  # so the owner question closes once the folders are gone
+        self.assertIn(storage.BACKUP_STEP, maintain.MACHINE_STEPS)  # so the daily run closes the owner question once the folders are gone
         self.assertTrue(all(p.exists() for p in new))
         self.assertFalse(any(p.exists() for p in old))
 
@@ -407,7 +407,7 @@ class ToolCaches(Case):
 class DailyRun(Case):
     def test_only_a_run_with_no_home_folder_prunes_clears_and_measures(self):
         limits = {"stateLogBytes": 0}
-        with mock.patch.object(maintain, "sweep_test_leftovers", return_value=[]), mock.patch.object(maintain, "sweep_bare_run_folders", return_value=[]), \
+        with mock.patch.object(maintain, "sweep_test_leftovers", return_value=[]), \
                 mock.patch.object(storage, "prune", return_value=[]) as prune, mock.patch.object(storage, "clear_tool_caches", return_value=[]) as clear, \
                 mock.patch.object(storage, "sizes", return_value=[]) as sizes, \
                 mock.patch.object(maintain.placement, "config", return_value=mock.Mock(root=self.tmp, worktrees=self.tmp / "_worktrees")):
