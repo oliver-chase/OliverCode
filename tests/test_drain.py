@@ -53,6 +53,9 @@ def reads(*pages):
     return lambda args: subprocess.CompletedProcess(args, 0, json.dumps(list(pages)), "")
 
 
+REAL_NOTIFY = cmd_drain.notify  # the suite patches `notify` per test; one row runs the real one
+
+
 class FakeIo:
     def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
@@ -211,6 +214,37 @@ class DrainCase(unittest.TestCase):
                 self.notify.assert_called_once()
                 self.assertIn(line, self.notify.call_args.args[0])
                 self.assertIn("wait until staging passes", self.notify.call_args.args[0])
+        with self.subTest("heartbeat"):  # each loop pass's wait sets the fake clock, and the build runs until the script is spent
+            self.notify.reset_mock()
+            sent, now, go, real_wait = [], [0], threading.Event(), cmd_drain.wait
+            times = iter([1000, 1800, 2400, 3600, 4200])  # quiet, heartbeat, another notice, quiet since it, heartbeat
+
+            def wait(fs, timeout, return_when):
+                if (t := next(times, None)) is None:
+                    go.set()
+                else:
+                    now[0] = t
+                    if t == 2400:
+                        cmd_drain.notify("Paused for GitHub's limit.")
+                done = real_wait(fs, min(timeout, 0.01), return_when)
+                if done[0]:
+                    now[0] = 10**6  # the build finished: a long quiet, and still no heartbeat
+                return done
+
+            def real_notify(text):
+                with mock.patch.object(cmd_drain.subprocess, "run"):
+                    REAL_NOTIFY(text)
+                sent.append((now[0], text))
+
+            self.notify.side_effect = real_notify
+            io = FakeIo([issue(1, "Priority: P1")], cap=1)
+            real_build = io.build
+            io.build = lambda *a: (go.wait(5), real_build(*a))[1]
+            with mock.patch.object(cmd_drain.time, "monotonic", lambda: now[0]), mock.patch.object(cmd_drain, "wait", wait):
+                self.run_drain(io)
+            self.notify.side_effect = None
+            still = "Still running: working on #1, 0 stories landed so far, 1 open."
+            self.assertEqual([(1800, still), (2400, "Paused for GitHub's limit."), (4200, still)], sent)
 
     def test_the_story_filed_for_a_red_base_is_built_while_routine_stories_wait(self):  # #1787
         fix = issue(9, "Priority: P0")

@@ -45,8 +45,14 @@ BLOCKED_BY = intake.BLOCKED_BY
 ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
+HEARTBEAT = 1800  # seconds without a notification before the drain says it is still running
+last_notice = time.monotonic()  # the monotonic clock at the last notification, which the heartbeat waits out
+
+
 def notify(text: str) -> None:
     """One macOS notification for the owner. A missing osascript, or the suite's guard standing in for it, sends nothing and the run goes on."""
+    global last_notice
+    last_notice = time.monotonic()
     script = f'display notification "{text.replace(chr(92), "").replace(chr(34), chr(39))}" with title "OliverCode drain"'
     try:
         subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
@@ -1375,6 +1381,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     low = ""  # the free space at the last pick, when a nearly full disk held it back
     state.setdefault("head", io.code_head())  # the code this run started on
     due = time.monotonic() + RECHECK  # when the next pick during a build or landing reads the board again
+    open_now = 0  # the open stories at the last read
+    globals()["last_notice"] = time.monotonic()  # this run's quiet starts now
 
     def halted() -> bool:
         """True once no new story may start. The first call that finds a gone command tells the owner."""
@@ -1448,6 +1456,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         for fut in [f for f in done if f in landing]:
             settle(fut)
         io.beat([i["number"] for i in running.values()])
+        if running and time.monotonic() - last_notice >= HEARTBEAT:
+            on = ", ".join(f"#{i['number']}" for i in running.values())
+            notify(f"Still running: working on {on}, {len(state['closed'])} stories landed so far, {open_now} open.")
 
     def reap(finished) -> None:
         for fut in finished:
@@ -1510,6 +1521,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 say("Drain stopped: the open stories were not read.")
                 return 1
             titles = {i["number"]: i["title"] for i in issues}
+            open_now = len(issues)
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
                 notify(titles[n])  # the title is the thing to do
             for issue in issues:  # a story edited since an earlier drain of this run stopped it is built again
