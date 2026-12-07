@@ -615,7 +615,7 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
         return [line.split("\t") for line in self.log.read_text().splitlines()]
 
     def test_a_check_that_raises_is_recorded_by_name_and_says_nothing_more_to_the_session(self):
-        with mock.patch.dict(sys.modules, {"gh_budget": mock.Mock(refusal=mock.Mock(side_effect=ValueError("boom")))}), \
+        with mock.patch.object(self.session.gh_budget, "refusal", side_effect=ValueError("boom")), \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             self.assertEqual([], self.session.gh_notes())
         self.assertIn("session_check: rate-limit note failed open: ValueError: boom", err.getvalue())

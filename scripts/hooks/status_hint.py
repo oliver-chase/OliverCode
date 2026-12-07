@@ -19,10 +19,8 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import failure_log  # noqa: E402
-from lib import cmd_owner, cmd_status, gh_budget  # noqa: E402
+from lib import cmd_owner, cmd_status, failure_log, gh_budget  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
 SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)

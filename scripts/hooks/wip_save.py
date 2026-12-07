@@ -15,9 +15,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import failure_log  # noqa: E402
-import wip  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib import failure_log, wip  # noqa: E402
 
 INTERVAL_S = 600
 BUDGET_S = 2.0

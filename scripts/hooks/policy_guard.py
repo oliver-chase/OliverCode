@@ -14,9 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parent / "lib"))
-import repo_gates  # noqa: E402
-from lib import policy  # noqa: E402
+from lib import policy, repo_gates  # noqa: E402
 
 
 def decide(data: dict) -> tuple[policy.Decision | None, str]:

@@ -11,6 +11,7 @@ This runs in every session, in whatever folder it starts, and names these gaps:
 - a link that loads OliverCode's rules into ~/.claude is broken
 - a repo, worktree or backup sits outside repoRoot (scripts/lib/placement.py)
 - the OliverCode checkout holds commits origin/main lacks, or trails it with edits (the fast-forward belongs to `olivercode maintain --fix`)
+- the checkout trails its upstream: `N OliverCode updates are available`
 - the checkout's install code, hook registrations or shipped skills changed since install last finished, in a session that is not headless (#1824)
 - a job install schedules is not loaded, which a session that is not headless also shows the user (#1597)
 - GitHub's shared rate-limit hold is on
@@ -31,9 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import gitfiles  # noqa: E402
-import repo_gates  # noqa: E402
+from lib import failure_log, gh_budget, gitfiles, repo_gates  # noqa: E402
 
 RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
 
@@ -94,7 +93,6 @@ def failed_open(what: str, exc: Exception) -> None:
     """Say on stderr that a check failed open, and keep it in the failure log as a hook crash, which bug intake reads (#1731)."""
     print(f"{what} failed open: {type(exc).__name__}: {exc}", file=sys.stderr)
     try:
-        import failure_log
         failure_log.record("hook-crash", f"{what}: {exc!r}")
     except Exception:  # noqa: BLE001 -- the record is best effort
         pass
@@ -219,7 +217,6 @@ def update_notes(root: Path | None = None) -> list[str]:
 
 def _fetch_if_stale(root: Path, fetch_head: Path) -> None:
     """Start one background fetch when the last fetch and the last attempt are both over a day old."""
-    import failure_log
     stamp = failure_log.home() / "update-fetch-attempt"
     now = time.time()
     for path in (fetch_head, stamp):
@@ -237,7 +234,6 @@ def start_fetch(root: Path) -> None:
 def gh_notes() -> list[str]:
     """A note while the shared GitHub rate-limit hold is on, else nothing."""
     try:
-        import gh_budget
         why = gh_budget.refusal()
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: rate-limit note", exc)
