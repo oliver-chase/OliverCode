@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_headsdown` finds _support
 from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))

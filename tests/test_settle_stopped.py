@@ -10,7 +10,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_settle_stopped` finds _support
 from _support import REPO_ROOT, temp_dir  # noqa: E402
 import test_drain  # noqa: E402  its fake drain and the helpers of the judging tests
 from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude Code and its reply

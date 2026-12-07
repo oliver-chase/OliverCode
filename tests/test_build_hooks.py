@@ -4,12 +4,9 @@ import contextlib
 import io
 import shutil
 import subprocess
-import sys
 import unittest
 import unittest.mock
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_build_hooks` finds _support
 from _support import REPO_ROOT, load_script, temp_dir  # noqa: E402
 
 bh = load_script("scripts/build-hooks.py", "build_hooks")

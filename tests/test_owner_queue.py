@@ -11,7 +11,6 @@ import time
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # so `-m unittest tests.test_owner_queue` finds _support
 from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # noqa: E402  the fake heads down run and the questions it queues
 

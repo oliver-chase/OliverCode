@@ -4,10 +4,8 @@ import io
 import os
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _support  # noqa: E402  keeps this machine's olivercode.local.json out of the check
 sys.path.insert(0, str(_support.REPO_ROOT / "scripts"))
 from lib.health_checks import _check_voice_copies  # noqa: E402

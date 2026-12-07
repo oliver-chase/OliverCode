@@ -9,10 +9,8 @@ import subprocess
 import sys
 import unittest
 from datetime import date, datetime, timezone
-from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_status_hint` finds _support
 from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 
 hint = load_script("scripts/hooks/status_hint.py")
@@ -119,11 +117,9 @@ class HandedBack(unittest.TestCase):
         return cmd_owner.add("drain", f"Story #{n} waits on you: its rounds changed nothing.", extra={"key": f"policy-stop:o/r#{n}", "story": n})
 
     def run_hook(self, prompt="fix the parser", session="s1", cwd=REPO_ROOT):
-        script = str(REPO_ROOT / "scripts" / "hooks" / "status_hint.py")
         data = {"prompt": prompt, "session_id": session, "cwd": str(cwd), "transcript_path": str(self.tmp / "t.jsonl")}
-        done = subprocess.run([sys.executable, script], input=json.dumps(data), capture_output=True, text=True)
-        self.assertEqual((0, ""), (done.returncode, done.stderr))
-        return json.loads(done.stdout) if done.stdout else {}
+        out = run_in_process(self, data)  # the fake gh is on the PATH that setUp patched into os.environ, so the call finds it
+        return json.loads(out) if out else {}
 
     def added(self, **kw):
         out = self.run_hook(**kw)
