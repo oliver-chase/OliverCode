@@ -115,6 +115,11 @@ def check(text):
     last = "\n".join(parts.get(found[7] or "", []))
     if found[7] and not re.search(r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b", last, re.I):
         problems.append("read and unknown says nothing about what was not checked. Fix: state it, or \"nothing unverified\" with what was run")
+    # The Codified line names each method the audit used that no lens or script held, with its file, or says none was new.
+    codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
+    if found[7] and not (codified and (re.match(r"none, every method was already in the skill\b", codified.group(1))
+                                       or re.search(r"\S+\.(py|md)\b", codified.group(1)))):
+        problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
     return problems
 
 

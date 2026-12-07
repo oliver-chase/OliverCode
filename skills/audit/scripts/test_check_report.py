@@ -58,6 +58,7 @@ Smaller.
 | #24 | cut | Dead files cost reads |
 ## 8. Read and unknown
 Read all files. Not checked: screen widths.
+Codified: none, every method was already in the skill.
 ## 9. Coverage
 - Stale comment: #25
 ## 10. Engine parts to cut or merge
@@ -78,6 +79,7 @@ class ReportCheckTest(unittest.TestCase):
     def test_a_complete_report_passes(self):
         self.assertEqual(problems(GOOD), [])
         self.assertEqual(problems(HEADED), [])
+        self.assertEqual(problems(GOOD.replace("Codified: none, every method was already in the skill.", "Codified: a lens line in skills/audit/references/lenses.md for the method")), [])
         # Each lens in references/lenses.md has its own pattern here, so a renamed or added lens fails this test.
         headings = re.findall(r"^## \d+[a-z]?\. (.+)$",(Path(__file__).parent.parent / "references" / "lenses.md").read_text(), re.M)
         for heading in headings:
@@ -95,6 +97,7 @@ class ReportCheckTest(unittest.TestCase):
                                ("lens has no opening sentence: voice", GOOD.replace(voice_opener, "").replace(
                                    "| Voice | contrast framing | #28 |\n", "| Voice | contrast framing | #28 |\n" + voice_opener)),
                                ("read and unknown", GOOD.replace("Not checked: screen widths.", "")),
+                               ("Codified line", GOOD.replace("Codified: none, every method was already in the skill.\n", "")),
                                ("not the last", GOOD + "## 11. Extra\ntext\n"),
                                ("no Why column", GOOD.replace(" | Why |", " | Note |")),
                                ("empty Why", GOOD.replace("| The audit found waste |", "|  |")),

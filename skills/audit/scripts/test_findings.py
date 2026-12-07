@@ -303,7 +303,7 @@ class Pipeline(Base):
             findings.file_issue(self.led, "lead", f["id"], n)
         findings.save(self.path, self.led)
         prose ={k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = "Unknown: nothing; every file was read."
+        prose["read and unknown"] = "Unknown: nothing; every file was read.\nCodified: none, every method was already in the skill."
         partial = dict(prose)
         del partial["goal"], partial["accuracy"]
         prose_file = Path(self.tmp.name) / "prose.json"
