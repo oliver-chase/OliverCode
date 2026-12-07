@@ -71,14 +71,14 @@ def commit_changes(repo: Path, paths: list[str], message: str) -> str:
     return f"committed {run(repo, 'rev-parse', '--short', 'HEAD').stdout.strip()}"
 
 
-def commit_after(repo: Path, change, subject: str, body: str, touches: tuple[str, ...] | None = None) -> str:
+def commit_after(repo: Path, change, subject: str, body: str) -> str:
     """Run CHANGE (a callable that edits files in REPO) and commit every file it changed in one commit.
 
-    A repo whose local changes overlap TOUCHES (any local change when TOUCHES is None) is skipped before CHANGE runs.
+    A repo with any local change is skipped before CHANGE runs.
     Local changes elsewhere stay out of the commit."""
     has_head = run(repo, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
     before = set(changed_paths(repo)) if has_head else set()
-    clash = sorted(before if touches is None else {p for p in before if any(p == t or p.startswith(t.rstrip("/") + "/") for t in touches)})
+    clash = sorted(before)
     if clash:
         return f"not committed, {', '.join(clash[:3])}{' and more' if len(clash) > 3 else ''} already had uncommitted changes"
     change()

@@ -26,7 +26,6 @@ import time
 import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from types import SimpleNamespace
 
 try:
     from lib import failure_log
@@ -98,8 +97,8 @@ def _guard():
     hooks = str(Path(__file__).resolve().parents[1] / "hooks")
     if hooks not in sys.path:
         sys.path.append(hooks)
-    from gh_guard import _step_writes, spends_points
-    return SimpleNamespace(_step_writes=_step_writes, spends_points=spends_points)
+    import gh_guard
+    return gh_guard
 
 
 def _rate_limit(jq: str) -> list[str]:
@@ -144,7 +143,6 @@ def note_limit(seconds: int = HOLD_SECONDS, who: str = "", resources: tuple[str,
         held = max(held, state[name])
     state.pop("until", None)
     state.update({"seen": now, "by": who})
-    home().mkdir(parents=True, exist_ok=True)
     with failure_log.locked(home() / "gh-limit.json"):
         # the file is read again under the lock, so a limit another agent noted meanwhile keeps its longer hold
         latest = _state()
@@ -182,7 +180,6 @@ OWNER_AFTER = 3
 @contextmanager
 def _locked_queue():
     """Open the queue file for append and read under an exclusive lock, and release the lock on exit."""
-    home().mkdir(parents=True, exist_ok=True)
     with open(home() / QUEUE, "a+", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
@@ -267,7 +264,6 @@ def replay(run=None) -> str:
     failure stays queued and counted, and after OWNER_AFTER failures it moves to the owner queue. A rate limit stops the run and
     counts as no failure. A replay that starts while another runs is refused. Returns the report, also saved
     in ~/.olivercode/gh-queue-report.txt. While GraphQL is held nothing runs. An empty queue returns '' and makes no gh call."""
-    home().mkdir(parents=True, exist_ok=True)
     with open(home() / REPLAY_LOCK, "a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -339,7 +335,6 @@ def _reserve(name: str, window: int, cap: int, now: float, share: int = 0, count
     share or the burst.
     shortcut: a drain call is saved as whole seconds and any other with a fraction, because a drain still running older
     code subtracts every entry from the time and so each must stay a number; a third lane needs tagged entries."""
-    home().mkdir(parents=True, exist_ok=True)
     with open(home() / name, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
@@ -445,7 +440,6 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     except Exception:  # noqa: BLE001 -- fail open: the last reading if it is under a minute old, else nothing to refuse on
         return saved if recent else {}
     try:
-        home().mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
     except OSError:
         pass

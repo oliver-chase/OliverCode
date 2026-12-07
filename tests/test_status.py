@@ -36,13 +36,10 @@ class TestRunnerAlive(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(drain, bool(re.search(pattern, line)))
 
-    def test_no_drain_process_reads_as_not_alive(self):
-        with mock.patch.object(cmd_status.subprocess, "run", return_value=mock.Mock(returncode=1)):
-            self.assertFalse(cmd_status.runner_alive())
-
-    def test_a_missing_pgrep_reads_as_not_alive(self):
-        with mock.patch.object(cmd_status.subprocess, "run", side_effect=OSError):
-            self.assertFalse(cmd_status.runner_alive())
+    def test_no_drain_process_or_a_missing_pgrep_reads_as_not_alive(self):
+        for name, kwargs in (("no match", {"return_value": mock.Mock(returncode=1)}), ("no pgrep", {"side_effect": OSError})):
+            with self.subTest(name), mock.patch.object(cmd_status.subprocess, "run", **kwargs):
+                self.assertFalse(cmd_status.runner_alive())
 
 
 class TestWatchUntilExit(unittest.TestCase):
