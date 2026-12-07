@@ -2,7 +2,7 @@
 
 It squashes a branch of several commits into one whose message is the first commit's title and the story number, adds that number to a lone commit that names no story, rebases that on origin/main, so a merge of main on the branch keeps its resolution, runs the repo's validation up to twice unless a passing run already recorded the same tree, pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files), `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes or Removes story whose commits add more lines than they remove), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
+with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files), `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits add more lines than they remove), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one and an assertion moved into an existing test file the commit edits; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it. A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses.
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
@@ -885,11 +885,11 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
-CUT_LINE = re.compile(r"^\W*(?:Deletes|Removes[^:\n]*):[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
+CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
 
 
 def growth(wt: Path, since: str, body: str) -> str:
-    """The refusal of a story with a Deletes or Removes line whose commits add more lines than they remove in all tracked files, or ""."""
+    """The refusal of a story with a Deletes line whose commits add more lines than they remove in all tracked files, or ""."""
     if not CUT_LINE.search(body or ""):
         return ""
     rows = [line.split("\t") for line in gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout.splitlines()]
@@ -898,7 +898,7 @@ def growth(wt: Path, since: str, body: str) -> str:
     if net <= 0:
         return ""
     grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
-    return f"Refused: this story declares a Deletes or Removes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
+    return f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
 
 
 def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
