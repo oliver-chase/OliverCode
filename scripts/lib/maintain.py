@@ -1,6 +1,6 @@
 """`olivercode maintain`: check this machine's harness and repair what is safe to repair.
 
-Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work: it re-points
+Each step returns the problems it found and, with --fix, repairs the ones that cannot lose work.
 The steps, their limits and the owner queue lines are described in docs/REFERENCE.md, under daily maintenance.
 """
 
@@ -95,19 +95,20 @@ def check_links(fix: bool, install=None) -> list[Problem]:
     return [problem]
 
 
+def _missing(repo: Path) -> list[str]:
+    return [l[9:] for l in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout.splitlines() if l.startswith("worktree ") and not Path(l[9:]).exists()]
+
+
 def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
     """A worktree whose folder is gone leaves metadata that git keeps listing. `git worktree prune` drops only that."""
     found = []
     for repo in _repos(cfg):
-        gone = [l[9:] for l in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout.splitlines() if l.startswith("worktree ") and not Path(l[9:]).exists()]
-        if not gone:
+        if not (gone := _missing(repo)):
             continue
         problem = Problem("worktrees", f"{repo.name}: {len(gone)} worktree(s) with no folder: {', '.join(gone[:3])}", fixable=True)
         if fix:
             gitfiles.run(repo, "worktree", "prune", timeout=60)
-            after = gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout
-            left = [l for l in after.splitlines() if l.startswith("worktree ") and not Path(l[9:]).exists()]
-            problem.fixed = not left
+            problem.fixed = not (left := _missing(repo))
             if len(gone) > len(left):
                 problem.removed = f"{repo.name}: {len(gone) - len(left)} record(s) of worktrees with no folder"
         found.append(problem)
@@ -125,13 +126,7 @@ def _base_ref(repo: Path) -> str | None:
     return None
 
 
-def _checked_out(repo: Path) -> set[str]:
-    """Branches a worktree of the repo has checked out. The worktree's session may be live, so these are never touched."""
-    return {l[len("branch refs/heads/"):] for l in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout.splitlines() if l.startswith("branch refs/heads/")}
-
-
 PARKED_BRANCH_DAYS = 14
-STORY_BRANCH = re.compile(r"story/(\d+)")
 
 
 def _open_story_numbers(repo: Path) -> set[int] | None:
@@ -151,7 +146,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     for repo in _repos(cfg):
         if (base := _base_ref(repo)) is None:
             continue
-        busy = _checked_out(repo) | placement.PROTECTED_REMOTE_BRANCHES
+        busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
         mergeable = sorted(merged - busy)
         remote = sorted(b for b in gitfiles.run(repo, "branch", "-r", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split()
@@ -174,14 +169,14 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
         rule = policy.standing("maintain-branches")
-        open_now = _open_story_numbers(repo) if any(STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
-        waiting = sorted(n for n in stale if open_now is not None and (m := STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
+        open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
+        waiting = sorted(n for n in stale if open_now is not None and (m := placement.STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed
             found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
             stale = [n for n in stale if n not in waiting]
         if stale and fix and rule and rule["action"] == "discard-after-snapshot" and open_now is not None:
             for name in sorted(stale):  # a recoverable ref first, then the branch
-                if not STORY_BRANCH.fullmatch(name) or now - int(gitfiles.run(repo, "log", "-1", "--format=%ct", name, timeout=60).stdout.strip() or 0) < PARKED_BRANCH_DAYS * 86400:
+                if not placement.STORY_BRANCH.fullmatch(name) or now - int(gitfiles.run(repo, "log", "-1", "--format=%ct", name, timeout=60).stdout.strip() or 0) < PARKED_BRANCH_DAYS * 86400:
                     continue  # only a branch of a closed story, parked 14 days, is the rule's
                 tip = gitfiles.run(repo, "rev-parse", name, timeout=60).stdout.strip()
                 if gitfiles.run(repo, "update-ref", f"refs/olivercode/snapshots/{name}", tip, timeout=60).returncode == 0 \

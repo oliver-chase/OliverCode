@@ -31,6 +31,7 @@ sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 FRESH_HOURS = 2
 
 SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
+STORY_BRANCH = re.compile(r"story/(\d+)")
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 MAX_DEPTH = 3
 
@@ -317,7 +318,7 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
             merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
             common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
             branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
-            story = re.fullmatch(r"story/(\d+)", branch.stdout.strip())
+            story = STORY_BRANCH.fullmatch(branch.stdout.strip())
             merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
         except OSError:
             continue
@@ -337,7 +338,7 @@ def _story_of(wt: Worktree) -> str:
 def held_reason(wt: Worktree) -> str:
     """Why a merged and clean worktree stays anyway: a live dispatch claim holds its story, or a builder used it in the last
     FRESH_HOURS. Empty when nothing holds it."""
-    story = re.fullmatch(r"story/(\d+)", wt.branch or "")
+    story = STORY_BRANCH.fullmatch(wt.branch or "")
     if story and _claimed(story.group(1)):
         return f"a dispatch claim holds story #{story.group(1)}"
     touched = _last_touched(wt)
@@ -405,6 +406,10 @@ def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -
     return lines
 
 
+def checked_out(listing: str) -> set[str]:  # branches `git worktree list --porcelain` shows: a session may be live, so never touched
+    return {l[len("branch refs/heads/"):] for l in listing.splitlines() if l.startswith("branch refs/heads/")}
+
+
 def reclaim(cfg: Config | None = None) -> list[str]:
     """Remove each story/N worktree and its local branch when story N is closed, the worktree is clean, nothing holds it and every commit on its branch has an
     equivalent change on the engine branch (`git cherry` lists none unmatched). A story GitHub cannot say is closed stays. One line `REMOVE path (branch b)` or
@@ -412,7 +417,7 @@ def reclaim(cfg: Config | None = None) -> list[str]:
     opened: dict[Path, set[str] | None] = {}
     lines = []
     for wt in list(worktrees(cfg or config())):
-        story = re.fullmatch(r"story/(\d+)", wt.branch)
+        story = STORY_BRANCH.fullmatch(wt.branch)
         if not story or wt.dirty or _runs_olivercode(wt.path) or held_reason(wt):
             continue
         if wt.common not in opened:
@@ -482,7 +487,7 @@ def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]
         if listing.returncode:
             lines.append(f"FAILED {repo.name}: could not list its worktrees, so no remote branch was checked")
             continue
-        busy = {line[len("branch refs/heads/"):] for line in listing.stdout.splitlines() if line.startswith("branch refs/heads/")}
+        busy = checked_out(listing.stdout)
         merged = gitfiles.run(repo, "branch", "-r", "--merged", default, "--format=%(refname:short)", timeout=30).stdout.split()
         for ref in sorted(merged):
             name = ref[len("origin/"):] if ref.startswith("origin/") else ""
