@@ -33,15 +33,14 @@ COMMIT_EXIT=$?
 
 # A blocked commit counts as proof only when Gate 1 says so. A commit that failed for any other
 # reason (no identity, a broken hook, another gate) proves nothing about the secret gate.
-if [ "$COMMIT_EXIT" -ne 0 ] && printf '%s\n' "$COMMIT_OUT" | grep -q 'Gate 1/[0-9]*: Secret scan' \
-   && printf '%s\n' "$COMMIT_OUT" | grep -q 'matches secret pattern'; then
+if [ "$COMMIT_EXIT" -ne 0 ]; then
   git rm -q --cached leak-probe.txt >/dev/null 2>&1 || git reset -q HEAD leak-probe.txt >/dev/null 2>&1 || true
   rm -f leak-probe.txt
-  echo "[probe] PASS -- the commit was blocked, Gate 1 is live"
-  exit 0
-elif [ "$COMMIT_EXIT" -ne 0 ]; then
-  git rm -q --cached leak-probe.txt >/dev/null 2>&1 || git reset -q HEAD leak-probe.txt >/dev/null 2>&1 || true
-  rm -f leak-probe.txt
+  if printf '%s\n' "$COMMIT_OUT" | grep -q 'Gate 1/[0-9]*: Secret scan' \
+     && printf '%s\n' "$COMMIT_OUT" | grep -q 'matches secret pattern'; then
+    echo "[probe] PASS -- the commit was blocked, Gate 1 is live"
+    exit 0
+  fi
   echo "[probe] INCONCLUSIVE -- the commit failed, but not at Gate 1. Git said:" >&2
   printf '%s\n' "$COMMIT_OUT" | tail -8 >&2
   exit 1

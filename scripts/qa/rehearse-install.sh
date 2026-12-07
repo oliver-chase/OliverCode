@@ -43,13 +43,13 @@ bad()  { FAIL=$((FAIL+1)); FAILED_NAMES="$FAILED_NAMES $2"; say "  [FAIL] $1"; }
 # A fresh copy of the checkout as a committed git repo, matching a real clone.
 mk_oc() { # $1 = dest
   local dest="$1"
+  # The source's origin URL, read once for both modes: the engine tests and health need the identity a real clone has.
+  local origin_url
+  origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)"
   if [ "$MODE" = "clone" ]; then
     git clone -q "$REPO" "$dest" || { say "FAIL: clone failed"; exit 1; }
-    # The clone's origin is a local path. Point it at the source's real origin URL, in the clone only
-    # and without fetching, so health and validate.sh see the identity a real clone has.
-    local origin_url
-    origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" \
-      && git -C "$dest" remote set-url origin "$origin_url"
+    # The clone's origin is a local path. Point it at the source's real origin URL, in the clone only and without fetching.
+    [ -n "$origin_url" ] && git -C "$dest" remote set-url origin "$origin_url"
     # A real clone's origin/HEAD names the default branch, not the branch the source has checked out.
     git -C "$dest" remote set-head origin main >/dev/null 2>&1
     return
@@ -61,9 +61,7 @@ mk_oc() { # $1 = dest
   done)
   chmod +x "$dest/scripts/olivercode" "$dest"/scripts/*.sh "$dest"/scripts/qa/*.sh "$dest"/.githooks/* 2>/dev/null
   git -C "$dest" init -q .
-  # The source's origin URL, as in clone mode: the engine tests need a checkout that has the identity a real clone has.
-  local origin_url
-  origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)" && git -C "$dest" remote add origin "$origin_url"
+  [ -n "$origin_url" ] && git -C "$dest" remote add origin "$origin_url"
   git -C "$dest" add -A >/dev/null 2>&1
   # The identity has no "@": an email literal would trip the PII gate. It is under five characters, as the leak scan
   # takes a longer author name for an owner and finds it in this very script.
@@ -219,8 +217,6 @@ oc_in "$WS/Moved" uninstall >/dev/null 2>&1 \
   && ok "uninstall from the moved checkout exits 0" s8b || bad "uninstall from the moved checkout exits 0" s8b
 n_left="$(find "$H/.claude" -type l 2>/dev/null | wc -l | tr -d ' ')"
 [ "$n_left" = "0" ] && ok "no dangling link left after a move" s8b || bad "no dangling link left after a move ($n_left left)" s8b
-[ ! -e "$H/.claude/settings.json" ] && ok "settings.json that held only OliverCode's hooks is gone" s8b \
-  || bad "settings.json that held only OliverCode's hooks is gone" s8b
 n_files="$(find "$H/.claude" -type f 2>/dev/null | wc -l | tr -d ' ')"
 [ "$n_files" = "0" ] && ok "no file of OliverCode's left in ~/.claude, install record included" s8b \
   || bad "no file of OliverCode's left in ~/.claude ($n_files left)" s8b

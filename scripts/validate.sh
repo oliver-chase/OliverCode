@@ -31,19 +31,7 @@ run_build_hooks() {
 run_consistency() {
   # Fail-closed check that no tracked file names another of the owner's repos (scripts/lib/fleet_name_check.py)
   echo "=== validate: checking fleet names ==="
-  local out
-  if ! out="$(python3 -c '
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from lib.fleet_name_check import check_all as fleet_names
-root = Path(sys.argv[2])
-failures = fleet_names(root)
-for f in failures:
-    print(f)
-sys.exit(1 if failures else 0)
-' "${SCRIPT_DIR}" "${REPO_ROOT}")"; then
-    printf '%s\n' "$out"
+  if ! PYTHONPATH="${SCRIPT_DIR}" python3 -m lib.fleet_name_check "${REPO_ROOT}"; then
     echo "=== validate: fleet name check FAILED ==="
     exit 1
   fi

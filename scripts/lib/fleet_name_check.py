@@ -78,3 +78,12 @@ def check_all(repo_root: Path) -> list[str]:
                     "use a generic name or move the file out of the tracked tree"
                 )
     return failures
+
+
+if __name__ == "__main__":
+    import sys
+
+    failures = check_all(Path(sys.argv[1]))
+    for failure in failures:
+        print(failure)
+    sys.exit(1 if failures else 0)
