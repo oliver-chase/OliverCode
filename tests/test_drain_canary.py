@@ -1,7 +1,8 @@
 """The canary (#1118): one fake story goes through the real drain, land and complete_story.py in a throwaway repo, and the run fails when it does not
-reach origin's main in time. Only the model (a stub builder) and GitHub (a fake `gh` on PATH, which keeps the issue in a file) are replaced, so a runner
+reach origin's main before the drain stalls. Only the model (a stub builder) and GitHub (a fake `gh` on PATH, which keeps the issue in a file) are replaced, so a runner
 change that stalls the backlog fails here and not on the board. One run with a known fault shows that the canary fails and names the step."""
 
+import contextlib
 import json
 import os
 import shlex
@@ -16,11 +17,8 @@ from _support import REPO_ROOT, git, git_env, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
 from complete_story import CLOSE_MARKER  # noqa: E402
 
-sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import validate_gates  # noqa: E402
-
-DEADLINE = 180  # seconds a story has to reach main, the longest a stalled drain may hold the backlog before the canary says so
-FAULT_DEADLINE = 15 # the runs with a known fault only need to show the failure, so they do not wait out DEADLINE
+STALL = 1800  # seconds a run may go with no verdict before it is killed: no machine load stretches a drain that far, so only a stalled drain reaches it
+POLL = 0.2  # seconds between looks at the run's files, the only wait that crosses the drain's process boundary
 STORY = 1
 SLUG = "canary/throwaway"
 
@@ -28,10 +26,6 @@ CONFIG = {"repoOwner": "canary", "repoName": "throwaway", "projectOwner": "canar
           "fields": {"status": {"id": "PVTSSF_canary", "options": {"Backlog": "b", "Ready": "r", "In Progress": "i", "Complete": "c"}}}}
 BODY = "As the owner, I want a.py.\n\nFiles area: a.py\nPriority: P2\nSize: XS\n"
 
-
-def load_scale() -> float:
-    """The gate's load scale: 1 on an idle machine, MAX_SCALE at four times the core count (validate_gates.default_timeout)."""
-    return validate_gates.default_timeout() / validate_gates.BASE_BUDGET  # shortcut: an OLIVERCODE_VALIDATE_TIMEOUT also sets this scale, <upgrade: move the load scale out of default_timeout>
 
 # The fake `gh api`: the REST calls the drain, land and complete_story.py make, answered from one JSON file that every process locks while it works.
 FAKE_GH = '''\
@@ -164,21 +158,34 @@ class World:
         subjects = git(self.origin, "log", "main", "--format=%s", check=False).stdout.splitlines()
         return any(f"(#{STORY})" in line for line in subjects)
 
-    def run(self, mode: str, deadline: float) -> tuple[bool, float, str]:
-        """Start the drain in its own process group and wait `deadline` seconds. Returns (finished in time, seconds taken, its output)."""
+    def closed(self) -> bool:
+        """The story is on main and closed with the close marker as its last line."""
+        issue = self.issue()
+        return self.on_main() and issue["state"] == "closed" and any(c["body"].rstrip().splitlines()[-1:] == [CLOSE_MARKER] for c in issue["comments"])
+
+    def settled(self) -> bool:
+        """The verdict is in: the story is closed, or a landing ended with a result other than pushed."""
+        try:
+            if self.closed():
+                return True
+        except ValueError:
+            return False  # the fake gh is mid-write, and the next look reads it whole
+        return any(line.startswith("RESULT ") and not line.startswith("RESULT pushed") for log in self.home.glob("land/land-*.log") for line in log.read_text().splitlines())
+
+    def run(self, mode: str) -> tuple[float, str]:
+        """Start the drain in its own process group and watch it until settled() or it exits or STALL passes, then kill it. Returns (seconds taken, its output)."""
         env = git_env(PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", CANARY_GH_STATE=str(self.state), CANARY_MODE=mode,
                       OLIVERCODE_HOME=str(self.home), OLIVERCODE_LOCAL_CONFIG=str(self.root / "local.json"), GIT_AUTHOR_NAME="Canary",
                       GIT_AUTHOR_EMAIL="canary@example.invalid", GIT_COMMITTER_NAME="Canary", GIT_COMMITTER_EMAIL="canary@example.invalid")
         start = time.monotonic()
         proc = subprocess.Popen([sys.executable, str(self.root / "driver.py"), str(REPO_ROOT / "scripts"), str(self.checkout)], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-        try:
-            out, _ = proc.communicate(timeout=deadline)
-            return True, time.monotonic() - start, out
-        except subprocess.TimeoutExpired:
+        while proc.poll() is None and not self.settled() and time.monotonic() - start < STALL:
+            time.sleep(POLL)
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)  # the drain, its landing and their children all go
-            out, _ = proc.communicate()
-            return False, time.monotonic() - start, out
+        out, _ = proc.communicate()
+        return time.monotonic() - start, out
 
     def stopped_at(self, out: str) -> str:
         """The step the story stopped at and what the run left there: the landing's result and refusal, the claim, the comments and the drain's last lines."""
@@ -206,31 +213,24 @@ class World:
         return (f"The story stopped at {step}.\nStory comments from the drain: {drain or 'none'}\nThe drain's last lines:\n" + "\n".join(out.splitlines()[-8:]))
 
 
-def canary(case, mode: str = "", deadline: float = DEADLINE) -> str:
-    """Run the story from drain to main. Returns "" when it landed and closed in time, else the words that name the step it stopped at."""
+def canary(case, mode: str = "") -> str:
+    """Run the story from drain to main. Returns "" when it landed and closed, else the words that name the step it stopped at."""
     world = World(case)
-    finished, seconds, out = world.run(mode, deadline)
-    issue, notes = world.issue(), [c["body"] for c in world.issue()["comments"]]
-    if world.on_main() and issue["state"] == "closed" and any(n.rstrip().splitlines()[-1:] == [CLOSE_MARKER] for n in notes) and finished:
+    seconds, out = world.run(mode)
+    if world.closed():
         return ""
-    late, busy = "", ""
-    if not finished:
-        load, cores = validate_gates._load(), os.cpu_count() or 1
-        late = f" in {deadline:.0f} seconds"
-        if load > cores:
-            busy = f"\nThe one-minute load was {load:.1f} on {cores} cores, above the core count, so this timeout is likely load and not a defect."
-    return f"Story #{STORY} did not land and close{late} (ran {seconds:.0f}s).{busy}\n" + world.stopped_at(out)
+    return f"Story #{STORY} did not land and close (ran {seconds:.0f}s).\n" + world.stopped_at(out)
 
 
 class DrainCanaryCase(unittest.TestCase):
     def test_a_story_lands_from_drain_to_main_and_closes(self):
-        problem = canary(self, deadline=DEADLINE * load_scale())
+        problem = canary(self)
         self.assertEqual(problem, "", problem)
 
     # shortcut: the #1106 fault (a landing that waits on its own run's claim) is not modeled, because `olivercode land` is a subprocess that refuses at once when its lock is held by a live pid, <upgrade: hold the land lock in the canary and assert the drain's report of it>
     def test_a_refused_test_file_fails_and_names_the_refusal(self):
         """The #1073 fault: a landing refused tests/test_a.py and the builds restarted. A skipped test is still refused today, and the log names the file."""
-        problem = canary(self, "skip", FAULT_DEADLINE * load_scale())
+        problem = canary(self, "skip")
         self.assertIn("stopped at landing", problem)
         self.assertIn("RESULT weakened-test", problem)
         self.assertIn("tests/test_a.py", problem)

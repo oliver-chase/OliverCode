@@ -226,7 +226,7 @@ class DrainCase(unittest.TestCase):
                     now[0] = t
                     if t == 2400:
                         cmd_drain.notify("Paused for GitHub's limit.")
-                done = real_wait(fs, min(timeout, 0.01), return_when)
+                done = real_wait(fs, None if go.is_set() else 0, return_when)  # the build waits on `go`, so a pass only polls it until the script is spent
                 if done[0]:
                     now[0] = 10**6  # the build finished: a long quiet, and still no heartbeat
                 return done
@@ -239,7 +239,7 @@ class DrainCase(unittest.TestCase):
             self.notify.side_effect = real_notify
             io = FakeIo([issue(1, "Priority: P1")], cap=1)
             real_build = io.build
-            io.build = lambda *a: (go.wait(5), real_build(*a))[1]
+            io.build = lambda *a: (go.wait(), real_build(*a))[1]
             with mock.patch.object(cmd_drain.time, "monotonic", lambda: now[0]), mock.patch.object(cmd_drain, "wait", wait):
                 self.run_drain(io)
             self.notify.side_effect = None
