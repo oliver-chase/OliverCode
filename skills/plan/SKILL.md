@@ -1,15 +1,15 @@
 ---
 name: plan
-description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan (Goal/Steps/Risks/Definition-of-Done) as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
+description: "Use when the user says 'make a plan', 'write this up as a plan first', or 'don't start coding yet, just plan'. Writes a structured plan (Goal/Steps/Risks/Definition of done) as a dated markdown file, <repo>/docs/plans/YYYY-MM-DD-<slug>.md. Does not execute. Distinct from Claude Code's built-in ephemeral Plan Mode, which writes no file."
 ---
 
 # Plan — Markdown planning protocol
 
 ## Process
 
-1. Understand what's being asked
-2. Decompose into sequential steps
-3. For each step: what and why. Risks go under Risks
+1. Understand what the user is asking for.
+2. Break the work into sequential steps.
+3. For each step, say what it does and why. Put risks under Risks.
 4. Write it to a markdown file and stop there
 
 ## Questions
@@ -44,7 +44,7 @@ What we're trying to accomplish.
 ## Risks
 - <risk> → <mitigation>
 
-## Definition of Done
+## Definition of done
 - [ ] Condition 1
 - [ ] Condition 2
 ```

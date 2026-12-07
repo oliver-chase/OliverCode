@@ -251,7 +251,7 @@ class ConfigLoading(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 bh.load_config(path)
             self.assertIn("--config", str(raised.exception))
-        self.assertIn("backlog-setup --apply", str(raised.exception))
+            self.assertIn("backlog-setup --apply", str(raised.exception))
 
     def test_existing_file_loads(self):
         with tempfile.TemporaryDirectory() as tmp:
