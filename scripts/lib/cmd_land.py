@@ -204,7 +204,6 @@ PARTIAL = "Partial work from a stopped builder"  # opens the subject of the comm
 RESUME_NOTE = ("Earlier partial work is present on branch story/{n}. Run `git status` and `git log` first, check what the earlier session already did, "
                "and continue from it without redoing it.")
 MERGE_NOTE = "Merge the landing branch in with `git merge {base}`, resolve the conflicts and commit with (#{n}) in the message."
-HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
 
 
 def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str], str]:
@@ -287,9 +286,8 @@ def _story_slug(wt: Path) -> str:
 
 def _gh(*args: str) -> str | None:
     """The output of one `gh api` REST call, which spends no GraphQL points. None when it fails. A write is recorded, never refused."""
-    gh_budget.record_if_write(["gh", "api", *args])
     try:
-        done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        done = intake.gh_api(list(args))
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -901,8 +899,8 @@ def growth(wt: Path, since: str, body: str) -> str:
     return f"Refused: this story declares a Deletes or Removes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
 
 
-def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
-    """Run the landing recipe in wt, writing to log. Returns (result word, short sha). A caller that already read the story body passes it."""
+def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
+    """Run the landing recipe in wt, writing to log. Returns (result word, short sha). body is the story's body, None when it could not be read."""
     word, why = refusal(wt)
     if word:
         log.write(why + "\n")
@@ -911,7 +909,6 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
     if main and main != wt and link_venv(main, wt):
         log.write(f"linked the dependency folders of {main} into {wt}\n")
     base = agent_loop.default_branch(wt)
-    body = story_body(wt, story) if body is None else body
     if body is None:
         log.write(f"Refused: story #{story} could not be read over REST, so its Files area is unknown and nothing landed.\n")
         return "scope-unchecked", ""
@@ -977,7 +974,7 @@ def land(wt: Path, story: str, log, body: str | None = None) -> tuple[str, str]:
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             continue
         if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env={**os.environ, "ALLOW_BRANCH_PUSH": "1"}):  # land pushes only its own landing branch, which may be the owner's engineBranch (#1293)
-            sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=wt, capture_output=True, text=True).stdout.strip()
+            sha = gitfiles.run(wt, "rev-parse", "--short", "HEAD").stdout.strip()
             pending_step(wt, story, body, log)
             return "pushed", sha
         _run(wt, log, "git", "fetch", "-q", "origin")
@@ -1028,20 +1025,20 @@ def cleanup(wt: Path) -> list[str]:
     """Delete a landed story's worktree, local branch and remote branch. Returns one line per thing removed or kept and why.
     Nothing is removed while the worktree has uncommitted changes or a commit that is not on origin/main, and main is never touched."""
     branch = gitfiles.run(wt, "branch", "--show-current").stdout.strip()
-    common = gitfiles.run(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
-    if not common or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{agent_loop.default_branch(wt)}").returncode != 0:
+    main = _main_checkout(wt)
+    if main is None or gitfiles.run(wt, "merge-base", "--is-ancestor", "HEAD", f"origin/{agent_loop.default_branch(wt)}").returncode != 0:
         return [f"Kept {wt}: it has commits that are not on origin/{agent_loop.default_branch(wt)}."]
     if gitfiles.run(wt, "status", "--porcelain").stdout.strip():
         return [f"Kept {wt}: it has uncommitted changes."]
     lines = []
-    gone = gitfiles.run(Path(common), "worktree", "remove", str(wt))
+    gone = gitfiles.run(main, "worktree", "remove", str(wt))
     lines.append(f"Removed worktree {wt}." if gone.returncode == 0 else f"Kept {wt}: {gone.stderr.strip()[:100]}")
     if gone.returncode != 0 or not branch or branch in {"main", "master", "develop"}:
         return lines
-    if gitfiles.run(Path(common), "branch", "-D", branch).returncode == 0:
+    if gitfiles.run(main, "branch", "-D", branch).returncode == 0:
         lines.append(f"Deleted local branch {branch}.")
-    if gitfiles.run(Path(common), "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
-        done = gitfiles.run(Path(common), "push", "origin", "--delete", branch)
+    if gitfiles.run(main, "ls-remote", "--exit-code", "--heads", "origin", branch).returncode == 0:
+        done = gitfiles.run(main, "push", "origin", "--delete", branch)
         lines.append(f"Deleted remote branch {branch}." if done.returncode == 0 else f"Remote branch {branch} stays: {done.stderr.strip()[:100]}")
     return lines
 
@@ -1181,14 +1178,14 @@ def _p0_refusal(slug: str) -> str:
     return f"Refused: P0 stories are open ({', '.join(p0)}), so nothing was promoted." if p0 else ""
 
 
-def _unread(wt: Path) -> int:
-    """How many files the audit ledger has not marked since they changed. An unreadable ledger counts every file as unread."""
+def _unread(wt: Path) -> int | None:
+    """How many files the audit ledger has not marked since they changed. None when the ledger cannot be read."""
     try:
         out = subprocess.run([sys.executable, str(OC_ROOT / "skills" / "audit" / "scripts" / "audit_ledger.py"), str(wt), "--pending"], capture_output=True, text=True, timeout=120).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return 1
+        return None
     m = re.search(r"^pending: (\d+) of", out, re.M)
-    return int(m.group(1)) if m else 1
+    return int(m.group(1)) if m else None
 
 
 def _size_goal(slug: str) -> int | None:
@@ -1200,7 +1197,10 @@ def _size_goal(slug: str) -> int | None:
 
 def _size_refusal(wt: Path, slug: str) -> str:
     """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures."""
-    if unread := _unread(wt):
+    unread = _unread(wt)
+    if unread is None:
+        return "Refused: the audit ledger could not be read, so nothing was promoted."
+    if unread:
         return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
     names = gitfiles.run(wt, "ls-files", "-z").stdout.split("\0")
     lines = sum((wt / n).read_bytes().count(b"\n") for n in names if n and (wt / n).is_file())

@@ -36,6 +36,7 @@ USAGE = ("Usage: olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foregro
          "| olivercode drain --stop")
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
+HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
 FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder before a full machine ends the drain
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
@@ -551,7 +552,7 @@ class Io:
         if problems:
             raise RuntimeError("; ".join(problems))
         if self.resumed[n] and (finding := self.held_finding(n)):
-            self.resumed[n] += cmd_land.HELD_NOTE.format(finding=finding)
+            self.resumed[n] += HELD_NOTE.format(finding=finding)
         return path
 
     def own_comments(self, n: int) -> tuple[list[dict], str]:

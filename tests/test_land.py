@@ -1879,6 +1879,7 @@ class TestPromote(PromoteBase):
     def test_promote_reports_audit_coverage_and_size_against_the_goal(self):  # #2089
         main = self.sha("origin/main")
         for unread, goal, code, said in ((3, None, 1, "3 files changed since the audit read them"), (0, 0, 1, "lines, over the epic's goal of 0"),
+                                         (None, None, 1, "the audit ledger could not be read"),
                                          (0, 10**6, 0, "within the epic's goal of 1000000")):  # the last row moves main, so it runs last
             with self.subTest(unread=unread, goal=goal):
                 self.unread, self.goal, self.results = unread, goal, [True]
@@ -1887,7 +1888,7 @@ class TestPromote(PromoteBase):
                 self.assertIn(said, out)
                 if code:
                     self.assertEqual(main, self.sha("origin/main"))
-                    self.assertIn("audit_ledger.py --pending" if unread else "lines", out)
+                    self.assertIn({3: "audit_ledger.py --pending", 0: "lines"}.get(unread, "nothing was promoted"), out)
 
     def test_a_wait_for_a_turn_is_not_timed(self):
         now = [0]

@@ -19,7 +19,7 @@ def _report_claude_dir(oc_root: Path) -> None:
     print("\n~/.claude inventory")
     print("-" * 40)
     if not claude_dir.is_dir():
-        print("  not present — `olivercode install` creates it")
+        print("  ~/.claude is not present, and `olivercode install` creates it.")
         return
 
     rules = claude_dir / "CLAUDE.md"
@@ -28,7 +28,7 @@ def _report_claude_dir(oc_root: Path) -> None:
         owner = "OliverCode" if Path(target).is_relative_to(oc_root) else f"elsewhere -> {target}"
         print(f"  CLAUDE.md   symlink ({owner})")
     elif rules.is_file():
-        print("  CLAUDE.md   REAL FILE — `install` backs it up and keeps it")
+        print("  ~/.claude/CLAUDE.md is a real file, and `install` backs it up and keeps it.")
     else:
         print("  CLAUDE.md   absent")
 
@@ -54,8 +54,8 @@ def _report_claude_dir(oc_root: Path) -> None:
     print(f"  skills/     {len(ours)} linked to this checkout, {len(foreign)} linked elsewhere, "
           f"{len(real)} real dirs, {len(broken)} broken")
     if foreign:
-        print("\n  Symlinked outside this checkout — fine if deliberate (personal/business")
-        print("  skills belong in your own area per docs/RULES.md):")
+        print("\n  These skills link outside this checkout. That is fine when deliberate, since personal and business")
+        print("  skills belong in your own area per docs/RULES.md:")
         for name, target in foreign:
             print(f"    {name} -> {target}")
     if real:
@@ -64,7 +64,7 @@ def _report_claude_dir(oc_root: Path) -> None:
         for name in real:
             print(f"    {name}")
     if broken:
-        print("\n  BROKEN — the target moved or was deleted. `olivercode health` FAILs on these:")
+        print("\n  These links are broken, because the target moved or was deleted, and `olivercode health` fails on them:")
         for name in broken:
             print(f"    {name}")
 
@@ -87,7 +87,7 @@ def _git_entries(root: Path):
 
 def command_discover(oc_root: Path, roots: list[Path]) -> int:
     """Find git repos under the given roots and report which agent-rules files and hooks each has. It changes no repo."""
-    print("OliverCode discover — read-only scan")
+    print("OliverCode discover reads your repos and changes nothing.")
     print("=" * 40)
     found: list[tuple[str, Path, str, str]] = []
     for root in roots:
@@ -116,7 +116,7 @@ def command_discover(oc_root: Path, roots: list[Path]) -> int:
         print(f"  {name:<{width}}  rules={rules:<12} hooksPath={hooks}{flag}")
 
     print(f"\n{len(found)} repo(s). Rules files named anything other than CLAUDE.md do not")
-    print("auto-load in Claude Code — merge them into CLAUDE.md (docs/SETUP.md Step 4).")
+    print("auto-load in Claude Code, so merge them into CLAUDE.md (docs/SETUP.md Step 4).")
 
     _report_claude_dir(oc_root)
     return 0
@@ -221,11 +221,10 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
 
     if not (target / ".git").exists():
         print(f"  [FAIL] {target} is not a git repository.")
-        print("         Run `git init` there first — the hooks need a real .git.")
+        print("         Run `git init` there first, because the hooks need a real .git.")
         return 1
 
-    label = "DRY RUN — nothing written" if dry_run else f"stamping into {target}"
-    print(f"OliverCode bootstrap — {label}")
+    print("OliverCode bootstrap is a dry run and writes nothing." if dry_run else f"OliverCode bootstrap is stamping into {target}.")
     print("=" * 40)
 
     made_dirs = []
@@ -241,7 +240,7 @@ def command_bootstrap(oc_root: Path, target: Path, dry_run: bool) -> int:
     from lib.backlog_setup import origin_owner_name
     target_origin = origin_owner_name(target)
     visibility, why = repo_visibility(target_origin)
-    if why: print(f"  pre-commit: public variant written, because {why}.")
+    if why: print(f"  The public pre-commit variant applies, because {why}.")
 
     strict_hooks = tuple(Path(e["target"]).name for e in manifest.get("templatedFiles", [])
                          if e["target"].startswith(".githooks/") and e.get("mode") == "strict")
@@ -391,11 +390,10 @@ def command_worktree(argv: list[str]) -> int:
     from lib import cmd_land, placement
     usage = "Usage: olivercode worktree add N | olivercode worktree fix [PATH]"
     if len(argv) == 2 and argv[0] == "add" and argv[1].isdigit():
-        found = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
-        if found.returncode:
+        repo = cmd_land._main_checkout(Path.cwd())
+        if repo is None:
             print("Error: this folder is not in a git repo, so no worktree is made.")
             return 1
-        repo = Path(found.stdout.strip()).parent
         wt = placement.config().worktrees / f"{repo.name}-{argv[1]}"
         problems = cmd_land.add_worktree(repo, wt, argv[1])
     elif argv[:1] == ["fix"] and len(argv) <= 2:
@@ -425,7 +423,7 @@ def command_policy(argv: list[str]) -> int:
 
 
 def command_gh_limit(argv: list[str]) -> int:
-    """`olivercode gh-limit [clear|report]`: the shared GitHub rate-limit hold and what each session spent."""
+    """`olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]`: the shared GitHub rate-limit hold and what each session spent."""
     from lib import cmd_ghreplay, gh_budget
     if argv == ["clear"]:
         gh_budget.clear()

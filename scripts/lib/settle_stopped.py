@@ -226,7 +226,7 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
 def queue(io, kind: str, n: int, step: str, **extra) -> None:
     """One open owner-queue line for story n under the key of `kind`."""
     key = f"{kind}:{io.slug}#{n}"
-    cmd_owner.add(io.agent, step, extra={"key": key, "story": n, **extra}, key=key)
+    cmd_owner.add(io.agent, step, extra={"story": n, **extra}, key=key)
 
 
 def has_security_label(issue: dict) -> bool:
@@ -837,6 +837,6 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
     verdict = word.split(" ", 1)[1]
     if verdict == "not met":
         cmd_owner.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
-                      extra={"key": f"goal:{int(record['start'])}"})
+                      key=f"goal:{int(record['start'])}")
     say(f"The goal was checked: {verdict}.")
     return {"verdict": verdict, "evidence": evidence}

@@ -2579,7 +2579,7 @@ class SettleStopped(unittest.TestCase):
                 io = SettleIo([issue(1, status="Backlog")])
                 io.notes[1] = said(note) if note else []
                 if key:
-                    cmd_owner.add("drain", "Story #1 waits on you.", extra={"key": key})
+                    cmd_owner.add("drain", "Story #1 waits on you.", key=key)
                 self.replies["story-1"] = RETRY
                 self.stop(1)
                 self.assertEqual([], self.settle(io))
@@ -3194,9 +3194,8 @@ class CurrentBase(unittest.TestCase):
     def land(self):
         """(result word, validations run, log) of the real landing of the worktree."""
         log = temp_dir(self) / "land.log"
-        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(cmd_drain.cmd_land, "story_body", return_value="Files area: story.txt"), \
-                mock.patch.object(cmd_drain.cmd_land, "_validates", wraps=cmd_drain.cmd_land._validates) as runs:
-            word, _ = cmd_drain.cmd_land.land(self.wt, "7", fh)
+        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(cmd_drain.cmd_land, "_validates", wraps=cmd_drain.cmd_land._validates) as runs:
+            word, _ = cmd_drain.cmd_land.land(self.wt, "7", fh, "Files area: story.txt")
         return word, runs.call_count, log.read_text()
 
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):

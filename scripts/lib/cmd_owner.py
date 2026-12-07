@@ -84,14 +84,10 @@ def _luhn(number: str) -> bool:
     return (sum(odd) + sum(even)) % 10 == 0
 
 
-def _secret(text: str):
-    """A keyword value, or a digit run that passes the Luhn check, so a 13-digit epoch is no card."""
-    return _KEYWORD.search(text) or next((m for m in _DIGITS.finditer(text) if _luhn(m.group())), None)
-
-
 def holds_secret(text: str) -> bool:
-    """True when `add` refuses the text as a password, card number, key or code."""
-    return bool(_secret(text))
+    """True when `add` refuses the text as a password, card number, key or code: a keyword value, or a digit run that passes the Luhn check,
+    so a 13-digit epoch is no card."""
+    return bool(_KEYWORD.search(text) or any(_luhn(m.group()) for m in _DIGITS.finditer(text)))
 
 
 def add(session: str, step: str, command: str = "", error: str = "", tab: str = "", after: str = "", check: str = "",
@@ -182,7 +178,7 @@ def command_owner(argv: list[str]) -> int:
             print("Refused: queue a step with the command tried and its error, with --decision, or with --tab and --after. Nothing was written.")
             return 1
         if len(vals.get("--step", "").split()) > 40:  # shortcut: only the owner's command is limited, so the longer automated lines are not refused, when to upgrade: shorten those lines to 40 words (#2358)
-            print("Refused: state the question in one declarative sentence under 40 words that ends in a question mark, with the detail in a separate note. Nothing was written.")
+            print("Refused: state the step in 40 words or fewer, with the detail in a separate note. Nothing was written.")
             return 1
         try:
             item = add(vals.get("--session", ""), vals.get("--step", ""), vals.get("--command", ""), vals.get("--error", ""),

@@ -25,7 +25,7 @@ class TestDeniedJob(HomeCase):
         self.assertEqual([], self.open_lines())
 
     def test_a_question_closes_once_its_story_closed_and_stays_open_while_it_is_open_or_unreadable(self):
-        for key in ("settle:o/r#2", "groom:o/r#2"): cmd_owner.add("s1", "Answer the question about story #2", extra={"key": key})
+        for key in ("settle:o/r#2", "groom:o/r#2"): cmd_owner.add("s1", "Answer the question about story #2", key=key)
         for state, closed in (("open", 0), ("unreadable", 0), ("closed", 2)):
             with self.subTest(state=state), mock.patch.object(intake, "epic_state", return_value=state) as read:
                 self.assertEqual(closed, denials.close_resolved())

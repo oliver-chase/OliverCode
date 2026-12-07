@@ -261,7 +261,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         self.start(io)
         for key in ("goal:1", "other:1"):
-            cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", extra={"key": key})
+            cmd_headsdown.cmd_owner.add("headsdown", f"line {key}", key=key)
         still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
         code, out = self.start(io)
         self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain

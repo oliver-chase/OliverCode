@@ -749,7 +749,7 @@ def queue_slowdown(slug: str, series: dict, then: float, now: float, outcome: st
     where = f"{series['size']} stories, " if series["size"] else ""
     subject = f"scheduled task {series['task']}" if "task" in series else slug
     step = f"Slowdown in {subject}, {where}{series['what']}: {series['words'](then)} before, {series['words'](now)} now. {outcome}"
-    cmd_owner.add("bug-intake", step, extra={"key": series["sig"], "slowdown": True})
+    cmd_owner.add("bug-intake", step, extra={"slowdown": True}, key=series["sig"])
 
 
 def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.datetime | None = None, say=print) -> int:
@@ -989,7 +989,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                     entry.update(reason=rest, not_filed=format_failure(problems))
                     cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
                     cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status._safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
-                                  extra={"key": c["sig"]})
+                                  key=c["sig"])
                     continue
                 entry.update(drafted)
                 new += file_entry(entry) is None
