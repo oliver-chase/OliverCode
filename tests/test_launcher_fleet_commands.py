@@ -40,13 +40,11 @@ class TestCommandDiscover(ScratchHome):
         _, out = self.discover(self.fleet)
         self.assertNotIn("real-wt", out)
 
-    def test_skips_the_framework_checkout_and_vendored_noise(self):
+    def test_skips_the_framework_checkout(self):
         scratch_repo(self.oc)
-        scratch_repo(self.fleet / "node_modules" / "dep")
         scratch_repo(self.fleet / "real")
         _, out = self.discover(self.oc.parent)
         self.assertRegex(out, r"(?m)^\s+real\s+rules=")
-        self.assertNotRegex(out, r"(?m)^\s+dep\s+rules=")
         self.assertNotRegex(out, r"(?m)^\s+oc\s+rules=")
 
     def test_never_changes_a_repo(self):

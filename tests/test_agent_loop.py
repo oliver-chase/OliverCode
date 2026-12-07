@@ -372,15 +372,19 @@ class TestExitOne(unittest.TestCase):
     def rows(self):  # the builder's rounds only, since the reader writes its own rows
         return [r for r in (json.loads(l) for l in agent_loop.run_log_lines()) if "round" in r and not r["story"].endswith("-review")]
 
-    def test_the_turn_cap_resumes_the_same_session_once_and_logs_both_calls(self):
-        run = Scripted({**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": ""}, reply("committed", session_id="sess"), reply("PASS"))
-        out = self.loop(run)
-        self.assertTrue(out["done"])
-        self.assertEqual(["", "sess"], [r or "" for r in run.resumes[:2]])  # the builder's two calls, then the reader's
-        self.assertIn("Continue from where you left off", run.prompts[1])
-        rows = self.rows()
-        self.assertEqual(("max_turns", False, ""), (rows[0]["stop"], rows[0]["resumed"], rows[1]["stop"]))
-        self.assertTrue(rows[1]["resumed"])
+    def test_a_turn_cap_or_timeout_resumes_the_same_session_once_and_logs_both_calls(self):
+        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": ""}
+        timed = model.ModelTimeout("claude -p ran past 900 seconds and was stopped.", "sid-9")
+        for stop, stopped, sid in (("max_turns", capped, "sess"), ("timeout", timed, "sid-9")):
+            with self.subTest(stop=stop):
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)  # an earlier case's rows would count
+                run = Scripted(stopped, reply("committed", session_id=sid), reply("PASS"))
+                out = self.loop(run)
+                self.assertTrue(out["done"])
+                self.assertEqual(["", sid], [r or "" for r in run.resumes[:2]])  # the builder's two calls, then the reader's
+                self.assertIn("Continue from where you left off", run.prompts[1])
+                rows = self.rows()
+                self.assertEqual((stop, False, "", True), (rows[0]["stop"], rows[0]["resumed"], rows[1]["stop"], rows[1]["resumed"]))
 
     def costs(self, stopped, report):
         """The costs of the two rows of a build stopped at its turn limit and resumed. `stopped` may be an exception, such as a timeout."""
@@ -409,27 +413,17 @@ class TestExitOne(unittest.TestCase):
                             check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
         self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
 
-    def test_a_second_turn_cap_ends_the_round_and_the_reason_names_the_cause(self):
-        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
-        run = Scripted(capped, capped)  # the reader never runs, since the story never passed validation
-        out = self.loop(run)
-        self.assertFalse(out["done"])
-        self.assertEqual(2, len(run.prompts))
-        self.assertIn("stop reason max_turns after one resume", out["reason"])
-        self.assertIn("stderr: boom", out["reason"])
-
-    def test_a_timeout_resumes_the_session_the_run_started(self):
-        run = Scripted(model.ModelTimeout("claude -p ran past 900 seconds and was stopped.", "sid-9"), reply("committed", session_id="sid-9"), reply("PASS"))
-        out = self.loop(run)
-        self.assertTrue(out["done"])
-        self.assertEqual(["", "sid-9"], [r or "" for r in run.resumes[:2]])  # the builder's two calls, then the reader's
-        self.assertEqual("timeout", self.rows()[0]["stop"])
-
-    def test_a_second_timeout_gives_up(self):
-        run = Scripted(model.ModelTimeout("slow", "sid-9"), model.ModelTimeout("slow", "sid-9"))
-        out = self.loop(run)
-        self.assertFalse(out["done"])
-        self.assertIn("resumed once", out["reason"])
+    def test_a_second_turn_cap_or_timeout_ends_the_round_and_the_reason_names_the_cause(self):
+        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}  # the reader never runs, since the story never passed validation
+        slow = model.ModelTimeout("slow", "sid-9")
+        for stopped, named in ((capped, ("stop reason max_turns after one resume", "stderr: boom")), (slow, ("resumed once",))):
+            with self.subTest(stop=named[0]):
+                run = Scripted(stopped, stopped)
+                out = self.loop(run)
+                self.assertFalse(out["done"])
+                self.assertEqual(2, len(run.prompts))
+                for text in named:
+                    self.assertIn(text, out["reason"])
 
     def test_any_other_exit_is_not_resumed_and_keeps_its_stop_reason_and_stderr(self):
         run = Scripted({**reply("", code=1), "stop": "error_during_execution", "stderr": "auth expired"})
@@ -647,6 +641,9 @@ class TestRunLogHistory(unittest.TestCase):
         text = self.log.read_text()
         self.assertTrue(text.startswith(old))
         self.assertEqual(git(REPO_ROOT, "rev-parse", "HEAD").stdout.strip(), json.loads(text.splitlines()[-1])["commit"])
+
+
+NAMED = "tests/test_guide.py::test_the_guide_names_every_command"  # a test the story removes, named on its Removes tests line
 
 
 class TestLoop(unittest.TestCase):
@@ -1265,3 +1262,17 @@ class TestLoop(unittest.TestCase):
         out = self.loop(Scripted(reply()), [])
         self.assertFalse(out["done"])
         self.assertIn("nothing checked", out["reason"])
+
+    def test_a_routine_story_that_removes_tests_is_read_and_the_brief_asks_about_each(self):  # #1484
+        briefs = []
+
+        def run(prompt, cwd, **kw):
+            briefs.append(prompt)
+            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
+
+        home = temp_dir(self)
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
+            for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
+                agent_loop.run_loop(task, home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
+        self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
+        self.assertIn(NAMED, briefs[2])

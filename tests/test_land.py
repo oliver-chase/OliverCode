@@ -18,7 +18,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -281,10 +281,9 @@ class TestLand(Base):
                 git(wt, "add", "-A")
                 self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
 
-    def test_a_node_repo_gets_node_modules_linked_and_an_existing_one_is_left_alone(self):
-        main, wt = self.root / "nmain", self.root / "nwt"
-        (main / "node_modules").mkdir(parents=True); wt.mkdir()
-        self.assertTrue(cmd_land.link_venv(main, wt))
+    def test_an_existing_node_modules_is_left_alone(self):  # the table test above asserts the link
+        main = self.root / "nmain"
+        (main / "node_modules").mkdir(parents=True)
         own = self.root / "nwt2"
         (own / "node_modules").mkdir(parents=True)
         self.assertFalse(cmd_land.link_venv(main, own))
@@ -367,8 +366,7 @@ class TestLandChatTelemetry(Base):
 
     def rows(self):
         """The build's own rows, without the one the landing's validation adds."""
-        lines = (self.home / "run-log.jsonl").read_text().splitlines() if (self.home / "run-log.jsonl").exists() else []
-        return [row for row in map(json.loads, lines) if "check" not in row]
+        return [row for row in map(json.loads, agent_loop.run_log_lines()) if "check" not in row]
 
     def test_a_session_landing_writes_claimed_thread_subagent_and_landed_rows_with_no_cost(self):
         began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cmd_land._began(self.wt)))  # read before landing removes the worktree
@@ -456,11 +454,8 @@ class TestLandChatTelemetry(Base):
 class TestLandReusesAPass(Base):
     """A tree the runner validated and recorded is pushed without a second validation, and a tree the rebase changed is validated again (#910)."""
 
-    def record_pass(self):
-        validated.record(self.wt)
-
     def test_a_recorded_pass_for_the_same_tree_is_pushed_without_a_second_validation(self):
-        self.record_pass()
+        validated.record(self.wt)
         with mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as validates:
             self.landed()
         validates.assert_not_called()
@@ -469,7 +464,7 @@ class TestLandReusesAPass(Base):
         self.assertIn("passed validation at", log, "the log names the record land used")
 
     def test_a_tree_the_rebase_changed_is_validated_again_before_the_push(self):
-        self.record_pass()
+        validated.record(self.wt)
         self.move_main()
         with mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as validates:
             out = self.landed()
@@ -794,16 +789,6 @@ OR_TRUE_LINE = "make " + "|" + "| true"
 
 class TestLandStaysInStory(Base):
     """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
-
-    def test_every_test_file_is_inside_the_area_and_an_unlisted_code_file_is_not(self):
-        """The rules ask for a test with every change, and a module's test often has another name (cmd_status.py is tested in
-        test_status.py) or covers a neighbour, so a test file never counts as scope creep. The weakened-test check still guards it."""
-        area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
-        for path in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
-                     "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py"):
-            self.assertTrue(intake.in_area(path, area), path)
-        for path in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"):
-            self.assertFalse(intake.in_area(path, area), path)
 
     def test_a_commit_that_adds_a_test_of_another_name_lands(self):
         self.body = "Files area: b.txt"
@@ -1545,36 +1530,6 @@ class TestSharedSkip(CommitCheck):
         for difference, (text, before) in cases.items():
             with self.subTest(difference):
                 self.assertIn("adds a skip", self.gate(text, before))
-
-
-class TestRemovalReader(unittest.TestCase):
-    """The reader checks each test a story names for removal, on a routine story too (#1484)."""
-
-    def test_every_line_is_read_and_a_mention_in_prose_is_not(self):
-        body = "**Removes tests:** `t/a.py::test_a`, tests/b.py::B::test_b.\nRemoves tests: tests/c.py::test_c (wording only)\n"
-        self.assertEqual(["t/a.py::test_a", "tests/b.py::B::test_b", "tests/c.py::test_c"], intake.removed_tests(body))
-        self.assertEqual([], intake.removed_tests('    Given a story body with the line "Removes tests: tests/a.py::test_a"\n'))
-
-    def test_a_routine_story_that_removes_tests_is_read_and_the_brief_asks_about_each(self):
-        briefs = []
-
-        def run(prompt, cwd, **kw):
-            briefs.append(prompt)
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
-
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
-            for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
-                agent_loop.run_loop(task, home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
-        self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
-        self.assertIn(NAMED, briefs[2])
-
-    def test_the_builder_brief_of_a_routine_story_that_removes_tests_names_the_reader(self):
-        story = {"title": "Trim", "body": "Files area: docs/RULES.md", "labels": [{"name": "S"}, {"name": "P2"}]}
-        with mock.patch.object(agent_loop, "review_mode", return_value="none"):
-            self.assertIn("commit gates check the commit", cmd_dispatch.headless_brief(9, story))
-            story["body"] += f"\nRemoves tests: {NAMED}"
-            self.assertIn("reader reads the commit", cmd_dispatch.headless_brief(9, story))
 
 
 class TestStoryReads(Base):

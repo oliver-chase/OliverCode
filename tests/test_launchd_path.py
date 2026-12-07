@@ -29,12 +29,12 @@ class TestJobPath(unittest.TestCase):
         for module in (cmd_ghreplay, maintain):
             self.assertEqual("/opt/homebrew/bin", self.installed(module)["EnvironmentVariables"]["PATH"].split(":")[0])
 
+
+class TestSchedulingOffMac(unittest.TestCase):
     def test_the_path_names_the_usual_folders_when_gh_is_not_found(self):
         with mock.patch.object(launchd.shutil, "which", return_value=None):
             self.assertEqual(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"], launchd.job_path().split(":"))
 
-
-class TestSchedulingOffMac(unittest.TestCase):
     def run_schedule(self, module, on=True):
         out = []
         with mock.patch.object(launchd.sys, "platform", "linux"), mock.patch.object(launchd.subprocess, "run") as run, \
