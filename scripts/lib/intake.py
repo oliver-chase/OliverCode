@@ -63,6 +63,7 @@ AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator 
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
+CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 
 
 def read_entry(word: str) -> str:
@@ -95,6 +96,11 @@ def files_area(body: str) -> list[str]:
 def removed_tests(body: str) -> list[str]:
     """The `file::test` names on the story's `Removes tests:` lines, the tests it removes by design, or [] when it has none."""
     return [t for line in REMOVES.findall(body or "") for t in _tokens(line) if "::" in t]
+
+
+def removed_assertions(body: str) -> list[str]:
+    """The `file::test` names on the story's `Removes assertions:` lines, or [] when it has none."""
+    return [t for line in CUTS.findall(body or "") for t in _tokens(line) if "::" in t]
 
 
 def folders(area: list[str], root) -> list[str]:

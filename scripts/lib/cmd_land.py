@@ -328,12 +328,11 @@ def pending_step(wt: Path, story: str, body: str, log) -> None:
     key = f"after-landing:{_story_slug(wt)}#{story}"
     line = f"{PENDING} for story #{story}: {step}"
     try:
-        if not any(i["status"] == "open" and i.get("key") == key for i in cmd_owner.items()):
-            try:
-                cmd_owner.add("land", line, extra={"key": key})
-            except ValueError:  # the queue refuses text that reads as a secret, so the line points at the story instead
-                line = f"{PENDING} for story #{story}: read it in the story"
-                cmd_owner.add("land", line, extra={"key": key})
+        try:
+            cmd_owner.add("land", line, key=key)
+        except ValueError:  # the queue refuses text that reads as a secret, so the line points at the story instead
+            line = f"{PENDING} for story #{story}: read it in the story"
+            cmd_owner.add("land", line, key=key)
     except OSError as exc:
         line += f" (no owner line was written: {exc})"
     log.write(line + "\n")
@@ -410,9 +409,6 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
             lines = gitfiles.run(wt, "show", f"{since}:{path}").stdout.split("\n")
             excused[path] = {n for n, text in enumerate(lines, 1) if ASSERT.search(text)}
     return gone, excused
-
-
-CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 
 
 def _cut_assertions(wt: Path, since: str, declared: list[str], rows: list[tuple[str, int, str, str, int]]) -> dict[str, set[int]]:
@@ -866,7 +862,7 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     of the merge base before the reader, and land asks it of the base it rebased on."""
     area, declared = intake.files_area(body), intake.removed_tests(body)
     # a Removes tests entry excuses a test only in a file the Files area lists by name, and a test file listed nowhere there refuses the commit (#1484)
-    cuts = [t for line in CUTS.findall(body or "") for t in intake._tokens(line) if "::" in t]
+    cuts = intake.removed_assertions(body)
     unlisted = [p for p in dict.fromkeys(entry.partition("::")[0] for entry in declared) if p not in area]
     gone, excused = _removed_whole(wt, since, declared)
     found = [f"{p} is on the Removes tests line and the Files area does not list it" for p in unlisted]

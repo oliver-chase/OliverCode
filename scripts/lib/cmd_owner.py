@@ -109,7 +109,7 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
     if not tab.strip() and bool(command.strip()) != bool(error.strip()):
         raise ValueError("a step carries the command tried and its error together")
     with failure_log.locked(path()):  # the next id and the append are one step, so two writers never share an id
-        if key and any(i["status"] == "open" and i.get("key") == key for i in items()):
+        if key and any(i.get("key") == key for i in open_items()):
             return None  # one open line per key, tested under the lock so two callers never both queue it (#1901)
         nxt = max((i["id"] for i in _lines()), default=0) + 1
         if tab.strip():
@@ -117,7 +117,7 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
                     "command": "", "error": "", "tab": tab, "after": after, "check": check, "status": "open"}
         else:
             item = {"id": nxt, "created": _now().isoformat(timespec="seconds"), "session": session, "step": step,
-                    "command": command, "error": error, "status": "open", **(extra or {})}
+                    "command": command, "error": error, "status": "open", **({"key": key} if key else {}), **(extra or {})}
         _append(item)
     return item
 
@@ -152,15 +152,15 @@ def _show(item: dict) -> str:
 
 def summary() -> str:
     every = items()
-    open_items = [i for i in every if i["status"] == "open"]
+    open_now = open_items()
     cutoff = _now() - WEEK
     added = [i for i in every if i.get("created") and datetime.fromisoformat(i["created"]) >= cutoff]
     done = [i for i in every if i["status"] == "done" and i.get("closed", "") >= cutoff.isoformat(timespec="seconds")]
-    head = f"Owner queue: {len(open_items)} open, {len(added)} added and {len(done)} done in the last seven days."
-    if not open_items:
+    head = f"Owner queue: {len(open_now)} open, {len(added)} added and {len(done)} done in the last seven days."
+    if not open_now:
         return head + " Nothing waits on you."
     groups: dict[str, list[dict]] = {}
-    for i in open_items:
+    for i in open_now:
         groups.setdefault(kind(i), []).append(i)
     # shortcut: a kind is the label before the first colon, so each story question is its own kind, when to upgrade: a queue field that names the kind.
     blocks = [f"{k}: {len(v)} open. One answer closes them all: olivercode owner done {k} --answer \"WORD\"\n" + "\n".join(_show(i) for i in v)
@@ -193,8 +193,8 @@ def command_owner(argv: list[str]) -> int:
         print(f"Queued owner step #{item['id']} in {path()}")
         return 0
     if sub == "list" and not rest:
-        open_items = [i for i in items() if i["status"] == "open"]
-        print("\n".join(_show(i) for i in open_items) if open_items else "Nothing waits on the owner.")
+        waiting = open_items()
+        print("\n".join(_show(i) for i in waiting) if waiting else "Nothing waits on the owner.")
         return 0
     if sub == "done" and (parsed := _flags(rest, {"--answer", "--always"})) and len(parsed[1]) == 1:
         target, answer = parsed[1][0], " ".join(parsed[0].get("--answer", "").split())
@@ -202,9 +202,9 @@ def command_owner(argv: list[str]) -> int:
             print("Refused: an answer holds some text and never a password, card number, key or code. Nothing was written.")
             return 1
         if target.isdigit():
-            found = [i for i in items() if i["id"] == int(target) and i["status"] == "open"]
+            found = [i for i in open_items() if i["id"] == int(target)]
         else:  # a kind closes every open step of it with the one answer (#2009)
-            found = [i for i in items() if i["status"] == "open" and kind(i) == target]
+            found = [i for i in open_items() if kind(i) == target]
         if not found:
             print(f"No open owner step #{target}." if target.isdigit() else f"No open owner step of kind {target}.")
             return 1

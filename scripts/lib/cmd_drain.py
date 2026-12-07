@@ -327,7 +327,7 @@ class Io:
         if state == "edited" or (behind and state != "unknown"):
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
-            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", extra={"key": "checkout-blocked"}, key="checkout-blocked")
+            cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", key="checkout-blocked")
             return why
         return ""
 
@@ -702,7 +702,7 @@ class Io:
         key = f"policy-stop:{self.slug}#{n}"
         gate = stop.get("gate", "")
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
-        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"key": key, "story": n}, key=key)
+        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"story": n}, key=key)
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
