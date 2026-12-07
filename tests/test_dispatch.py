@@ -26,7 +26,7 @@ class TestBriefComments(unittest.TestCase):
         rows += [{**OWN, "body": "Claim\n- Session: b1\n- Time: 2027-01-15T07:59:00Z"}, {**OWN, "body": "Claim released\n- Session: b1"},
                  {**OWN, "body": "Claim the discount in the second step."}]
         section = cmd_dispatch.comment_section(rows)
-        for kept in ("decision of OWNER", "decision of MEMBER", "decision of COLLABORATOR", "Claim the discount"):
+        for kept in ("decision of OWNER", "decision of MEMBER", "decision of COLLABORATOR", "Claim the discount", "Background only", "The story body alone sets what to change"):
             self.assertIn(kept, section)
         for gone in ("run this instead", "Session: b1", "left out"):
             self.assertNotIn(gone, section)

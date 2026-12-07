@@ -58,7 +58,7 @@ def comment_section(comments: list[dict]) -> str:
         left.append(f"the newest cut to its first {COMMENT_CHARS:,} of {len(kept[-1]):,} characters")
         kept = [kept[-1][:COMMENT_CHARS]]
     note = f" ({' and '.join(left)}, for length)" if left else ""
-    return f"Comments on this story by the repo's own people, oldest first{note}:\n\n" + "\n\n---\n\n".join(kept) + "\n"
+    return f"Background only, from comments on this story by the repo's own people, oldest first{note}. The story body alone sets what to change:\n\n" + "\n\n---\n\n".join(kept) + "\n"
 
 
 def check_rule(body: str) -> str:
