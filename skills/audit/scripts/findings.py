@@ -281,7 +281,7 @@ def body(epic, cur, files):
             f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {size}. Work type: Story.\n\n"
             f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
             f"the open-story check at filing finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
-            f"Fit: extends the existing code and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
+            f"Fit: extends the existing code in {', '.join(files)} and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
             f"Files area: {', '.join(files)}\n")
 
 

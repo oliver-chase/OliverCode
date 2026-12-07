@@ -195,7 +195,7 @@ class TestRepeatedBlockers(unittest.TestCase):
 
 
 BODY = ("Title: Fix the crash\n**As the owner**, I want the crash fixed, so that drain goes on.\n\n```gherkin\nFeature: x\n  Scenario: y\n    Given a\n    When b\n    Then c\n```\n\n"
-        "Root cause: scripts/lib/a.py:1\n\nExisting coverage checked: grep.\n\nFit: reuses.\n\nSize: S. Work type: Story.\n\nFiles area: scripts/lib/a.py\n")
+        "Root cause: scripts/lib/a.py:1\n\nExisting coverage checked: grep.\n\nFit: reuses scripts/lib/a.py.\n\nSize: S. Work type: Story.\n\nFiles area: scripts/lib/a.py\n")
 
 
 class TestBugIntake(unittest.TestCase):
@@ -514,7 +514,7 @@ class TestBugIntake(unittest.TestCase):
                 self.assertIsNone(failed([(event, "failure")], 1))
 
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
-        for reply in (BODY, BODY.replace("Fit: reuses.\n\n", "")):
+        for reply in (BODY, BODY.replace("Fit: reuses scripts/lib/a.py.\n\n", "")):
             body = intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
             self.assertEqual([], check_body(body, files=True, blocker=True, fit=True))
             self.assertEqual(1, body.count("Fit:"))

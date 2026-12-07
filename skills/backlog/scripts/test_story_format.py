@@ -34,8 +34,11 @@ def with_blocker(text):
     return text.replace("Priority:", "Blocked by: none.\nPriority:", 1)
 
 
+FIT = "Fit: extends the check in skills/backlog/scripts/check_story_format."
+
+
 def with_fit(text):
-    return text.replace("finds none.", "finds none. Second opinion agreed.\n\nFit: extends the backup job.", 1)
+    return text.replace("finds none.", "finds none. Second opinion agreed.\n\n" + FIT, 1)
 
 
 def sized(size, text=None):
@@ -76,7 +79,7 @@ class StorySize(unittest.TestCase):
         good = with_fit(body("story-good.body"))
         self.assertEqual([], parts_of(good, fit=True))
         self.assertEqual(["Fit line"], parts_of(good.replace("Fit:", "Notes:"), fit=True))
-        self.assertEqual(["Fit line"], parts_of(good.replace("Fit: extends the backup job.", "Fit:\n\nMore."), fit=True))
+        self.assertEqual(["Fit line"], parts_of(good.replace(FIT, "Fit:\n\nMore."), fit=True))
         self.assertEqual(["Second-opinion result"], parts_of(good.replace("opinion agreed", "opinion pending"), fit=True))
         for result in ("opinion differed and the owner picked one script", "opinion skipped: a one-line change"):
             self.assertEqual([], parts_of(good.replace("opinion agreed", result), fit=True))
@@ -243,7 +246,7 @@ class DeletesLine(unittest.TestCase):
     """#1948: a story whose Fit line says it replaces or reworks something names the old version it deletes."""
 
     def replacing(self, fit="Fit: replaces the old status table with one view."):
-        return with_fit(with_blocker(body("story-good.body"))).replace("Fit: extends the backup job.", fit)
+        return with_fit(with_blocker(body("story-good.body"))).replace(FIT, fit)
 
     def test_a_replacing_story_passes_with_what_goes_or_nothing_and_why(self):
         for line in ("Deletes: the old status table and its reader.", "Deletes: nothing, because the view is new."):
@@ -254,8 +257,25 @@ class DeletesLine(unittest.TestCase):
             self.assertEqual(["Deletes line"], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
 
     def test_a_story_that_replaces_nothing_needs_no_deletes_line(self):
-        for fit in ("Fit: extends the backup job and replaces nothing.", "Fit: replaces nothing: one new script."):
+        for fit in ("Fit: extends the check in skills/backlog/scripts/check_story_format.py and replaces nothing.", "Fit: replaces nothing: one new script."):
             self.assertEqual([], parts_of(self.replacing(fit), fit=True), fit)
+
+
+class FitNamesCode(unittest.TestCase):
+    """#2363: a Fit line that says it extends or reuses code names the file or function, or a Creates line and why no file fits."""
+
+    def test_a_fit_that_extends_names_code_the_story_also_names_or_gives_a_creates_reason(self):
+        base = with_fit(with_blocker(body("story-good.body")))
+        creates = base + "\nCreates: skills/backlog/scripts/new_check.py\n"
+        for text, found in (
+                (base, []),
+                (base.replace(FIT, "Fit: extends the backup job."), ["Fit names no code"]),
+                (base.replace(FIT, "Fit: extends `check_body`."), ["Fit names no code"]),
+                (base.replace("finds none.", "finds `check_body` none.").replace(FIT, "Fit: extends `check_body`."), []),
+                (creates.replace(FIT, "Fit: a new script, because no existing file fits the check."), []),
+                (creates, ["Fit reason for a Creates line"])):
+            with self.subTest(found=found):
+                self.assertEqual(found, parts_of(text, fit=True))
 
 
 class StoryFormat(unittest.TestCase):

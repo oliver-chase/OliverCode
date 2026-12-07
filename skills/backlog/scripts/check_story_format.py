@@ -33,6 +33,8 @@ AREA = intake.AREA  # one reader of the Files area line, shared with the filing 
 FIELDS_LINE = r"^(?=(?:Priority|Size|Work type):)"  # a story's own fields start their line
 FIT_LINE = re.compile(r"^[ \t*-]*Fit:[ \t*]*\S", re.I | re.M)
 FIT_TEXT = re.compile(r"^[ \t*-]*Fit:(.*?)(?=\n\s*\n|\Z)", re.I | re.M | re.S)  # the Fit answer up to its blank line
+EXTENDS = re.compile(r"\b(?:extends?|extending|extended|reuses?|reusing|reused)\b(?!\s+(?:nothing|no)\b)", re.I)  # a Fit answer that builds on code
+FIT_REASON = re.compile(r"\bno\b[^\n.]*\bfits?\b", re.I)  # with a Creates line, why no existing file fits
 # shortcut: verb list, so a replacing Fit line in other words passes; "replaces nothing" is none. Add a word when one is filed.
 REPLACES = re.compile(r"\b(?:replac(?:es|ing|ed|e)|rework(?:s|ing|ed)?)\b(?!\s+(?:nothing|no)\b)", re.I)
 DELETES_LINE = re.compile(r"^[ \t*-]*Deletes:[ \t*]*(?!(?:none|nothing|n/a|tbd)[ \t.*]*$)\w[^\n]*\w", re.I | re.M)  # what goes, or nothing and why
@@ -203,6 +205,13 @@ def size_problems(body, size, title=""):
     return problems
 
 
+def named_code(body, answer):
+    """True when the Fit answer names a path, or a backticked name, that the Files area or the coverage line also names."""
+    names = re.findall(r"`([^`\n]+)`", answer) + re.findall(r"[\w.-]*[/.][\w./-]*\w", answer)
+    where = " ".join(m.group(1) for m in (AREA.search(body), COVERAGE_TEXT.search(body)) if m)
+    return any(n in where for n in names)
+
+
 def removes_form_problems(body):
     """(part, fix) for each Removes tests entry without "::", which the land gate drops without a word."""
     return [(f"Removes tests entry \"{t}\" has no file", "write it as FILE.py::test_a_thing, or FILE.py::Class::test_a_thing")
@@ -250,6 +259,12 @@ def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, fi
         if fit_text and REPLACES.search(fit_text.group(1)) and not DELETES_LINE.search(body):
             problems.append(("Deletes line", "add `Deletes:` naming the old version this story removes, or `Deletes: nothing, because <why>`, "
                                              "as in " + TEMPLATE))
+        if fit_text and intake.creates(body):
+            if not FIT_REASON.search(fit_text.group(1)):
+                problems.append(("Fit reason for a Creates line", "say in `Fit:` why no existing file fits, as in " + TEMPLATE))
+        elif fit_text and EXTENDS.search(fit_text.group(1)) and not named_code(body, fit_text.group(1)):
+            problems.append(("Fit names no code", "name the file or function extended in `Fit:`, which the Files area or coverage line also names, "
+                                                  "or add a `Creates:` line and say why no home fits, as in " + TEMPLATE))
     if new and kind == "Story" and not REPEATABLE_LINE.search(body):
         problems.append(("Repeatable line", "add `Repeatable: yes, <how it applies again>` or `Repeatable: no, <why it is one time>`, "
                                             "as in " + TEMPLATE))
