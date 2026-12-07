@@ -134,7 +134,7 @@ def problem(root: Path) -> tuple[str, str] | None:
     if held and not rewritten(root):  # a checkout that holds commits origin lacks is refused, and the fix moves them to a branch (#785)
         more = f", and origin has {behind} more" if behind else ""
         return (f"{len(held)} commit(s) on this checkout are not on origin{more}: {'; '.join(held)}. The fix keeps them on a local branch, "
-                "needs no write access to origin, and leaves the checkout level with origin/main", ahead_fix(root))
+                f"needs no write access to origin, and leaves the checkout level with {upstream(root)}", ahead_fix(root))
     incoming = _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "@{u}")) if behind else set()
     return _untracked_clash(root, incoming, q)
 
