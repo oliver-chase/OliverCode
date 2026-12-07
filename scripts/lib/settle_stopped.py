@@ -320,7 +320,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}",
               recommend=found["recommended"], waits=", ".join(f"#{i}" for i in [n, *held]))
     if applied:
-        if io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", f"body={found['body']}\n"]).returncode:
+        if not write_body(io, n, f"{found['body']}\n"):
             io.comment(n, f"{cmd_drain.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
             return "not rewritten, since GitHub refused the new body", True
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})

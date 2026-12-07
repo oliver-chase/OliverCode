@@ -75,11 +75,6 @@ def _reply_in(line: str) -> tuple | None:
         return None
 
 
-def _add(total: dict, message: dict) -> None:
-    for key, field in TOKENS.items():
-        total[key] += int(message["usage"].get(field) or 0)
-
-
 def usage_between(path: Path, start: float, end: float, counted: tuple[float, float] | None = None, seen: set | None = None) -> dict:
     """The input, output, cache_read and cache_write tokens of the assistant messages in a transcript written from START to END (epoch seconds) and outside COUNTED, a span
     an earlier landing summed (#1621), and the model of the last one ("" when none was summed). A message counts once, at the time of its first line, so one whose later
@@ -94,7 +89,8 @@ def usage_between(path: Path, start: float, end: float, counted: tuple[float, fl
             if not start <= at <= end or (counted and counted[0] <= at <= counted[1]):
                 continue
             model = message.get("model") or model
-            _add(total, message)
+            for key, field in TOKENS.items():
+                total[key] += int(message["usage"].get(field) or 0)
     except OSError:
         return {**dict.fromkeys(TOKENS, 0), "model": ""}
     return {**total, "model": model}

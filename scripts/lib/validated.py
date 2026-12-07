@@ -15,7 +15,6 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from lib import failure_log, gitfiles
-from lib.failure_log import home, locked, write_private
 
 KEEP_LINES = 200
 MAX_AGE = timedelta(days=7)
@@ -24,14 +23,14 @@ STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def path() -> Path:
-    return home() / "validated.jsonl"
+    return failure_log.home() / "validated.jsonl"
 
 
 def working_tree(root: Path) -> str:
     """The tree a commit of everything in the working tree (new files included, ignored files left out) would hold."""
     with tempfile.TemporaryDirectory(prefix="validated-index-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        gitfiles.out(root, "add", "-A", env=env, check=True).strip()
+        gitfiles.out(root, "add", "-A", env=env, check=True)
         return gitfiles.out(root, "write-tree", env=env, check=True).strip()
 
 
@@ -40,13 +39,13 @@ def record(root: Path, tree: str | None = None) -> None:
     line = json.dumps({"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0})
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    (home() / "launcher").write_text(str(Path(__file__).resolve().parent.parent / "olivercode") + "\n", encoding="utf-8")
-    with locked(target):  # held across the append and the trim, so two drains that record at once keep both rows
+    (failure_log.home() / "launcher").write_text(str(Path(__file__).resolve().parent.parent / "olivercode") + "\n", encoding="utf-8")
+    with failure_log.locked(target):  # held across the append and the trim, so two drains that record at once keep both rows
         with target.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
         lines = target.read_text(encoding="utf-8").splitlines()
         if len(lines) > KEEP_LINES:
-            write_private(target, "\n".join(lines[-KEEP_LINES:]) + "\n")
+            failure_log.write_private(target, "\n".join(lines[-KEEP_LINES:]) + "\n")
 
 
 def has_writer(root: Path) -> bool:
@@ -75,8 +74,8 @@ def recorded_pass(tree: str, now: datetime | None = None) -> dict | None:
     return None
 
 
-def is_validated(tree: str, now: datetime | None = None) -> bool:
-    return recorded_pass(tree, now) is not None
+def is_validated(tree: str) -> bool:
+    return recorded_pass(tree) is not None
 
 
 def check(root: Path, sha: str) -> int:
