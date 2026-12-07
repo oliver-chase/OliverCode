@@ -606,7 +606,7 @@ def main(argv: list[str], io=None) -> int:
         return run(io)
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
-        values, repos, _ = parsed
+        values, repos = parsed
         try:
             numbers = {name[2:]: float(value) for name, value in values.items() if name != "--goal"}
         except ValueError:

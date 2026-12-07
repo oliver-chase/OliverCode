@@ -1,12 +1,14 @@
-"""OliverCode's hook entries in Claude Code's user settings, merged in without touching anything else.
+"""OliverCode's entries in Claude Code's user settings, merged in without touching anything else.
 
 `~/.claude/settings.json` belongs to the operator: permissions, theme, model and any hook
-they wrote. OliverCode adds only the entries in MANAGED. It recognises its own entries by the command
+they wrote. Install adds the hook entries in MANAGED, the ALLOW permission rules, the auto-memory switch
+(`autoMemoryEnabled: false`) and the AUTOMODE rules, and nothing else. It recognises its own entries by the command
 form `_command()` writes (or the older `python3 "<path>"`) for a `.py` script directly under a
 `scripts/hooks/` folder of an OliverCode checkout (see `_is_managed`), so a re-install replaces every
 one of them, also after the checkout moves or a script is cut, and never edits, duplicates or removes
-the operator's, even one that runs a script of the same name. `remove` takes out exactly those
-entries by the same rule, for `olivercode uninstall`.
+the operator's, even one that runs a script of the same name. `remove` takes out those hook
+entries by the same rule, and the ALLOW rules install added, the auto-memory switch and the AUTOMODE
+rules, for `olivercode uninstall`.
 
 The hooks point at the scripts in this checkout, so an edit here takes effect in the next
 session with no reinstall.

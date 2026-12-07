@@ -62,6 +62,13 @@ def repeated_blockers(repeats=None) -> list[str]:
 AREA = re.compile(r"^\W*Files area:[\s*:]*(.+)$", re.I | re.M)  # the separator skips spaces and bold marks, never a leading dot
 CREATES = re.compile(r"^\W*Creates:[\s*:]*(.+)$", re.I | re.M)
 BLOCKED_BY = re.compile(r"^[ \t*-]*Blocked by:[ \t*]*(.*)$", re.I | re.M)  # the one reader of the Blocked by line, shared with the drain and the format check
+ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
+
+
+def named_blockers(body: str, slug: str) -> set[int]:
+    """The same-repo stories a body's Blocked by line names. A line that begins with none, or a number in another repo, names none."""
+    return {int(n) for line in BLOCKED_BY.findall(body) if not line.lower().startswith("none")
+            for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 

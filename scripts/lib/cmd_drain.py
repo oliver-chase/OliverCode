@@ -21,20 +21,16 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, run_scope, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated, priority, rank
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
 from lib.placement import config as placement_config
 
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))  # the board copy's reader lives beside the backlog skill
-sys.path.insert(0, str(OC_ROOT / "skills" / "audit" / "scripts"))
-import batch_project  # noqa: E402
+import batch_project  # noqa: E402  cmd_dispatch puts the backlog skill's scripts on the path
 import log_action  # noqa: E402
 
-USAGE = ("Usage: olivercode drain REPO [--parallel N] [--cap DOLLARS] [--foreground] | olivercode drain REPO... --hours H [--cap DOLLARS] [--goal TEXT] (a heads down run) "
-         "| olivercode drain --stop")
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
@@ -43,8 +39,6 @@ RECHECK = 240  # seconds between picks while stories build or land, so a newly R
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
 HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
-BLOCKED_BY = intake.BLOCKED_BY
-ISSUE_REF = re.compile(r"((?:[\w.-]+/[\w.-]+)?)#(\d+)")  # (owner/repo or "", number)
 
 
 OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
@@ -482,9 +476,7 @@ class Io:
         `still_open` holds this repo's open numbers, so the line costs no call. A line that begins with none, or a number in another repo, holds
         nothing. The list read says how many links are open, so a story with none costs no call. A link read that fails adds nothing.
         shortcut: a Blocked by line quoted at a line's start inside a code fence holds too, skip fences when a story is held that way."""
-        named = {int(n) for line in BLOCKED_BY.findall(issue.get("body") or "") if not line.lower().startswith("none")
-                 for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", self.slug.lower())}
-        held = named & still_open - {issue["number"]}
+        held = intake.named_blockers(issue.get("body") or "", self.slug) & still_open - {issue["number"]}
         if not (issue.get("issue_dependencies_summary") or {}).get("blocked_by"):
             return sorted(held)
         done = self.gh(["api", f"repos/{self.slug}/issues/{issue['number']}/dependencies/blocked_by"])
@@ -509,7 +501,7 @@ class Io:
         are building. With none held it allows one, however busy the computer is. Otherwise it allows one more only when START_GAP seconds have passed
         since this run last started one, the 1-minute load less the CPU of OliverCode's own processes is at most the core count and memory pressure
         reads below warning. Pressure that cannot be read counts as normal."""
-        free = self.parallel or max(0, local_config.max_builders() - run_lock.building_elsewhere(self.slug))
+        free = self.parallel or max(0, self.limit() - run_lock.building_elsewhere(self.slug))
         if not held:
             return min(free, 1)
         from lib.health_checks import LOW, memory_pressure
@@ -571,7 +563,7 @@ class Io:
                 finding = body.partition(FINDING)[2]
         return finding
 
-    def read_waves(self, worktree: Path, size: int = 3000, timeout: int = 900) -> tuple[list[str], list[str]]:
+    def read_waves(self, worktree: Path) -> tuple[list[str], list[str]]:
         """(reply texts, unread files) of an audit story's reader waves, which a builder cannot start. The pending files split with
         audit_ledger.py --batches, one `sonnet` reader per batch, as many at once as load_guard.py allows. Each returned batch is marked in the ledger
         minus the files its reader named unread, and a batch whose reader failed, or load_guard refused, stays pending.
@@ -579,7 +571,7 @@ class Io:
         def tool(script: str, *args: str) -> subprocess.CompletedProcess:
             return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / script), *args], capture_output=True, text=True)
         batches, cur = [], []
-        for line in tool("audit_ledger.py", str(worktree), "--batches", str(size)).stdout.splitlines():
+        for line in tool("audit_ledger.py", str(worktree), "--batches", "3000").stdout.splitlines():
             if line.startswith("# batch"):
                 cur = []
                 batches.append(cur)
@@ -592,7 +584,7 @@ class Io:
                       f"Apply the lenses in {guide / 'lenses.md'} and verify each finding against the code before you report it. "
                       "End your reply with one line, `Unread: none`, or `Unread:` and the files you did not finish, comma separated.")
             try:
-                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=timeout, session=f"audit-{worktree.name}", model="sonnet")
+                reply = model.run_cli(prompt, str(worktree), allowed_tools=agent_loop.READER_TOOLS, max_turns=60, timeout=900, session=f"audit-{worktree.name}", model="sonnet")
             except (model.ModelError, OSError, subprocess.SubprocessError):
                 return "", files
             text = (reply.get("text") or "").strip()
@@ -1201,7 +1193,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         return False, 0
     if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
         texts, unread = io.read_waves(worktree)
-        note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:6000]
+        note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]
         note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
         if unread:
             io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
@@ -1285,10 +1277,6 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                 raise
             if closed:
                 return True, tokens
-            if not fixed and f"{REFUSED} weakened-test" in note:  # the gate's text goes back to the builder once
-                io.saved.discard(n)
-                fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{note.partition(chr(10) * 2)[2]}"
-                continue
         else:
             note = out["reason"]
         if out.get("idle"):  # no later drain rebuilds a story whose rounds changed nothing: the owner decides
@@ -1387,8 +1375,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     committed: dict = {}  # number -> issue of each story committed and not yet settled by the landing queue
     landing: dict = {}  # the one batch in flight: its future -> its stories
     waits, reported, filled, mismatched = 0, set(), set(), set()
-    skipped = state.setdefault("skipped", {})  # story number -> the kind of reason the run did not start it
-    reasons = state.setdefault("why", {})  # story number -> that reason in words, which the run-end row keeps
+    skipped = state["skipped"]  # story number -> the kind of reason the run did not start it
+    reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
     hold_waited = False
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
@@ -1700,18 +1688,17 @@ def local_claims(slug: str) -> list[int]:
                   if key.startswith(prefix) and key[len(prefix):].isdigit() and (mine.get("agent") == "drain" or mine.get("release")))
 
 
-def take_run(io, slug: str, who: str, want: list[int] | None = None, say=print) -> bool | None:
-    """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, `want` is
-    appended to its queue, the holder is named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
+def take_run(io, slug: str, who: str, say=print) -> bool | None:
+    """Take the repo's run lock, or join the run that holds it. True when this process now holds the run. When another run is live, the holder is
+    named and nothing starts. A dead holder's lock is taken over, its claims are released and the queue resumes from the board.
     None when OliverCode may write nothing in the repo: one line says why, no lock is taken and no claim is released."""
     if why := io.write_refusal():
         say(f"Refused: no run starts for {slug}: {why}.")
         return None
     now = time.time()
-    held, taken, why = run_lock.acquire(slug, who, now, want=want)
+    held, taken, why = run_lock.acquire(slug, who, now)
     if held:
-        join = (f"Story #{want[0]} joins its queue." if want else "It reads the board each pass, so every open story joins its queue in priority order.")
-        say(f"No second run starts for {slug}: {run_lock.describe(held, now)} {join}")
+        say(f"No second run starts for {slug}: {run_lock.describe(held, now)} It reads the board each pass, so every open story joins its queue in priority order.")
         return False
     if taken:
         say(f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board.")
@@ -1772,7 +1759,7 @@ def parse_args(argv: list[str]) -> dict | None:
 def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os._exit, spawn=subprocess.Popen) -> int:
     """`drain REPO` works the repo's open stories with headless builders, or hands several repos to a heads down run with `--hours`."""
     if (options := parse_args(argv)) is None:
-        print(USAGE)
+        print(f"Usage: {cli.usage_line('drain')}")
         return 2
     from lib import cmd_headsdown  # it imports this module, so the import waits until a drain command runs
     if "stop" in options or "hours" in options:

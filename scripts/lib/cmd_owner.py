@@ -167,12 +167,12 @@ def summary() -> str:
 def command_owner(argv: list[str]) -> int:
     sub, rest = (argv[0], argv[1:]) if argv else ("", [])
     if sub == "add":
-        parsed = _flags(rest, {"--session", "--step", "--command", "--error", "--tab", "--after", "--check"}, {"--decision"})
+        decision = "--decision" in rest
+        parsed = _flags([a for a in rest if a != "--decision"], {"--session", "--step", "--command", "--error", "--tab", "--after", "--check"})
         if parsed is None or parsed[1]:
             print(USAGE)
             return 1
-        vals, _, flags = parsed
-        decision = "--decision" in flags
+        vals = parsed[0]
         prepared = bool(vals.get("--tab") or vals.get("--after"))
         if prepared and decision or (not prepared and decision == bool(vals.get("--command") or vals.get("--error"))):
             print("Refused: queue a step with the command tried and its error, with --decision, or with --tab and --after. Nothing was written.")

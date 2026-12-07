@@ -543,20 +543,14 @@ def groom_ops(text: str) -> list[dict] | None:
     return ops
 
 
-def named_blockers(body: str, slug: str) -> set[int]:
-    """The same-repo stories a body's Blocked by line names, read as `cmd_drain.Io.blockers` reads them."""
-    return {int(n) for line in cmd_drain.BLOCKED_BY.findall(body) if not line.lower().startswith("none")
-            for repo, n in cmd_drain.ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
-
-
 def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str, str, str]:
     """The body with its Blocked by line's same-repo `#drop` taken out and `#add` put in, as (body, old value, new value). ('', '', '') when no such line
     holds a story number or `none`. shortcut: a line keeps its story numbers only, so prose after a number is dropped; upgrade when a groom must keep it."""
-    line = cmd_drain.BLOCKED_BY.search(body)
+    line = intake.BLOCKED_BY.search(body)
     if not line:
         return "", "", ""
     old = line.group(1).strip()
-    refs = list(cmd_drain.ISSUE_REF.finditer(old))
+    refs = list(intake.ISSUE_REF.finditer(old))
 
     def same(ref) -> bool:
         return ref.group(1).lower() in ("", slug.lower())
@@ -579,7 +573,7 @@ def depends(fresh: dict, start: int, target: int, slug: str) -> bool:
         if number in seen or number not in fresh:
             continue
         seen.add(number)
-        todo += named_blockers(fresh[number].get("body") or "", slug)
+        todo += intake.named_blockers(fresh[number].get("body") or "", slug)
     return False
 
 
@@ -678,7 +672,7 @@ def groom_unblock(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, r
     if state.returncode or state.stdout.strip() != "completed":
         return ask(io, repo, n, f"Should #{n} stop waiting for #{m}, which is not closed as completed?", reason)
     body, old, new = blocker_edit(issue.get("body") or "", io.slug, drop=m)
-    if not body or m not in named_blockers(issue.get("body") or "", io.slug):
+    if not body or m not in intake.named_blockers(issue.get("body") or "", io.slug):
         return f"Not unblocked: #{n} does not name #{m}."
     if not write_body(io, n, body):
         return f"GitHub refused #{n}'s body, so nothing changed."
@@ -698,10 +692,10 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     pn, pm = priority(issue), priority(kept)
     if has_security_label(issue) or not (pn and pm) or pn == "P0" or int(pn[1:]) < int(pm[1:]):  # no higher priority than the story it joins
         return ask(io, repo, n, question, reason)
-    if n in named_blockers(kept.get("body") or "", io.slug) or not same_work(issue.get("body") or "", kept.get("body") or ""):
+    if n in intake.named_blockers(kept.get("body") or "", io.slug) or not same_work(issue.get("body") or "", kept.get("body") or ""):
         return ask(io, repo, n, question, reason)
     edits = {}
-    for x in sorted(x for x in fresh if x != n and n in named_blockers(fresh[x].get("body") or "", io.slug)):
+    for x in sorted(x for x in fresh if x != n and n in intake.named_blockers(fresh[x].get("body") or "", io.slug)):
         if why := groomable(io, fresh[x], snapshot.get(x)):
             return ask(io, repo, n, f"{question} #{x} waits on it and cannot be repointed, since {why}.", reason)
         body, old, new = blocker_edit(fresh[x].get("body") or "", io.slug, drop=n, add=m)

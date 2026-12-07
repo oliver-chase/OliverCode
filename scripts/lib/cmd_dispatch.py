@@ -14,7 +14,6 @@ from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
-sys.path.insert(0, str(OC_ROOT / "skills" / "audit" / "scripts"))
 import batch_project  # noqa: E402
 import log_action  # noqa: E402
 
@@ -190,8 +189,8 @@ def live_claim(slug: str, n: int, story: dict, now: float) -> str:
     return _claimant(story, now) or _local_claim(slug, n, now)
 
 
-def read_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
-    """(comments, error) from every page of story n's comments over REST, oldest first."""
+def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
+    """(comments, error): story n's comments by the repo's own people, oldest first, from every page over REST (#1627)."""
     done = runner(["api", f"repos/{slug}/issues/{n}/comments", "--paginate", "--slurp"])
     if done.returncode != 0:
         return [], (done.stderr or done.stdout or "gh failed").strip()
@@ -199,10 +198,4 @@ def read_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
         pages = json.loads(done.stdout or "[]")
     except ValueError:
         return [], "GitHub sent unreadable comments"
-    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict)], ""
-
-
-def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:
-    """(comments, error): story n's comments by the repo's own people, oldest first, from every page (#1627)."""
-    rows, why = read_comments(runner, slug, n)
-    return [c for c in rows if own_people(c)], why
+    return [c for page in pages for c in (page if isinstance(page, list) else [page]) if isinstance(c, dict) and own_people(c)], ""

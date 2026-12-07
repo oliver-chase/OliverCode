@@ -200,7 +200,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
             continue
         try:
             not_planned = closed_as_not_planned(own, number, runner)
-            mine, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), own, number)  # nobody else's close mark counts; drops the `api` word read_comments adds
+            mine, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), own, number)  # nobody else's close mark counts; drops the `api` word own_comments adds
             if why:
                 raise RuntimeError(why)
         except (RuntimeError, ValueError) as exc:

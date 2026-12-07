@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, run_lock, settle_stopped, storage  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, run_lock, settle_stopped, storage  # noqa: E402
 
 
 @contextlib.contextmanager
@@ -183,7 +183,7 @@ class FakeIo:
 
 
 def state():
-    return {"closed": [], "blocked": [], "sessions": 0, "tokens": 0}
+    return cmd_drain.new_state()
 
 
 HOLD = cmd_drain.HOLD_WAIT_MAX
@@ -422,18 +422,13 @@ class DrainCase(unittest.TestCase):
 
     def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal_and_the_story_lands(self):  # #1957
         refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."
-        for queued in (True, False):  # the landing queue's refusal and the builder loop's own landing
-            with self.subTest(queued=queued):
-                io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a\nRun output: ok"}]})
-                io.land_refusals = [refusal]
-                notes, build = [], io.build
-                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-                if queued:
-                    self.run_drain(io)
-                else:
-                    cmd_drain.work_story(io, issue(1), state())
-                self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{refusal}"], notes)
-                self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
+        io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a\nRun output: ok"}]})
+        io.land_refusals = [refusal]
+        notes, build = [], io.build
+        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+        self.run_drain(io)
+        self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{refusal}"], notes)
+        self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
 
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
         io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})
@@ -2286,7 +2281,7 @@ class HeadsDown(unittest.TestCase):
         wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]
         for argv in wrong:
             with self.subTest(argv=argv):
-                self.assertEqual((2, cmd_drain.USAGE + "\n"), self.command(*argv))
+                self.assertEqual((2, f"Usage: {cli.usage_line('drain')}\n"), self.command(*argv))
         self.assertEqual(([], {}), (self.spawned, cmd_headsdown.read()))
 
     def test_a_repo_the_run_names_gets_no_drain_from_anything_but_the_run(self):

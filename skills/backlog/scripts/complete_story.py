@@ -63,7 +63,7 @@ def closed_by_script(comments) -> bool:
 
 def fetch(repo, story, runner):
     """The bodies of the story's comments by the repo's own people, and its body, read through REST. Raises RuntimeError on a failed read."""
-    comments, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), repo, story)  # drops the `api` word read_comments adds
+    comments, why = cmd_dispatch.own_comments(lambda a: runner(a[1:]), repo, story)  # drops the `api` word own_comments adds
     if why:
         raise RuntimeError(" ".join(why.split()))  # one line, as call reports a failure
     return [c["body"] for c in comments], call(runner, [f"repos/{repo}/issues/{story}", "--jq", ".body"])

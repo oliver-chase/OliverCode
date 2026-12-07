@@ -25,20 +25,13 @@ else:
     GH_FIX = "update gh from https://github.com/cli/cli/blob/trunk/docs/install_linux.md"
 
 
-def gh_version(run=subprocess.run) -> tuple[int, int] | None:
-    """The (major, minor) of the installed gh, or None when it is missing or unreadable."""
+def gh_problem(run=subprocess.run) -> str | None:
+    """Why the installed gh is too old, or None when it is new enough, absent or unreadable (a missing gh has its own message)."""
     try:
-        text = run(["gh", "--version"], capture_output=True, text=True, timeout=10).stdout
-        found = re.search(r"gh version (\d+)\.(\d+)", text)
-        return (int(found.group(1)), int(found.group(2))) if found else None
+        found = re.search(r"gh version (\d+)\.(\d+)", run(["gh", "--version"], capture_output=True, text=True, timeout=10).stdout)
     except (OSError, subprocess.SubprocessError):
         return None
-
-
-def gh_problem(run=subprocess.run) -> str | None:
-    """Why the installed gh is too old, or None when it is new enough or absent (a missing gh has its own message)."""
-    found = gh_version(run)
-    if found is None or found >= MIN_GH:
+    if not found or (found := (int(found.group(1)), int(found.group(2)))) >= MIN_GH:
         return None
     return f"gh is {found[0]}.{found[1]} and OliverCode needs {MIN_GH_TEXT} or newer for `--paginate --slurp`: {GH_FIX}"
 
@@ -171,11 +164,10 @@ def reject_extra(cmd: str, rest: list[str]) -> None:
         sys.exit(1)
 
 
-def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
-    """(values by flag, positionals, plain flags seen), or None for an unknown or valueless flag."""
+def flags(argv: list[str], valued: set[str]):
+    """(values by flag, positionals), or None for an unknown or valueless flag."""
     vals: dict[str, str] = {}
     pos: list[str] = []
-    seen: set[str] = set()
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -184,12 +176,9 @@ def flags(argv: list[str], valued: set[str], plain: set[str] = frozenset()):
                 return None
             vals[a] = argv[i + 1]
             i += 2
-        elif a in plain:
-            seen.add(a)
-            i += 1
         elif a.startswith("--"):
             return None
         else:
             pos.append(a)
             i += 1
-    return vals, pos, seen
+    return vals, pos
