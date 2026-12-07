@@ -1181,6 +1181,7 @@ class BuilderCount(unittest.TestCase):
                         mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
                         mock.patch("lib.health_checks._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
+                        mock.patch("lib.health_checks._top_text", lambda: ""),  # no real `top -l 1` run
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)
 
