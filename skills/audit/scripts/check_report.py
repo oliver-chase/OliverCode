@@ -4,8 +4,10 @@
 Usage: <report> | check_report.py - [--repo DIR] [--route plan|docs|changes]
 The report arrives on stdin. A plan, docs or changes audit is small, so with --route a findings list is enough. With --repo, a whole-repo report also fails while the audit ledger lists any file as pending. A file path fails the check, since the report is one message in the thread and never a file.
 """
+import json
 import re
 import sys
+from pathlib import Path
 
 import audit_ledger
 
@@ -79,7 +81,7 @@ def why_problems(lines):
     return out
 
 
-def check(text):
+def check(text, repo=None):
     problems = []
     order, parts = sections(text)
     found = [next((o for o in order if o.startswith(h)), None) for h in HEADINGS]
@@ -116,10 +118,21 @@ def check(text):
     if found[7] and not re.search(r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b", last, re.I):
         problems.append("read and unknown says nothing about what was not checked. Fix: state it, or \"nothing unverified\" with what was run")
     # The Codified line names each method the audit used that no lens or script held, with its file, or says none was new.
+    # Another repo codifies nothing into OliverCode's skill, so its line is the n/a form and names no skill file.
     codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
-    if found[7] and not (codified and (re.match(r"none, every method was already in the skill\b", codified.group(1))
-                                       or re.search(r"\S+\.(py|md)\b", codified.group(1)))):
-        problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
+    line = codified.group(1) if codified else ""
+    try:  # the repo's own backlog config names OliverCode only in an OliverCode checkout
+        own = repo is None or json.loads((Path(repo) / "docs" / "backlog-config.json").read_text()).get("repoName") == "OliverCode"
+    except (OSError, ValueError):
+        own = False
+    names_file = re.search(r"\S+\.(py|md)\b", line) is not None
+    accepted = (re.match(r"none, every method was already in the skill\b", line) or (own and names_file)
+                or (not own and re.match(r"n/a, this repo is not an OliverCode checkout\b", line)))
+    if found[7] and not (codified and accepted):
+        if not own and names_file:
+            problems.append("read and unknown names a skill file, which is outside this repo. Fix: write \"Codified: n/a, this repo is not an OliverCode checkout\"")
+        else:
+            problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
     return problems
 
 
@@ -171,7 +184,7 @@ def main(argv):
         print("REPORT: the report was delivered as a file. Fix: pipe it on stdin with `check_report.py -` and print it as one message in the thread")
         return 1
     text = sys.stdin.read()
-    problems = check_small(text) if route else check(text) + (unread(repo, text) if repo else [])
+    problems = check_small(text) if route else check(text, repo) + (unread(repo, text) if repo else [])
     for p in problems:
         print("REPORT: " + p)
     if not problems:

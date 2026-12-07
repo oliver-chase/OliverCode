@@ -78,9 +78,9 @@ A plan, docs or changes audit is small: its report is a findings list with each 
 5. **Cuts and simplifications.** A table of every deletion, merge and tool swap: what goes, lines removed, feature kept, issue, and the total against today's size. Estimates are labeled. It ends with the measured ceiling in lines and percent and the size expected once every cut lands
 6. **Outcomes.** What the target is after the fixes, before and after in files, lines, skills and bytes, whether a new user reaches a result by talking, and whether the fixes reach the goal. When they only trim, name the structural move that would reach it
 7. **Added to the board.** The epic and every story with number, title, priority, size, status and a Why column holding the finding in one sentence, then the open items that work against the goal for the owner to keep, defer or close
-8. **Read and unknown.** What was read, what the ledger skipped, what the audit session re-checked and what could not be verified. Then a `Codified:` line that names each method the audit used that no lens or script held, with the file in the skill that now holds it, or `Codified: none, every method was already in the skill`
+8. **Read and unknown.** What was read, what the ledger skipped, what the audit session re-checked and what could not be verified. Then a `Codified:` line that names each method the audit used that no lens or script held, with the file in the skill that now holds it, or `Codified: none, every method was already in the skill`. In a repo that is not an OliverCode checkout, write `Codified: n/a, this repo is not an OliverCode checkout` instead, which names no skill file and edits none under skills/audit
 9. **Coverage.** Each finding with the issue that holds it
-10. **Engine parts to cut or merge.** The parts of the engine to cut or merge, each with the issue that holds it
+10. **Engine parts to cut or merge.** The parts of the engine to cut or merge, each with the issue that holds it. For an OliverCode checkout these are OliverCode's own parts; for another repo, that repo's own parts, never OliverCode's
 
 ## Rules
 
