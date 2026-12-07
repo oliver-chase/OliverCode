@@ -202,7 +202,9 @@ class TestRepoStandards(unittest.TestCase):
 
     def test_each_gap_gets_one_line_with_the_repo_the_requirement_and_the_fix(self):
         self.break_all()
-        result, out = self.check()
+        with mock.patch.object(health_checks, "hook_drift", wraps=health_checks.hook_drift) as drift:
+            result, out = self.check()
+        self.assertEqual(1, sum(c.args[0].resolve() == self.repo.resolve() for c in drift.call_args_list))  # read once for the repo (#2384)
         found = self.lines(out)
         self.assertEqual(len(self.REQUIREMENTS), len(found), out)
         for requirement in self.REQUIREMENTS:

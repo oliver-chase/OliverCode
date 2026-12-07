@@ -516,21 +516,21 @@ def _check_auto_compact(claude_dir: Path) -> tuple[int, int, int]:
     return int(bool(summarized) and not over), 0, int(bool(over))
 
 
-def missing_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
+def missing_job_lines() -> list[str]:
     """One line per job install schedules that launchd has not loaded, with what stops without it and the command that loads it. Nothing is
     checked off macOS, for a relocated HOME or where install has not linked this checkout, since install loads no job there (#1597)."""
     from lib.cmd_install import install_jobs, real_home
-    if not (real_home() and install_linked(oc_root)):
+    if not (real_home() and install_linked(OC_ROOT)):
         return []
     return [f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`"
             for job in install_jobs() if not launchd.is_removed(job.module.LABEL) and not launchd.loaded(job.module.LABEL)]
 
 
-def removed_job_lines(oc_root: Path = OC_ROOT) -> list[str]:
+def removed_job_lines() -> list[str]:
     """One line per job the user removed with its unschedule command, with the command that turns it back on. A removed job is not a
-    failure, so health and the session start print this line and nothing else for it (#1609)."""
+    failure, so health prints this line and nothing else for it (#1609)."""
     from lib.cmd_install import install_jobs, real_home
-    if not (real_home() and install_linked(oc_root)):
+    if not (real_home() and install_linked(OC_ROOT)):
         return []
     return [f"The {job.name} is off, because you removed it. `olivercode {job.command} --schedule` turns it back on"
             for job in install_jobs() if launchd.is_removed(job.module.LABEL)]
@@ -584,15 +584,15 @@ def stale_hook(path: Path, base: str = "origin/main") -> str:
     return f"{changed.stdout.split()[0]} changed on {base} after this worktree branched"
 
 
-def stale_worktree_hooks(worktrees, base: str = "origin/main") -> list[tuple[str, str]]:
-    """(path, why) for each worktree whose commit hooks predate `base` (#902)."""
-    return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path, base))]
+def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
+    """(path, why) for each worktree whose commit hooks predate origin/main (#902)."""
+    return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
 
 
-def stale_hook_text(path, why: str, base: str = "origin/main") -> str:
+def stale_hook_text(path, why: str) -> str:
     """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
-    return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
-            f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
+    return (f"{path} runs commit hooks older than origin/main ({why}). Rebase it with "
+            f"`git -C \"{path}\" rebase origin/main`, then run `olivercode worktree fix \"{path}\"`. "
             "Once it is merged, `olivercode clean --apply` removes it")
 
 
@@ -627,8 +627,11 @@ def _check_memory_link(oc_root: Path) -> tuple[int, int, int]:
     return 0, 0, 1
 
 
+MEMORY_WORDS = 5000  # the budget for all memory files together, in words
+
+
 def _check_memory(oc_root: Path) -> tuple[int, int, int]:
-    """The memory files stay within 5,000 words, and an entry that names a gone path is stale.
+    """The memory files stay within MEMORY_WORDS words, and an entry that names a gone path is stale.
 
     Stale entries are listed and never deleted: the owner decides what to drop.
     """
@@ -640,13 +643,13 @@ def _check_memory(oc_root: Path) -> tuple[int, int, int]:
     passed = failed = skipped = 0
     words = {f.name: len(f.read_text(encoding="utf-8").split()) for f in files}
     total = sum(words.values())
-    if total > 5000:
+    if total > MEMORY_WORDS:
         failed += 1
         largest = ", ".join(f"{n} ({w})" for n, w in sorted(words.items(), key=lambda x: -x[1])[:3])
-        print(f"  [FAIL] memory holds {total} words, over the 5000 budget by {total - 5000}. Largest: {largest}")
+        print(f"  [FAIL] memory holds {total} words, over the {MEMORY_WORDS} budget by {total - MEMORY_WORDS}. Largest: {largest}")
     else:
         passed += 1
-        print(f"  [OK] memory holds {total} words of 5000")
+        print(f"  [OK] memory holds {total} words of {MEMORY_WORDS}")
     stale = []
     for f in files:
         for ref in sorted(set(re.findall(r"`([~\w./-]+/[\w./-]+|[\w-]+\.(?:md|py|sh|json))`", f.read_text(encoding="utf-8")))):
@@ -831,9 +834,10 @@ def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
     return found
 
 
-def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, templates: Path | None = None) -> str:
+def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, templates: Path | None = None,
+                 drift: list[str] | None = None) -> str:
     """Why git runs none of the repo's commit gates, or the commit hooks that differ from origin/main, or "" when both are right.
-    A repo that runs its own hooks folder passes."""
+    A repo that runs its own hooks folder passes. `drift` is hook_drift(repo), passed in when the caller already read it."""
     if repo_profiles.own_hooks_path(repo):
         return ""
     if repo.resolve() == oc_root.resolve():
@@ -841,7 +845,7 @@ def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, tem
         problems = [repo_gates.gate_problem(repo)]
     else:
         problems = repo_gates.hook_problems(repo, templates or repo_gates.hook_templates(oc_root), private)
-    return "; ".join([p for p in problems if p] + hook_drift(repo))
+    return "; ".join([p for p in problems if p] + (hook_drift(repo) if drift is None else drift))
 
 
 def install_linked(oc_root: Path) -> bool:
@@ -855,7 +859,7 @@ IGNORE_SAMPLES = {".env.local": ".env.local", ".env": ".env", "credentials.pem":
 EXCEPTION_LINE = re.compile(r"^- (?P<id>[a-z-]+): (?P<reason>\S.*?)\.? Expires (?P<expires>\d{4}-\d{2}-\d{2})\s*$")
 
 
-def contract_exceptions(repo: Path, today: date | None = None) -> dict[str, str]:
+def contract_exceptions(repo: Path) -> dict[str, str]:
     """The reason and date, by requirement id, of each exception under "Contract exceptions" in the repo's docs/repo-structure-contract.md
     whose date has not passed. An unreadable or expired entry grants nothing."""
     try:
@@ -872,7 +876,7 @@ def contract_exceptions(repo: Path, today: date | None = None) -> dict[str, str]
             expires = date.fromisoformat(match["expires"])
         except ValueError:
             continue
-        if expires >= (today or date.today()):
+        if expires >= date.today():
             granted[match["id"]] = f"{match['reason']} (expires {expires})"
     return granted
 
@@ -1019,7 +1023,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     return [gap for gap in gaps if gap is not None]
 
 
-def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None = None) -> tuple[int, int, int]:
+def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int, int]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
     An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
@@ -1054,17 +1058,22 @@ def _check_standards(oc_root: Path, private: dict[str, Path], today: date | None
                 continue
         gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
-            # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one.
-            is_private = not engine and (path.resolve() in listed or bool(
-                stopped_hook(path, oc_root, False, templates) and cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"))
-            why = stopped_hook(path, oc_root, is_private, templates)
+            # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one. Drift is read once
+            # and shared, and the public result is reused unless GitHub says the repo is private.
+            drift = hook_drift(path)
+            is_private = not engine and path.resolve() in listed
+            why = None if engine or is_private else stopped_hook(path, oc_root, False, templates, drift)
+            if why:
+                is_private = cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"
+            if why is None or is_private:
+                why = stopped_hook(path, oc_root, is_private, templates, drift)
             if why:
                 fix = repo_gates.fix_command(path) if engine else f"olivercode sync-hooks {shlex.quote(str(path))} --commit --story N"
                 # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs
                 # from origin/main is never current: it fails (#1753).
-                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not hook_drift(path)
+                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
                 gaps.append(("hooks", why, fix, current))
-        granted = contract_exceptions(path, today)
+        granted = contract_exceptions(path)
         for requirement, why, fix, warn in gaps:
             if requirement in granted:
                 print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
@@ -1116,45 +1125,34 @@ def _check_gh_auth(runner=None) -> tuple[int, int, int]:
     `gh auth status` in tests, so no check here makes a live call.
     """
     print("\nGitHub CLI:")
+    state, line = _gh_verdict(runner)
+    label, counts = {"ok": ("OK", (1, 0, 0)), "short": ("FAIL", (0, 1, 0))}.get(state, ("WARN", (0, 0, 1)))
+    print(f"  [{label}] {line}")
+    return counts
+
+
+def _gh_verdict(runner=None) -> tuple[str, str]:
+    """(state, line) for `gh auth status`: "missing", "signed_out", "no_scopes", "short" or "ok", with the one line that names
+    the fix (#994). A token that lists no scopes is "no_scopes", which health warns on and gh_ready passes."""
     try:
         result = (runner or _gh_auth_status)()
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        print("  [WARN] gh is not installed or did not answer, so its sign-in was not checked. Install it from https://cli.github.com")
-        return 0, 0, 1
-    if result.returncode == 0:
-        scopes = _scopes(result)
-        if scopes is None:
-            print("  [WARN] gh is signed in and lists no token scopes, as with a fine-grained token, so its project scope is unknown")
-            return 0, 0, 1
-        if {"project", "repo"} - scopes:
-            print("  [FAIL] gh is signed in without the repo and project scopes, so repos and the board cannot be reached. Run: gh auth refresh -s project,repo")
-            return 0, 1, 0
-        print("  [OK] gh is signed in with the repo and project scopes")
-        return 1, 0, 0
-    print("  [WARN] gh is signed out, so the backlog and board checks cannot reach GitHub. Run: gh auth login")
-    return 0, 0, 1
-
-
-def _scopes(result) -> set[str] | None:
-    """The token scopes `gh auth status` lists, or None when it prints no scopes line, so they are unknown. It reads the token's own record,
-    so no GraphQL point is spent (#994)."""
-    text = f"{result.stdout or ''}{result.stderr or ''}"
-    found = re.search(r"Token scopes:\s*(.+)", text)
-    return set(re.findall(r"'([^']+)'", found.group(1))) if found else None
+        return "missing", "gh is not installed or did not answer. Install it from https://cli.github.com, then run: gh auth login"
+    if result.returncode:
+        return "signed_out", "gh is signed out, so the backlog and board checks cannot reach GitHub. Run: gh auth login, then gh auth refresh -s project,repo"
+    # The token's own record lists its scopes, so no GraphQL point is spent (#994).
+    found = re.search(r"Token scopes:\s*(.+)", f"{result.stdout or ''}{result.stderr or ''}")
+    if not found:
+        return "no_scopes", "gh is signed in and lists no token scopes, as with a fine-grained token, so its project scope is unknown"
+    if {"project", "repo"} - set(re.findall(r"'([^']+)'", found.group(1))):
+        return "short", "gh is signed in without the repo and project scopes, so repos and the board cannot be reached. Run: gh auth refresh -s project,repo"
+    return "ok", "gh is signed in with the repo and project scopes"
 
 
 def gh_ready() -> str:
     """"" when gh is installed, signed in and holds the repo and project scopes, else the one line that names the fix (#994)."""
-    try:
-        result = _gh_auth_status()
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return "gh is not installed or did not answer. Install it from https://cli.github.com, then run: gh auth login"
-    if result.returncode:
-        return "gh is not signed in. Run: gh auth login, then gh auth refresh -s project"
-    scopes = _scopes(result)
-    if scopes is not None and {"project", "repo"} - scopes:
-        return "gh is signed in without the repo and project scopes. Run: gh auth refresh -s project,repo"
-    return ""
+    state, line = _gh_verdict()
+    return "" if state in ("ok", "no_scopes") else line
 
 
 SLEEP_FIX = ("In System Settings, open Battery or Energy and turn off sleep on power adapter, "
@@ -1304,9 +1302,9 @@ def _read_memory(runner=None) -> tuple[int | None, str, int, float]:
             used / whole if whole else 0.0)
 
 
-def memory_pressure(runner=None) -> tuple[int | None, str, int]:
+def memory_pressure() -> tuple[int | None, str, int]:
     """(pressure level, swap in use, the computer's memory in KB). What cannot be read is None, "" or 0."""
-    return _read_memory(runner)[:3]
+    return _read_memory()[:3]
 
 
 def restart_text(warnings: list[str]) -> str:

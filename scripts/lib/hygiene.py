@@ -1,6 +1,6 @@
 """Repo hygiene checks `olivercode maintain` runs across every repo under repoRoot.
 
-Four checks, all pure Python so they run the same on any machine:
+Four checks, run through git and the standard library:
 
 - sync-conflict copies: a sync tool or Finder leaves "name 2.ext" beside "name.ext" when two writers collide.
   A byte-identical copy is deleted, a differing copy older than its original moves to `<repoRoot>/_archive/stray-copies`,

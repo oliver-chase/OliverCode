@@ -1,5 +1,5 @@
 """What drain, dispatch and filing read from a story: its Size and Priority, its Files area, the filing fit check, the
-repeated-blocker report and bug intake. Four callers file a story through `file_story`: bug intake, a drain's failing base, the first-run check and repo repair. Standard library only."""
+repeated-blocker report and bug intake. Standard library only."""
 
 from __future__ import annotations
 
@@ -417,7 +417,7 @@ def epic_state(slug: str, epic: int, gh=gh_api) -> str:
     return state if state in ("open", "closed") else "unreadable"
 
 
-def closed_at(slug: str, number: int, gh=gh_api) -> str:
+def closed_at(slug: str, number: int, gh) -> str:
     """When GitHub closed the issue, or '' when it is open or cannot be read."""
     return api_json(gh, f"repos/{slug}/issues/{number}").get("closed_at") or ""
 
