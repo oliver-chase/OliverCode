@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, maintain, placement, policy, run_scope, session_reap
+from lib import failure_log, gitfiles, local_config, maintain, placement, run_scope, session_reap
 
 LEFT_STEP = "run leftovers"
 CACHE_STEP = "tool cache"
@@ -150,7 +150,7 @@ def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
     old = [p for p in entries[KEEP_NEWEST:] if maintain.unchanged_since(p, time.time() - KEEP_SECONDS)]
     if not old:
         return []
-    rule = policy.standing("maintain-backups")
+    rule = local_config.standing("maintain-backups")
     if rule and rule["action"] == BACKUP_ACTION:
         names = {p.name for p in old}
         return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain.remove_temp, BACKUP_STEP,

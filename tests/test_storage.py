@@ -13,7 +13,7 @@ from unittest import mock
 for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
-from lib import cmd_owner, failure_log, gitfiles, maintain, policy, run_scope, session_reap, storage  # noqa: E402
+from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, run_scope, session_reap, storage  # noqa: E402
 
 DAY = 86400
 GB = 1024 ** 3
@@ -247,7 +247,7 @@ class Sizes(Case):
             self.assertIn("e 1.0 KB, f 1.0 KB", question.text)
             self.assertIn("maintain-backups --always keep-newest-3-and-7-days", question.text)
             self.assertTrue(all(p.exists() for p in (*new, *old)))
-            policy.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
+            local_config.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
             [check] = [p for p in storage.sizes(self.repos) if p.step == storage.BACKUP_STEP]
             self.assertEqual((True, False, "2 old backup(s) (2.0 KB): e, f"), (check.fixable, check.fixed, check.text))
             self.assertTrue(all(p.exists() for p in (*new, *old)))

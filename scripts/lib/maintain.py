@@ -26,7 +26,7 @@ from pathlib import Path
 
 from lib.cli import MIN_PYTHON, newer_python, python_version
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
-from lib import local_config, policy
+from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
 
@@ -168,7 +168,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
-        rule = policy.standing("maintain-branches")
+        rule = local_config.standing("maintain-branches")
         open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
         waiting = sorted(n for n in stale if open_now is not None and (m := placement.STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed

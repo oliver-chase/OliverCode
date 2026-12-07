@@ -1,4 +1,4 @@
-"""Reads what the desktop app and the process table say about a chat, for the commands that name one (#1613).
+"""Reads what a process is doing, from the process table and transcript rows (#1613).
 
 `track_agents` keeps the background agents a transcript still runs,
 which the helper guard counts. `table`, `commands` and `tree` list the live processes and what runs under a process, and `work` says which process does real
@@ -73,7 +73,7 @@ def tree(roots: set[int], rows: dict) -> set[int]:
     return pids - {os.getpid()}
 
 
-def work(program: str, command: str, npm_names: set[str] = frozenset()) -> str:
+def work(program: str, command: str) -> str:
     """What real work a process is, '' for none: judged by the program it runs. The text of an inline shell or Python command is never read, so a loop that
     waits for a validation is not one."""
     if "/" in program and f"{command} ".startswith(f"{program} "):  # a program path can hold a space
@@ -102,7 +102,7 @@ def work(program: str, command: str, npm_names: set[str] = frozenset()) -> str:
         if base in RUNNERS or re.fullmatch(r"test_.+\.py|.+_test\.py", base):
             return f"the test runner {base}"
         script = after[1:] if after[:1] == ["run"] else after
-        if base in PACKAGE_TOOLS and script and (CHECK_NAMES.fullmatch(script[0]) or script[0] in npm_names):
+        if base in PACKAGE_TOOLS and script and CHECK_NAMES.fullmatch(script[0]):
             return f"{base} {script[0]}"
         if base in ("go", "cargo", "swift", "make") and after[:1] and CHECK_NAMES.fullmatch(after[0]):
             return f"{base} {after[0]}"

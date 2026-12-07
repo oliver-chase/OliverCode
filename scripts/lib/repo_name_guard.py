@@ -45,9 +45,9 @@ def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[t
     return found
 
 
-def refusal(text: str, names: list[str] | None = None, root: Path = ROOT) -> str:
+def refusal(text: str, names: list[str] | None = None) -> str:
     """The refusal text for `text`, or "" when it names no other repo. The message never prints the name it found."""
-    found = hits(text, names, root)
+    found = hits(text, names)
     if not found:
         return ""
     lines = ", ".join(str(n) for n, _ in found[:10])

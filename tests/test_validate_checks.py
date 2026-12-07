@@ -50,13 +50,13 @@ class CheckRepo(ScratchCheck):
             ("archive/old.md", "# Old\n", "archive/old.md"),  # a tracked archive directory
             ("notes.md", "Status: SUPERSEDED\n\nOld text.\n", "notes.md"),  # a file that marks itself historical
             ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
-            ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module no test mentions
+            ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module a test names only as a bare word (#2388)
         )
         for rel, text, named in cases:
             with self.subTest(rel=rel):
                 self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
                 self.add(rel, text)
-                self.add("tests/test_other.py", "import unittest\n")
+                self.add("tests/test_other.py", "import unittest\norphan = 1\n")
                 result = self.run_check()
                 self.assertEqual(1, result.returncode)
                 self.assertIn(named, result.stdout)
@@ -69,9 +69,12 @@ class CheckRepo(ScratchCheck):
         self.assertNotIn("big.test.ts", out)
 
     def test_a_lib_module_a_test_mentions_passes(self):
-        self.add("scripts/lib/covered.py", "X = 1\n")
-        self.add("tests/test_covered.py", "import covered\n")
-        self.assertEqual(0, self.run_check().returncode)
+        for mention in ("import covered\n", "SOURCE = 'covered.py'\n"):  # an import or the file name (#2388)
+            with self.subTest(mention=mention):
+                self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
+                self.add("scripts/lib/covered.py", "X = 1\n")
+                self.add("tests/test_covered.py", mention)
+                self.assertEqual(0, self.run_check().returncode)
 
 
 class UnknownOption(unittest.TestCase):

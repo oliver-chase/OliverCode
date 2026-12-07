@@ -17,7 +17,7 @@ import test_drain  # noqa: E402  its fake drain and the helpers of the judging t
 import test_headsdown  # noqa: E402  its fake heads down run
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_headsdown, cmd_owner, cmd_status, maintain, policy, settle_stopped  # noqa: E402
+from lib import cmd_headsdown, cmd_owner, cmd_status, local_config, maintain, policy, settle_stopped  # noqa: E402
 from lib.health_checks import stale_hook_text  # noqa: E402
 
 
@@ -171,7 +171,7 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.assertIn("Refused", out)
             self.assertFalse(saved.exists())
             self.assertEqual(0, self.run_cmd("done", "2", "--always", "discard-after-snapshot")[0])
-            self.assertEqual("discard-after-snapshot", policy.standing("maintain-branches")["action"])
+            self.assertEqual("discard-after-snapshot", local_config.standing("maintain-branches")["action"])
         rules = json.loads(saved.read_text())["standing"]
         self.assertNotIn("standing", policy.DEFAULT)
         self.assertEqual([{"kind": "maintain-branches", "action": "discard-after-snapshot", "date": rules[0]["date"]}], rules)

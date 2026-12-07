@@ -205,9 +205,9 @@ def command_owner(argv: list[str]) -> int:
             print(f"No open owner step #{target}." if target.isdigit() else f"No open owner step of kind {target}.")
             return 1
         if always := parsed[0].get("--always"):  # the answer becomes a standing rule for the kind, e.g. "maintain branches:" is maintain-branches (#2008)
-            from lib import policy
+            from lib import local_config
             try:
-                policy.add_standing(kind(found[0]), always, _now().date().isoformat())
+                local_config.add_standing(kind(found[0]), always, _now().date().isoformat())
             except ValueError as exc:
                 print(f"Refused: {exc}. Nothing was written.")
                 return 1

@@ -15,10 +15,10 @@ class Work(unittest.TestCase):
                                  ("/opt/Python", "/opt/Python -c import time  # pytest"), ("grep", "grep -r validate.sh ."),
                                  ("/opt/Python", "/opt/Python /oc/scripts/olivercode watch shop"), ("node", "node /x/server.mjs mcp")):
             self.assertEqual("", session_reap.work(program, command), command)
-        for program, command in (("node", "node /w/node_modules/.bin/jest"), ("pnpm", "pnpm test"), ("npm run ci", "npm run ci"),
+        for program, command in (("node", "node /w/node_modules/.bin/jest"), ("pnpm", "pnpm test"),
                                  ("/usr/bin/make", "/usr/bin/make check"), ("claude", "claude -p build"),
                                  ("/opt/Python", "/opt/Python tests/test_a.py"), ("/bin/sh", "/bin/sh ./scripts/run-tests.sh")):
-            self.assertTrue(session_reap.work(program, command, {"ci"}), command)
+            self.assertTrue(session_reap.work(program, command), command)
 
 
 if __name__ == "__main__":

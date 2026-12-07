@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 import unittest
@@ -138,7 +139,8 @@ class TestHelperGuard(unittest.TestCase):
     def test_install_matches_the_agent_tool_and_the_refusal_is_no_commit_gate(self):
         groups = claude_settings.merge({})["hooks"]["PreToolUse"]
         self.assertTrue(any("Agent" in g["matcher"].split("|") and "pretool_guard.py" in g["hooks"][0]["command"] for g in groups))
-        self.assertIn("helper_guard", policy.NON_COMMIT_GATES)
+        guard = (REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py").read_text(encoding="utf-8")
+        self.assertLessEqual(set(re.findall(r'_(?:deny|found)\(found, "(\w+)"', guard)), policy.NON_COMMIT_GATES)
 
 
 if __name__ == "__main__":

@@ -120,7 +120,7 @@ def quality(dir_: str) -> int:
         for module in sorted(lib.glob("*.py")):
             if module.stem == "__init__":
                 continue
-            if not re.search(rf"(^|[^A-Za-z0-9_]){re.escape(module.stem)}([^A-Za-z0-9_]|$)", corpus, re.M):
+            if not re.search(rf"lib[./]{re.escape(module.stem)}\b|import [^\n]*\b{re.escape(module.stem)}\b|\b{re.escape(module.stem)}\.py\b", corpus):
                 print(f"  [FAIL] no test file mentions scripts/lib/{module.stem}.py")
                 issues += 1
     if issues:

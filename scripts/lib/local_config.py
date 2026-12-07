@@ -131,6 +131,26 @@ def setting(key: str):
     return settings().get(key)
 
 
+STANDING_ACTIONS = ("discard-after-snapshot", "keep-newest-3-and-7-days")
+
+
+def standing(kind: str) -> dict | None:
+    """The owner's standing rule for a kind of queue line ({"kind", "action", "date"}), or None. It is read from this machine's
+    local settings, so setting one leaves the checkout clean (#2008, #2156)."""
+    rules = setting("standing")
+    return next((r for r in rules if isinstance(r, dict) and r.get("kind") == kind), None) if isinstance(rules, list) else None
+
+
+def add_standing(kind: str, action: str, date: str) -> None:
+    """Save the rule in this machine's local settings, replacing an earlier rule of the kind.
+    Ending a rule is editing that section by hand."""
+    if action not in STANDING_ACTIONS:
+        raise ValueError(f"a standing action is one of {', '.join(STANDING_ACTIONS)}")
+    rules = setting("standing")
+    kept = [r for r in rules if isinstance(r, dict) and r.get("kind") != kind] if isinstance(rules, list) else []
+    save_local({"standing": kept + [{"kind": kind, "action": action, "date": date}]})
+
+
 def add_allow_rules() -> bool:
     """False only when the owner saved addAllowRules as false, so install keeps the session allow rules out (#1704). Any other value adds them."""
     return setting("addAllowRules") is not False

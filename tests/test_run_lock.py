@@ -24,7 +24,7 @@ class LockCase(HomeCase):
         self.alive = {111: True, 222: True}
 
     def acquire(self, who, pid, now=NOW, want=None):
-        return run_lock.acquire("o/r", who, now, page="/h/status.md", want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
+        return run_lock.acquire("o/r", who, now, want=want, pid=pid, alive=lambda p: self.alive.get(p, False))
 
 
 class TestRunLock(LockCase):
@@ -41,7 +41,7 @@ class TestRunLock(LockCase):
         held, taken, _ = self.acquire("dispatch 77", 222, NOW + 10, want=[77])
         self.assertEqual((111, [77], {}), (held["pid"], held["queue"], taken))
         text = run_lock.describe(held, NOW + 10)
-        for part in ("drain r", "process 111", "building #42", "/h/status.md"):
+        for part in ("drain r", "process 111", "building #42"):
             self.assertIn(part, text)
         self.assertEqual([77], run_lock.release("o/r", 111))
         self.assertEqual([], run_lock.release("o/r", 111))
@@ -59,10 +59,10 @@ class TestRunLock(LockCase):
 
     def test_a_record_with_no_pid_reads_as_dead_and_a_live_pid_refuses(self):  # #2053, real pid_alive
         run_lock._write(run_lock.path("o/r"), {"who": "corrupt", "beat": NOW})
-        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, page="/h/status.md", pid=222)
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, pid=222)
         self.assertEqual(({}, "corrupt"), (held, taken["who"]))
         run_lock._write(run_lock.path("o/r"), {"pid": os.getpid(), "who": "live", "beat": NOW})
-        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, page="/h/status.md", pid=222)
+        held, taken, _ = run_lock.acquire("o/r", "drain r", NOW, pid=222)
         self.assertEqual((os.getpid(), {}), (held["pid"], taken))
 
     def test_a_beat_keeps_the_lock_live_and_a_displaced_holder_cannot_rewrite_it(self):

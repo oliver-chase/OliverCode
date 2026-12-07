@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, scratch_repo, ship_earlier_runner, temp_dir
-from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, policy, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -333,9 +333,9 @@ class TestBranches(Base):
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.root / "local.json")}), mock.patch.object(maintain.agent_loop, "append_run_log") as log, \
                 mock.patch.object(maintain, "_open_story_numbers", return_value=set()):
             self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)))  # closed but parked under 14 days
-            policy.add_standing("maintain-placement", "discard-after-snapshot", "2026-12-03")
+            local_config.add_standing("maintain-placement", "discard-after-snapshot", "2026-12-03")
             self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # no rule for this kind of branch yet
-            policy.add_standing("maintain-branches", "discard-after-snapshot", "2026-12-03")
+            local_config.add_standing("maintain-branches", "discard-after-snapshot", "2026-12-03")
             self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
         self.assertEqual(["main"], git(repo, "branch", "--format=%(refname:short)").stdout.split())
         self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/story/7").stdout.strip())

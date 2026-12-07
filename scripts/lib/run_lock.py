@@ -87,7 +87,7 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     return total
 
 
-def acquire(slug: str, who: str, now: float, page: str = "", want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
+def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid: int | None = None, alive=None) -> tuple[dict, dict, str]:
     """Take the repo's lock. Returns (held, taken, why): `held` is the live holder's record when another run holds it, and then `want` is appended to its queue
     and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, '')."""
     pid = pid or os.getpid()
@@ -98,7 +98,7 @@ def acquire(slug: str, who: str, now: float, page: str = "", want: list[int] | N
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
             _write(target, rec)
             return rec, {}, ""
-        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": [], "page": page})
+        _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [], "queue": []})
         return {}, (rec if rec else {}), (why if rec else "")
 
 
@@ -130,11 +130,11 @@ def release(slug: str, pid: int) -> list[int]:
 
 
 def describe(rec: dict, now: float) -> str:
-    """Who holds the run, since when, what it is building and where to watch it."""
+    """Who holds the run, since when and what it is building."""
     since = time.strftime("%H:%M", time.localtime(float(rec.get("since", now))))
     building = ", ".join(f"#{n}" for n in rec.get("building") or [])
     return (f"{rec.get('who', 'A run')} (process {rec.get('pid')}) holds the run since {since}, "
-            f"{'building ' + building if building else 'building nothing yet'}." + (f" Status page: {rec['page']}" if rec.get("page") else ""))
+            f"{'building ' + building if building else 'building nothing yet'}.")
 
 
 class Heartbeat:
