@@ -145,6 +145,26 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True):
     return path
 
 
+def refusing_git(verb, code, stderr):
+    """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))  # lib.* is importable only once scripts/ is on the path, as in run_install
+    from lib import gitfiles
+    real = gitfiles.run
+
+    def run(repo, *args, **kwargs):
+        if args[:1] == (verb,):
+            return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
+        return real(repo, *args, **kwargs)
+
+    return mock.patch.object(gitfiles, "run", run)
+
+
+def tree_bytes(repo, git=False):
+    """Every file in the checkout at REPO with its bytes; the files under .git too when GIT is set."""
+    return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*")
+            if p.is_file() and (git or ".git" not in p.relative_to(repo).parts)}
+
+
 def ship_earlier_runner(oc, current, text):
     """Give the fake OliverCode a history holding TEXT as an earlier runner and CURRENT as its copy (#1645)."""
     path = oc / "scripts" / "lib" / "smoke_runner.py"

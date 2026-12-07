@@ -12,3 +12,19 @@ class TestFailureLog(Base):
         lines = path.read_text().splitlines()
         self.assertEqual(failure_log.KEEP_LINES, len(lines))
         self.assertIn("Secrets", lines[-1])
+
+    def test_a_finding_that_trims_a_long_failure_log_keeps_the_cut_lines_in_backups(self):
+        log = self.home / "failures.log"
+        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
+        log.write_text("".join(lines))
+        failure_log.trim(log, keep=3)
+        self.assertEqual(lines[-3:], log.read_text().splitlines(keepends=True))
+        self.assertEqual(["".join(lines[:-3])], [p.read_text() for p in (self.home / "backups").iterdir()])
+
+    def test_a_trim_whose_cut_lines_cannot_be_kept_leaves_the_log_whole(self):
+        log = self.home / "failures.log"
+        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
+        log.write_text("".join(lines))
+        (self.home / "backups").write_text("not a folder")
+        failure_log.trim(log, keep=3)
+        self.assertEqual("".join(lines), log.read_text())

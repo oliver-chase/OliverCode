@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, quiet, scratch_repo, ship_earlier_runner, temp_dir
-from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, gitfiles, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, temp_dir, tree_bytes
+from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -25,18 +25,6 @@ def committed_repo(path):
     (repo / "a.txt").write_text("a")
     git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
     return repo
-
-
-def refusing_git(verb, code, stderr):
-    """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
-    real = gitfiles.run
-
-    def run(repo, *args, **kwargs):
-        if args[:1] == (verb,):
-            return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
-        return real(repo, *args, **kwargs)
-
-    return mock.patch.object(gitfiles, "run", run)
 
 
 def started(test, patch):
@@ -585,7 +573,7 @@ class RepoRepairCase(Base):
         return git(repo, "rev-parse", "HEAD").stdout.strip()
 
     def files(self, repo):
-        return {str(p.relative_to(repo)): p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts}
+        return tree_bytes(repo)
 
     def checked_unchanged(self, fix=True):
         """Run the repair check, which must leave the clone's head and files where they were; returns its problems."""
@@ -1242,22 +1230,6 @@ class TestStateFolder(Base):
         self.assertEqual(1, len(found))
         self.assertFalse(found[0].fixed)
         self.assertEqual(text, log.read_text())
-
-    def test_a_finding_that_trims_a_long_failure_log_keeps_the_cut_lines_in_backups(self):
-        log = self.home / "failures.log"
-        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
-        log.write_text("".join(lines))
-        failure_log.trim(log, keep=3)
-        self.assertEqual(lines[-3:], log.read_text().splitlines(keepends=True))
-        self.assertEqual(["".join(lines[:-3])], [p.read_text() for p in (self.home / "backups").iterdir()])
-
-    def test_a_trim_whose_cut_lines_cannot_be_kept_leaves_the_log_whole(self):
-        log = self.home / "failures.log"
-        lines = [f"2026-11-01T00:00:0{n}Z\trepo\tgate\twhy {n}\n" for n in range(7)]
-        log.write_text("".join(lines))
-        (self.home / "backups").write_text("not a folder")
-        failure_log.trim(log, keep=3)
-        self.assertEqual("".join(lines), log.read_text())
 
     def test_a_log_written_within_the_last_hour_is_left_and_a_clean_home_reports_nothing(self):
         log = self.home / "maintenance.log"
