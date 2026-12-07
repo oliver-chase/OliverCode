@@ -532,18 +532,13 @@ class TestGroom(unittest.TestCase):
     def test_a_failed_groom_changes_nothing(self):
         io = GroomIo(test_drain.issue(1, "Priority: P2."))
         for label, reply, may in (("no verdict", "I would move #1", True), ("usage limit", None, True),
-                                  ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False)):
+                                  ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False),
+                                  ("private repo", "VERDICT: groom\nMOVE: #1 to P1 | see secretproj", True)):
             with self.subTest(label):
                 self.repo.pop("groom", None)
                 self.reply = reply
                 self.groom(io, may=may)
                 self.assertEqual(([], []), (io.writes, io.cards))
-
-    def test_a_reply_that_names_a_private_repo_writes_and_queues_nothing(self):
-        io = GroomIo(test_drain.issue(1, "Priority: P2."))
-        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | see secretproj"
-        self.groom(io)
-        self.assertEqual(([], []), (io.writes, io.cards))
 
     def test_a_sweep_that_fails_is_none_and_one_with_findings_lists_them(self):
         with mock.patch.object(settle_stopped.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "gh failed")):
