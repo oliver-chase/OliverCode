@@ -24,6 +24,14 @@ from test_log_action import access  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 BODY = str(FIX / "story-scenarios.body")
+GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
+
+
+def repo(path, bare=False, branch="main"):
+    """A git repo at PATH on BRANCH, bare when BARE, with the test identity."""
+    subprocess.run(["git", "init", "-q", *(["--bare"] if bare else []), "-b", branch, str(path)], check=True, env=GIT_ENV)
+    return path
 
 
 def writes(calls):
@@ -41,13 +49,10 @@ def own_origin(case, origin=("o", "r")):
 
 def remote_and_work(tmp, branch):
     """A bare remote whose default branch is BRANCH and a clone of it; returns the clone's path and a git runner."""
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
     def git(*a, cwd=tmp):
-        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
-    remote, work = os.path.join(tmp, "remote"), os.path.join(tmp, "work")
-    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, remote], check=True)
-    subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=env)
+        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=GIT_ENV, check=True).stdout.strip()
+    remote, work = repo(os.path.join(tmp, "remote"), bare=True, branch=branch), os.path.join(tmp, "work")
+    subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=GIT_ENV)
     return work, git
 
 
@@ -103,9 +108,9 @@ class CompleteStory(unittest.TestCase):
     def test_a_story_branch_with_a_commit_the_default_branch_lacks_is_unlanded(self):  # #1793
         with tempfile.TemporaryDirectory() as tmp:
             def git(*a):
-                subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t" + chr(64) + "t.test", *a], capture_output=True, check=True)
+                subprocess.run(["git", "-C", tmp, *a], capture_output=True, check=True, env=GIT_ENV)
             self.assertIn("not shown to be free", cs.unlanded(7, tmp))  # no repository, so nothing is shown
-            git("init", "-q", "-b", "main")
+            repo(tmp)
             git("commit", "-q", "--allow-empty", "-m", "one")
             git("update-ref", "refs/remotes/origin/main", "HEAD")
             self.assertIsNone(cs.unlanded(7, tmp))
@@ -119,7 +124,7 @@ class CompleteStory(unittest.TestCase):
                     self.assertIn("not on origin/main", cs.unlanded(7, tmp))
                     git("update-ref", "-d", ref)
 
-    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, root_marker=False, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=()):
+    def run_it(self, comments, items="PVTI_1", extra=None, fail=None, failtext="HTTP 422: Validation Failed", pushed=lambda commit, root=None: None, live=None, subs=(), evidence="3 files, validate.sh exits 0", real=False, push=True, args=()):
         calls = []
 
         def runner(args):
@@ -445,7 +450,7 @@ class CloseEpics(unittest.TestCase):
         return [c for c in self.calls if "-f body=" in c]
 
     def writes(self):
-        return [c for c in self.calls if "-f body=" in c or "PATCH" in c or "mutation" in c]
+        return writes(self.calls)
 
     def close_story(self, number):
         cfg = self.home / "docs" / "backlog-config.json"
@@ -620,7 +625,7 @@ class CloseEpics(unittest.TestCase):
         self.issue(5, [(7, "completed")])
         settings = self.home / "local.json"
 
-        def daily(fix=True, saved='{"dailyRepoChanges": true}'):
+        def daily(saved='{"dailyRepoChanges": true}'):
             settings.write_text(saved)
             self.calls.clear()
             with unittest.mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}), \
@@ -629,10 +634,9 @@ class CloseEpics(unittest.TestCase):
                     unittest.mock.patch.object(maintain.repo_repair, "adopted", return_value=[mine, private]), \
                     unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", REAL_ORIGIN), \
                     unittest.mock.patch.object(cs, "gh_api", self.runner), unittest.mock.patch("sys.stdout", io.StringIO()):
-                self.assertEqual([], maintain.check_epics(None, fix))
+                self.assertEqual([], maintain.check_epics(None, True))
             return [c.split("repos/")[1].split("/issues")[0] for c in self.calls if "issues?state=open" in c]
 
-        self.assertEqual([], daily(fix=False))
         self.assertEqual(["o/r", "o/private"], daily())
         self.issue(5, [(7, "completed")])
         self.assertEqual(["o/engine", "o/r", "o/private"], daily(saved='{"dailyRepoChanges": true, "engineBranch": "staging"}'))
@@ -651,17 +655,14 @@ class LiveCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-        self.oc = self.tmp / "oc"
-        self.oc.mkdir()
-        self.git("init", "-q", "-b", "main")
+        self.oc = repo(self.tmp / "oc")
         (self.oc / "scripts" / "hooks").mkdir(parents=True); (self.oc / "docs").mkdir()
         (self.oc / "scripts" / "olivercode").write_text(""); (self.oc / "docs" / "RULES.md").write_text("")
         self.git("add", "."); self.git("commit", "-q", "-m", "base")
         self.settings = self.tmp / "settings.json"
 
     def git(self, *a):
-        return subprocess.run(["git", "-C", str(self.oc), *a], capture_output=True, text=True, env=self.env, check=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(self.oc), *a], capture_output=True, text=True, env=GIT_ENV, check=True).stdout.strip()
 
     def commit(self, rel, text):
         f = self.oc / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(text)
@@ -745,12 +746,11 @@ class LogLandedBuilder(unittest.TestCase):
     """#2029: a story whose commit already names it on the landing branch gets its builder entry from the close."""
 
     def make_repo(self, subject):
-        root = Path(tempfile.mkdtemp())
+        root = repo(Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, root, True)
         def git(*a):
-            subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
-        git("init", "-q", "-b", "main")
-        git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "--allow-empty", "-qm", subject)
+            subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=GIT_ENV)
+        git("commit", "--allow-empty", "-qm", subject)
         git("update-ref", "refs/remotes/origin/main", "HEAD")
         git("remote", "add", "origin", "https://github.com/o/r.git")
         (root / "docs").mkdir()

@@ -26,11 +26,6 @@ def fixture(name):
     return fields
 
 
-def saved(name, folder):
-    path = Path(folder) / f"{name}.json"
-    path.write_text(json.dumps(fixture(name)), encoding="utf-8")
-    return str(path)
-
 
 def check(fields):
     return kb.check_baseline(fields, kb.load_baseline())
@@ -75,7 +70,7 @@ class Baseline(unittest.TestCase):
         self.assertTrue(any("Priority: missing option P2" in p for p in problems))
 
     def test_a_status_field_of_the_wrong_type_is_reported(self):
-        fields = copy.deepcopy(fixture("board-correct"))
+        fields = fixture("board-correct")
         next(f for f in fields["fields"] if f["name"] == "Status")["type"] = "ProjectV2Field"
         self.assertTrue(any("no single-select Status" in p for p in check(fields)))
 
@@ -114,12 +109,14 @@ class Command(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "backlog-config.json"
             config.write_text((HERE / "fixtures" / "backlog-config.json").read_text(encoding="utf-8"), encoding="utf-8")
+            fields = Path(tmp) / "board-no-qa-lane.json"
+            fields.write_text(json.dumps(fixture("board-no-qa-lane")), encoding="utf-8")
             stub = Path(tmp) / "gh"
             stub.write_text(f"#!/bin/sh\ntouch '{tmp}/gh-was-called'\nexit 1\n")
             stub.chmod(0o755)
             result = subprocess.run(
                 [sys.executable, str(HERE / "check_board_hygiene.py"), "--config", str(config),
-                 "--verify-baseline", "--fields-file", saved("board-no-qa-lane", tmp)],
+                 "--verify-baseline", "--fields-file", str(fields)],
                 capture_output=True, text=True, env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
             self.assertFalse((Path(tmp) / "gh-was-called").exists())
         self.assertEqual(1, result.returncode, result.stderr)

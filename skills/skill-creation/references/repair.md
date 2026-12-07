@@ -15,7 +15,7 @@ python3 "$OC/skills/audit/scripts/portability.py" --skills <folder>
 python3 "$OC/skills/audit/scripts/check_skill_structure.py" --baseline <folder>
 ```
 
-`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs. The checker's scope is set out in `SKILL.md`, and it reports each cache folder. Record the count of rows per rule. This is the before number.
+`$OC` is the OliverCode checkout, which the first lines of `~/.claude/CLAUDE.md` resolve. Any `python3` from 3.9 on runs both. The scan prints each blocker as a row with the fix it needs, and it reports each cache folder. The checker's scope is set out in `SKILL.md`. Record the count of rows per rule. This is the before number.
 
 ## 3. Read the judgment rules
 
@@ -24,7 +24,7 @@ Read `SKILL.md`, each reference, each script and each config in the folder again
 - Rule 3: a value asked for twice in one chat, or context that must last between sessions and has no named home, or a home that setup does not create or a run does not read first
 - Rule 12, the setup mode, which the rule in `SKILL.md` sets out
 - Rules 4, 7, 9, 10, 11, 13, 14, 18, 19 and 20
-- Rule 15, the parts the checker does not run, which the rule in `SKILL.md` lists
+- Rule 15, the parts the checker does not run: a third-person description, one default in place of a menu, one term per idea, and a checkable end on each step
 - What the scan cannot judge: the list in step 3 of `SKILL.md`
 
 A gap needs the file and line that show it, and a rule with no evidence has no gap. When a pass is read only, rule 10's remove-the-guard test cannot run: mark that rule `unknown` with the reason "not run", and run the test in step 6 for each test the repair adds.

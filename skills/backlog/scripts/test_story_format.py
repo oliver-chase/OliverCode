@@ -22,10 +22,6 @@ def body(name):
     return (HERE / "fixtures" / name).read_text(encoding="utf-8")
 
 
-def parts(name, kind=None):
-    return [p for p, _ in sf.check_body(body(name), kind)]
-
-
 def parts_of(text, **flags):
     return [p for p, _ in sf.check_body(text, **flags)]
 
@@ -172,8 +168,10 @@ class StorySize(unittest.TestCase):
         [(part, _)] = sf.check_body(alone)
         self.assertEqual('Removes tests entry "test_a_thing" has no file', part)
 
-    def test_the_removes_check_splits_entries_as_the_land_gate_does(self):
+    def test_the_format_check_shares_the_land_gate_intake_module(self):
         self.assertIs(sf.intake, intake)
+
+    def test_the_removes_check_splits_entries_as_the_land_gate_does(self):
         line = ("**Removes tests:** `tests/test_x.py::test_a`, bare_name, (tests/test_x.py::test_b), "
                 "tests/test_x.py::Thing::test_a\nFiles area: tests/test_x.py")
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
@@ -252,7 +250,7 @@ class DeletesLine(unittest.TestCase):
         for line in ("Deletes: the old status table and its reader.", "Deletes: nothing, because the view is new."):
             self.assertEqual([], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
 
-    def test_a_replacing_story_with_no_or_a_bare_deletes_line_is_named_and_exits_1(self):
+    def test_a_replacing_story_with_no_or_a_bare_deletes_line_is_named(self):
         for line in ("", "Deletes: nothing.", "Deletes:"):
             self.assertEqual(["Deletes line"], parts_of(self.replacing() + f"\n{line}\n", fit=True), line)
 
@@ -316,21 +314,21 @@ class StoryFormat(unittest.TestCase):
         self.assertIn("Existing coverage checked:", problems[0][1])
 
     def test_an_epic_needs_no_coverage_line(self):
-        self.assertNotIn("Existing coverage checked line", parts("epic-good.body"))
+        self.assertNotIn("Existing coverage checked line", parts_of(body("epic-good.body")))
 
     def test_a_story_without_an_epic_link_is_rejected(self):
-        self.assertEqual(["Epic link"], parts("story-no-epic.body"))
+        self.assertEqual(["Epic link"], parts_of(body("story-no-epic.body")))
 
     def test_a_missing_story_sentence_is_rejected(self):
-        self.assertEqual(["User story sentence"], parts("story-no-sentence.body"))
+        self.assertEqual(["User story sentence"], parts_of(body("story-no-sentence.body")))
 
     def test_invalid_priority_and_size_are_rejected(self):
-        found = parts("story-bad-values.body")
+        found = parts_of(body("story-bad-values.body"))
         self.assertEqual(2, len(found))
         self.assertTrue(found[0].startswith("Priority") and found[1].startswith("Size"))
 
     def test_a_scenario_missing_then_is_rejected(self):
-        self.assertIn("lacks Then", parts("story-incomplete-scenario.body")[0])
+        self.assertIn("lacks Then", parts_of(body("story-incomplete-scenario.body"))[0])
 
     def test_steps_out_of_order_are_rejected(self):
         swapped = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",
@@ -338,7 +336,7 @@ class StoryFormat(unittest.TestCase):
         self.assertTrue(any("out of order" in p for p, _ in sf.check_body(swapped)))
 
     def test_work_type_must_match_the_kind(self):
-        self.assertTrue(any("checked as a story" in p for p in parts("epic-good.body", "story")))
+        self.assertTrue(any("checked as a story" in p for p in parts_of(body("epic-good.body"), kind="story")))
 
     def test_an_unfilled_placeholder_is_rejected(self):
         found = [p for p, _ in sf.check_body(body("story-good.body") + "\nSee <the plan>")]
@@ -346,8 +344,9 @@ class StoryFormat(unittest.TestCase):
 
     def test_a_story_with_no_blocker_line_fails_and_prints_the_fix(self):
         """A story is one session of work: it names what must land first, or says none."""
-        self.assertEqual(["Blocked by line"], [p for p, _ in sf.check_body(body("story-good.body"), blocker=True)])
-        self.assertIn("Blocked by: none.", sf.check_body(body("story-good.body"), blocker=True)[0][1])
+        [(part, fix)] = sf.check_body(body("story-good.body"), blocker=True)
+        self.assertEqual("Blocked by line", part)
+        self.assertIn("Blocked by: none.", fix)
         good = with_blocker(body("story-good.body"))
         for blocker in ("#1067", "o/r#1067"):
             self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", f"Blocked by: {blocker}"), blocker=True), blocker)

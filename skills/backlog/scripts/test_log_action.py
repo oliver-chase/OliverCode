@@ -21,6 +21,7 @@ import log_action as la  # noqa: E402
 
 ARGS = ["--repo", "o/r", "--story", "53", "--agent", "builder-1", "--role", "builder",
         "--commit", "abc1234", "--files", "4", "--result", "tests pass"]
+BUILDER_ARGS = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
 
 
 def access(args, push=True):
@@ -128,20 +129,18 @@ class LogAction(unittest.TestCase):
             self.assertIn("does not name #5", la.commit_names_story(other, 5, tmp))
             self.assertIn("does not name #5", la.commit_names_story(mine, 55, tmp))
             self.assertIsNone(la.commit_names_story(mine, 5, tmp))
-        argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         out, err = io.StringIO(), io.StringIO()
-        code = la.main(argv, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
+        code = la.main(BUILDER_ARGS, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
         self.assertEqual(2, code)
         self.assertIn("does not name #5", err.getvalue())
 
     def test_a_builder_entry_for_an_unpushed_commit_is_refused_and_a_pushed_one_posts(self):
-        argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         posted = []
         runner = lambda a: access(a) or (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
-        code, _, err = run(argv, runner, pushed=lambda commit, root: f"commit {commit} is not on origin/main; push it first")
+        code, _, err = run(BUILDER_ARGS, runner, pushed=lambda commit, root: f"commit {commit} is not on origin/main; push it first")
         self.assertEqual((2, []), (code, posted))
         self.assertIn("not on origin/main", err)
-        self.assertEqual(0, run(argv, runner)[0])
+        self.assertEqual(0, run(BUILDER_ARGS, runner)[0])
         self.assertEqual(1, len(posted))
 
     def test_an_olivercode_comment_naming_another_repo_is_refused_before_the_post(self):
