@@ -1,25 +1,22 @@
 # OliverCode
 
-OliverCode is a harness for Claude Code. An agent is the model plus its harness. OliverCode drives Claude Code headless, through the owner's signed-in subscription, with no API key and no per-token billing, and wraps each run in rounds that run the repo's own validation and feed failures back. It adds the shared instructions, skills, commit gates and checks for your repos and every session.
+OliverCode is a harness for Claude Code. It runs Claude Code headless on your signed-in subscription, with no API key and no per-token billing, and each run ends with the repo's own validation. It gives every project the same shared instructions, skills, commit gates and repository checks, and each project keeps its own code and configuration.
 
-Every project gets the same rules, skills, templates and repository checks, and keeps its own code and local configuration.
+## How work runs
 
-What the harness covers today:
+You say what you want in one thread, and each request becomes a story on the repo's board. Keep a story small and name its files. Closing a story sets its card to Complete, and for issues opened or closed on GitHub, the board workflows in [the setup guide](docs/SETUP.md#board-workflows-are-set-at-install) keep the board current.
 
-- `olivercode drain` and `olivercode land`: a repo's open stories worked in priority order, each rebased, validated and pushed to main
-- Heads down: `olivercode drain` with hours works one or more repos for that long or until they are empty, under a spending cap
-- Shared instructions, voice and design standards, and skills that install into `~/.claude`
-- Commit and push gates that refuse unsafe or incomplete work, with a health check that the gates still run in OliverCode and each adopted repo
-- Machine health and placement checks, plus scheduled jobs that report on boards with no model call
-- A GitHub budget that every session shares
+`olivercode drain REPO` works a repo's open stories in priority order. For each one, a script with no model picks the story, sets up a clean worktree and picks the model for the story's size. A fresh headless Claude session builds it, commits, and stops. The runner then validates the commit, lands it on the repo's release branch, logs the story and closes it. A fresh reviewer checks medium and larger changes against the story. `olivercode watch` shows what is building and what has landed. The release branch and how a release is cut are in [docs/VERSIONING.md](docs/VERSIONING.md).
 
-Also in place: a check that policy cannot turn off silently. Failures are reported. Bug intake and a drain's failing base file a story; no failure becomes a gate or an issue edit by itself. Fresh-clone portability, second-device sync and honest token counts are tracked on the backlog.
+A drain stops starting work after 100 US dollars of spend at API prices, or the cap you set, and waits for your word. For heads down work, give a drain hours and the repos, and it works them in the order you name them. You can also say heads down in a chat, and the run asks its questions there. With no chat open, the questions wait in the owner queue and the report.
 
-## Install
+## What it guards
 
-Clone the public repository, or fork it on GitHub and clone your fork. For a copy with no history, run `python3 scripts/qa/leak_scan.py --release DIR` and use the single-commit copy it writes. Open the folder in Claude Code and say what you want, for example `Set this up for me.` Claude installs OliverCode, registers your repos and checks that the gates block.
+Commit gates refuse secrets, personal data and any change not tied to a story. Tool guards refuse unsafe commands, unsafe pushes and GitHub spend past the shared budget. Health checks confirm the gates still run in OliverCode and in each adopted repo. Failures are reported and never turned silently into a gate or an issue edit. You decide production deploys, payments, credentials and the rules files, and the runner leaves those to you. The gate list is in the table below.
 
-Manual install:
+## Install and use
+
+Clone the public repository, or fork it on GitHub and clone your fork. OliverCode runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer and `gh`.
 
 ```bash
 mkdir -p ~/Developer/Repos && cd ~/Developer/Repos
@@ -28,70 +25,13 @@ cd OliverCode
 python3 scripts/olivercode install
 ```
 
-The install command builds the commit hooks from `core/hooks/`, links `CLAUDE.md`, `VOICE.md`, `DESIGN.md` and skills into `~/.claude`, installs the Claude Code hooks, and preserves backups of files it replaces. It is safe to run again.
+Or say "Set this up for me." in Claude Code, and Claude installs OliverCode, registers your repos and checks that the gates block. The install command links `CLAUDE.md`, `VOICE.md`, `DESIGN.md` and the skills into `~/.claude`, and it backs up anything it replaces. It is safe to run again. It also links `CLAUDE.md` into every Claude Code session on the machine, and the agents it governs merge stories without asking, so read `CLAUDE.md` and [`docs/RULES.md`](docs/RULES.md) first. For a copy with no history, `python3 scripts/qa/leak_scan.py --release DIR` writes one.
 
-Install also links its `CLAUDE.md` into every Claude Code session on the machine, and the agents it governs build and merge a story's changes without asking. Read `CLAUDE.md` and `docs/RULES.md` before you install it.
+From a project folder, bootstrap adds the managed project files, and sync-hooks installs the current hooks in each repo that needs them. Discover lists your repos, and health checks the installation. Machine paths go in `olivercode.local.json`, which is gitignored, so copy the example file to start.
 
-Read [`docs/SETUP.md`](docs/SETUP.md) for machine setup, restoration, removal and troubleshooting.
+### Commands
 
-## How work runs
-
-You work in one thread, and you say what you want. Each request becomes a story on the repo's board. `olivercode drain REPO` builds a story in one fresh headless Claude session, in its own worktree. The builder commits and stops, and the runner validates the commit, lands it on main, logs the story and closes it. `olivercode watch` shows what is building and what lands. You decide production deploys, payments, credentials and the rules files, and the runner leaves those to you.
-
-A drain stops starting work once it has recorded 100 US dollars of spend at API prices, or the figure `--cap` names, and the next one waits for your word. To work heads down, give the drain command hours and one or more repos, such as `olivercode drain app website --hours 6`. The run takes the repos in the order you name them, and checks the `--goal` you give it once it ends, with one reviewer whose met, not met or unknown verdict and evidence the report gives. It starts each of those repos' drains itself, so a drain you start for one of them is refused until the run ends. `olivercode drain --stop` ends the run after the work in progress. Or say heads down in a chat, with a time, a spending cap, both or neither: it starts the run, asks you its questions there and records your answers. With no chat open, they wait in `olivercode owner list` and the report.
-
-## How it works, in plain terms
-
-Think of a professional kitchen. Claude Code is a talented chef who can cook anything. OliverCode is everything around the chef that makes a kitchen run: the order tickets, the recipe standards, the pass where every plate is checked and the health inspector. You are the owner. You say what you want, and you never stand at the stove.
-
-| In the kitchen | In OliverCode | What it does |
-|---|---|---|
-| You tell the front desk what you want | Your one thread | Turns each request into a written ticket |
-| The ticket rail | The board, one per repo | Each story says what done means and which files it touches |
-| The expediter, who calls tickets one at a time | The runner, a script with no model | Picks the next story, sets up a clean station and picks the cook |
-| A line cook with a clean station | The builder, one fresh headless session | Cooks one ticket and stops, carrying nothing over from the last one |
-| A junior cook for toast, a senior for the tasting menu | Model by story size | A smaller model for small stories and a larger one for the rest |
-| The pass, where every plate is checked | Validation | Runs every gate and test, and a failed plate goes back with only the failure noted |
-| A second cook tastes the complicated dishes | The reviewer | A fresh reader checks medium and larger changes against the ticket |
-| The plate goes out and the ticket is spiked | Land and close | One commit on main, the test output attached and the story closed by script |
-| The health code posted on the wall | Commit gates | No secrets, no personal data, and every change tied to a ticket |
-| The manager who stops a cook from doing something dangerous | Tool guards | Refuse unsafe commands, unsafe pushes and overspending GitHub |
-| The nightly close-down checklist | Scheduled jobs | Health, maintenance and board reports, with no model |
-| The recipe binder every cook follows | Rules, voice and design files | Loaded into every session |
-| The training manuals | Skills | How to audit, file a story, plan and diagnose a bug |
-
-Each ticket gets a cook who starts fresh and leaves when the plate goes out.
-
-## Using it well
-
-- Work in one thread per topic, and start a fresh one when it grows long
-- Never ask a thread for status. Run `olivercode watch`
-- Say what you want once and let the runner build it
-- Keep a story small and name its files
-- Never start a builder in a chat: `olivercode drain REPO` builds a board story without one
-- A long thread costs more on every message, because all of it is re-read
-
-## Use it in a project
-
-From a project directory:
-
-```bash
-python3 /path/to/OliverCode/scripts/olivercode bootstrap .
-python3 /path/to/OliverCode/scripts/olivercode discover --root /path/to/your/repos
-python3 /path/to/OliverCode/scripts/olivercode sync-hooks
-```
-
-`bootstrap` adds the managed project files, `discover` lists each repo with its rules file and `core.hooksPath`, and `sync-hooks` installs the current hooks in each private repo and each repo under `repoRoot` that holds `QUALITY_BASELINE.md`, and sets Git's `core.hooksPath` there. `install` sets it in OliverCode. The project declares its own validation command in its `CLAUDE.md` and keeps project-specific behavior in its own repository.
-
-Check the installation with:
-
-```bash
-python3 scripts/olivercode health
-```
-
-## Commands
-
-`python3 scripts/olivercode --help` prints every command with its arguments, `python3 scripts/olivercode guide` prints how work runs, the first steps and every command grouped by its job, and `olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives. `docs/SETUP.md` ("Launcher commands") holds what the help line cannot say. The table below names each command once, by job.
+This table lists every command by its job. `--help` gives the arguments. `maintain` and `gh-limit` take `--schedule` and `--unschedule` to install and remove their launchd job.
 
 | Job | Commands |
 | --- | --- |
@@ -104,69 +44,24 @@ python3 scripts/olivercode health
 | Fleet and policy | `olivercode discover`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 
-The scheduled jobs (`maintain`, `gh-limit`) take `--schedule` to install a launchd job and `--unschedule` to remove it.
-
-Filing a story adds its card, and closing it sets Status to Complete. For issues opened or closed elsewhere, turn on the built-in GitHub workflows "Item closed" and "Auto-add to project", or ask for a board sweep ([setup](docs/SETUP.md#board-workflows-are-set-at-install)).
-
-## Skills
-
-Say what you want to Claude Code and the matching skill loads, for example "audit this". `python3 scripts/olivercode guide skills` lists every skill with the phrases that load it, and [`skills/INDEX.md`](skills/INDEX.md) is the catalog.
-
-## What runs automatically
-
-- Git runs the `.githooks` hooks on each commit while `core.hooksPath` points to it, and Claude Code runs the hooks `install` adds (`docs/RULES.md`, "Execution")
-- `bash scripts/validate.sh` checks OliverCode's gates, documents, references and tests
-
-Hooks enforce the rules that must block work. The standards and skills guide the rest. [`docs/GATES.md`](docs/GATES.md) lists each gate and its scope.
-
-## Repository layout
-
-| Path | Purpose |
-| --- | --- |
-| `CLAUDE.md` | Rules loaded in every Claude Code session |
-| `core/hooks/` | Source for the generated repository hooks |
-| `core/templates/project/` | Files copied into downstream projects |
-| `skills/` | Reusable engineering and framework skills |
-| `shared/` | Example registries and bootstrap data |
-| `.githooks/` | OliverCode's own Git hooks |
-| `.github/` | The framework CI workflow, which runs on each push to main or staging and on pull requests to main |
-| `.claude/` | The adoption skill link, so a fresh clone opened in Claude Code can set itself up |
-| `.olivercode/` | This repo's permission policy (`olivercode policy init`) |
-| `scripts/olivercode` | Command-line entry point |
-| `scripts/lib/` | Command implementations and checks |
-| `scripts/hooks/` | Claude Code hook implementations |
-| `scripts/qa/` | Installation and gate rehearsals |
-| `docs/` | Standards and reference documents, including `DESIGN.md` for visual work |
-| `tests/` | Tests for the shipped checks and commands |
-| `olivercode.local.example.json` | The example of this machine's `olivercode.local.json`, which is gitignored |
-| `scratch/` | Local working files, gitignored. The board backups `backlog-setup` writes go to `backlog-backups/` in the repo's git directory |
-
-## Using OliverCode in your own fork
-
-Four things differ in a fork. This repository is public. Get the code by cloning it or by forking it on GitHub, then cloning your fork. Each of your own repos gets its board through "set up OliverCode" in Claude Code. Machine paths live in `olivercode.local.json`, which is gitignored: copy `olivercode.local.example.json` and fill it in. Maintainer-only: `bash scripts/qa/rehearse-install.sh` proves the install in a sandbox.
-
 ## Documentation
 
 | Document | Purpose |
-| --- | --- |
-| [`docs/SETUP.md`](docs/SETUP.md) | Setup, restoration, removal, commands and troubleshooting |
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, daily maintenance, what a headless run costs and how a headless builder finishes a story |
-| [`docs/VERSIONING.md`](docs/VERSIONING.md) | What moves MAJOR, MINOR and PATCH, and how a release reaches main |
-| [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) | Main to staging diff for a promotion: changes, removed commands and files, commits by epic |
+|---|---|
+| [`docs/SETUP.md`](docs/SETUP.md) | Setup, removal and troubleshooting |
+| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, maintenance and run costs |
+| [`docs/VERSIONING.md`](docs/VERSIONING.md) | How the version moves and a release is cut |
+| [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) | What each release changed |
 | [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
-| [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape and allowed differences |
+| [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
-| [`docs/VOICE.md`](docs/VOICE.md) | Writing rules loaded in every session |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard, read on visual work |
-| [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted, each with its reason |
-| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Per-folder map of what the code does and which tests guard it, written by each whole-repo audit |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Review marker for the live GitHub Project backlog |
-| [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared, and why |
-| [`skills/INDEX.md`](skills/INDEX.md) | Included skill catalog |
-
-## Status
-
-`VERSION` holds the current version, MAJOR.MINOR.PATCH, moved by hand in the release commit as [`docs/VERSIONING.md`](docs/VERSIONING.md) describes, and `CHANGELOG.md` lists what each version changed. `olivercode health` still prints how many commits a checkout is behind upstream and what they are, and the `stable` tag marks the last commit the owner confirmed. It runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, and `gh`. `bash scripts/validate.sh` proves the gates, docs, references and tests in one run.
+| [`docs/VOICE.md`](docs/VOICE.md) | Writing rules |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
+| [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
+| [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Map of each folder and the tests that guard it |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Review marker for the GitHub Project backlog |
+| [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
+| [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
 
 ## License
 

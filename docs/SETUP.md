@@ -4,7 +4,7 @@ How to take a clone or fork of OliverCode and make it govern your own repos, how
 
 Point existing rules at a shared home and keep them. Anything you cannot map to an OliverCode concept stays where it is.
 
-For the plain-language picture of how the parts fit, read the README section "How it works, in plain terms" before this document.
+For the plain-language picture of how the parts fit, read the README section "How work runs" before this document.
 
 You do not have to read this. Open the repo in Claude Code and say "Set this up for me". The `olivercode-adoption` skill ships project-level, so it is available on a fresh clone and drives every step below.
 
