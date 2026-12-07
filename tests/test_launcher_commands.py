@@ -312,9 +312,8 @@ class TestUninstall(HomeCase):
         labels.append("com.olivercode.from-a-newer-version")  # not in this code, but it runs this checkout
         plists = [self._plist(label, self.root) for label in labels]
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
-        ran = mock.Mock()
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=True):
-            code, out = quiet(cmd_install.command_uninstall, self.root, ran)
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.object(cmd_install.subprocess, "run") as ran:
+            code, out = quiet(cmd_install.command_uninstall, self.root)
         self.assertEqual(0, code)
         self.assertFalse(any(p.exists() for p in plists))
         self.assertTrue(other.exists())
@@ -327,19 +326,18 @@ class TestUninstall(HomeCase):
         stale = self._plist("com.olivercode.dropped-job", self.root)
         kept = self._plist(cmd_ghreplay.LABEL, self.root)
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")
-        ran = mock.Mock()
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
-            gone, _ = quiet(cmd_install.remove_jobs, self.root, ran, stale_only=True)
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.dict(os.environ, {"HOME": str(self.tmp)}), \
+                mock.patch.object(cmd_install.subprocess, "run") as ran:
+            gone, _ = quiet(cmd_install.remove_jobs, self.root, stale_only=True)
         self.assertEqual(["com.olivercode.dropped-job"], gone)
         self.assertEqual((False, True, True), (stale.exists(), kept.exists(), other.exists()))
         self.assertEqual(["gui/%d/com.olivercode.dropped-job" % os.getuid()], [c.args[0][2] for c in ran.call_args_list])
 
     def test_nothing_to_remove_exits_0_without_calling_launchctl(self):
-        ran = mock.Mock()
-        with mock.patch.object(cmd_install.launchd, "supported", return_value=True):
-            code, out = quiet(cmd_install.command_uninstall, self.root, ran)
+        with mock.patch.object(cmd_install.launchd, "supported", return_value=True), mock.patch.object(cmd_install.subprocess, "run") as ran:
+            code, out = quiet(cmd_install.command_uninstall, self.root)
         self.assertEqual(0, code)
-        ran.assert_not_called()
+        self.assertFalse(any("bootout" in c.args[0] for c in ran.call_args_list))  # other subprocess calls (git config) may run
         self.assertIn("0 scheduled job(s) removed", out)
 
     def test_removes_managed_and_retired_hook_entries_from_any_checkout(self):

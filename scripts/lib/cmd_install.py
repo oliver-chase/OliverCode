@@ -51,15 +51,14 @@ INSTALL_RECORD = ".olivercode-install.json"
 
 # The first install's closing text: how work runs, the first steps and the habits that keep it cheap, in 20 lines at most (#972, #991).
 INTRODUCTION = """How OliverCode works
-  You work in one thread and say what you want. Each request becomes a story on the repo's board.
+  You work in one thread and say what you want. """ + cmd_guide.HOW_WORK_RUNS[0] + """
   `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
   """ + cmd_guide.THREAD_LINE + """
 
 First steps, in order
-  1. Set up your repos: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it
-  2. Find your repos: olivercode discover --root <folder holding your repos>
-  3. Check this machine: olivercode health
-  4. File your first story: say what you want in Claude Code, then build it with `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
+  1. Find your repos: olivercode discover --root <folder holding your repos>
+  2. Check this machine: olivercode health
+  3. File your first story: say what you want in Claude Code, then build it with `olivercode drain REPO`. The one-story rule is stated in `CLAUDE.md`.
 
 Using it well
 """ + "\n".join(f"  {habit}" for habit in cmd_guide.USING_IT_WELL) + """
@@ -303,20 +302,20 @@ def _checkout_job_labels(oc_root: Path, folder: Path) -> list[str]:
     return found
 
 
-def _boot_out(folder: Path, labels, run) -> list[str]:
+def _boot_out(folder: Path, labels) -> list[str]:
     gone = []
     for label in dict.fromkeys(labels):
         plist = folder / f"{label}.plist"
         if not plist.is_file():
             continue
-        run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
         plist.unlink(missing_ok=True)
         print(f"  [JOB] removed {label}")
         gone.append(label)
     return gone
 
 
-def remove_jobs(oc_root: Path, run=subprocess.run, stale_only: bool = False) -> list[str]:
+def remove_jobs(oc_root: Path, stale_only: bool = False) -> list[str]:
     """Boot out and delete every com.olivercode.* launchd job this checkout can create, and any other com.olivercode.* plist
     whose command runs this checkout's scripts/olivercode (a job from a newer or older version). Returns the labels it removed.
     With stale_only, a job this code defines stays and only the others go, which is what install does.
@@ -326,7 +325,7 @@ def remove_jobs(oc_root: Path, run=subprocess.run, stale_only: bool = False) -> 
     folder = launchd.agents_dir()
     defined = [job.module.LABEL for job in install_jobs()]
     labels = ([] if stale_only else defined) + list(REMOVED_JOBS) + _checkout_job_labels(oc_root, folder)
-    return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)], run)
+    return _boot_out(folder, [label for label in labels if not (stale_only and label in defined)])
 
 
 def _retire_removed_jobs(oc_root: Path) -> None:
@@ -857,7 +856,7 @@ def _unset_hooks(repos: list[tuple[str, Path]]) -> tuple[list[str], bool]:
     return lines, failed
 
 
-def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
+def command_uninstall(oc_root: Path) -> int:
     """Undo `install`: remove what it wrote in ~/.claude and nothing else, then move the OliverCode home to the Trash.
 
     A link is removed when it points into this checkout or at the voice or design file install linked, or when it dangles and the
@@ -927,14 +926,15 @@ def command_uninstall(oc_root: Path, run=subprocess.run) -> int:
     _remove_auto_compact(claude_dir / "settings.json")  # first, so a file left with nothing but hooks is still deleted
     try:
         # The ALLOW rules install added (#1859) and whether it set autoMemoryEnabled (#1686): uninstall takes out only those.
-        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=_install_record().get("added") is True,
-                                         allow=list(_install_record().get("allow") or []))
+        record = _install_record()
+        result = _claude_settings.remove(claude_dir / "settings.json", oc_root, auto_memory=record.get("added") is True,
+                                         allow=list(record.get("allow") or []))
         print(f"  [{result.upper()}] Claude Code hooks in ~/.claude/settings.json")
     except ValueError as exc:
         print(f"  [FAIL] ~/.claude/settings.json could not be read ({exc}); left as it is, hooks not removed")
         broken_settings = True
 
-    jobs = remove_jobs(oc_root, run=run)
+    jobs = remove_jobs(oc_root)
     if not jobs:
         print("  [ABSENT] launchd jobs")
 

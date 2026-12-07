@@ -175,7 +175,7 @@ def explain(oc_root: Path, name: str) -> list[str]:
             out.append(f"Skill: {skill}\n  {text}\n  Lives in skills/{skill}/SKILL.md")
     for row in gate_rows(oc_root):
         if row[0].lower() == key:
-            out.append(f"Gate: {row[0]}\n  Blocks: {row[1]}\n  Lives in docs/GATES.md, and its script in core/hooks/gates/")
+            out.append(f"Gate: {row[0]}\n  Blocks: {row[1]}\n  Lives in docs/GATES.md, and its script under core/hooks/")
             break
     for cand in (f"{key}.py", f"{key.replace('-', '_')}.py", f"{key.replace('-', '_')}_guard.py", f"{key}-guard.py"):
         hook = oc_root / "scripts" / "hooks" / cand

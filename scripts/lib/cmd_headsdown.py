@@ -119,6 +119,14 @@ def _stamp(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat()
 
 
+def _to_ready(repo: dict, numbers: list[int]) -> None:
+    """Set each story of the repo's board to Ready and send the writes, so the drain that reads the board next sees them."""
+    board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+    for n in numbers:
+        board.set_card(n, {"status": "Ready"})
+    board.send_cards()
+
+
 class Io:
     """Every outside effect of a run. Tests replace the methods."""
 
@@ -148,11 +156,9 @@ class Io:
 
     def relaunch(self, repo: dict, numbers: list[int]) -> None:
         """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board."""
-        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
+        _to_ready(repo, numbers)
         for n in numbers:
-            board.set_card(n, {"status": "Ready"})
             print(f"{repo['slug']} puts #{n} back on Ready once, and its drain goes again.")
-        board.send_cards()
 
     def send_cards(self, repo: dict) -> None:
         """Send the board writes queued so far, so the read a drain or the run makes next shows them."""
@@ -170,10 +176,7 @@ class Io:
         numbers = [s["number"] for s in stories if s.get("status") == "Backlog" and not cmd_drain.is_epic(s) and not cmd_drain.owner_gated(s)]
         if not numbers:
             return []
-        board = cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown")
-        for n in numbers:
-            board.set_card(n, {"status": "Ready"})
-        board.send_cards()
+        _to_ready(repo, numbers)
         print(f"{repo['slug']} moves {', '.join(f'#{n}' for n in numbers)} from Backlog to Ready before its first drain.")
         return numbers
 
@@ -597,7 +600,8 @@ def follow(after: int = 0, io=None) -> int:
 
 
 def main(argv: list[str], io=None) -> int:
-    """The module's entry point: no argument is the run's own process, as `start` spawns it, and a chat calls `start` and `follow`."""
+    """The module's entry point: no argument is the run's own process, as `start` spawns it. `start` is the one entry that begins a run, with or
+    without `--hours`, and `olivercode drain REPO --hours` hands its repos to it; a chat calls `start` and `follow`."""
     if not argv:
         return run(io)
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
