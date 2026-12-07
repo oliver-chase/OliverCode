@@ -51,7 +51,8 @@ This table lists every command by its job. `--help` gives the arguments. `mainta
 | [`docs/SETUP.md`](docs/SETUP.md) | Setup, removal and troubleshooting |
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | Folder structure, maintenance and run costs |
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | How the version moves and a release is cut |
-| [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) | What each release changed |
+| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed |
+| [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) | Commits waiting for the next promotion |
 | [`docs/RULES.md`](docs/RULES.md) | Standing rules and project lifecycle |
 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | Required project shape |
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |

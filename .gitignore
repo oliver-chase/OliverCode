@@ -22,12 +22,6 @@ credentials.json
 *.key
 *.pem
 
-# Staging (active work - never commit to main). Root-anchored on purpose:
-# a bare `plans/` also matched docs/plans/, contradicting docs/RULES.md
-# which says committed plans live at <repo>/docs/plans/YYYY-MM-DD-<slug>.md.
-/staging/
-/plans/
-
 # Local databases
 *.sqlite
 *.sqlite-shm
