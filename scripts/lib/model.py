@@ -14,13 +14,13 @@ import uuid
 from pathlib import Path
 
 from lib import claude_settings, run_scope
+from lib.failure_log import HEADLESS_ENV
 from lib.local_config import claude_dir
 
 TIMEOUT = 900
 ALLOWED_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
 EMPTY_MCP = '{"mcpServers":{}}'  # with --strict-mcp-config, no connector loads into a headless run (#878)
 PROJECT_ENV = "OLIVERCODE_PROJECT_SETTINGS"  # unset or "1" runs each headless call with the project's settings and OliverCode's hooks only (#911, #1016); "0" loads the owner's current setup
-HEADLESS_ENV = "OLIVERCODE_HEADLESS"  # "1" in every headless call's environment; session_check reads it and skips the placement scan (#911)
 
 
 STDERR_TAIL = 800  # characters of the CLI's stderr a result keeps (#877)

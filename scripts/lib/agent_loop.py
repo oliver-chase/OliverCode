@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, model, run_scope, smoke_runner, usage_sessions, validated
+from lib import failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
@@ -64,6 +64,7 @@ TAKEN_BACK = re.compile(r"\bI (?:cannot|can not|can['’]t|won['’]t|will not|d
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
+BUILD_TURNS = 30  # a builder's turns per round
 READER_TURNS = 20  # room for the lookups and the answer on the first attempt, since a read stopped on the cap is paid for twice
 
 
@@ -96,9 +97,7 @@ def validation_command(cwd: str | Path) -> list[str] | None:
 
 def origin_of(path: str | Path) -> str:
     """'owner/name' of a checkout's origin remote, lower-cased, or '' when it has none."""
-    ran = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True)
-    url = ran.stdout.strip().removesuffix(".git") if ran.returncode == 0 else ""
-    return url.replace(":", "/").split("github.com/")[-1].lower() if url else ""
+    return (repo_state.origin(path, timeout=30, any_host=True) or "").lower()  # 30s: a timeout here fails open on is_engine_repo's engineBranch check
 
 
 def is_engine_repo(path: str | Path) -> bool:
@@ -347,16 +346,8 @@ def label_names(labels) -> set[str]:
 
 
 def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
-    """Return the safe review lane: full for substantial or risky work, none for routine XS/S work.
-
-    Every story still runs repository validation and commit gates. A fresh reader is required for medium-or-larger work,
-    design, security and P0 work, and changes to the runner's safety boundary. Keeping this decision here gives every runner
-    caller the same conservative policy.
-    """
-    names = label_names(labels)
-    if size not in ("XS", "S") or names & {"design", "security"} or priority == "P0" or risky_paths(files):
-        return "full"
-    return "none"
+    """The review lane: none for a story route starts on the smallest model, which validation and the commit gates cover, else full."""
+    return "none" if route(size, labels, files, priority)[0] == LADDER[0] else "full"
 
 
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
@@ -695,7 +686,7 @@ def exit_reason(reply: dict, n: int, resumed: bool = False, unit: str = "round")
     return why + (f" stderr: {tail[-300:]}" if tail else "")
 
 
-def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
+def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
              run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first, and a reader that gave
@@ -725,7 +716,7 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
         while True:
             began = time.time()
             try:
-                reply = run(prompt, cwd, max_turns=max_turns, session=session, system=SYSTEM, model=model_name, resume=claude_session)
+                reply = run(prompt, cwd, max_turns=BUILD_TURNS, session=session, system=SYSTEM, model=model_name, resume=claude_session)
             except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed once
                 log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumed}, why=why, kind="build")
                 if resumed or not exc.session_id:
@@ -764,8 +755,9 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
         if not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate
             return {"done": True, "reason": "The story landed during the round, so its worktree is gone and validation is skipped.",
                     "rounds": n, "tokens": tokens, "summary": summary}
+        ahead = gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip()  # validation makes no commit, so one count serves the round
         # `idle` here means HEAD and the files are as the round found them, so a builder that moved HEAD, such as by landing, is still checked
-        if idle and not gitfiles.changed_paths(cwd) and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() == "0":
+        if idle and not gitfiles.changed_paths(cwd) and ahead == "0":
             return {"done": False, "stuck": True, "no_commit": True, "reason": f"The builder finished with no commit on the branch and changed no file, so nothing is validated. Its reason: {summary.strip()[:2000] or 'none'}",
                     "rounds": n, "tokens": tokens, "summary": summary}
         if repo:
@@ -778,7 +770,7 @@ def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, mode
                         "rounds": n, "tokens": tokens, "summary": summary}
             review_mode = "full"  # a fix round that undoes the risky change is still read again
             # the commit count, not an empty branch_diff: commits that cancel out would still land, so they are read, as is a count git cannot give
-            if gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() == "0":
+            if ahead == "0":
                 return {"done": True, "reason": "The repo's validation passes, and there is no commit on the branch to read.",  # done: the drain's landing step decides
                         "rounds": n, "tokens": tokens, "summary": summary}
             if gate and (refused := gate(cwd)):  # the free check runs before the paid one

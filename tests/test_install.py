@@ -596,14 +596,14 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
         for check, target in (("rule link check", (Path, "is_symlink")), ("commit gate check", (self.session.repo_gates, "gate_problem"))):
             self.log.unlink(missing_ok=True)
             with self.subTest(check), mock.patch.object(*target, boom), mock.patch.object(self.session.repo_gates, "has_gates", return_value=True), \
-                    mock.patch.object(self.session, "headless", return_value=True), mock.patch.object(self.session, "gh_notes", return_value=["held"]), \
+                    mock.patch.object(self.session.failure_log, "headless", return_value=True), mock.patch.object(self.session, "gh_notes", return_value=["held"]), \
                     mock.patch.object(self.session, "checkout_notes", return_value=[]), mock.patch("sys.stderr", new_callable=io.StringIO):
                 self.assertEqual(["held"], self.session.notes(REPO_ROOT, self.log.parent))
                 self.assertEqual([f"session_check: {check}: RuntimeError('boom')"], [row[3] for row in self.lines()])
 
     def test_an_install_check_that_raises_is_recorded_and_says_nothing_to_the_session(self):
         with mock.patch.object(cmd_install, "install_is_behind", side_effect=OSError("boom")), \
-                mock.patch.object(self.session, "headless", return_value=False), mock.patch("sys.stderr", new_callable=io.StringIO):
+                mock.patch.object(self.session.failure_log, "headless", return_value=False), mock.patch("sys.stderr", new_callable=io.StringIO):
             self.assertEqual([], self.session.install_notes(self.log.parent))
         self.assertEqual(["session_check: install check: OSError('boom')"], [row[3] for row in self.lines()])
 

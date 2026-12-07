@@ -96,20 +96,22 @@ class TestDispatch(unittest.TestCase):
             out = run_main(payload)
         self.assertEqual("That path is denied.", out["permissionDecisionReason"])
 
-    def test_a_scratch_file_the_latest_owner_message_names_is_allowed_and_one_with_no_readable_transcript_is_refused(self):  # #2361
+    def test_a_scratch_file_the_latest_owner_message_names_is_allowed_and_one_with_no_readable_transcript_is_refused(self):  # #2361, #2377
         folder = temp_dir(self)
-        command = "echo x > out-1.txt"
-        user = lambda content: json.dumps({"type": "user", "message": {"content": content}})  # noqa: E731
+        user = lambda content, **meta: json.dumps({"type": "user", "message": {"role": "user", "content": content}, **meta})  # noqa: E731
+        notice = user("<task-notification>agent done</task-notification>", isMeta=True)
         rows = (("a string", user("old") + "\n" + user("save it as out-1.txt"), True),
                 ("text blocks", user("old") + "\n" + user([{"type": "text", "text": "save it as out-1.txt"}]), True),
+                ("a later notification", user("save it as out-1.txt") + "\n" + notice, True),
                 ("another name", user("save it as report.md"), False), ("garbage", "not json", False))
-        for label, body, allowed in rows:
-            with self.subTest(label):
-                (folder / "t.jsonl").write_text(body)
-                why = pretool.placement_guard.reason(command, folder, lambda: pretool._request(str(folder / "t.jsonl")))
-                self.assertEqual(allowed, why == "")
-        why = pretool.placement_guard.reason(command, folder, lambda: pretool._request(str(folder / "missing.jsonl")))
-        self.assertIn(".olivercode/work", why)
+        real = pretool.placement_guard.reason
+        for label, body, allowed in rows + (("no transcript", None, False),):
+            with self.subTest(label), quiet_guards(), mock.patch.object(pretool.placement_guard, "reason", real):
+                if body is not None:
+                    (folder / "t.jsonl").write_text(body)
+                payload = {"tool_name": "Bash", "tool_input": {"command": "echo x > out-1.txt"}, "cwd": str(folder),
+                           "transcript_path": str(folder / ("t.jsonl" if body is not None else "missing.jsonl"))}
+                self.assertEqual(allowed, not pretool.verdicts(payload), pretool.verdicts(payload))
 
     def test_a_plain_command_prints_nothing_and_garbage_input_exits_zero(self):
         for stdin in ('{"tool_input": {"command": "ls"}, "cwd": "/tmp"}', "not json", "[]", ""):

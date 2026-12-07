@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses `git reset --hard` where it could erase another session's work.
+"""Claude Code PreToolUse hook helper (Bash): refuses `git reset --hard` where it could erase another session's work.
 
 A main checkout is shared by every session, and a tree with uncommitted changes holds work that a hard reset destroys with no way back.
 A clean linked worktree holds nothing to lose, so the reset is allowed there. Fails open on anything it cannot parse.

@@ -84,7 +84,7 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
 def helper_reason(data: dict) -> str:
     """The refusal for a chat's helper start, or an empty string. An allowed start is kept in helpers.json in the OliverCode home until the transcript
     holds its result, because the transcript lags behind starts made together. A runner's headless session is no chat."""
-    if data.get("tool_name") not in model_guard.AGENT_TOOLS or os.environ.get("OLIVERCODE_HEADLESS"):  # model.HEADLESS_ENV
+    if data.get("tool_name") not in model_guard.AGENT_TOOLS or failure_log.headless():
         return ""
     tool_input = data.get("tool_input") or {}
     if str(tool_input.get("subagent_type") or "").lower() == "fork":
@@ -118,23 +118,6 @@ def helper_reason(data: dict) -> str:
             f"{', '.join(running)}. Wait for a report or stop one before you start another. {SEE_HELPERS}")
 
 
-def _request(transcript: str) -> str:
-    """The owner's latest typed message in the chat, or '' when it cannot be read: a scratch-named file it names is a deliverable."""
-    text = ""
-    try:
-        with open(transcript, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                row = json.loads(line)
-                content = row["message"]["content"] if row.get("type") == "user" else None
-                if isinstance(content, str):
-                    text = content
-                elif isinstance(content, list) and any(b.get("type") == "text" for b in content):
-                    text = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return text
-
-
 def _deny(found: list, gate: str, cwd: Path, check, *args) -> None:
     """Run one guard and keep its reason as a deny."""
     why = _safely(check, *args)
@@ -152,7 +135,9 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
             _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
         if "git" in command and not any(k == "deny" for k, _ in found):
             _deny(found, "archived_guard", cwd, archived_guard.reason, command, cwd)
-        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd, lambda: _request(data.get("transcript_path") or ""))
+        transcript = str(data.get("transcript_path") or "")  # a scratch-named file the owner's latest message names is a deliverable
+        _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd,
+              lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
         if "reset" in command:
             _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)

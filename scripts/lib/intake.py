@@ -626,32 +626,32 @@ def repo_rows(rows: list[dict], slug: str) -> list[dict]:
     return [r for r in rows if not (r.get("slug") or r.get("repo")) or str(r.get("slug") or folders.get(str(r.get("repo")), "")).lower() == slug.lower()]
 
 
-def rise_candidates(series: list[dict], rows: tuple | list = ()) -> tuple[list[dict], list[dict]]:
-    """(SERIES, a candidate for each of them that is a confirmed rise, highest score first), each candidate with the run-log ROWS its reader is given."""
+def rise_candidates(series: list[dict], rows: tuple | list = ()) -> list[dict]:
+    """A candidate for each of SERIES that is a confirmed rise, highest score first, each with the run-log ROWS its reader is given."""
     from lib import cmd_status  # local import: cmd_status loads the modules that import this one
-    return series, [{"sig": one["sig"], "series": one, "rows": list(rows), "branch": "", "at": max(one["points"])[0], "text": line}
+    return [{"sig": one["sig"], "series": one, "rows": list(rows), "branch": "", "at": max(one["points"])[0], "text": line}
                     for line, one in cmd_status.confirmed(series)]
 
 
 def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
-    """rise_candidates of every comparison of repo SLUG over the kept run log, each with its signature. A kept log that cannot be read raises OSError or
+    """(the series, their rise_candidates) of every comparison of repo SLUG over the kept run log, each with its signature. A kept log that cannot be read raises OSError or
     ValueError."""
     from lib import cmd_status
     rows = repo_rows(cmd_status.kept_rows(), slug)
     series = cmd_status.figure_series(rows)
     for one in series:
         one["sig"] = ":".join(filter(None, ("slowdown", slug.lower(), one["size"], one["what"])))
-    return rise_candidates(series, rows)
+    return series, rise_candidates(series, rows)
 
 
 def task_slowdowns() -> tuple[list[dict], list[dict]]:
-    """rise_candidates of every scheduled task's comparison. A signature names the task and the measure and no repo, so each repo's bug intake shares it.
+    """(the series, their rise_candidates) of every scheduled task's comparison. A signature names the task and the measure and no repo, so each repo's bug intake shares it.
     Records that cannot be read raise OSError or ValueError."""
     from lib import cmd_status
     series = cmd_status.task_series() or []
     for one in series:
         one["sig"] = f"slowdown:task:{one['task']}:{one['what']}"
-    return rise_candidates(series)
+    return series, rise_candidates(series)
 
 
 def close_recovered(seen: dict, series: list[dict]) -> None:

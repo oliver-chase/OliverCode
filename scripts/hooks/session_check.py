@@ -56,7 +56,8 @@ def notes(cwd: Path, claude_dir: Path) -> list[str]:
                            "Run `scripts/olivercode install` from the OliverCode folder.")
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: rule link check", exc)
-    out += ([] if headless() else placement_notes()) + job_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
+    out += ([] if failure_log.headless() else  # a builder starts near its token budget, so it skips the placement scan (#911)
+            placement_notes()) + job_notes() + gh_notes() + checkout_notes() + install_notes(claude_dir)
     try:
         root = repo_gates.repo_root(cwd)
         if root:
@@ -98,14 +99,9 @@ def failed_open(what: str, exc: Exception) -> None:
         pass
 
 
-def headless() -> bool:
-    """True inside a session that run_cli started. A builder starts near its token budget, so it skips the placement scan (#911)."""
-    return os.environ.get("OLIVERCODE_HEADLESS") == "1"  # model.HEADLESS_ENV
-
-
 def run_notes(cwd: Path) -> list[str]:
     """One line while a run is active in this repo: the story in flight, and that requests are filed as stories and join the queue (#992)."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         root = repo_gates.repo_root(cwd)
@@ -127,7 +123,7 @@ def run_notes(cwd: Path) -> list[str]:
 def run_report() -> tuple[str, list[str]]:
     """(an ended heads down run's report that no chat has shown, the line that gives the session its path to repeat), or ('', []) and in a headless
     builder (#1662, #1722)."""
-    if headless():
+    if failure_log.headless():
         return "", []
     try:
         from lib import cmd_status  # before the claim, so a failed import leaves the report unshown
@@ -157,7 +153,7 @@ def placement_notes() -> list[str]:
 
 def job_notes() -> list[str]:
     """One line per job install schedules that is not loaded, and nothing in a headless builder (#1597)."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         from lib.health_checks import missing_job_lines
@@ -181,7 +177,7 @@ def checkout_notes() -> list[str]:
 
 def install_notes(claude_dir: Path, root: Path | None = None) -> list[str]:
     """One line when install last ran on other setup code than this checkout holds (#1824). It reads local files only and never runs install."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         from lib import cmd_install
@@ -198,7 +194,7 @@ STALE_FETCH_SECONDS = 24 * 60 * 60
 def update_notes(root: Path | None = None) -> list[str]:
     """One line when this checkout trails its upstream branch by its local refs (#1285). It never waits on the network:
     a fetch older than a day starts one detached `git fetch`, tried at most once a day, and the next session sees its result."""
-    if headless():
+    if failure_log.headless():
         return []
     try:
         root = root or Path(__file__).resolve().parent.parent.parent

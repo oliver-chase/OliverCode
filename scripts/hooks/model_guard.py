@@ -27,8 +27,8 @@ def _family(model: str) -> str:
     return next((f for f in (*FAMILIES, "sonnet") if f in name), name)
 
 
-def _owner_text(transcript: str) -> str:
-    """Everything the owner typed in this session, with tool results left out."""
+def owner_messages(transcript: str) -> list[str]:
+    """The owner's typed messages in this session, oldest first, with tool results and injected text left out."""
     import status_hint  # loaded here: only a call that names a model reads the transcript
     lines = []
     with Path(transcript).open(encoding="utf-8", errors="replace") as f:
@@ -45,7 +45,12 @@ def _owner_text(transcript: str) -> str:
                 lines.append(content)
             elif isinstance(content, list):
                 lines.extend(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return "\n".join(line for line in lines if status_hint.from_owner(line))
+    return [line for line in lines if status_hint.from_owner(line)]
+
+
+def _owner_text(transcript: str) -> str:
+    """Everything the owner typed in this session."""
+    return "\n".join(owner_messages(transcript))
 
 
 def _owner_named(data: dict, family: str) -> bool:

@@ -13,7 +13,7 @@ import re
 import shlex
 from pathlib import Path
 
-from lib import gh_budget, gitfiles, policy
+from lib import failure_log, gh_budget, gitfiles, policy
 
 
 # OliverCode scripts that call gh themselves, which the hook cannot see inside.
@@ -268,7 +268,7 @@ def refusal(command: str, session: str = "", cwd: str = "") -> str:
     if not why and re.search(r"\bgh\s+project\s+item-edit\b", command):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
-    lane = "drain" if os.environ.get("OLIVERCODE_HEADLESS") == "1" else ""  # model.HEADLESS_ENV: a runner's session spends the drain's share
+    lane = "drain" if failure_log.headless() else ""  # a runner's session spends the drain's share
     return why or gh_budget.reserve_call() or (gh_budget.reserve_write(lane=lane, count=writes) if writes else "")
 
 

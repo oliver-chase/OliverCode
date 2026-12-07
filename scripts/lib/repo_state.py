@@ -26,6 +26,7 @@ TTL_SECONDS = 24 * 3600
 OFF_ENV = "OLIVERCODE_ARCHIVED"  # "off" skips every lookup; the test harness sets it so no test reaches GitHub
 FILE = "repo-state.json"
 GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")
+ANY_ORIGIN = re.compile(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?$")  # a host alias or a local path, as a fleet clone may have
 _said: set[str] = set()
 
 
@@ -34,14 +35,14 @@ def _gh(args: list[str]) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-def origin(repo_path: Path | str, *, timeout: float = 1.5) -> str | None:
-    """`owner/name` of the checkout's GitHub origin, or None when it has no GitHub origin."""
+def origin(repo_path: Path | str, *, timeout: float = 1.5, any_host: bool = False) -> str | None:
+    """`owner/name` of the checkout's GitHub origin, or of any origin with `any_host`, else None."""
     try:
         done = subprocess.run(["git", "-C", str(repo_path), "remote", "get-url", "origin"],
                               capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
-    found = GITHUB_ORIGIN.search(done.stdout.strip()) if done.returncode == 0 else None
+    found = (ANY_ORIGIN if any_host else GITHUB_ORIGIN).search(done.stdout.strip()) if done.returncode == 0 else None
     return f"{found.group(1)}/{found.group(2)}" if found else None
 
 

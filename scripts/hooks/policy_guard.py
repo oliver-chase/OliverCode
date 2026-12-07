@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash, Edit, Write): enforces the repo's .olivercode/policy.json.
+"""Claude Code PreToolUse hook helper (Bash, Edit, Write): enforces the repo's .olivercode/policy.json.
 
 A command or path outside the policy is denied with the rule that applies, and a trigger (a push,
 a mass delete) asks first. Each decision is written to the

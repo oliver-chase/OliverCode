@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Edit, Write, MultiEdit, Bash): refuses a write that puts a rule into memory.
+"""Claude Code PreToolUse hook helper (Edit, Write, MultiEdit, Bash): refuses a write that puts a rule into memory.
 
 Rules belong in a skill, a check or a story. Memory holds the owner's preferences and session state, so an entry written
 into .claude-optimization/memory that states a rule is refused, whatever story number or path it cites. Auto-memory under

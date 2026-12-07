@@ -22,7 +22,7 @@ from pathlib import Path
 from lib.local_config import LOCAL_BACKLOG_CONFIG, OC_ROOT
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
-from lib import board_api, repo_gates  # noqa: E402
+from lib import board_api, repo_gates, repo_state  # noqa: E402
 # The board's GraphQL side lives in board_api.py.
 from lib.board_api import (  # noqa: E402
     FIELD_KEYS, Api, SetupError, count_problems, create_field, describe_plans, field_key,
@@ -76,11 +76,8 @@ def write_snapshot(snapshot: dict, target: Path, stamp: str) -> Path:
 
 
 def origin_owner_name(target: Path) -> tuple[str, str] | None:
-    p = subprocess.run(["git", "-C", str(target), "remote", "get-url", "origin"], capture_output=True, text=True)
-    if p.returncode != 0:
-        return None
-    m = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?/?$", p.stdout.strip())
-    return (m.group(1), m.group(2)) if m else None
+    found = repo_state.origin(target, timeout=30, any_host=True)
+    return tuple(found.split("/")) if found else None
 
 
 def config_path(target: Path) -> Path:

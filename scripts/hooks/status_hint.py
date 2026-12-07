@@ -40,7 +40,7 @@ def from_owner(prompt: str) -> bool:
 
 def interactive_session(data: dict) -> str:
     """The session's id, or '' for a headless builder or input with no id."""
-    if os.environ.get("OLIVERCODE_HEADLESS") == "1":  # model.HEADLESS_ENV
+    if failure_log.headless():
         return ""
     return re.sub(r"[^\w-]", "", str(data.get("session_id") or ""))
 
@@ -95,7 +95,7 @@ def stop_note(data: dict) -> str:
 
 def spend_line(data: dict) -> str:
     """The day's one spend warning for a prompt the user typed in a chat, or '' (#1815). A headless session's prompt records it as a build's."""
-    if os.environ.get("OLIVERCODE_HEADLESS") == "1":
+    if failure_log.headless():
         # shortcut: one line per headless prompt, never trimmed; trim by age if the file reaches megabytes
         failure_log.append_private(mark_path("build-sessions"), f"{data.get('session_id')}\n")  # a running build has no run-log row yet
         return ""

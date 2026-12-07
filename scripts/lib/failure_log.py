@@ -14,6 +14,13 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+HEADLESS_ENV = "OLIVERCODE_HEADLESS"  # "1" in every headless call's environment (model.run_cli sets it); kept here so a hook reads it without loading model (#911)
+
+
+def headless() -> bool:
+    """True inside a session that model.run_cli started."""
+    return os.environ.get(HEADLESS_ENV) == "1"
+
 
 def home_path() -> Path:
     """Where the OliverCode home is, whether or not it exists yet."""
