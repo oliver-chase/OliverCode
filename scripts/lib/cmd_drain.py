@@ -86,6 +86,7 @@ WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: 
             "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round
 NO_RUN_OUTPUT = "Your report has no line starting `Run output:`. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
+AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
 END_ENV = "OLIVERCODE_DRAIN_END_FILE"  # names the file that holds a drain's end time, such as 2026-11-29T18:00, in the owner's zone unless it names one
 END_REACHED = "The end time was reached."  # in the run-end row's reason, which `watch --until-exit` reads
 STOPPED_ENV = "OLIVERCODE_DRAIN_STOPPED"  # hands a restarted drain its stopped stories, as JSON of number to text mark
@@ -1118,7 +1119,7 @@ def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, i
     except CloseRefused:  # a refused close leaves the story with the gate's message and its one stopped row
         return False, 0
     finally:
-        if not handed and not run_scope.stopped():  # a stopped drain has released its claims already
+        if not handed and n not in state.get("again", {}) and not run_scope.stopped():  # a stopped drain has released its claims already, and the drain settles a retry's claim
             io.release(n)
 
 
@@ -1203,9 +1204,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if unread:
             io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
             note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
-    fix = state.get("fix", {}).pop(n, "")  # the queue's refusal, which the builder's round starts from
+    fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
     asked = False
-    tries, fixed, note = 0, bool(fix), f"{WAYS_OUT}\n\n{fix}" if fix else note  # one restart, and only after a crash or a timeout, and one fix round after a refusal
+    tries, fixed, note = 0, bool(fix), fix or note  # one restart, and only after a crash or a timeout, and one fix round after a refusal
     while tries < 2:
         restart, tries = tries, tries + 1
         if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it
@@ -1242,7 +1243,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             out = ({**verdict, "done": False, "reason": f"{agent_loop.USAGE_LIMIT_REASON}: {verdict['text']}"} if verdict.get("usage_limit")
                    else {"done": False, "reader_failed": verdict["text"]})
         if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted
-            io.comment(n, held_comment(worktree, out["held"], out.get("earlier", "")))
+            io.comment(n, held := held_comment(worktree, out["held"], out.get("earlier", "")))
+            if queue is not None:  # the drain may build it once more with the finding
+                state.setdefault("again", {})[n] = f"{AGAIN}\n\n{held}"
             return False, tokens
         if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts
             io.comment(n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}")
@@ -1294,6 +1297,8 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if out["done"]:  # a failed landing is neither a crash nor a timeout
             report = "" if io.commits(worktree) else f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             io.comment(n, f"Drain blocked: {note}{report}")
+            if queue is not None:  # with the queue, only a builder that committed nothing lands here, and the drain may build it once more
+                state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"
             return False, tokens
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or backstop decided the story stops; the stopped row takes this comment as its reason
             io.comment(n, f"Drain stopped: {note}")
@@ -1414,6 +1419,17 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         committed[issue["number"]] = issue
         waiting.append((issue, worktree))
 
+    def retry(issue: dict, brief: str) -> bool:
+        """Start a stopped story's builder once more in this run, still claimed, with `brief` as its note. False when it had its one retry or no story may start."""
+        n = issue["number"]
+        if n in state.setdefault("refused", []) or halted():
+            return False
+        state["refused"].append(n)
+        state.setdefault("fix", {})[n] = brief
+        io.saved.discard(n)
+        running[pool.submit(work_story, io, issue, state, enqueue)] = issue
+        return True
+
     def settle(fut) -> None:
         batch = landing.pop(fut)
         try:
@@ -1424,12 +1440,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         for issue, status, note in rows:
             n = issue["number"]
             committed.pop(n, None)
-            if status == "failed" and f"{REFUSED} weakened-test" in note and n not in state.setdefault("refused", []):  # the first landing refusal goes back to the builder
-                state["refused"].append(n)
-                state.setdefault("fix", {})[n] = note.partition("\n\n")[2]
-                io.saved.discard(n)
-                running[pool.submit(work_story, io, issue, state, enqueue)] = issue
-                continue
+            if status == "failed":  # the first landing that fails on the builder's work goes back to it with the reason
+                weak = f"{REFUSED} weakened-test" in note
+                stop = note.partition("\n\n")[2] if weak else note  # a weakened-test refusal's gate text follows its first line
+                if (weak or re.search(r"RESULT (validate-failed|cut-grew)\b", note)) and retry(issue, f"{WAYS_OUT if weak else AGAIN}\n\n{stop}"):
+                    continue
             if status == "closed":
                 state["closed"].append(n)
             elif status == "waits":
@@ -1480,6 +1495,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             state["tokens"] += used
             if closed is None:  # committed: its slot is free and the landing queue has the story
                 continue
+            if brief := state.get("again", {}).pop(issue["number"], ""):  # work_story kept the claim for this retry
+                if retry(issue, brief):
+                    continue
+                attempt(lambda: io.release(issue["number"]))
             if closed:
                 state["closed"].append(issue["number"])
             elif not any(issue["number"] in state.get(k, ()) for k in ("limited", "gone", "base", "waiting")):  # none of these is a failed round

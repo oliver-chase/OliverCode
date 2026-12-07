@@ -380,26 +380,28 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([1], io.released)
 
     def test_a_failed_batch_validation_lands_the_passing_stories_and_returns_only_the_failing_one_to_ready(self):  # #1317, #1515
-        io = FakeIo([issue(1), issue(2)], cap=2)
-        io.stack_ok = False
-        real_land = io.land
-        def land(wt, n):
-            if n == 2 and not io.on_main & {2} and io.started.count(2) == 1:
-                return False, "RESULT validate-failed"
-            return real_land(wt, n)
-        io.land = land
-        gate = threading.Event()
-        real_build = io.build
-        def build(i, wt, note):
-            if i["number"] == 1:
-                gate.wait(0.3)
-            return real_build(i, wt, note)
-        io.build = build
-        _, _, st = self.run_drain(io)
-        self.assertEqual(([1], [2], [1, 2]), (st["closed"], st["blocked"], sorted(io.started)))
-        self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
-        self.assertEqual([(2, "Drain blocked: Landing failed: RESULT validate-failed")], io.comments)
-        self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
+        for result in ("validate-failed", "cut-grew"):  # #2426: both stops get one retry
+            with self.subTest(result):
+                io = FakeIo([issue(1), issue(2)], cap=2)
+                io.stack_ok = False
+                real_land = io.land
+                def land(wt, n):
+                    if n == 2:
+                        return False, f"RESULT {result}"
+                    return real_land(wt, n)
+                io.land = land
+                gate = threading.Event()
+                real_build = io.build
+                def build(i, wt, note):
+                    if i["number"] == 1:
+                        gate.wait(0.3)
+                    return real_build(i, wt, note)
+                io.build = build
+                _, _, st = self.run_drain(io)
+                self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # #2426: one retry, and the second failure blocks
+                self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
+                self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
+                self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
 
     def test_a_refused_landing_comments_its_refusal_and_promises_no_retry(self):  # #1539
         io = FakeIo([issue(1)])
@@ -784,16 +786,18 @@ class DrainCase(unittest.TestCase):
         self.assertGreater(len(naps), cmd_drain.FULL_WAITS)
         self.assertIn("until the failing base is fixed", out)
 
-    def test_a_held_story_is_not_restarted_or_pushed_and_one_comment_holds_the_finding(self):
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "held": "scripts/a.py: no test"}]})
-        _, _, st = self.run_drain(io)
-        self.assertEqual(io.started, [1])
-        self.assertEqual(set(), io.on_main)
-        self.assertEqual(io.kept, [1])
-        self.assertEqual(st["blocked"], [1])
-        self.assertEqual([1], [n for n, _ in io.comments])
-        self.assertIn("scripts/a.py: no test", io.comments[0][1])
-        self.assertIn("nothing was pushed", io.comments[0][1])
+    def test_a_held_or_uncommitted_story_is_built_once_more_with_its_stop_and_then_blocks(self):  # #2426
+        for built, commits, said in (({"done": False, "held": "scripts/a.py: no test"}, 1, "nothing was pushed"),
+                                     ({"done": True}, 0, "no commit on the branch")):
+            io = FakeIo([issue(1)], builds={1: [dict(built), dict(built)]})
+            io.commit_count = commits
+            notes, build = [], io.build
+            io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+            _, _, st = self.run_drain(io)
+            self.assertEqual(([1, 1], set(), [1, 1], [1], [1, 1]), (io.started, io.on_main, io.kept, st["blocked"], [n for n, _ in io.comments]), said)
+            self.assertIn(said, io.comments[0][1])
+            self.assertEqual((True, True), (notes[1].startswith(cmd_drain.AGAIN), said in notes[1]))  # the retry's brief holds the first stop
+            self.assertEqual([1], io.released)  # the claim is kept for the retry and released once
 
     def test_a_builder_with_no_commit_closes_on_a_report_the_reader_passes_and_else_waits(self):  # #1793
         report = "Scenario: A\nRun output:\nOK"
