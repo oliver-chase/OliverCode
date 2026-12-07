@@ -517,6 +517,19 @@ class DrainCase(unittest.TestCase):
         with mock.patch.object(cmd_drain.model, "run_cli", side_effect=cmd_drain.model.ModelError("no")):
             self.assertFalse(io.add_files_area({**OWN, "number": 8, "body": ""}))
 
+    def test_declare_adds_a_named_test_file_and_no_other_file_to_the_files_area(self):  # #2421
+        calls = []
+        io = cmd_drain.Io(temp_dir(self), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
+        story = "As the owner\nFiles area: a.py\n"
+        for line, added in (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"), ("Removes assertions: b.py::x", None)):
+            with self.subTest(line):
+                calls.clear()
+                with mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story):
+                    io.declare(7, [line])
+                body = calls[0][-1].removeprefix("body=")
+                self.assertEqual(["a.py", added] if added else ["a.py"], cmd_drain.intake.files_area(body))
+                self.assertEqual(2 if added else 1, len(calls))  # the body edit, then the comment naming the file
+
     def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
         repo = temp_dir(self)
         git(repo, "init", "-q")
