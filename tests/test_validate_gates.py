@@ -25,12 +25,12 @@ def run(gates, **kw):
 
 
 def fake_machine(case, memory, cores=8):
-    """CORES cores, MEMORY GB available, load 1, PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the test's own.
-    Returns the memory reading's mock."""
+    """CORES cores, MEMORY GB available, an idle load (0), PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the
+    test's own. Returns the memory reading's mock."""
     case.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
                                                    "OLIVERCODE_VALIDATE_TIMEOUT": ""}))
     case.enterContext(mock.patch("os.cpu_count", return_value=cores))
-    case.enterContext(mock.patch("os.getloadavg", return_value=(1.0, 0, 0)))
+    case.enterContext(mock.patch("os.getloadavg", return_value=(0.0, 0, 0)))
     case.enterContext(mock.patch.object(smoke_runner, "PROCESS_GB", 1.0))
     return case.enterContext(mock.patch.object(smoke_runner, "available_gb", return_value=memory))
 
@@ -228,11 +228,16 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertIn("Test processes at once: 3, set by available memory", out)
         self.assertEqual(1, out.count("Test processes at once"))
 
-    def test_plenty_of_memory_runs_one_process_per_core(self):
+    def test_plenty_of_memory_runs_one_process_per_free_core(self):
         memory = fake_machine(self, memory=8)
         self.assertIn("Test processes at once: 8, set by the core count", self.run_two_modules())
         memory.return_value = 64
         self.assertEqual(8, smoke_runner.jobs())
+        with mock.patch("os.getloadavg", return_value=(0.9, 0, 0)):  # under 1 takes no core
+            self.assertEqual(8, smoke_runner.jobs())
+        with mock.patch("os.getloadavg", return_value=(6.0, 0, 0)):  # 8 cores less the 6 the load takes
+            self.assertEqual(2, smoke_runner.jobs())
+            self.assertIn("Test processes at once: 2, set by the one-minute load", self.run_two_modules())
 
     def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
         rows = (  # GB available, cores, GB a process takes, other runs' slots, the count

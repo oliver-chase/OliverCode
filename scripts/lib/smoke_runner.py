@@ -14,9 +14,10 @@ where it looked. A module still running after HANG_SECONDS is named with its
 running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
-modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the processes other validations hold, and
-bounded by the available memory in whole GB divided by PROCESS_GB, the measured peak of one test process with its children (#1697),
-never under 2 on more than one core, and a memory read that fails leaves the core count. Each running unit holds a locked
+modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the larger of the processes other validations
+hold and the one-minute load rounded down (read once, when the run starts; #2420), and bounded by the available memory in whole GB
+divided by PROCESS_GB, the measured peak of one test process with its children (#1697), never under 2 on more than one core, and a
+memory read that fails leaves the core count. Each running unit holds a locked
 file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
 counts again, so it starts more at once when another runner frees processes (#1684). A number the user set stays for the whole run.
 
@@ -150,15 +151,24 @@ def available_gb() -> int | None:
         return None
 
 
-def jobs(others: int = 0, read=None) -> int:
-    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold, bounded by
-    the available memory in GB (`read`, else available_gb) divided by PROCESS_GB, at least 1. With no others, at least 2 on more
-    than one core."""
+def busy_cores() -> int:
+    """Whole cores the one-minute load takes, rounded down so a load under 1 takes none; 0 when the load cannot be read."""
+    try:
+        return int(os.getloadavg()[0])
+    except OSError:
+        return 0
+
+
+def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
+    """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
+    cores the load takes (now, when None), whichever is more, since other validations' processes are part of the load. That is
+    bounded by the available memory in GB (`read`, else available_gb) divided by PROCESS_GB, at least 1. With no others, at least 2
+    on more than one core."""
     if asked():
         return asked()
     cores = os.cpu_count() or 4
     free = (read or available_gb)()
-    cap = cores - others  # other validations hold their processes against the cores only, never against the memory reading
+    cap = cores - max(others, busy_cores() if busy is None else busy)  # the cores, never the memory reading
     bound = cap if free is None else min(cap, int(free // PROCESS_GB))
     return max(1, bound) if others else max(bound, min(2, cores))
 
@@ -196,7 +206,7 @@ def held(folder: Path) -> int:
 
 
 def bounded() -> bool:
-    """True when memory or another validation would now give a runner fewer than one process per core."""
+    """True when memory, the load or another validation would now give a runner fewer than one process per core."""
     if asked():
         return False
     try:
@@ -212,6 +222,7 @@ class Share:
 
     def __init__(self):
         self.slots, self.others, self.limit, self.memory = [], 0, 0, 0
+        self.busy = busy_cores()  # read once, so this run's own processes never shrink its count while it runs
 
     def available(self) -> int | None:
         """The GB this run's processes and new ones may take together. Available memory already lacks what the run's own processes
@@ -228,7 +239,7 @@ class Share:
         try:
             with claiming() as folder:
                 self.others = held(folder) - sum(1 for slot in self.slots if slot)
-                self.limit = jobs(self.others, self.available)
+                self.limit = jobs(self.others, self.available, self.busy)
                 number = 0
                 while len(self.slots) < min(self.limit, wanted or self.limit):
                     handle = lock_slot(folder / f"slot-{number}")
@@ -236,7 +247,7 @@ class Share:
                         self.slots.append(handle)
                     number += 1
         except OSError:
-            self.limit = self.limit or jobs(self.others, self.available)
+            self.limit = self.limit or jobs(self.others, self.available, self.busy)
             self.slots += [None] * (min(self.limit, wanted or self.limit) - len(self.slots))
 
     def give(self, keep: int) -> None:
@@ -247,9 +258,10 @@ class Share:
                 slot.close()
 
     def line(self) -> str:
-        cap = (os.cpu_count() or 4) - self.others
-        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "available memory" if self.limit < cap
-               else "what other validations leave" if self.others else "the core count")
+        room = (os.cpu_count() or 4) - max(self.others, self.busy)  # what the cores leave, before memory
+        why = ("OLIVERCODE_VALIDATE_JOBS" if asked() else "available memory" if self.limit < room
+               else "the one-minute load" if self.busy > self.others else "what other validations leave" if self.others
+               else "the core count")
         return f"  Test processes at once: {self.limit}, set by {why}"
 
 
