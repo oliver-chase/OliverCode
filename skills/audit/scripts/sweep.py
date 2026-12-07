@@ -6,7 +6,7 @@ Usage:
     sweep.py --gate FILE...    # the commit gate: prints the rows the staged FILE... add, exits 1 when there are any
 Kinds:
     unused-def   a top-level function or class in non-test code that nothing else names
-    test-only    a top-level function or class that only its own tests name
+    test-only    a top-level function or class that only tests name
     unpassed-param  a parameter with a default that no call in the repo passes, on a function something calls
     one-caller   a top-level function in non-test code with one call site, named in no test but its own
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
@@ -32,7 +32,7 @@ CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
 WORD = re.compile(r"\w+")
 DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)", re.M)
-# Module-level dunders, entry points and the unittest hooks are called by the runtime, never by name. Only top-level defs are scanned.
+# main is called by the runtime. Dunders are skipped by name.
 RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
 READS = {"docs/repo-structure-contract.md"}

@@ -6,7 +6,6 @@ import unittest.mock
 from pathlib import Path
 
 import done_check
-from _fleet import validation_command
 
 
 def fake(outputs):
@@ -121,14 +120,6 @@ class DoneCheckTest(unittest.TestCase):
         self.assertIn("sharing verdict recorded", self.names(done_check.checks(repo("Sharing: personal -\n- next line\n"), run=fake({}))))
         self.assertNotIn("sharing verdict recorded",
                          self.names(done_check.checks(repo("Sharing: personal - my own notes\n"), run=fake({}))))
-
-    def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
-        root = repo("Sharing: portable\n")
-        self.assertIsNone(validation_command(root))
-        (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
-        self.assertEqual("npm run check", validation_command(root))
-        (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
-        self.assertEqual("npm run verify", validation_command(root))
 
     def test_personal_verdict_only_counts_secrets(self):
         out = {"portability.py": (1, "personal-email  1-addresses  x\nhistory-secret  2-commits  y\nsignals: none\nportability: 2 blocker(s)\n")}

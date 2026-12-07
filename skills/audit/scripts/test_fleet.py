@@ -59,6 +59,15 @@ class Tracked(unittest.TestCase):
             self.assertTrue(_fleet.is_test(rel), rel)
         self.assertFalse(_fleet.is_test("scripts/latest.py"))
 
+    def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertIsNone(_fleet.validation_command(root))
+            (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
+            self.assertEqual("npm run check", _fleet.validation_command(root))
+            (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
+            self.assertEqual("npm run verify", _fleet.validation_command(root))
+
 
 class FleetRoot(unittest.TestCase):
     def test_the_environment_variable_points_the_fleet_elsewhere(self):
