@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `-m unittest tests.test_intake` finds _support
-from _support import REPO_ROOT, access, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, access, commit_paths, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import backlog_setup, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
@@ -66,8 +66,7 @@ def _commit(repo, files, message):
     for rel in files:
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text("x\n", encoding="utf-8")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", message)
+    commit_paths(repo, message)
 
 
 def _origin_and_clone(case, files, branch="main"):
@@ -227,13 +226,13 @@ class TestBugIntake(unittest.TestCase):
         _own_origin(self)
         self.calls, self.prompts, self.bodies = [], [], []
 
-    def stop(self, reason, at="2999-01-01T00:00:00Z", stage="stopped", repo=""):
+    def stop(self, reason, at="2999-01-01T00:00:00Z", repo=""):
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"story": "story-9", "repo": repo, "stage": stage, "reason": reason, "at": at}) + "\n")
+            fh.write(json.dumps({"story": "story-9", "repo": repo, "stage": "stopped", "reason": reason, "at": at}) + "\n")
 
-    def prime(self, reason="Close refused: no commit"):
+    def prime(self):
         self.run_bugs("")
-        self.stop(reason)
+        self.stop("Close refused: no commit")
 
     def gh(self, args):
         if reply := access(args):
@@ -428,6 +427,7 @@ class TestBugIntake(unittest.TestCase):
             self.assertEqual(3, intake.bugs(Path("."), gh=self.gh, read=read, now=now, say=print))
             self.assertEqual(1, intake.bugs(Path("."), gh=self.gh, read=read, now=now.replace(day=2), say=print))
         self.assertEqual(4, filed.call_count)
+        self.assertEqual([], cmd_owner.open_items())
 
     def test_a_bug_story_that_fails_the_format_check_keeps_the_verdict_and_queues_one_line(self):  # #1813
         self.prime()
