@@ -4,7 +4,7 @@ How OliverCode's folders, daily maintenance, headless runs and story finishes wo
 
 ## Folder structure
 
-`sync-hooks` and `health` look for your private repos at the paths `privateRepos` names. `sync-hooks` also walks `repoRoot`, or the folder that holds OliverCode when it is unset, for adopted repos, and leaves out `_worktrees`, `_archive` and every other `_` folder.
+`sync-hooks` and `health` look for your private repos at the paths `privateRepos` names. `sync-hooks` also walks `repoRoot`, or the folder that holds OliverCode when it is unset, for adopted repos, and leaves out `_worktrees.noindex`, `_archive` and every other `_` folder.
 
 When your repos share a parent that is not OliverCode's, set `repoRoot` and name each private repo under `privateRepos`.
 
@@ -12,7 +12,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 
 - `privateRepos`: private repos that get the private hook variant and a hook check
 - `skillsRoot`: the folder for personal skills, which the skill checks read
-- `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees` and backups in `_archive` under it. It must sit outside every synced folder
+- `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees.noindex`, which Spotlight skips, and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
 - `schedules.labelPrefixes`: the launchd label prefixes that `olivercode health` treats as yours
 - `timeZone`: the zone times print in, such as `Europe/London`. Unset, or `local`, times show this computer's zone
@@ -38,7 +38,7 @@ What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT
 Beside its other repairs, `olivercode maintain --fix` handles what OliverCode's runs leave on the disk. Without `--fix` it names what it could remove, with the count and size, and removes none. An entry a process holds open or works in stays, as does a link, and when that check fails nothing is removed and the report says why.
 
 - **Removed: land logs.** `land-REPO-STORY.log` and `landSTORY.log` in the `land` folder of the OliverCode home, unchanged for 14 days. A story comment can name a log that is gone. Lock files and other names stay
-- **Removed: base worktrees.** A detached `REPO-base-` worktree in `_worktrees`, on a commit an origin branch holds and unchanged for 3 days, which git removes without force. One with any change, untracked file or local file, such as an env file, stays and is listed
+- **Removed: base worktrees.** A detached `REPO-base-` worktree in `_worktrees.noindex`, on a commit an origin branch holds and unchanged for 3 days, which git removes without force. One with any change, untracked file or local file, such as an env file, stays and is listed
 - **Reported only.** The folder and size of each of these that exists: package and tool caches, your cache folders, Claude Code scratchpads, chat transcripts, chat side notes, the log backups in the OliverCode home and the Python cache folders under `repoRoot`. A folder that cannot be read in full reads `unknown`. No line that gives a size counts as a failure or adds to your owner queue, the lines of a run without `--fix` included, and a run with no failure writes them only to `maintenance.log`
 - **Cleared only when chosen.** Name a tool in `clearToolCaches` in `olivercode.local.json`. When its cache is over 2 GB, `--fix` runs that tool's own command, `npm cache clean --force`, `python3 -m pip cache purge` or `brew cleanup`, and reports the size before and after. It reads each tool's default cache folder. It runs none while a drain, land, validation or test run is in progress, or when the processes cannot be listed. A package install running at the same time is not detected. `brew cleanup` also removes old installed versions and keeps recent downloads, and a cleared cache is downloaded again at its next use
 

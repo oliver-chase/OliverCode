@@ -146,7 +146,7 @@ def processes() -> list[tuple[str, float, bool]]:
     """(name, CPU percent, whether it is OliverCode's own) for each process, or [] when ps cannot be read. Its own descend from this run or name
     a story worktree, its main checkout's name and the story number, in their command or environment, as a landing's validation does through PWD."""
     from lib import placement
-    worktree = re.compile(rf"/_worktrees/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
+    worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
     rows = [r.split(None, 3) for r in subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True).stdout.splitlines()]
     rows = [r for r in rows if len(r) == 4]
     shown = subprocess.run(["ps", "-E", "-ww", "-Ao", "pid=,command="], capture_output=True, text=True).stdout.splitlines()

@@ -3,7 +3,8 @@
 `olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
 the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
 and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
-`<repoRoot>/_worktrees` and backups in `<repoRoot>/_archive`.
+`<repoRoot>/_worktrees.noindex`, which Spotlight skips, and backups in `<repoRoot>/_archive`.
+Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
 
 `health`, `place` and the session-start hook read findings from here, `placement_guard.py`
 refuses a new clone or worktree outside the root, and `clean` removes what is reclaimable.
@@ -34,6 +35,8 @@ SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__py
 STORY_BRANCH = re.compile(r"story/(\d+)")
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 MAX_DEPTH = 3
+WORKTREES = "_worktrees.noindex"  # Spotlight indexes no folder whose name ends in .noindex, so a run's writes cost it nothing
+LEGACY_WORKTREES = "_worktrees"
 
 
 @dataclass
@@ -61,8 +64,13 @@ def config() -> Config:
     root = _p(local["repoRoot"]) if local.get("repoRoot") else OC_ROOT.parent
     home = Path.home()
     watch = [_p(w) for w in local["watchRoots"]] if local.get("watchRoots") is not None else [home / "Developer", home / "Desktop", home / "Documents"]
-    return Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive",
+    return Config(root=root, worktrees=root / WORKTREES, archive=root / "_archive",
                   watch=watch, allow=[_p(a) for a in local.get("allowOutside", [])])
+
+
+def worktree_folders(cfg: Config) -> list[Path]:
+    """The worktrees folder and the older _worktrees one, whose worktrees maintain moves."""
+    return [cfg.worktrees, cfg.root / LEGACY_WORKTREES]
 
 
 def work_dir() -> Path:
@@ -201,7 +209,7 @@ def belongs_to_other_device(name: str, slug: str | None) -> bool:
 
 
 def findings(cfg: Config | None = None) -> list[Finding]:
-    """Everything out of place: repos and worktrees outside the root, worktrees outside _worktrees, backups and broken links."""
+    """Everything out of place: repos and worktrees outside the root, worktrees outside the worktree folders, backups and broken links."""
     cfg = cfg or config()
     out: list[Finding] = []
     seen: set[Path] = set()
@@ -232,14 +240,14 @@ def findings(cfg: Config | None = None) -> list[Finding]:
     for path, repo in linked_worktrees(cfg):
         if path.resolve().parent == (repo / ".claude" / "worktrees").resolve():
             continue  # Claude Code puts a subagent's isolated worktree here and removes it when the agent ends
-        if path.resolve() not in seen and not inside(path, cfg.worktrees) and not any(f.path == path for f in out):
+        if path.resolve() not in seen and not any(inside(path, f) for f in worktree_folders(cfg)) and not any(f.path == path for f in out):
             out.append(Finding("worktree", path, f"move it with `git -C {repo} worktree move {path} {cfg.worktrees}/{path.name}`"))
-    if cfg.worktrees.is_dir():
-        for child in sorted(cfg.worktrees.iterdir()):
+    for folder in dict.fromkeys(f for f in worktree_folders(cfg) if f.is_dir()):
+        for child in sorted(folder.iterdir()):
             if child.name.startswith("."):
                 continue
             if not is_worktree(child):
-                out.append(Finding("repo", child, "only linked worktrees belong in _worktrees"))
+                out.append(Finding("repo", child, f"only linked worktrees belong in {folder.name}"))
             elif repo_gates.has_gates(child) and repo_gates.gate_problem(child):
                 out.append(Finding("worktree-hooks", child, f"run `{repo_gates.fix_command(child)}`, so its first commit is not refused ({repo_gates.gate_problem(child)})"))
     return out
@@ -293,7 +301,7 @@ def one_reading():
 
 
 def worktrees(cfg: Config | None = None) -> list[Worktree]:
-    """Every linked worktree under the root, the watched folders or _worktrees, with its merge and dirty state."""
+    """Every linked worktree git knows of in the root's repos or found in the watched folders, with its merge and dirty state."""
     if _reading and _reading[-1] is not None:
         return _reading[-1]
     found = _read_worktrees(cfg or config())

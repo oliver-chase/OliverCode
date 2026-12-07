@@ -39,7 +39,7 @@ class TestMainCheckout(Base):
             commit = {"tool_name": "Bash", "tool_input": {"command": "git commit -am x"}, "cwd": str(work)}
             for data in (edit, commit):
                 why = main_checkout.reason(data)
-                self.assertIn(f"git worktree add -b story/N {self.root}/_worktrees/work-N", why)
+                self.assertIn(f"git worktree add -b story/N {self.root}/_worktrees.noindex/work-N", why)
                 self.assertIn("olivercode land", why)
             self.assertEqual("", main_checkout.reason({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(work)}))
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[]):

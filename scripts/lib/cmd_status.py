@@ -873,7 +873,7 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
     def repo_of(cwd: str) -> str | None:
         for path in (Path(cwd), *Path(cwd).parents):
             name = path.name
-            if path.parent.name == "_worktrees":  # a story's worktree is its repo's folder name and the story number, a base worktree `-base-` and 8 characters
+            if path.parent.name in ("_worktrees", "_worktrees.noindex"):  # a story's worktree is its repo's folder name and the story number, a base worktree `-base-` and 8 characters
                 name = re.sub(r"-(\d+|base-[a-z0-9_]{8})$", "", name)
             if name in folders:
                 return folders[name]

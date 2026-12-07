@@ -50,6 +50,20 @@ class TestRunnerAlive(unittest.TestCase):
                 self.assertFalse(cmd_status.runner_alive())
 
 
+class TestWindowSplit(unittest.TestCase):
+    def test_a_session_in_a_story_worktree_in_either_folder_counts_for_its_repo(self):  # #2423
+        caught = {}
+        def split_in(windows, logged, repo_of):
+            caught["repo_of"] = repo_of
+            return [], set(), None, 0
+        with mock.patch.object(cmd_status.usage_sessions, "split_in", side_effect=split_in):
+            cmd_status.window_split([], [{"slug": "o/app", "name": "app"}], [])
+        for cwd, slug in (("/r/_worktrees/app-7/src", "o/app"), ("/r/_worktrees.noindex/app-7", "o/app"),
+                          ("/r/_worktrees.noindex/app-base-ab12cd34", "o/app"), ("/r/elsewhere/app-7", None)):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(slug, caught["repo_of"](cwd))
+
+
 class TestWatchUntilExit(unittest.TestCase):
     """#1490: `watch REPO --until-exit` prints nothing while the drain runs and one line when it ends."""
 

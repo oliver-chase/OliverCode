@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse hook helper (Bash): refuses a clone, worktree or `gh repo create` made outside its home, and a scratch file (out-*, scratch-*, tmp-*, *-copy, *-backup*) written into the session folder, ~/Documents or the worktrees folder.
 
-Repos live under repoRoot and worktrees under repoRoot/_worktrees (scripts/lib/placement.py).
+Repos live under repoRoot and worktrees under repoRoot/_worktrees.noindex (scripts/lib/placement.py).
 The hook reads every simple command in the line and refuses `git clone` and `git worktree add`
 whose destination falls outside. Fails open on anything it cannot parse, because a guard that
 blocks a legitimate command on its own bug costs more than the case it misses.

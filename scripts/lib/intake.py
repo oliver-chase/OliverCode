@@ -279,7 +279,7 @@ def seen_path() -> Path:
 
 def signature(kind: str, text: str) -> str:
     """One signature for failures that differ only in a worktree path, hex of 7 or more characters or a number."""
-    flat = re.sub(r"\d+", "N", re.sub(r"\b[0-9a-f]{7,}\b", "H", re.sub(r"\S*_worktrees/\S*", "W", text)))
+    flat = re.sub(r"\d+", "N", re.sub(r"\b[0-9a-f]{7,}\b", "H", re.sub(r"\S*_worktrees(?:\.noindex)?/\S*", "W", text)))
     return f"{kind}:{hashlib.sha1(flat.encode()).hexdigest()[:12]}"
 
 

@@ -19,7 +19,7 @@ GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
 
 def make_config(root, watch, allow=()):
-    return placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive",
+    return placement.Config(root=root, worktrees=root / placement.WORKTREES, archive=root / "_archive",
                             watch=list(watch), allow=list(allow))
 
 
@@ -54,7 +54,6 @@ class TestWorktreeHooks(unittest.TestCase):
         wt = self.cfg.worktrees / "app-2"
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual([], cmd_land.add_worktree(self.repo, wt, "2"))
-        self.assertTrue((wt.parent / ".metadata_never_index").exists())  # #2091: Spotlight skips the folder
         self.assertEqual(".githooks", git(wt, "config", "--get", "core.hooksPath").stdout.strip())
         self.assertEqual("", repo_gates.gate_problem(wt))
 
@@ -83,13 +82,14 @@ class TestFindings(unittest.TestCase):
         self.cfg.allow = [self.other / "vault"]
         self.assertEqual([], placement.findings(self.cfg))
 
-    def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given(self):
+    def test_watch_roots_null_reads_the_defaults_and_a_list_is_read_as_given_and_worktrees_go_where_spotlight_skips(self):
         for value, expect in ((None, [Path.home() / d for d in ("Developer", "Desktop", "Documents")]), ([], []), (["~/x"], [Path.home() / "x"])):
             with self.subTest(value=value):
                 local = self.root / "local.json"
-                local.write_text(json.dumps({"watchRoots": value}))
+                local.write_text(json.dumps({"watchRoots": value, "repoRoot": str(self.root)}))
                 with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(local)}):
                     self.assertEqual(expect, placement.config().watch)
+                    self.assertEqual(self.root / "_worktrees.noindex", placement.config().worktrees)  # #2423
 
     def test_a_repo_with_no_origin_spends_no_call(self):
         scratch_repo(self.other / "bare")
@@ -112,7 +112,8 @@ class TestFindings(unittest.TestCase):
         for folder, branch, reported in (
                 (self.root / "app-wt", "side", True),  # beside the repo
                 (repo / ".claude" / "worktrees" / "agent-1", "agent", False),  # a subagent's, under the repo's .claude folder
-                (self.root / "_worktrees" / "wt-in-folder", "folder", False)):
+                (self.root / "_worktrees.noindex" / "wt-in-folder", "folder", False),
+                (self.root / "_worktrees" / "wt-in-older-folder", "older", False)):  # #2423: maintain moves it
             with self.subTest(folder=folder):
                 folder.parent.mkdir(parents=True, exist_ok=True)
                 git(repo, "worktree", "add", "-q", str(folder), "-b", branch)
@@ -261,8 +262,8 @@ class TestViolation(unittest.TestCase):
     def test_a_checkout_outside_its_home_is_refused_and_names_the_right_path(self):
         app, downloads = self.cfg.root / "app", self.cfg.root.parent / "Downloads"
         for folder, command, text in (
-                (app, "git worktree add /tmp/x -b x", "_worktrees/x"),  # the folder name, not the absolute path, keeps the message under 200 characters
-                (app, "git worktree add ../app-wt main", "_worktrees/app-wt"),
+                (app, "git worktree add /tmp/x -b x", "_worktrees.noindex/x"),  # the folder name, not the absolute path, keeps the message under 200 characters
+                (app, "git worktree add ../app-wt main", "_worktrees.noindex/app-wt"),
                 (downloads, "git clone https://github.com/o/r.git", "clone it as r")):
             with self.subTest(command=command):
                 self.cwd = folder

@@ -265,6 +265,20 @@ class TestWorktrees(Base):
         self.assertEqual(maintain.check_worktrees(self.cfg, False), [])
         self.assertTrue(repo.exists())
 
+    def test_fix_moves_an_idle_worktree_out_of_the_older_folder_only_when_no_run_holds_the_repo(self):  # #2423
+        repo = committed_repo(self.root / "app")
+        cfg = placement.Config(root=self.root, worktrees=self.root / placement.WORKTREES, archive=self.root / "_archive", watch=[], allow=[])
+        old = self.root / "_worktrees" / "app-1"
+        git(repo, "worktree", "add", "-q", "-b", "story/1", str(old))
+        for held, run, moved in (("a dispatch claim holds story #1", {}, False), ("", {"pid": 1}, False), ("", {}, True)):
+            with self.subTest(held=held, run=run), mock.patch.object(placement, "held_reason", return_value=held), \
+                    mock.patch.object(maintain.repo_state, "origin", return_value="o/app"), mock.patch.object(maintain.run_lock, "active", return_value=run):
+                (problem,) = maintain.check_worktrees(cfg, True)
+                self.assertEqual(moved, problem.fixed)
+                self.assertEqual(moved, (cfg.worktrees / "app-1" / "a.txt").exists())
+        self.assertFalse(old.parent.exists())
+        self.assertEqual([], maintain.check_worktrees(cfg, True))
+
 
 class TestBranches(Base):
     def make(self):

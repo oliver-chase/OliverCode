@@ -297,7 +297,7 @@ def _run_by_update() -> bool:
 
 
 def _repos_under_root(oc_root: Path) -> list[Path]:
-    """Every checkout under repoRoot except OliverCode, leaving out `_worktrees`, `_archive` and every other `_` folder."""
+    """Every checkout under repoRoot except OliverCode, leaving out `_worktrees.noindex`, `_archive` and every other `_` folder."""
     root = placement.config().root
     return sorted(path for path in placement.checkouts(root)
                   if path.resolve() != oc_root.resolve() and not any(part.startswith("_") for part in path.relative_to(root).parts))

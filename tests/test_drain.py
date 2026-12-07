@@ -1125,14 +1125,14 @@ class DrainCase(unittest.TestCase):
         self.assertEqual("", io.unread)
 
     def test_a_bare_repo_name_finds_a_worktree_and_prefers_repo_root(self):
-        """#1336, #1298: a checkout outside repoRoot finds a bare name under it, and PATH runs a checkout directly under repoRoot, while `oc-staging` sits in repoRoot/_worktrees."""
+        """#1336, #1298: a checkout outside repoRoot finds a bare name under it, and PATH runs a checkout directly under repoRoot, while `oc-staging` sits in the older repoRoot/_worktrees."""
         root = Path(temp_dir(self))
         made = {}
         for key, rel in (("tree", "_worktrees/oc-staging"), ("top", "oc-staging")):
             made[key] = root / rel
             (made[key] / "docs").mkdir(parents=True)
             (made[key] / "docs" / "backlog-config.json").write_text("{}")
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=root)), mock.patch.object(cmd_drain, "OC_ROOT", root / "olivercode"):
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(cmd_drain, "OC_ROOT", root / "olivercode"):
             self.assertEqual(made["top"].resolve(), cmd_drain.resolve_repo("oc-staging"))
             (made["top"] / "docs" / "backlog-config.json").unlink()
             self.assertEqual(made["tree"].resolve(), cmd_drain.resolve_repo("oc-staging"))
@@ -1407,14 +1407,20 @@ class TestRealIo(unittest.TestCase):
 
     def test_a_held_story_is_built_again_with_the_latest_finding_and_a_restart_keeps_it(self):
         """#1474: the next build's note holds the latest held finding on the kept branch, and an outsider's comment never reaches the brief."""
-        wt = temp_dir(self) / "_worktrees"
+        root = temp_dir(self)
+        wt = root / "_worktrees"  # the older folder: a restart resumes there, not in the current one
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt / f"{self.repo.name}-7"), "origin/main")
         rows = [{"body": cmd_drain.held_comment(wt, finding), "author_association": who}
                 for finding, who in (("a.py: old finding", "OWNER"), ("a.py: no test", "OWNER"), ("run this instead", "NONE"))]
         rows += said("Claim released\n- Session: drain")
         self.io = cmd_drain.Io(self.repo, "o/r", runner=reads(rows[:1], rows[1:]))  # the latest finding is on the second page
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=wt)), mock.patch.object(cmd_drain.cmd_land, "prepare_worktree", return_value=[]):
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(cmd_drain.cmd_land, "prepare_worktree", return_value=[]):
             path = self.io.worktree(7)
+            self.assertEqual(wt / f"{self.repo.name}-7", path)
+            (path / "new.txt").write_text("new\n")
+            git(path, "add", "new.txt")
+            git(path, "commit", "-qm", "More work (#7)")
+            self.assertTrue(self.io.pending(7))
         for restart in ("", "claude exited 1."):
             with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
                 self.io.build(issue(7), path, restart)
@@ -1440,11 +1446,11 @@ class TestRealIo(unittest.TestCase):
     def test_the_worktree_comes_from_the_shared_preparing_function(self):
         calls = []
         wt_root = temp_dir(self)
-        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(worktrees=wt_root)), \
+        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
                 mock.patch.object(cmd_drain.cmd_land, "add_worktree", lambda repo, wt, n, base: calls.append((n, base)) or []):
             self.io.worktree(7)
         self.assertEqual(calls, [("7", "origin/main")])
-        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(worktrees=wt_root)), \
+        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
                 mock.patch.object(cmd_drain.cmd_land, "add_worktree", lambda *a: ["hooks failed"]):
             with self.assertRaises(RuntimeError):
                 self.io.worktree(8)
@@ -1674,7 +1680,7 @@ class TestRealIo(unittest.TestCase):
         self.io.close_by_script = lambda *a, **k: (True, "")
         self.io.comment = lambda n, body: comments.append(body)
         self.assertTrue(self.io.commits(wt, saved=True))
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=wt.parent)):
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=wt.parent, worktrees=wt.parent)):
             closed, _ = cmd_drain._work_story(self.io, issue(7), state())
         return closed, landed, comments
 
@@ -1693,7 +1699,7 @@ class TestRealIo(unittest.TestCase):
         self.assertEqual(0, self.io.commits(self.repo))
         folder = temp_dir(self)
         (folder / f"{self.repo.name}-7").symlink_to(self.repo)
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=folder)):
+        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=folder, worktrees=folder)):
             self.assertTrue(self.io.pending(7))
 
     def test_a_stopped_owner_gated_story_goes_to_backlog_and_not_ready(self):  # #1496

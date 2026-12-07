@@ -344,7 +344,7 @@ class Io:
         git = ["git", "-C", str(self.repo)]
         if subprocess.run([*git, "fetch", "-q", "origin", self.branch()], capture_output=True, text=True).returncode:
             return ""
-        folder = placement_config().worktrees  # under repoRoot/_worktrees, where the temp folder's size slowed the check 12-fold
+        folder = placement_config().worktrees  # under repoRoot's worktrees folder, where the temp folder's size slowed the check 12-fold
         folder.mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-base-", dir=folder))
         try:
@@ -539,9 +539,14 @@ class Io:
             self.fetched.add(n)
             subprocess.run(["git", "-C", str(self.repo), "fetch", "-q", "origin", self.branch()], capture_output=True, text=True)
 
+    def story_path(self, n: int) -> Path:
+        """story/N's worktree path: the one a restart finds in either worktrees folder, else a new one in the current folder."""
+        paths = [f / f"{self.repo.name}-{n}" for f in placement.worktree_folders(placement_config())]
+        return next((p for p in paths if p.is_dir()), paths[0])
+
     def worktree(self, n: int) -> Path:
         """Create story/N's worktree from origin's default branch, or reuse the one a restart finds."""
-        path = placement_config().worktrees / f"{self.repo.name}-{n}"
+        path = self.story_path(n)
         self.fetch(n)  # a base older than origin repeats landed work
         problems, self.resumed[n] = cmd_land.resume_worktree(self.repo, path, str(n), f"origin/{self.branch()}")
         if problems:
@@ -715,7 +720,7 @@ class Io:
 
     def pending(self, n: int) -> bool:
         """True when story/N's worktree already holds commits that origin's default branch lacks, so an older commit naming the story is not its finish."""
-        path = placement_config().worktrees / f"{self.repo.name}-{n}"
+        path = self.story_path(n)
         return path.is_dir() and self.commits(path, saved=True) > 0
 
     def since_claim(self, n: int) -> list[str]:
@@ -1661,9 +1666,9 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
 
 
 def resolve_repo(name: str) -> Path | None:
-    """A path, or a repo folder under repoRoot, repoRoot/_worktrees or beside OliverCode, with a readable backlog config."""
-    root = placement_config().root
-    for path in (Path(name).expanduser(), root / name, root / "_worktrees" / name, OC_ROOT.parent / name):
+    """A path, or a repo folder under repoRoot, its worktree folders or beside OliverCode, with a readable backlog config."""
+    cfg = placement_config()
+    for path in (Path(name).expanduser(), cfg.root / name, *(f / name for f in placement.worktree_folders(cfg)), OC_ROOT.parent / name):
         if has_backlog_config(path):
             return path.resolve()
     return None

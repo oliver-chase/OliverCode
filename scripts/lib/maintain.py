@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
-from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_scope
+from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_lock, run_scope
 from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles
@@ -100,7 +100,9 @@ def _missing(repo: Path) -> list[str]:
 
 
 def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
-    """A worktree whose folder is gone leaves metadata that git keeps listing. `git worktree prune` drops only that."""
+    """A worktree whose folder is gone leaves metadata that git keeps listing. `git worktree prune` drops only that. A worktree in the older _worktrees
+    folder, which Spotlight indexes, is named, and with --fix `git worktree move` takes an idle one into the worktrees folder when no run holds its repo,
+    and the emptied older folder goes."""
     found = []
     for repo in _repos(cfg):
         if not (gone := _missing(repo)):
@@ -112,6 +114,21 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
             if len(gone) > len(left):
                 problem.removed = f"{repo.name}: {len(gone) - len(left)} record(s) of worktrees with no folder"
         found.append(problem)
+    legacy = cfg.root / placement.LEGACY_WORKTREES
+    for wt in placement.worktrees(cfg) if legacy != cfg.worktrees else []:
+        if wt.path.parent.resolve() != legacy.resolve():
+            continue
+        problem = Problem("worktrees", f"{wt.path} sits where Spotlight indexes it", fixable=True)
+        slug = repo_state.origin(wt.common, timeout=30)
+        if fix and not placement._runs_olivercode(wt.path) and not placement.held_reason(wt) and not (slug and run_lock.active(slug)):
+            cfg.worktrees.mkdir(parents=True, exist_ok=True)
+            dest = cfg.worktrees / wt.path.name
+            if gitfiles.run(wt.common, "worktree", "move", str(wt.path), str(dest), timeout=60).returncode == 0:
+                problem.fixed, problem.removed, wt.path = True, f"moved {wt.path} to {dest}", dest  # the shared list follows the move
+        found.append(problem)
+    if fix:
+        with contextlib.suppress(OSError):
+            legacy.rmdir()  # only when empty
     return found
 
 

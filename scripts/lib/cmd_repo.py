@@ -69,7 +69,7 @@ def _report_claude_dir(oc_root: Path) -> None:
             print(f"    {name}")
 
 
-_NOISE = {"node_modules", ".next", "vendor", "worktrees", "_worktrees"}
+_NOISE = {"node_modules", ".next", "vendor", "worktrees", "_worktrees", "_worktrees.noindex"}
 
 
 def _git_entries(root: Path):

@@ -300,7 +300,7 @@ class TestBugIntake(unittest.TestCase):
 
     def test_candidates_that_differ_in_hex_numbers_or_worktree_paths_share_a_signature(self):
         a = intake.signature("drain", "crash 12 at /x/_worktrees/oc-1/f.py in deadbeef01")
-        b = intake.signature("drain", "crash 345 at /y/_worktrees/oc-9/f.py in cafebabe99")
+        b = intake.signature("drain", "crash 345 at /y/_worktrees.noindex/oc-9/f.py in cafebabe99")
         self.assertEqual(a, b)
 
     def test_a_hook_crash_row_is_a_bug_candidate(self):

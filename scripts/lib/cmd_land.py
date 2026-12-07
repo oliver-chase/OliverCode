@@ -193,7 +193,6 @@ def add_worktree(repo: Path, wt: Path, n: str, base: str = "") -> list[str]:
     """`olivercode worktree add N`: create story/N from base, then prepare it. Returns what failed, empty when it is ready to commit."""
     base = base or f"origin/{agent_loop.default_branch(repo)}"
     wt.parent.mkdir(parents=True, exist_ok=True)
-    (wt.parent / ".metadata_never_index").touch()  # Spotlight skips the folder that holds every worktree
     made = subprocess.run(["git", "-C", str(repo), "worktree", "add", str(wt), "-b", f"story/{n}", base], capture_output=True, text=True)
     if made.returncode:
         return [f"the worktree was not created: {(made.stderr or made.stdout).strip()}"]
