@@ -53,7 +53,9 @@ class TestPromoteUpgrade(test_land.PromoteBase):
         clone = temp_dir(self) / "clone"
         git(clone.parent, "clone", "-q", str(REPO_ROOT), str(clone))
         git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
-        ran = subprocess.run(["bash", str(REPO_ROOT / "scripts/qa/rehearse-upgrade.sh"), str(clone), "HEAD"], capture_output=True, text=True, timeout=600)
+        # The rehearsal's git starts `maintenance run --auto --detach` in its sandbox repos, which writes a commit-graph after the git call returns; the script's exit trap removes the sandbox while that write runs (#2368)
+        no_background = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
+        ran = subprocess.run(["bash", str(REPO_ROOT / "scripts/qa/rehearse-upgrade.sh"), str(clone), "HEAD"], capture_output=True, text=True, timeout=600, env=no_background)
         self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
         self.assertIn("Upgrade rehearsal passed", ran.stdout)
         self.assertIn("the adopted repo is named by update, left unchanged", ran.stdout)  # the adopted repo was checked (#1729)
