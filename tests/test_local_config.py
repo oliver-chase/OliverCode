@@ -43,10 +43,9 @@ class LocalConfig(unittest.TestCase):
                 self.assertEqual(4, local_config.max_builders(), bad)
 
     def test_the_example_sets_no_key_that_changes_a_default_and_still_loads(self):
-        """#1872, #2076: the example names every key the code reads, and copied as the local file it leaves outsiders and builder count at their defaults."""
+        """#1872, #2076, #2374: the example holds every key the code reads at its DEFAULTS value, so copied as the local file it changes no default."""
         example = json.loads((Path(__file__).resolve().parent.parent / "olivercode.local.example.json").read_text())
-        self.assertEqual(set(example) - {"_comment"}, set(local_config.DEFAULTS))
-        self.assertEqual(example["maxBuilders"], local_config.DEFAULTS["maxBuilders"])
+        self.assertEqual({k: v for k, v in example.items() if k != "_comment"}, local_config.DEFAULTS)
         self.write(example)
         self.assertEqual(local_config.load_local(), example)
 

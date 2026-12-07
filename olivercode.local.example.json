@@ -1,5 +1,5 @@
 {
-  "_comment": "The example of this machine's local config: every key the code reads, each at its shipped default unless its value is a placeholder to replace. Copy it to olivercode.local.json and fill it in.",
+  "_comment": "The example of this machine's local config: every key the code reads, each at its shipped default (DEFAULTS in scripts/lib/local_config.py). Copy it to olivercode.local.json and set the keys this machine needs.",
   "addAllowRules": true,
   "allowOutside": [],
   "clearToolCaches": [],
@@ -9,15 +9,13 @@
   "engineBranch": null,
   "maxBuilders": null,
   "maxHelpers": null,
-  "otherDeviceOwners": ["another-devices-github-org"],
-  "otherDeviceRepos": ["a-repo-that-lives-on-another-device"],
-  "privateRepos": {
-    "notes": "~/path/to/a-private-repo"
-  },
+  "otherDeviceOwners": [],
+  "otherDeviceRepos": [],
+  "privateRepos": {},
   "repoPaths": {},
-  "repoRoot": "~/path/to/repos",
+  "repoRoot": null,
   "schedules": {},
-  "skillsRoot": "~/path/to/skills",
+  "skillsRoot": null,
   "standing": [],
   "timeZone": "local",
   "voiceFile": null,
