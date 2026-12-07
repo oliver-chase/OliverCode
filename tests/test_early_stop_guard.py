@@ -35,9 +35,9 @@ def tool(name, payload):
         {"type": "tool_use", "id": "t1", "name": name, "input": payload}]}}
 
 
-def result():
+def result(content="ok"):
     return {"type": "user", "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}
+        {"type": "tool_result", "tool_use_id": "t1", "content": content}]}}
 
 
 def denied():
@@ -142,7 +142,11 @@ class EarlyStopGuard(unittest.TestCase):
                 ([tool("Bash", {"command": "gh pr merge 5"}), denied()],
                  "You need to run `olivercode install` yourself, it needs permission.", True),
                 ([tool("Bash", {"command": "olivercode install"}), result()],
-                 "Please run `olivercode install` yourself.", True)):
+                 "Please run `olivercode install` yourself.", True),
+                ([tool("Bash", {"command": "olivercode install"}), result("Permission denied")],
+                 "Please run `olivercode install` yourself.", False),
+                ([tool("Read", {"file_path": "/x/build.log"}), result("the build printed an error")],
+                 "Please run the migration on your machine.", True)):
             with self.subTest(closing=closing):
                 self.assertEqual(blocked, self.blocks(user("x"), *calls, text(closing)))
 

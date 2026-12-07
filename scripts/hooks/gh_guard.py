@@ -18,9 +18,6 @@ from lib import gh_budget, gitfiles, policy
 
 # OliverCode scripts that call gh themselves, which the hook cannot see inside.
 GH_SCRIPTS = ("complete_story", "log_action", "check_board_hygiene", "check_kanban_baseline", "backlog-setup")
-# batch_project owns a durable queue and deliberately accepts work during a hold; it checks the hold
-# before its own network calls. The outer guard must not reject it before it can queue the request.
-QUEUE_SCRIPTS = ("batch_project",)
 
 
 LEADERS = ("env", "time", "timeout", "nice", "nohup", "sudo", "command", "exec")
@@ -133,7 +130,7 @@ def _gh_use(words: list[str]) -> str:
         if words[1:3] == ["api", "rate_limit"]:
             return ""
         return "rest" if words[1:2] == ["api"] and "graphql" not in words else "points"
-    return "points" if (not head.startswith(QUEUE_SCRIPTS) and head.startswith(GH_SCRIPTS)) or _launcher_backlog_setup(words) else ""
+    return "points" if head.startswith(GH_SCRIPTS) or _launcher_backlog_setup(words) else ""
 
 
 def uses_gh(command: str) -> bool:

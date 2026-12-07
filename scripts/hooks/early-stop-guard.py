@@ -41,7 +41,7 @@ OWNER_STEP_RE = re.compile(
     r"(?:open|click) (?:the|this|your) )",
     re.IGNORECASE,
 )
-# Words in a tool result that show the call was refused or failed (#622). Text the agent wrote never counts.
+# Words in a Bash result that show the call was refused or failed (#622). Text the agent wrote never counts.
 REFUSAL_RE = re.compile(
     r"\b(error|errno|denied|refused|failed|failure|traceback|timed out|blocked|unauthorized|forbidden|"
     r"not found|permission|exit(?:ed)? (?:code|status)? ?[1-9]|exit code: ?[1-9])\b",
@@ -190,8 +190,11 @@ def _refused_calls(transcript_path: Path) -> list[str] | None:
         for b in _transcript_blocks(transcript_path):
             if b.get("type") == "tool_use":
                 calls[b.get("id", "")] = f"{b.get('name', '')} {(b.get('input') or {}).get('command', '')}"
-            elif b.get("type") == "tool_result" and (b.get("is_error") or REFUSAL_RE.search(str(b.get("content", "")))):
-                refused.append(calls.get(b.get("tool_use_id", ""), ""))
+            elif b.get("type") == "tool_result":
+                call = calls.get(b.get("tool_use_id", ""), "")
+                # Only a Bash result's words show a refusal: text a Read returns may mention an error (#2376).
+                if b.get("is_error") or (call.startswith("Bash ") and REFUSAL_RE.search(str(b.get("content", "")))):
+                    refused.append(call)
     except OSError:
         return None
     return refused
