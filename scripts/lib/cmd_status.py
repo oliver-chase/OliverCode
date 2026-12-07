@@ -1113,8 +1113,8 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
         waits = story or _safe(item.get("after"))
         advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
         tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
-        known = f" Waits on it: {_sentence(waits or 'unknown')} Recommendation: {_sentence(advice)}" if waits or item.get("recommend") else ""
-        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))}{tab}{known}")
+        waited = f" Waits on it: {_sentence(waits or 'unknown')}" if waits or item.get("recommend") else ""
+        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} Recommendation: {_sentence(advice)}{waited}{tab}")  # the question leads (#2358)
     for repo in record["repos"]:
         slug = repo["slug"]
         issues = boards[slug][0]

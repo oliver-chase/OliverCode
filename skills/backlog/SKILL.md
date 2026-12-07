@@ -92,6 +92,8 @@ When the owner says "heads down", with a time, a spending cap, both or neither, 
 
 When a drain stops a story because its builder shows a named file, caller or claim is false, the session rewrites that story at once through "Work an item" (the rewrite hold, then set it to Ready), with no question to the owner. A rewrite is not on the owner-only list above.
 
+A question asked in chat is one plain sentence under 40 words that ends in a question mark, with the recommendation after it.
+
 ## Progress question
 
 For "how's it going", "update", "status" or "progress" in a repo whose CLAUDE.md names a backlog config, run `olivercode watch` from ROOT, with ROOT from `git rev-parse --show-toplevel`, read its opening lines and stop it. Report what is building, what landed and the next Ready story, and what needs the owner from `olivercode owner list`.

@@ -142,7 +142,8 @@ class TestPreparedOwnerSteps(unittest.TestCase):
                      ["--step", "Sign up", "--tab", "https://x.test"],
                      ["--step", "Sign up", "--after", "go on"],
                      ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--decision"],
-                     ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"]):
+                     ["--step", "Sign up", "--tab", "https://x.test", "--after", "go on", "--command", "ls", "--error", "no"],
+                     ["--step", " ".join(["word"] * 41), "--decision"]):  # a question of more than 40 words (#2358)
             code, out = self.run_cmd("add", "--session", "s1", *argv)
             self.assertEqual(1, code, argv)
             self.assertIn("Refused", out)

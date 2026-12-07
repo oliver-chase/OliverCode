@@ -142,11 +142,12 @@ def kind(item: dict) -> str:
 
 
 def _show(item: dict) -> str:
+    advice = f" Recommendation: {item['recommend']}" if item.get("recommend") else ""  # the question leads, then the recommendation, then the detail (#2358)
     if item.get("tab"):
-        return (f"  #{item['id']} {item['step']} (prepared at {item['tab']}: you enter the secret and submit, then the agent {item['after']}"
+        return (f"  #{item['id']} {item['step']}{advice} (prepared at {item['tab']}: you enter the secret and submit, then the agent {item['after']}"
                 f"; session {item['session']}, {item['created'][:10]})")
     how = f"tried `{item['command']}`: {item['error']}" if item.get("command") else "a decision only the owner can make"
-    return f"  #{item['id']} {item['step']} ({how}; session {item['session']}, {item['created'][:10]})"
+    return f"  #{item['id']} {item['step']}{advice} ({how}; session {item['session']}, {item['created'][:10]})"
 
 
 def summary() -> str:
@@ -179,6 +180,9 @@ def command_owner(argv: list[str]) -> int:
         prepared = bool(vals.get("--tab") or vals.get("--after"))
         if prepared and decision or (not prepared and decision == bool(vals.get("--command") or vals.get("--error"))):
             print("Refused: queue a step with the command tried and its error, with --decision, or with --tab and --after. Nothing was written.")
+            return 1
+        if len(vals.get("--step", "").split()) > 40:  # shortcut: only the owner's command is limited, so the longer automated lines are not refused, when to upgrade: shorten those lines to 40 words (#2358)
+            print("Refused: state the question in one declarative sentence under 40 words that ends in a question mark, with the detail in a separate note. Nothing was written.")
             return 1
         try:
             item = add(vals.get("--session", ""), vals.get("--step", ""), vals.get("--command", ""), vals.get("--error", ""),
