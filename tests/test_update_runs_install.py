@@ -17,26 +17,6 @@ class UpdateRunsInstall(unittest.TestCase):
         self.enterContext(mock.patch("lib.gitfiles.out", return_value=""))  # the row's git reads would count as update's own commands (UpdateLeavesARow covers the row)
         self.enterContext(mock.patch.object(agent_loop, "append_run_log"))
 
-    def run_update(self, codes):
-        """codes: the exit code for pull, install and sync-hooks, in order. The clean-checkout check is
-        stubbed here, since this test is about what runs after a pull (tests/test_update_keeps_local_learning.py
-        covers the check)."""
-        calls = []
-
-        def fake_run(argv, **kwargs):
-            calls.append("pull" if argv[:2] == ["git", "-C"] else argv[-1])
-            return mock.Mock(returncode=codes[len(calls) - 1])
-        with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-            return cmd_fleet.command_update(), calls
-
-    def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
-        for codes, expected in (([0, 0, 0, 0], (0, ["pull", "install", "sync-hooks"])),
-                                ([1, 0, 0, 0], (1, ["pull"])),
-                                ([0, 1, 0, 0], (1, ["pull", "install", "sync-hooks"]))):
-            with self.subTest(codes=codes):
-                self.assertEqual(self.run_update(codes), expected)
-
     def test_install_and_sync_run_the_launcher_the_pull_updated_and_a_story_makes_the_hook_sync_commit(self):
         argvs = []
         with mock.patch("lib.update_state.problem", return_value=None), \
@@ -82,27 +62,37 @@ class UpdateLeavesARow(Checkout):
         self.assert_row(1, "checkout", head, head)
         self.assertEqual([], self.rows("install"))
 
-    def run_stubbed(self, codes: dict) -> int:
-        """update with git run for real and each named command, `pull`, `install` or `sync-hooks`, ending with its code or raising it."""
-        real_run = cmd_fleet.subprocess.run
+    def run_stubbed(self, codes: dict) -> tuple[int, list[str]]:
+        """update with git run for real and each named command, `pull`, `install` or `sync-hooks`, ending with its code or raising it.
+        Returns the exit code and the named commands run, in order."""
+        real_run, ran = cmd_fleet.subprocess.run, []
 
         def fake_run(argv, **kwargs):
             name = "pull" if "pull" in argv else argv[2] if argv[0] != "git" else ""
             if not name:
                 return real_run(argv, **kwargs)
+            ran.append(name)
             result = codes.get(name, 0)
             if isinstance(result, BaseException):
                 raise result
             return mock.Mock(returncode=result)
         with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-            return quiet(cmd_fleet.command_update, self.clone)[0]
+            code = quiet(cmd_fleet.command_update, self.clone)[0]
+        return code, ran
+
+    def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
+        for codes, expected in (({}, (0, ["pull", "install", "sync-hooks"])),
+                                ({"pull": 1}, (1, ["pull"])),
+                                ({"install": 1}, (1, ["pull", "install", "sync-hooks"]))):
+            with self.subTest(codes=codes):
+                self.assertEqual(self.run_stubbed(codes), expected)
 
     def test_each_later_failure_names_its_step_and_the_first_one_wins(self):
         head = self.head()
         for codes, code, step in (({"pull": 128}, 128, "pull"), ({"install": 1}, 1, "install"), ({"sync-hooks": 2}, 2, "sync-hooks"),
                                   ({"install": 1, "sync-hooks": 2}, 1, "install")):
             (self.ohome / "run-log.jsonl").unlink(missing_ok=True)
-            self.assertEqual(code, self.run_stubbed(codes))
+            self.assertEqual(code, self.run_stubbed(codes)[0])
             self.assert_row(code, step, head, head)
 
     def test_a_step_that_raises_still_leaves_its_row(self):

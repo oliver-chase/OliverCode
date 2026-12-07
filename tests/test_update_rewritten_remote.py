@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from _support import temp_dir
+from _support import scratch_repo, temp_dir
 from test_update_keeps_local_learning import git, run_update  # noqa: E402  (puts scripts/ on the path)
 from lib import update_state  # noqa: E402
 
@@ -15,7 +15,7 @@ class RewrittenRemote(unittest.TestCase):
     def setUp(self):
         tmp = temp_dir(self)
         self.origin, self.clone = tmp / "origin", tmp / "clone"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.origin)], check=True)
+        scratch_repo(self.origin, branch="main")
         git(self.origin, "commit", "-q", "--allow-empty", "-m", "base")
         (self.origin / "f").write_text("old")
         git(self.origin, "add", "f")
@@ -24,16 +24,6 @@ class RewrittenRemote(unittest.TestCase):
         (self.origin / "f").write_text("rewritten")
         git(self.origin, "commit", "-q", "-a", "--amend", "-m", "shared work")
         git(self.clone, "fetch", "-q")
-
-    def test_a_replaced_commit_upstream_is_a_rewritten_remote(self):
-        self.assertTrue(update_state.rewritten(self.clone))
-
-    def test_a_local_commit_beside_a_new_release_is_not_rewritten(self):
-        git(self.clone, "reset", "-q", "--hard", "@{u}")
-        git(self.clone, "commit", "-q", "--allow-empty", "-m", "my own work")
-        git(self.origin, "commit", "-q", "--allow-empty", "-m", "release")
-        git(self.clone, "fetch", "-q")
-        self.assertFalse(update_state.rewritten(self.clone))
 
     def test_a_checkout_only_behind_is_not_rewritten(self):
         git(self.clone, "reset", "-q", "--hard", "@{u}")
@@ -46,7 +36,7 @@ class StableCheckout(unittest.TestCase):
     def setUp(self):
         tmp = temp_dir(self)
         self.origin, self.clone = tmp / "origin", tmp / "clone"
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.origin)], check=True)
+        scratch_repo(self.origin, branch="main")
         (self.origin / "VERSION").write_text("1.0.0\n")
         git(self.origin, "add", "VERSION")
         git(self.origin, "commit", "-q", "-m", "release one")

@@ -7,18 +7,14 @@ import sys
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git_env, quiet, temp_dir
+from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_fleet, cmd_install  # noqa: E402
 
-ENV = {**git_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
-
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], env=ENV, check=True,
-                          capture_output=True, text=True).stdout.strip()
+    return support_git(cwd, *args).stdout.strip()
 
 
 def write(root, rel, text):
@@ -49,14 +45,15 @@ class Checkout(unittest.TestCase):
     def setUp(self):
         base = temp_dir(self, resolve=True)
         self.origin, self.seed, self.clone = base / "origin.git", base / "seed", base / "checkout"
-        git(base, "init", "--bare", "-q", "-b", "main", str(self.origin))
-        git(base, "init", "-q", "-b", "main", str(self.seed))
+        scratch_repo(self.origin, bare=True, branch="main")
+        scratch_repo(self.seed, branch="main")
         write(self.seed, "skills/shipped/SKILL.md", "shipped v1")
         git(self.seed, "add", "-A")
         git(self.seed, "commit", "-q", "-m", "seed (#661)")
         git(self.seed, "remote", "add", "origin", str(self.origin))
         git(self.seed, "push", "-q", "-u", "origin", "main")
         git(base, "clone", "-q", str(self.origin), str(self.clone))
+        scratch_repo(self.clone)  # the identity the tests commit with
         self.home, self.ohome = temp_dir(self, resolve=True), temp_dir(self, resolve=True)
         for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "OLIVERCODE_HOME": str(self.ohome)}),
                       mock.patch("lib.repo_gates.hook_templates"),

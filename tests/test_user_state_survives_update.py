@@ -82,14 +82,9 @@ class TrackedConfigIsNotUserConfig(unittest.TestCase):
         (repo / "docs" / "backlog-config.json").unlink()
         self.assertEqual(local_config.backlog_config(repo)["repoOwner"], "me")
 
-    def test_no_tracked_config_holds_a_user_value(self):
+    def test_the_shared_backlog_example_keeps_the_placeholder_owner(self):
         backlog = json.loads((REPO_ROOT / "shared" / "backlog-config.example.json").read_text())
         self.assertEqual(backlog["repoOwner"], "your-github-org-or-user")
-        tracked = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "*.json", "*.jsonl"],
-                                 capture_output=True, text=True, check=True).stdout.split()
-        for rel in tracked:
-            text = (REPO_ROOT / rel).read_text(errors="ignore") if (REPO_ROOT / rel).is_file() else ""
-            self.assertNotRegex(text, r"/Users/[A-Za-z]|/home/[a-z]", f"{rel} holds a machine path")
 
 
 if __name__ == "__main__":

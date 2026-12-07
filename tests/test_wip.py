@@ -14,7 +14,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import claude_settings, wip  # noqa: E402
+from lib import wip  # noqa: E402
 
 HOOK = REPO_ROOT / "scripts" / "hooks" / "wip_save.py"
 
@@ -160,20 +160,6 @@ class TestHook(WipCase):
                              env=git_env(OLIVERCODE_HOME=str(self.home / "oc"), HOME=str(self.home)))
         self.assertEqual(bad.returncode, 0)
         self.assertLessEqual(len(bad.stderr.strip().splitlines()), 1)
-
-
-class TestInstallEntry(unittest.TestCase):
-    def test_install_adds_the_stop_entry_and_a_rerun_adds_it_to_an_older_file(self):
-        path = temp_dir(self) / "settings.json"
-        claude_settings.install(path)
-        data = json.loads(path.read_text())
-        stop = [h["command"] for g in data["hooks"]["Stop"] for h in g["hooks"]]
-        self.assertTrue(any(c.endswith('wip_save.py"') for c in stop))
-        data["hooks"]["Stop"] = [g for g in data["hooks"]["Stop"] if "wip_save" not in json.dumps(g)]
-        path.write_text(json.dumps(data))
-        self.assertEqual(claude_settings.missing(path), ["wip_save.py"])
-        self.assertEqual(claude_settings.install(path), "updated")
-        self.assertEqual(claude_settings.missing(path), [])
 
 
 if __name__ == "__main__":

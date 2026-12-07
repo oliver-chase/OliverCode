@@ -28,6 +28,7 @@ class TestSettingsMerge(unittest.TestCase):
         self.assertEqual(merged["permissions"]["allow"], list(claude_settings.ALLOW))
         entries = [(event, h["command"]) for event, groups in merged["hooks"].items() for g in groups for h in g["hooks"]]
         self.assertIn("~/mine.sh", [c for _, c in entries])
+        self.assertTrue(any(e == "Stop" and c.endswith('wip_save.py"') for e, c in entries))
         for event, _, script in claude_settings.MANAGED:
             self.assertEqual(sum(e == event and script in c for e, c in entries), 1, (event, script))
 
