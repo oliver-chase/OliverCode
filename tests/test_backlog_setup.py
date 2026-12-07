@@ -1,4 +1,4 @@
-"""`olivercode backlog-setup` and the board part of `olivercode conform`, offline.
+"""`olivercode backlog-setup`, offline.
 
 A fake GitHub answers the GraphQL calls `lib/backlog_setup.py` makes through `lib/board_api.py`, so no test reaches the network. The fake
 can behave like the real API (an option sent with its id keeps its item values) or like the destructive case
