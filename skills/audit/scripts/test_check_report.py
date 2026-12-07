@@ -89,6 +89,8 @@ class ReportCheckTest(unittest.TestCase):
             self.assertTrue(any("outside this repo" in p for p in check_report.check(file_form, other)))
         self.assertEqual(check_report.check(file_form, str(Path(__file__).resolve().parents[3])), [])
         self.assertTrue(problems(na))
+        # A finding row that quotes "nothing found" in its text is a finding, so it needs no reader batch.
+        self.assertEqual(problems(GOOD.replace("| Voice | contrast framing | #28 |", "| Voice | says nothing found when it found one | #28 |")), [])
         # Each lens in references/lenses.md has its own pattern here, so a renamed or added lens fails this test.
         headings = re.findall(r"^## \d+[a-z]?\. (.+)$",(Path(__file__).parent.parent / "references" / "lenses.md").read_text(), re.M)
         for heading in headings:

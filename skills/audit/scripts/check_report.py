@@ -52,6 +52,14 @@ def sections(text):
     return order, parts
 
 
+def status(line):
+    """A table row's second cell when it starts with Checked, else nothing; any other line whole."""
+    cells = line.strip("| ").split("|")
+    if not line.lstrip().startswith("|"):
+        return line
+    return cells[1] if len(cells) > 1 and cells[1].strip().startswith("Checked") else ""
+
+
 def lead(line):
     """The first cell of a table row, or the first 80 characters of any other line."""
     return line.strip("| ").split("|")[0] if line.lstrip().startswith("|") else line[:80]
@@ -111,7 +119,8 @@ def check(text, repo=None):
         if not re.search(rx, body, re.I):
             problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
     for lens, rx in LENSES.items():
-        clean = [l for l in section if "nothing found" in l.lower() and re.search(rx, lead(l), re.I)]
+        # A table row is clean only when its status cell starts with Checked, so a finding that quotes the words stays a finding.
+        clean = [l for l in section if "nothing found" in status(l).lower() and re.search(rx, lead(l), re.I)]
         if lens in SCRIPT_LENSES:
             if clean and not all(RUN.search(l) for l in clean):
                 problems.append(f"clean lens has no script run: {lens}. Fix: name the sweep.py or cut_measure.py command and its row count for that lens")
