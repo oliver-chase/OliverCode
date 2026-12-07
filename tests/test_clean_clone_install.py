@@ -1,4 +1,4 @@
-"""A blank clone installs and passes health with none of the owner's data (the fast half of scripts/qa/rehearse-install.sh --clone)."""
+"""A blank clone installs and passes health with none of the owner's data (the fast half of scripts/qa/rehearse-install.sh)."""
 
 import os
 import re

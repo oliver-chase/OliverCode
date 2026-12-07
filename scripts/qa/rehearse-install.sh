@@ -12,7 +12,6 @@
 #
 # Usage:
 #   bash scripts/qa/rehearse-install.sh            # copy the working tree's tracked files
-#   bash scripts/qa/rehearse-install.sh --clone    # clone this repo's HEAD instead
 #
 # The secret probe is scripts/qa/probe-secret-gate.sh, which counts a block as proof only when the
 # commit output carries the Gate 1 line, so a commit that failed for any other reason never reads as one.
@@ -22,13 +21,7 @@ set -u
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE OLIVERCODE_SCAN_TREE OLIVERCODE_HOME OLIVERCODE_LOCAL_CONFIG
 
-MODE="worktree"
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --clone) MODE="clone"; shift ;;
-    *) echo "rehearse-install.sh: unknown argument: $1" >&2; exit 1 ;;
-  esac
-done
+[ $# -eq 0 ] || { echo "rehearse-install.sh: takes no arguments" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -43,17 +36,9 @@ bad()  { FAIL=$((FAIL+1)); FAILED_NAMES="$FAILED_NAMES $2"; say "  [FAIL] $1"; }
 # A fresh copy of the checkout as a committed git repo, matching a real clone.
 mk_oc() { # $1 = dest
   local dest="$1"
-  # The source's origin URL, read once for both modes: the engine tests and health need the identity a real clone has.
+  # The source's origin URL: the engine tests and health need the identity a real clone has.
   local origin_url
   origin_url="$(git -C "$REPO" remote get-url origin 2>/dev/null)"
-  if [ "$MODE" = "clone" ]; then
-    git clone -q "$REPO" "$dest" || { say "FAIL: clone failed"; exit 1; }
-    # The clone's origin is a local path. Point it at the source's real origin URL, in the clone only and without fetching.
-    [ -n "$origin_url" ] && git -C "$dest" remote set-url origin "$origin_url"
-    # A real clone's origin/HEAD names the default branch, not the branch the source has checked out.
-    git -C "$dest" remote set-head origin main >/dev/null 2>&1
-    return
-  fi
   mkdir -p "$dest"
   (cd "$REPO" && git ls-files -z | while IFS= read -r -d '' f; do
     mkdir -p "$dest/$(dirname "$f")"

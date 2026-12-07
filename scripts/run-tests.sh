@@ -24,7 +24,7 @@ git -C "$work/clone" checkout -q --detach "$sha" || { echo "run-tests: could not
 mkdir "$work/home" "$work/tmp"
 
 smoke_runner="$work/clone/scripts/lib/smoke_runner.py"
-[ -f "$smoke_runner" ] || smoke_runner="$(cd "$(dirname "$0")" && pwd)/lib/smoke_runner.py"  # a commit that predates the runner
+[ -f "$smoke_runner" ] || smoke_runner="$(cd "$(dirname "$0")" && pwd)/lib/smoke_runner.py"  # a repo or commit with no runner of its own, such as a test's scratch repo
 env -u OLIVERCODE_HOME HOME="$work/home" TMPDIR="$work/tmp" python3 "$smoke_runner" "$work/clone"
 status=$?
 

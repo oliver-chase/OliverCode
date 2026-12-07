@@ -121,6 +121,7 @@ main() {
       echo "                         OLIVERCODE_VALIDATE_GATES caps the gates at once (default: cores);"
       echo "                         OLIVERCODE_VALIDATE_JOBS sets the smoke test parallelism"
       echo "  --tree                 Same as no args (the pre-commit gates always scan every tracked file)"
+      echo "  --gate NAME            Run one gate alone: ${GATES[*]}"
       echo "  --check-repo <dir>     Run the bloat and code quality checks on another checkout"
       echo "  --help                 Show this help"
       ;;
