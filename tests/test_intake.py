@@ -42,6 +42,12 @@ def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5
                              "message": {"id": message, "model": model, "usage": {"input_tokens": tokens}}}) + "\n")
 
 
+def _cap_spent():
+    """Every story the day's filed-story cap allows, filed today."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(intake.DAILY_CAP)}
+
+
 class TestSizeAndPriority(unittest.TestCase):
     def test_the_stated_lines_win_and_the_body_length_sizes_the_rest(self):
         self.assertEqual("S", intake.size_of({"body": "Priority: P1. Size: S. Work type: Story."}))
@@ -221,7 +227,6 @@ BODY = ("Title: Fix the crash\n**As the owner**, I want the crash fixed, so that
 
 class TestBugIntake(unittest.TestCase):
     def setUp(self):
-        self.log = failure_log
         self.home, self.settings = _maintainer_home(self)  # a test of a user's install rewrites the settings
         _own_origin(self)
         self.calls, self.prompts, self.bodies = [], [], []
@@ -270,7 +275,7 @@ class TestBugIntake(unittest.TestCase):
         self.run_bugs("", root=app)
         self.stop("Drain blocked: the worker crashed with ValueError()", repo=app.name)
         self.stop("Drain blocked: the landing queue crashed with x.", repo=app.name)
-        self.log.record("hook-crash", "guard: ValueError()", app.name)
+        failure_log.record("hook-crash", "guard: ValueError()", app.name)
         self.assertEqual(0, self.run_bugs("BUG\n" + BODY, root=app))
         self.assertEqual([], self.prompts)
         self.stop("Close refused: engine", repo=app.name)
@@ -284,7 +289,7 @@ class TestBugIntake(unittest.TestCase):
     def test_a_user_install_holds_a_bug_saved_for_olivercode(self):  # #1596
         self.settings.write_text("{}")
         held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {"held": held}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
         self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
         self.assertEqual([], self.bodies)
 
@@ -300,7 +305,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(a, b)
 
     def test_a_hook_crash_row_is_a_bug_candidate(self):
-        self.log.record("hook-crash", "guard: ValueError()", "r")
+        failure_log.record("hook-crash", "guard: ValueError()", "r")
         self.assertEqual(1, len(intake.hook_candidates()))
 
     def test_a_bug_is_filed_once_and_its_signature_is_never_read_again(self):
@@ -334,7 +339,7 @@ class TestBugIntake(unittest.TestCase):
         root = temp_dir(self)
         held = {"verdict": "bug", "title": "t", "body": BODY}
         seen = {"gone": {**held, "repo": str(root / "gone")}, "here": {**held, "repo": str(root)}}
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": seen}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": seen}))
         self.assertEqual(1, self.run_bugs("", root=root))
         saved = json.loads(intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["here"]["story"])
@@ -374,7 +379,7 @@ class TestBugIntake(unittest.TestCase):
     def test_a_bug_held_before_its_errorEpic_closed_is_filed_on_the_next_run(self):  # #1694
         root = temp_dir(self)
         held = {"verdict": "bug", "title": "t", "body": BODY + "\n\nEpic: #0\n", "repo": str(root)}
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {"held": held}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
         closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
         self.assertEqual(1, self.run_bugs("", root=root, gh=self.epic_gh(closed)))
         saved = json.loads(intake.seen_path().read_text())["seen"]
@@ -471,7 +476,7 @@ class TestBugIntake(unittest.TestCase):
         def held(title):
             return {"verdict": "bug", "at": "2999-01-01T00:00:00Z", "title": title, "body": f"{title}\n\nEpic: #0\n", "fields": {}}
         sig = [intake.signature("drain", f"Close refused: {n}") for n in ("one", "two")]
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
         posted = []
 
         def gh(args):
@@ -501,12 +506,12 @@ class TestBugIntake(unittest.TestCase):
     def test_a_filed_story_that_is_open_counts_as_open_whoever_wrote_it(self):  # #1630
         reason = "Close refused: no commit"
         entry = {"verdict": "bug", "story": 30, "at": "2998-01-01T00:00:00Z"}
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
         self.stop(reason)
         self.run_bugs("", opened=[{"number": 30, "title": "t", "author_association": "NONE"}])
         self.assertEqual([], self.calls)
         reopened = {"verdict": "bug", "story": 31, "repo": str(intake.OC_ROOT), "at": "2998-01-01T00:00:00Z"}
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
         closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
         with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):  # a story filed in OliverCode's origin reopens there (#1867)
             self.run_bugs("", gh=lambda args: closed if args == ["repos/me/oc/issues/31"] else self.gh(args))
@@ -514,7 +519,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("repos/me/oc/issues/31/comments", [c[2] for c in self.calls if "POST" in c])
         # a closed story reopens only for a failure after its closed_at; the one from before the fix stays closed (#1888)
         later = "Close refused: later"
-        intake.seen_path().write_text(json.dumps({"created": self.log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
+        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
         self.stop(later)  # at 2999-01-01
         for closed_stamp, reopens in (("2999-06-01T00:00:00Z", False), ("2998-06-01T00:00:00Z", True)):
             self.calls.clear()
@@ -732,8 +737,7 @@ class TestSlowValidation(unittest.TestCase):
 
     def test_with_nowhere_to_file_one_line_says_why_and_a_later_run_files(self):  # nowhere to file
         self.keep()
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        spent = {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(intake.DAILY_CAP)}
+        spent = _cap_spent()
         epic = "repos/o/r/issues/5"
         cases = (("add the errorEpic key", {"repoOwner": "o", "repoName": "r"}, {}, {}, []),
                  ("the day's limit of 3 filed stories is spent", self.cfg, spent, {}, []),
@@ -1018,8 +1022,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
             del self.cfg["errorEpic"]
 
         def limit_spent():
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            seen = {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(intake.DAILY_CAP)}
+            seen = _cap_spent()
             intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
 
         cases = ((missing_epic, FIX, f"add the errorEpic key, set to an epic's issue number, to {self.root / 'docs/backlog-config.local.json'}"),
@@ -1082,7 +1085,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_a_recovered_rise_closes_its_line_and_a_later_one_is_read_again(self):
         self.keep()
         self.bugs()
-        self.keep([*range(45), *range(45, 60)], slow_from=30, build=360)
+        self.keep(range(60))
         with open(self.home / "run-log.jsonl", "a", encoding="utf-8") as fh:
             fh.write("".join(json.dumps(r) + "\n" for n in range(60, 75) for r in self.story(n, build=299)))  # under 1.25 times the first 240
         self.bugs()

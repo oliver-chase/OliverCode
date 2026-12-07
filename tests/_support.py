@@ -200,6 +200,22 @@ def run_install(claude, owner=False, **extra_patches):
         return quiet(cmd_install.command_install, REPO_ROOT)
 
 
+def run_uninstall(claude, trash):
+    """Run `olivercode uninstall` on REPO_ROOT into CLAUDE, the trash at TRASH, with the launcher, jobs and hooks steps patched out. Returns (code, printed text)."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import cmd_install
+    with mock.patch.object(cmd_install, "_claude_dir", return_value=claude), mock.patch.object(cmd_install, "_trash_dir", return_value=trash), \
+            mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), mock.patch.object(cmd_install, "_launcher"), \
+            mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
+        return quiet(cmd_install.command_uninstall, REPO_ROOT)
+
+
+def gh_auth_answer(code, scopes="'project', 'repo'"):
+    """The `gh auth status` result: signed in with SCOPES when CODE is 0, signed out otherwise."""
+    stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
+    return subprocess.CompletedProcess(["gh", "auth", "status"], code, "", stderr)
+
+
 def clean_compact_env():
     """The environment without the variables that set or turn off Claude Code's auto-compaction."""
     return {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")}

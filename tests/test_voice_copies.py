@@ -1,9 +1,11 @@
 """A suite's docs/VOICE.md copy drifting from OliverCode's must fail health."""
 import contextlib
 import io
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _support  # noqa: E402  keeps this machine's olivercode.local.json out of the check
@@ -64,6 +66,21 @@ class TestVoiceCopies(unittest.TestCase):
         (stale / "skills").mkdir()
         (self.skills / "gone").symlink_to(stale / "skills" / "gone")
         self.assertEqual(self.check(), (0, 0, 0))
+
+    def test_the_users_design_file_is_kept_or_changed_by_the_suite_copy(self):
+        own = self.tmp / "mine.md"
+        own.write_text("mine\nown rules\n")
+        (self.oc / "docs" / "DESIGN.md").write_text("shipped\n")
+        (self.suite / "docs" / "VOICE.md").write_text("voice\n")
+        (self.suite / "docs" / "DESIGN.md").write_text("mine\nown rules\nmore\n")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_DESIGN_FILE": str(own)}):
+            _, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
+            self.assertIn("keeps", out)
+            self.assertIn("DESIGN.md", out)
+            (self.suite / "docs" / "DESIGN.md").write_text("other\n")
+            _, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
+            self.assertIn("changes", out)
+            self.assertIn("DESIGN.md", out)
 
     def test_a_real_folder_in_the_skills_directory_is_not_a_suite(self):
         # ~/.claude/skills holds real, untracked folders beside the symlinks; only a link

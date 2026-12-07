@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import clean_compact_env, git, load_script, scratch_repo, quiet, temp_dir
+from _support import clean_compact_env, gh_auth_answer, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
@@ -345,8 +345,7 @@ class GhAuth(unittest.TestCase):
 
     @staticmethod
     def fake(code, scopes="'project', 'repo'"):
-        stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
-        return lambda: subprocess.CompletedProcess(["gh", "auth", "status"], code, "", stderr)
+        return lambda: gh_auth_answer(code, scopes)
 
     def test_a_token_without_the_repo_or_project_scope_fails_one_line_naming_both_and_the_refresh(self):
         for scopes in ("'repo'", "'project'"):
@@ -413,10 +412,10 @@ class LongRunningClaude(unittest.TestCase):
     """#1618: health reports this user's claude processes that have run for a day or more, with memory. A fake ps runner stands in
     for the live process list, and nothing is ended or archived."""
 
-    PS = (" 101  2-03:14:55  kiana  307200  /usr/local/bin/claude\n"
-          " 102  01:02:03  kiana  51200  /usr/local/bin/claude\n"
+    PS = (" 101  2-03:14:55  me  307200  /usr/local/bin/claude\n"
+          " 102  01:02:03  me  51200  /usr/local/bin/claude\n"
           " 103  4-00:00:01  other  409600  /usr/local/bin/claude\n"
-          " 104  5-00:00:00  kiana  819200  /usr/bin/ffmpeg\n")
+          " 104  5-00:00:00  me  819200  /usr/bin/ffmpeg\n")
     TOP = "PID    MEM\n101    300M\n102    50M\n"
 
     def setUp(self):
@@ -425,7 +424,7 @@ class LongRunningClaude(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def test_processes_for_a_day_warn_with_count_memory_and_each_process(self):
-        result, out = quiet(health._check_long_claude, lambda: self.PS, "kiana")
+        result, out = quiet(health._check_long_claude, lambda: self.PS, "me")
         self.assertEqual(result, (0, 0, 1))
         self.assertIn("[WARN] 1 Claude process(es)", out)
         self.assertIn("using 300 MB in total", out)
@@ -440,7 +439,7 @@ class LongRunningClaude(unittest.TestCase):
         def broken():
             raise subprocess.TimeoutExpired("top", 30)
         for top in (broken, lambda: "no rows\n", lambda: "PID    MEM\n999    1G\n"):
-            result, out = quiet(health._check_long_claude, lambda: self.PS, "kiana", top)
+            result, out = quiet(health._check_long_claude, lambda: self.PS, "me", top)
             self.assertEqual(result, (0, 0, 1))
             self.assertIn("using 300 MB in total", out)
             self.assertIn("resident sizes, which leave out compressed and swapped memory, because the footprint read failed", out)
@@ -448,7 +447,7 @@ class LongRunningClaude(unittest.TestCase):
     def test_a_process_list_that_fails_or_is_missing_warns_once_and_adds_no_failure(self):
         for error in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError("ps")):
             with self.subTest(error=error):
-                result, out = quiet(health._check_long_claude, mock.Mock(side_effect=error), "kiana")
+                result, out = quiet(health._check_long_claude, mock.Mock(side_effect=error), "me")
                 self.assertEqual(result, (0, 0, 1))
                 self.assertEqual(out.count("[WARN]"), 1)
                 self.assertNotIn("[FAIL]", out)
@@ -831,8 +830,7 @@ class TestGhVersion(unittest.TestCase):
         problem = cli.gh_problem(run)
         self.assertIn("2.48", problem)
         self.assertIn(cli.GH_FIX, problem)
-        result, out = quiet(health._check_gh_version, lambda: problem)
-        self.assertEqual((0, 1, 0), result)
+        self.assertEqual((0, 1, 0), quiet(health._check_gh_version, lambda: problem)[0])
 
 
 class TempFolder(HealthBase):

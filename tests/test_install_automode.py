@@ -1,13 +1,11 @@
 """Install writes the autoMode rules for the owner's terminal run, prints them for an agent run (#708)."""
 
-import contextlib
-import io
 import json
 import os
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, load_script, run_install, temp_dir
+from _support import load_script, run_install, run_uninstall, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
 from lib import claude_settings as cs  # noqa: E402
@@ -67,20 +65,6 @@ class TestAutoModeSettings(unittest.TestCase):
         self.assertIn(str(cs.OC_ROOT), text)
 
 
-class TestInstallKeepsTheUsersOwnRulesFiles(unittest.TestCase):
-    def test_an_existing_voice_and_design_file_are_not_replaced(self):
-        claude = temp_dir(self, "oc-keep-") / ".claude"
-        claude.mkdir()
-        (claude / "VOICE.md").write_text("my voice")
-        (claude / "DESIGN.md").write_text("my design")
-        out = run_install(claude)[1]
-        self.assertEqual((claude / "VOICE.md").read_text(), "my voice")
-        self.assertEqual((claude / "DESIGN.md").read_text(), "my design")
-        self.assertFalse((claude / "VOICE.md").is_symlink())
-        self.assertEqual(list(claude.glob("VOICE.md.pre-olivercode*")), [])
-        self.assertIn("[KEPT] ~/.claude/VOICE.md", out)
-
-
 class TestInstallCommand(unittest.TestCase):
     def run_install(self, owner, before=None):
         home = self.home = temp_dir(self, "oc-automode-home-")
@@ -104,13 +88,8 @@ class TestInstallCommand(unittest.TestCase):
     def test_uninstall_leaves_an_allow_rule_the_owner_had_before_install(self):
         """#1859: install adds only the rules the settings lack and records them, so uninstall keeps SendMessage."""
         self.run_install(False, before=json.dumps({"permissions": {"allow": ["SendMessage"]}}))
-        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(self.home / "oc-home")}), \
-                mock.patch.object(cmd_install, "_claude_dir", return_value=self.home / ".claude"), \
-                mock.patch.object(cmd_install, "_trash_dir", return_value=self.home / "Trash"), \
-                mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
-                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]), \
-                contextlib.redirect_stdout(io.StringIO()):
-            cmd_install.command_uninstall(REPO_ROOT)
+        with mock.patch.dict("os.environ", {"OLIVERCODE_HOME": str(self.home / "oc-home")}):
+            run_uninstall(self.home / ".claude", self.home / "Trash")
         self.assertEqual(["SendMessage"], json.loads((self.home / ".claude" / "settings.json").read_text())["permissions"]["allow"])
 
     def test_owner_terminal_detection_refuses_an_agent_session(self):

@@ -4,13 +4,12 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, clean_compact_env, git, load_script, quiet, run_hook, run_install, scratch_repo, temp_dir
+from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_install, health_checks  # noqa: E402
@@ -20,8 +19,7 @@ class BoardStep(unittest.TestCase):
     """Install gives each registered repo its board once gh is ready, and stops before any board when it is not (#994)."""
 
     def gh(self, code, scopes="'project', 'repo'"):
-        stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
-        return mock.patch.object(health_checks, "_gh_auth_status", return_value=subprocess.CompletedProcess(["gh"], code, "", stderr))
+        return mock.patch.object(health_checks, "_gh_auth_status", return_value=gh_auth_answer(code, scopes))
 
     def test_a_signed_out_gh_stops_the_board_step_before_any_repo(self):
         repo = temp_dir(self) / "widget"
@@ -70,42 +68,6 @@ class BoardStep(unittest.TestCase):
                     setup.assert_not_called()
 
 
-class DesignFile(unittest.TestCase):
-    """The guide names the design file, and a repo that follows it passes health (#995)."""
-
-    def setUp(self):
-        self.config = temp_dir(self) / "olivercode.local.json"
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.config)})
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def test_a_repo_following_the_users_design_file_passes_and_one_matching_neither_fails(self):
-        root = temp_dir(self)
-        oc = root / "oc"
-        (oc / "docs").mkdir(parents=True)
-        (oc / "docs" / "VOICE.md").write_text("voice\n")
-        (oc / "docs" / "DESIGN.md").write_text("shipped\n")
-        own = root / "mine.md"
-        own.write_text("mine\nown rules\n")
-        suite = root / "suite"
-        (suite / "docs").mkdir(parents=True)
-        (suite / "docs" / "VOICE.md").write_text("voice\nsuite\n")
-        (suite / "docs" / "DESIGN.md").write_text("mine\nown rules\nmore\n")
-        (suite / "skills" / "x").mkdir(parents=True)
-        (suite / "skills" / "x" / "SKILL.md").write_text("x\n")
-        skills = root / "claude-skills"
-        skills.mkdir()
-        (skills / "x").symlink_to(suite / "skills" / "x")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_DESIGN_FILE": str(own)}):
-            _, out = quiet(health_checks._check_voice_copies, oc, skills)
-            self.assertIn("keeps", out)
-            self.assertIn("DESIGN.md", out)
-            (suite / "docs" / "DESIGN.md").write_text("other\n")
-            _, out = quiet(health_checks._check_voice_copies, oc, skills)
-            self.assertIn("changes", out)
-            self.assertIn("DESIGN.md", out)
-
-
 class InstallAsksNothing(unittest.TestCase):
     """Install reads no input, links the design file the config names, makes no fleet repo and copies the settings of the checkout installed before (#1282)."""
 
@@ -124,6 +86,17 @@ class InstallAsksNothing(unittest.TestCase):
     def install(self, terminal: bool = True) -> str:
         self.board = mock.Mock()
         return run_install(self.claude, terminal, board_step=self.board)[1]
+
+    def test_an_existing_voice_and_design_file_are_not_replaced(self):
+        self.claude.mkdir()
+        (self.claude / "VOICE.md").write_text("my voice")
+        (self.claude / "DESIGN.md").write_text("my design")
+        out = self.install()
+        self.assertEqual((self.claude / "VOICE.md").read_text(), "my voice")
+        self.assertEqual((self.claude / "DESIGN.md").read_text(), "my design")
+        self.assertFalse((self.claude / "VOICE.md").is_symlink())
+        self.assertEqual(list(self.claude.glob("VOICE.md.pre-olivercode*")), [])
+        self.assertIn("[KEPT] ~/.claude/VOICE.md", out)
 
     def test_a_user_install_gives_the_checkout_no_board_and_names_the_board_line_for_their_repos(self):
         out = self.install()
@@ -455,11 +428,7 @@ class AutoCompactWindow(unittest.TestCase):
 
     def test_the_uninstall_command_takes_it_out_and_deletes_a_file_install_made(self):
         self.install()
-        with mock.patch.object(cmd_install, "_claude_dir", return_value=self.claude), \
-                mock.patch.object(cmd_install, "_trash_dir", return_value=self.claude.parent / "Trash"), \
-                mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)), \
-                mock.patch.object(cmd_install, "_launcher"), mock.patch.object(cmd_install, "remove_jobs", return_value=[]):
-            _, out = quiet(cmd_install.command_uninstall, REPO_ROOT)
+        _, out = run_uninstall(self.claude, self.claude.parent / "Trash")
         self.assertIn("[REMOVED] autoCompactWindow 283000", out)
         self.assertFalse(self.settings.exists())
 

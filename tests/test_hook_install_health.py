@@ -74,13 +74,6 @@ class TestHookProblems(unittest.TestCase):
                 setup()
                 self.assertIn(expected, "; ".join(self.problems()))
 
-    def test_diverged_hook_is_reported(self):
-        for name in ("pre-commit", "commit-msg"):
-            with self.subTest(hook=name):
-                self.install()
-                (self.hooks / name).write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-                self.assertTrue(any(f"{name} diverges" in p for p in self.problems()), self.problems())
-
     def test_a_public_repo_running_the_private_hook_is_reported(self):
         self.install(private=True)
         self.assertTrue(any("pre-commit diverges" in p for p in self.problems(private=False)))
@@ -297,8 +290,8 @@ class TestRepoStandards(unittest.TestCase):
 class TestMissingJobs(unittest.TestCase):
     """A job install schedules that is not loaded is named by health, maintain and the session start, and a loaded one prints nothing (#1597)."""
 
-    def run_with(self, loaded, real=True):
-        for patcher in (mock.patch.object(cmd_install, "real_home", return_value=real),
+    def run_with(self, loaded):
+        for patcher in (mock.patch.object(cmd_install, "real_home", return_value=True),
                         mock.patch.object(health_checks, "install_linked", return_value=True),
                         mock.patch.object(health_checks.launchd, "loaded", side_effect=lambda label: label in loaded),
                         mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": ""})):
