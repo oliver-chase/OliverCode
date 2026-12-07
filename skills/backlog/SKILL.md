@@ -17,8 +17,8 @@ Before running anything, read the `CLAUDE.md` of the repo the work is in for the
 
 Verify it with `python3 scripts/check_board_hygiene.py --config CONFIG --verify-config`. It stops a config in one of three states, and two actions cover them. On any stop, file, comment and edit nothing, then take the action for that state:
 
-- **Placeholders or fork**: the config still holds the example's values, or its repo is not the git origin of its folder, a fork that inherited the owner's config. Run `olivercode backlog-setup --apply` with origin on the user's own repo, which creates its Project and writes the config.
-- **No push access**: the account cannot push to the repo, or its push access was not read. Run nothing; name the repo and the missing access, and ask the owner for a repo the account can push to.
+- **Placeholders or fork**: the config still holds the example's values, or its repo is not the git origin of its folder, a fork that inherited the owner's config. Run `olivercode backlog-setup --apply` with origin on the user's own repo, which creates its Project and writes the config
+- **No push access**: the account cannot push to the repo, or its push access was not read. Run nothing; name the repo and the missing access, and ask the owner for a repo the account can push to
 
 Never hardcode a repo, Project or field ID.
 
@@ -61,11 +61,11 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 ## Close a story or epic
 
 1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. A refused check changes nothing, and each check is listed in `references/project-fields.md` ("Complete a story"):
-   - It needs a builder entry on the story, except on an epic (an issue with sub-issues), which closes once every sub-issue is closed, at least one as completed, and `--evidence` names each sub-issue closed any other way.
-   - An open sub-issue refuses the close, and so does a run output line starting `FAILED (`.
-   - Every commit the builder entries name must already be on origin/main, or on the owner's `engineBranch` for an OliverCode checkout. Push first.
-   - A story at or above `closeGateFromIssue` also needs `--evidence` to hold a `Run output:` line with the output of a live run of its own Gherkin scenario.
-   - The close posts the evidence, closes the issue through REST, sets Status to `Complete` and archives the card. The issue body is never rewritten, so the comment trail stays the record.
+   - It needs a builder entry on the story, except on an epic (an issue with sub-issues), which closes once every sub-issue is closed, at least one as completed, and `--evidence` names each sub-issue closed any other way
+   - An open sub-issue refuses the close, and so does a run output line starting `FAILED (`
+   - Every commit the builder entries name must already be on origin/main, or on the owner's `engineBranch` for an OliverCode checkout. Push first
+   - A story at or above `closeGateFromIssue` also needs `--evidence` to hold a `Run output:` line with the output of a live run of its own Gherkin scenario
+   - The close posts the evidence, closes the issue through REST, sets Status to `Complete` and archives the card. The issue body is never rewritten, so the comment trail stays the record
 2. **An owner action stays open.** A story only the owner can do (an account sign-in, a device in hand, a purchase) carries the `owner-action` label and a comment with the exact steps. The audit's done check names it for the owner and counts every other open issue as unfinished.
 3. **Update the parent epic.** Status does not follow sub-issue progress, so query `subIssuesSummary` (`references/project-fields.md`). A finished parent closes itself (`docs/RULES.md`, "The backlog"). A sub-issue deliberately deferred: the parent stays `In Progress` and the comment says why. Some complete, none deferred: move a `Backlog` or `Ready` parent to `In Progress`. Comment the real count either way.
 

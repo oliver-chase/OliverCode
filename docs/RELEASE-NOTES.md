@@ -8,17 +8,27 @@ Rebuild for a later promotion: list the commits with `git log --reverse --format
 
 ## What a main user will notice
 
-- Diff: 335 files changed, 37366 lines added and 17125 removed (29 files added, 246 changed, 59 removed).
-- Tests: 25 test files removed and 15 added. Test definitions: 1434 added and 868 removed (`git diff -U0`, lines that begin `def test_`).
-- Commands removed: `decisions`, `dispatch`, `fleet-sync`, `gated`, `init-fleet`, `queue`, `rule`, `run`, `status`, `version`, `version-cut`.
-- Command added: `promote`, which only the owner runs.
-- Removed files, not counting tests (34): NOTICE.md, core/hooks/gates/version-files.sh, core/templates/fleet/CLAUDE.md, core/templates/fleet/owner-queue.jsonl, core/templates/fleet/owner-rules.json, core/templates/fleet/repo-profiles.json, core/templates/fleet/review-config.json, core/templates/project/.github/CODEOWNERS, core/templates/project/scripts/validate-queue.snippet.sh, core/templates/project/scripts/version_cut.py, docs/REGRESSION-AUDIT-1246.md, scripts/hooks/denial_watch.py, scripts/hooks/design_hook.py, scripts/hooks/queue_guard.py, scripts/lib/cmd_boardsweep.py, scripts/lib/cmd_fleetsync.py, scripts/lib/cmd_groom.py, scripts/lib/cmd_initfleet.py, scripts/lib/cmd_rule.py, scripts/lib/cmd_run.py, scripts/lib/conform.py, scripts/lib/decisions.py, scripts/lib/gated.py, scripts/lib/live_copy.py, scripts/lib/name_drift.py, scripts/lib/queue_bypass.py, scripts/lib/relay.py, scripts/lib/state_migrations.py, scripts/lib/validate_queue.py, scripts/lib/validate_snippet.py, scripts/link-check.sh, shared/repo-profiles.json, skills/audit/scripts/audit_mode.py, skills/backlog/references/delegating-a-backlog.md.
+- Diff: 335 files changed, 37366 lines added and 17125 removed (29 files added, 246 changed, 59 removed)
+- Tests: 25 test files removed and 15 added. Test definitions: 1434 added and 868 removed (`git diff -U0`, lines that begin `def test_`)
+- Commands removed: `decisions`, `dispatch`, `fleet-sync`, `gated`, `init-fleet`, `queue`, `rule`, `run`, `status`, `version`, `version-cut`
+- Command added: `promote`, which only the owner runs
+- Removed files, not counting tests (34): NOTICE.md, core/hooks/gates/version-files.sh, core/templates/fleet/CLAUDE.md, core/templates/fleet/owner-queue.jsonl, core/templates/fleet/owner-rules.json, core/templates/fleet/repo-profiles.json, core/templates/fleet/review-config.json, core/templates/project/.github/CODEOWNERS, core/templates/project/scripts/validate-queue.snippet.sh, core/templates/project/scripts/version_cut.py, docs/REGRESSION-AUDIT-1246.md, scripts/hooks/denial_watch.py, scripts/hooks/design_hook.py, scripts/hooks/queue_guard.py, scripts/lib/cmd_boardsweep.py, scripts/lib/cmd_fleetsync.py, scripts/lib/cmd_groom.py, scripts/lib/cmd_initfleet.py, scripts/lib/cmd_rule.py, scripts/lib/cmd_run.py, scripts/lib/conform.py, scripts/lib/decisions.py, scripts/lib/gated.py, scripts/lib/live_copy.py, scripts/lib/name_drift.py, scripts/lib/queue_bypass.py, scripts/lib/relay.py, scripts/lib/state_migrations.py, scripts/lib/validate_queue.py, scripts/lib/validate_snippet.py, scripts/link-check.sh, shared/repo-profiles.json, skills/audit/scripts/audit_mode.py, skills/backlog/references/delegating-a-backlog.md
+- Removed parts, each with the commit that removed it:
+  - Handoff command: `a95bd965`
+  - Handoff sentences and the maintain entry: `0cf7d104`
+  - Handoff close command: `8d708525`
+  - Long-chat handoff prompt and early-stop hold: `f15cd28d`
+  - City writes from drains and board sync: `e6058463`
+  - City page module and its tests: `af471a0b`
+  - City cost, delivery and health sections: `5d3d4f5d` and `b98178fd`
+  - City status page command and guide topic: `414c69dd`
+  - City Desktop shortcut: `ac1b1ce4`
 
 ## Owner questions
 
-- Version: `docs/VERSIONING.md` makes a removed command a MAJOR change, so 3.0.0 is the number the rule gives. The owner confirms it.
-- Epics: 288 of 814 commits name no epic on the board, because their story has no parent issue. The owner decides whether they are grouped by hand before the notes go out.
-- Release commit list: the owner approves the list in words, as `docs/VERSIONING.md` ("How a release to main is cut") says, before main moves.
+- Version: `docs/VERSIONING.md` makes a removed command a MAJOR change, so 3.0.0 is the number the rule gives. The owner confirms it
+- Epics: 288 of 814 commits name no epic on the board, because their story has no parent issue. The owner decides whether they are grouped by hand before the notes go out
+- Release commit list: the owner approves the list in words, as `docs/VERSIONING.md` ("How a release to main is cut") says, before main moves
 
 ## Commits by epic
 
@@ -57,31 +67,25 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `3dfaa304` File a story or epic gets a second opinion from a fresh read-only agent before the body is written (#1340)
 - `1ce7442f` A builder's slot frees at its commit, and finished stories validate and land in one batch (#1317)
 - `1eb75329` The drain refuses a story by the Size its text states, the one the builder is routed by, and logs a card mismatch once (#1342)
-- `be425164` One handoff per project: olivercode handoff write checks and files it, read deletes it, and the long-thread line tells the session to move itself (#1321)
 - `6b05ee87` The drain closes stories waiting in QA on its first successful board read, after any hold wait, and retries a failed read (#1345)
 - `84168d0b` Three test files pass on the Linux CI runner (#1346)
 - `6d6aaafd` Install brings olivercode.local.json in line with the version (#1295)
 - `239dc8d2` Each story's spend stops at a ceiling for its size: XS $0.50, S $1.00, M $2.00 (#1318)
 - `a4232d3d` Five redundant test files are removed (#1338)
 - `b2c77c58` The drain sets a mismatched card from the text Size and returns a story parked for an overlap or a fitting Size to Ready (#1348)
-- `18ce1080` Install and update leave City's page in place (#1352)
 - `f2922020` The install rehearsal passes: S12 checks place, S10 registers the fleet upstream, the clean copy has an origin and a short identity (#1349)
 - `93558c2e` promote fast-forwards main to staging after CI and validation, and labels each story on-main (#1305)
-- `22c29e23` A handoff read names the thread PROJECT 1 to 10, and a handoff write unpins the old thread (#1353)
 - `58639894` The board checks stop requiring the Area field (#1343)
 - `8e14a8a9` Area is no longer read or written by board reads or batch updates (#1364)
-- `98aece0f` City rewrites itself: log_stage and board sync call city.refresh(), at most once a minute, no GitHub call (#1350)
 - `391d96ca` VOICE: chats narrate multi-step work in one or two sentences (#1351)
 - `78373bc7` Per-test audit of the whole suite: 1,971 tests measured, 717 keep, 432 remove candidates pending the assertion check (#1339)
 - `823d717e` The fleet registry, conform, fleet-sync and init-fleet are removed, and the repo name guard reads checkouts under repoRoot and privateRepos (#1286)
-- `b8599b45` log_stage passes OC_ROOT to city.refresh so a drain started outside a GitHub checkout still rewrites City, and the test asserts the argument (#1350)
 - `a57460ef` Groom is removed; Size, Priority and the fit check move into intake, and maintain --fix reports repeated blockers (#1287)
 - `a934f489` live_check skips a launchd job whose plist is not in ~/Library/LaunchAgents, so a story naming a job this machine never scheduled closes, and a scheduled job that is not loaded still refuses (#1373)
 - `741fc05c` RULES.md names CLAUDE.md for where a mid-task request goes in a session's task list, and no longer restates the exceptions (#1376)
 - `cdc6e15d` Uninstall unsets core.hooksPath where it names .githooks in OliverCode and each private repo, and moves the OliverCode home to the Trash last so it can be restored; the owner gets no step (#1375)
 - `0e7f3de2` Bug intake: drain crashes, red staging CI and hook crashes are read once by a fresh reader and filed as one story each (#1371)
 - `126ea3d0` Drain notifications are short plain sentences that say whether the owner needs to act; the reasons stay in the story comment and run log (#1374)
-- `b8d6841d` The guide names the Desktop shortcut and status page --open for opening City (#1366)
 - `ebea48af` Validation runs directly: the validate queue, queue guard, bypass gate, managed queue block and validate-queue shim are removed, and maxBuilders is the one limit on load (#1315)
 - `4d216d34` Promote rehearses a main user's update to staging's head in a sandbox HOME and tags main's old head archive/main-DATE before it moves main (#1389)
 - `63a59dee` Health skips the commit hooks check with one WARN on a checkout install never linked, so CI passes on staging (#1390)
@@ -91,7 +95,6 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `dde1f6f6` Bug intake holds a bug when its errorEpic is closed or deleted, and says the key to change once per repo; an epic that cannot be read is held silently (#1567)
 - `dce762cb` Puts a landed story's after-landing step in front of the owner (#1566)
 - `be549696` Close an epic on its sub-issues and refuse a failed run as proof (#1568)
-- `5ac8c8fe` A long chat never asks the owner to start or type a handoff (#1572)
 - `38b2c2ff` A watch that ends says whether to start the drain again or what needs the owner (#1571)
 - `24eae919` Detach, number and pin a session another session starts (#1573)
 - `315e0ee5` An active worktree install links its memory to the main checkout (#1575)
@@ -108,7 +111,6 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `b221f9fc` The unused gated module and cron readers are removed (#1592)
 - `5c2747d3` A deleted error epic is reported and replaced: intake reads HTTP 410 as gone like 404, and errorEpic moves from the deleted #722 to the open #1246 (#1598)
 - `6e415628` Install and health say what runs and what is missing (#1597)
-- `71791ed9` Unused repo detectors are removed and maintain clears City's last files (#1589)
 - `987ed58a` sync-hooks reaches every adopted repo under repoRoot (#1599)
 - `e04015f8` A stopped story keeps its comment and gives up its claim during a GitHub hold (#1603)
 - `6b11b4ef` Health checks every adopted repo against the standards (#1600)
@@ -152,7 +154,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `ce0b4b27` Cost rows read fresh points and pretool_guard holds only the gh step of a mixed command (#1398)
 - `f5732c00` The state folder stays inside its caps: maintain prunes the files no code reads, and the run log and drain logs roll to one backup at 256 KB (#1429)
 - `2b97fe25` Hooks and drain skip repeated work: one fetch per drained story, one default-branch lookup with a 5-second timeout per push, and the stop guard reads only the current turn (#1430)
-- `0eb68b8b` The drain's base check makes its worktree under repoRoot/_worktrees, not the temp folder, so a passing staging validates in about 60 s (#1433)
+- `0eb68b8b` The drain's base check makes its worktree under repoRoot/_worktrees, so a passing staging validates in about 60 s (#1433)
 - `fad7c79c` Bug intake files into the repo it runs for, under that repo's errorEpic and engine branch; a fault in OliverCode's own code goes to the user's OliverCode origin (#1397)
 - `a61463b7` handoff read prints a watch line when the handoff names a drain that resolves, so the reader watches the run (#1434)
 - `f0485f1f` The drain's base check reuses a recorded pass for origin's tree and reads a double validation timeout as unknown, so a slow machine no longer stalls the drain to P0 (#1436)
@@ -187,7 +189,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `5ea80878` City helpers, flag parsing and atomic writes each have one home (#1459)
 - `ce460735` Backlog setup builds the hook templates once per run (#1522)
 - `05bc7e9b` The dispatch plan reads open issues over REST and stops with a clear message on a GitHub hold (#1520)
-- `921dec20` Health builds the hook templates once instead of once per repo (#1523)
+- `921dec20` Health builds the hook templates one time for all repos (#1523)
 - `a5e782af` Placement reads a checkout's origin through repo_state.origin: origin takes a keyword timeout (default 10 seconds, the value it already used), placement's private _origin_slug is removed and its four callers pass timeout=30, so one regex decides what counts as a GitHub remote; tests cover a non-GitHub origin and a missing origin, both with no slug (#1521)
 - `c9415ee8` Maintain reads a checkout's origin through repo_state.origin, so a trailing slash gives the same slug as elsewhere: its private _origin_slug is removed and failure_gaps calls repo_state.origin with a 60-second timeout, keeping the empty string for a checkout with no GitHub origin; tests cover a trailing slash, a non-GitHub origin and the timeout (#1525)
 
@@ -277,7 +279,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `765901df` Failure-log cuts keep the lines they remove in backups (#1622)
 - `aed92bbc` Status usage lists each repo once, with other folders in one block (#1623)
 - `53e3f837` Status usage compares releases and shows their daily checks (#1624)
-- `93c2e881` The default-branch check reads a clone the test builds, not the checkout (#1628)
+- `93c2e881` The default-branch check reads a clone the test builds, so it never reads the checkout (#1628)
 - `666d49e6` A security story builds on at least Sonnet (#1641)
 - `a0fa4d1e` A handed-off chat is closed when the next chat takes over (#1613)
 - `96af39f4` A build reads only the repo's own people (#1627)
@@ -547,7 +549,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `43dda620` The changelog says one day of activity and dates 2.0.0 to 2026-11-23, the last day its range covers (#1939)
 - `99b3f09c` Status reads each source once and names what it means: the digest recomputes task rises only for tasks with a run newer than its last write and reuses the rest from its own file, status reads the run log once and watches from an offset, the failure log trims at 40 bytes a line, runner_alive matches the olivercode program only, and the shadowing names and stale comments are fixed (#1907)
 - `707e2390` The first version cut lists only commits after the VERSION commit, and --commit is accepted and ignored (#1892)
-- `bb9d18d8` A fix run files once per repo it reads: the daily-job test asserts intake.bugs is called twice on --fix (OliverCode and the one repo) and not at all on a check only run (#1868)
+- `bb9d18d8` A fix run files once per repo it reads: the daily-job test asserts intake.bugs is called twice on --fix (OliverCode and the one repo) and never on a check only run (#1868)
 - `e43d4c85` The tests of removed-command notes and the old install record are removed: five named tests in tests/test_install.py go, and the agent helper and plistlib import they alone used go with them. The owner asked on 2 December to delete the old-format handling, so no old version stays beside the current one (#1942)
 - `919154e3` Tests that cannot fail or carry stale text are fixed or removed (#1908)
 - `dbbb584f` Tests drop the redundant asserts and tidy imports, keeping every protection (#1928)
@@ -674,7 +676,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `b3a2e35d` City v2 shell: nav, status band, 60-second reload, phone layout, no GitHub call on a write (#1356)
 - `ab69c39f` City's Live panel shows a card for each builder, the queue and Needs you (#1357)
 - `40433019` The City shortcut is OliverCode City.html, a symlink to city.html that opens in the default browser, because macOS refuses to open the .webloc's web link to a local file; update replaces an earlier .webloc and uninstall removes both names (#1372)
-- `612051b1` Review verdict rows carry an at time, and a story closed from QA logs stage closed with its reason instead of landed (#1377)
+- `612051b1` Review verdict rows carry an at time, and a story closed from QA logs stage closed with its reason, where it used to log landed (#1377)
 - `ea801e75` CI checks out the full history, and the install rehearsal registers the repo where update reads it (#1479)
 - `426070ab` A drain restarts onto new code when staging moves, and stops on a command that is gone (#1480)
 - `32f01212` The drain makes at most 60 of the machine's 90 hourly GitHub writes (#1478)
@@ -699,11 +701,11 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `496b696c` Install names the steps only the new user can take (#1509)
 - `929be6f4` maintain runs its health step without a TypeError and names each stale worktree once (#1499)
 - `a740794e` A drain that skips stories says why in watch, the notification and a live log (#1510)
-- `b5ed925c` Stop a builder when it is stuck, not at a per-size ceiling (#1513)
+- `b5ed925c` Stop a builder when it is stuck, with no per-size ceiling (#1513)
 - `5f88a176` Read a story's epic mark and Size from its fields line (#1514)
 - `c9a64de8` Every XS story ranks before any larger one (#1516)
 - `7b0fc742` A check runs a new user's first install and drain in an empty HOME and files each gap (#1497)
-- `467a8bde` The word budget counts the always-loaded files, not the installed checkout's CLAUDE.md (#1495)
+- `467a8bde` The word budget counts the always-loaded files, and the installed checkout's CLAUDE.md is excluded (#1495)
 - `15438521` A status answer in a chat ends with how to follow the run in watch and status (#1518)
 - `5aed23b8` Install and onboarding teach olivercode watch first, then status (#1517)
 - `3f4e266d` A thread past 300,000 tokens takes no new work until it writes its handoff (#1519)
@@ -860,7 +862,7 @@ Each line is one commit on staging that main lacks, oldest first. The epic is th
 - `aa6daaf8` Session check names a main checkout whose uncommitted changes are over two days old (#2005)
 - `42d6f308` Dead weight reaches the owner monthly: blank CSV columns, unread files and v1 twins queue with a recommendation (#2006)
 - `e99e44bc` Config paths and skill names that do not exist fail reference integrity with their line (#2007)
-- `b1557f9b` A heads down run holds a repo with buildable stories instead of calling it done (#2027)
+- `b1557f9b` A heads down run holds a repo with buildable stories and does not call it done (#2027)
 - `deaf20a5` Closing a landed story logs its builder entry from the commit (#2029)
 - `a72cb9b6` A drain keeps waiting for a builder while the base is red so the base-fix story starts first (#2028)
 - `bd14bfe2` The test necessity lens finds overlapping tests and one-case-per-test files (#2034)

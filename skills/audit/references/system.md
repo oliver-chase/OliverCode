@@ -41,7 +41,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 
 ## The system map
 
-`docs/SYSTEM-MAP.md` is the record of how the system works, so a later question is answered from it and not from a fresh read.
+`docs/SYSTEM-MAP.md` is the record of how the system works, so a later question is answered from it, never from a fresh read.
 
 - One table, one row per folder from the "Before reading" count: `| Folder | What it does | Guarded by |`, with the test files from each reader's map row, or "none"
 - The audit session writes the table from the readers' map rows. It rewrites only the rows of folders with a file in `audit_ledger.py --pending` and keeps every other row as it was. A folder that no longer exists loses its row

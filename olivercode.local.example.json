@@ -1,5 +1,5 @@
 {
-  "_comment": "The example of this machine's local config: every key the code reads, each at its shipped default unless marked otherwise. Copy it to olivercode.local.json and fill it in.",
+  "_comment": "The example of this machine's local config: every key the code reads, each at its shipped default unless its value is a placeholder to replace. Copy it to olivercode.local.json and fill it in.",
   "addAllowRules": true,
   "allowOutside": [],
   "clearToolCaches": [],
@@ -15,7 +15,7 @@
     "notes": "~/path/to/a-private-repo"
   },
   "repoPaths": {},
-  "repoRoot": "~/Developer/Repos",
+  "repoRoot": "~/path/to/repos",
   "schedules": {},
   "skillsRoot": "~/path/to/skills",
   "standing": [],
