@@ -1,4 +1,4 @@
-"""The code a drain shares: the builder brief, the story's own comments, claims and the repo checks. `olivercode dispatch` is gone (#2168)."""
+"""The code a drain shares: the builder brief, the story's own comments, claims and the repo checks."""
 
 from __future__ import annotations
 

@@ -1314,8 +1314,8 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
 def land_batch(io, batch: list[tuple[dict, Path]], say=print) -> list[tuple[dict, str, str]]:
     """Validate and land the committed stories of one batch, one batch at a time. Two or more first stack and pass one quick validation, which
     each story's own land reuses. A batch that fails that validation lands each story on its own, so each is validated alone and only the failing one fails.
-    One story lands as it always did. Returns (issue, "closed" | "failed" | "refused" | "blameless", note) per story, where a
-    blameless story's note is the NotTheStorys that says why."""
+    One story lands as it always did. Returns (issue, "closed" | "failed" | "refused" | "blameless" | "waits", note) per story, where a
+    blameless story's note is the NotTheStorys that says why and a waiting story's note is the CloseWaits held tuple (worktree, why, stage)."""
     if len(batch) > 1:
         io.stack([(wt, issue["number"]) for issue, wt in batch])
     rows = []
@@ -1370,7 +1370,8 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
 
 
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
-    """Run the loop until no story is left to start. Returns 0 when it ended, 1 when GitHub could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
+    """Run the loop until no story is left to start. Returns 0 when it ended and 1 when the run stops early: OliverCode's
+    checkout is blocked, GitHub's hold is still on after its reset, or the open stories could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
     the claims of the stories it was building and returns to Ready without waiting for their builders. No new story starts once OliverCode's
     checkout leaves the head the run started on, which `state['moved']` then names, once a validation called a command that is gone, once the
     end time has passed, or once the spend reached the cap. None starts while the disk is nearly full, and `state['disk']` then holds the free space."""

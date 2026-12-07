@@ -168,7 +168,7 @@ def default_builders() -> int:
 
 
 def max_builders() -> int:
-    """The machine-wide builder limit drain and dispatch share: maxBuilders in the local file, else the default for this machine, 4 at most (#1672)."""
+    """The machine-wide builder limit the drain uses: maxBuilders in the local file, else the default for this machine, 4 at most (#1672)."""
     saved = setting("maxBuilders")
     if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1:
         return saved
