@@ -56,7 +56,7 @@ def start(path, target, coordinator, chunks):
         raise Refused(f"{path} already holds an audit. Fix: every chunk adds to that ledger")
     if not chunks:
         raise Refused("no chunks named. Fix: pass --chunks a,b,c")
-    led = {"target": target, "coordinator": coordinator, "scale": list(SCALE), "next": 1,
+    led = {"target": target, "coordinator": coordinator, "next": 1,
            "chunks": {c: {"done": False} for c in chunks}, "findings": [], "merged": {}, "cross": False}
     save(path, led)
     return led
@@ -114,7 +114,6 @@ def _absorb(keep, other, led):
     keep["rule"] = keep["rule"] or other["rule"]
     keep["chunks"] = sorted(set(keep["chunks"]) | set(other["chunks"]))
     keep["where"] = keep["where"] + [w for w in other["where"] if w not in keep["where"]]
-    keep.setdefault("merged_from", []).append(other["id"])
     led["merged"][other["id"]] = keep["id"]
 
 
@@ -506,7 +505,7 @@ def main(argv):
         elif cmd == "report" and "--full" in flags:
             prose_path = opts.get("prose", "")
             if not Path(prose_path).exists():
-                raise Refused(f"no prose file {prose_path!r}. Fix: write the owner's prose to a JSON file with the keys named in SKILL.md")
+                raise Refused(f"no prose file {prose_path!r}. Fix: write the owner's prose to a JSON file with the keys {', '.join((*PROSE, *LENSES))}")
             prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
             t0 = time.perf_counter()
             print(report_full(led, opts.get("session", ""), prose, opts.get("target") or led["target"]))

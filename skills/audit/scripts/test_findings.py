@@ -70,7 +70,6 @@ class OneLedger(Base):
         self.assertEqual(self.run_cli("add", "--chunk", "scripts", "--from", str(src))[1].split(), ["F2", "F3"])
         led = findings.load(self.path)
         self.assertEqual([f["id"] for f in led["findings"]], ["F1", "F2", "F3"])
-        self.assertEqual(led["scale"], ["P0", "P1", "P2"])
 
     def test_second_start_is_refused(self):
         self.assertRefused(findings.start, self.path, "repo", "other", ["x"])

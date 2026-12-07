@@ -4,7 +4,7 @@ A skill, a family of skills or a whole skills folder. Read every `SKILL.md`, eve
 
 ## The mechanical checks
 
-Run these from this skill's folder before reading. Each scans every skill under `SKILL_FLEET_ROOT`, or the path given as an argument. A finding is a candidate to judge in context, and a phrase shared on purpose is not drift.
+Run these before reading. Each scans every skill under `SKILL_FLEET_ROOT`, or the path given as an argument. A finding is a candidate to judge in context, and a phrase shared on purpose is not drift.
 
 ```bash
 python3 $OC/skills/audit/scripts/check_skill_structure.py <path>            # a cited skill or file that does not exist
@@ -14,7 +14,7 @@ python3 $OC/skills/audit/scripts/check_skill_structure.py --baseline <path>  # a
 python3 $OC/skills/audit/scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
 ```
 
-`--baseline` covers the mechanical part of rules 1 (local paths and addresses), 2, 3 and 12 (the setup step), 5, 6, 8, 13 (macOS commands, local paths and cache folders), 16 and 17. Each other part of those rules, and rules 4, 7, 9 to 11, 14, 15, 19 and 20, is judged in context against the skill-creation SKILL.md.
+`--baseline` covers the mechanical part of rules 1 (local paths and addresses), 2, 3 and 12 (the setup step), 5, 6, 8, 13 (macOS commands, local paths and cache folders), 16 and 17. Each other part of those rules, and rules 4, 7, 9 to 11, 14, 15, 18, 19 and 20, is judged in context against the skill-creation SKILL.md.
 
 A fleet with checks of its own runs them too. Its `<repo>/.githooks/pre-commit.local` names them.
 
