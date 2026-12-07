@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 import load_guard
-from _fleet import FLEET_ROOT, archived_state, load_local, read, tracked, validation_command
+from _fleet import FLEET_ROOT, load_local, read, tracked, validation_command
 
 BASELINE_SCRIPT = FLEET_ROOT / "backlog" / "scripts" / "check_kanban_baseline.py"
 sys.path.append(str(BASELINE_SCRIPT.parent))  # the backlog checkers import each other by name, and the folder may be absent
@@ -41,7 +41,7 @@ def run_validation(repo):
     if load_guard.advice(os.getloadavg()[0], os.cpu_count() or 1)[0] == 0:
         return None
     start = time.monotonic()
-    done = subprocess.run(validation_command(repo), cwd=repo, shell=True, capture_output=True, text=True)
+    done = subprocess.run(validation_command(repo) or "false", cwd=repo, shell=True, capture_output=True, text=True)
     last = ((done.stdout + done.stderr).strip().splitlines() or [""])[-1][:120]
     return round(time.monotonic() - start, 1), done.returncode == 0, last
 
@@ -111,9 +111,6 @@ def board_drift(repo, fields_file):
             import check_board_hygiene as hygiene
             hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board
         fields = json.loads(Path(fields_file).read_text(encoding="utf-8")) if fields_file else mod.read_fields_from_gh(config)
-    except (SystemExit, OSError, ValueError) as exc:
-        return name, None, str(exc)
-    try:
         return name, mod.check_baseline(fields, mod.load_baseline(), config), ""
     except (SystemExit, OSError, ValueError) as exc:
         return name, None, str(exc)
@@ -126,7 +123,17 @@ def main(argv=None):
     parser.add_argument("--fields-file", help="saved board field list, in place of a gh call")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
-    state = archived_state(repo)
+    # "archived" when GitHub says the repo is. It runs OliverCode's scripts/lib/repo_state.py when this skill sits in a
+    # checkout of it; a copy elsewhere has no lookup and skips nothing.
+    script = Path(__file__).resolve().parents[3] / "scripts" / "lib" / "repo_state.py"
+    state = None
+    if script.is_file():
+        try:
+            done = subprocess.run([sys.executable, str(script), str(repo)], capture_output=True, text=True, timeout=60)
+            last = done.stdout.strip().splitlines()[-1:] or [""]
+            state = last[0] if done.returncode == 0 and last[0] == "archived" else None
+        except (OSError, subprocess.SubprocessError):
+            state = None
     if state:
         print(f"skip {repo.name}: {state} on GitHub")
         return 0

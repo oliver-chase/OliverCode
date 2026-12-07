@@ -3,7 +3,7 @@
 
 Usage:
     done_check.py [repo] [--epic N]... [--validate "command"]   # exit 0 only when every check passes
-Checks: the repo's validation passes (scripts/validate.sh, else npm run validate or check, which fails when neither exists); fleet_check.py reports no voice violation or board difference; sweep.py finds nothing; a sharing verdict is recorded ("Sharing:
+Checks: the repo's validation passes (scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds nothing; a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters; and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled
@@ -68,7 +68,7 @@ def checks(repo, epics=(), validate=None, run=sh):
     repo = Path(repo)
     skip = accepted(repo)
     out = []
-    cmd = validate or validation_command(repo)
+    cmd = validate or validation_command(repo) or "false"  # no validation fails the row, as the docstring says
     rc, text = run(cmd, repo)
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)

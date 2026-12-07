@@ -11,6 +11,7 @@ python3 $OC/skills/audit/scripts/check_skill_structure.py <path>            # a 
 python3 $OC/skills/audit/scripts/check_skill_structure.py --weight <path>   # files, size, description words, unreferenced and uncalled files per skill
 python3 $OC/skills/audit/scripts/check_skill_structure.py --routes <path>   # route rows that load more than 2,000 words for one task
 python3 $OC/skills/audit/scripts/check_skill_structure.py --baseline <path>  # also the mechanical baseline rules and every portability skill finding
+python3 $OC/skills/audit/scripts/check_skill_structure.py --with=<dir> <path>  # also compare trigger phrases with the skills in <dir>
 python3 $OC/skills/audit/scripts/portability.py --skills <path>             # the portability rows: local paths, addresses, macOS-only commands, setup, cache folders, reads outside the folder
 ```
 

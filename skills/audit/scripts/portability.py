@@ -33,6 +33,7 @@ A `signals:` line lists personal-account terms in the docs, which help decide wh
 shared at all. The rows are blockers to judge, never a verdict. Tests: python3 -m unittest test_portability
 """
 
+import collections
 import json
 import os
 import re
@@ -127,16 +128,8 @@ def scan(repo):
         rows.append(("missing", "README", "no README"))
     if not re.search(r"^/?\.env\*?/?\s*$", texts.get(".gitignore", ""), re.M):
         rows.append(("missing", ".gitignore", "does not ignore .env"))
-    return rows, personal_signals(texts)
-
-
-def personal_signals(texts):
-    found = {}
-    for f, t in texts.items():
-        if f.endswith(".md"):
-            for m in PERSONAL.finditer(t):
-                found[m.group(0).lower()] = found.get(m.group(0).lower(), 0) + 1
-    return found
+    signals = collections.Counter(m.group(0).lower() for f, t in texts.items() if f.endswith(".md") for m in PERSONAL.finditer(t))
+    return rows, signals
 
 
 def repo_root(folder):

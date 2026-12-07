@@ -115,7 +115,6 @@ Decide first whether the target should be shareable, from what it is, and record
 Code, config, docs and tests that still serve a replaced version. The scan and the six kinds are in `leftovers.md`, and a path a later story took over is read in `cut.md`.
 
 - Each finding names the old version, its replacement (the `#story` or commit it cites, or "none cited") and the smallest removal
-- A fallback for a record a user may still hold, or a mode a live caller still selects, is dropped and the report names what kept it
 
 ## 12. Script candidates
 

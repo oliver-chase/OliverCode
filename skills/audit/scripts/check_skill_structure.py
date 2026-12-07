@@ -33,6 +33,7 @@ Usage:
     check_skill_structure.py <path-or-dir>   # scan one folder
     check_skill_structure.py --weight        # print the ranked weight table, then exit
     check_skill_structure.py --routes        # route rows that load more than 2,000 words for one task
+    check_skill_structure.py --with=dir <path-or-dir>  # also compare trigger phrases with the skills in dir (a copy of a scanned skill counts once)
     check_skill_structure.py --baseline      # also run the mechanical baseline rules 1, 2, 3, 5, 6, 8, 12, 13, 16 and 17,
                                              # rule 13 through portability.py, with every skill finding of it, opted out or accepted
 Tests: python3 -m unittest test_check_skill_structure   (from this scripts/ folder)
@@ -131,13 +132,6 @@ FILE_REF_RE = re.compile(r"`([^`\n]+?\.(?:md|py|json|js|sh))`")
 RUN_REF_RE = re.compile(r"\b(?:python3|node|bash)\s+\"?([^\s\"`]+\.(?:py|js|sh))")
 
 
-def _own_path(token):
-    token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
-    while token.startswith(("../", "./")):
-        token = token.split("/", 1)[1]
-    return token
-
-
 def file_ref_scan(skill_dirs):
     """Return {skill: {name}} for each file name a skill's text cites that the skill folder does not hold.
     A name with a slash resolves as a path from the skill folder, a bare name by file name inside it."""
@@ -155,7 +149,9 @@ def file_ref_scan(skill_dirs):
             for token in FILE_REF_RE.findall(text) + RUN_REF_RE.findall(text):
                 if " " in token or token in OUTSIDE_FILES:
                     continue
-                token = _own_path(token)
+                token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
+                while token.startswith(("../", "./")):
+                    token = token.split("/", 1)[1]
                 if any(c in token for c in "*<>${}()[]") or token.startswith(("http", "~", "/")):
                     continue
                 if "/" in token and token.split("/", 1)[0] not in SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}:
@@ -166,7 +162,7 @@ def file_ref_scan(skill_dirs):
     return dangling
 
 
-from skill_weight import print_route_report, print_weight_table, route_rows, skill_files, weight_row, weight_table
+from skill_weight import print_route_report, print_weight_table, skill_files, weight_table
 
 # Baseline rules (skill-creation "Baseline"), checked only with --baseline. Each finding reads `file:line note`.
 # The names under which --baseline reports portability.py's skill rules; any other kind reads `baseline-<kind>`.
@@ -181,11 +177,6 @@ SAMPLE_NAMES = ["john doe", "jane smith", "alice", "bob", "charlie", "carol", "d
 SAMPLE_NAME_RE = re.compile(r"\b(?:" + "|".join(n.title() for n in SAMPLE_NAMES) + r")\b")
 VERSION_SUFFIX_RE = re.compile(r"[-_](?:v\d+|\d{1,3}|ticket-?\d+|issue-?\d+)$", re.I)
 NAME_EXEMPT_RE = re.compile(r"\d{4}[-_]\d{1,2}|\d{8}|(?:utf|sha|md|base|iso|py|python|node)[-_]?\d+$", re.I)
-
-
-def baseline_files(skill_dir):
-    return [p for p in skill_files(skill_dir)
-            if not (BASELINE_SKIP_DIRS & set(p.relative_to(skill_dir).parts[:-1])) and not p.name.startswith("test_")]
 
 
 STEP_RE = re.compile(r"^\d+\. ", re.M)
@@ -227,7 +218,9 @@ def ungated_recurring_run(skill_md):
 
 def baseline_findings(skill_dir):
     """[(rule, note)] for the mechanical baseline rules over one skill folder."""
-    out, files = [], baseline_files(skill_dir)
+    out = []
+    files = [p for p in skill_files(skill_dir)
+             if not (BASELINE_SKIP_DIRS & set(p.relative_to(skill_dir).parts[:-1])) and not p.name.startswith("test_")]
     for f in files:
         rel = f.relative_to(skill_dir).as_posix()
         stems = [skill_dir.name] if f.parent == skill_dir and f.name == "SKILL.md" else []

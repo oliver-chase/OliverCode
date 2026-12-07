@@ -1,9 +1,11 @@
 """Tests for _fleet.py: the fleet root, the scan-root argument and the shared skill walk."""
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _fleet  # noqa: E402
@@ -60,7 +62,8 @@ class Tracked(unittest.TestCase):
 
 class FleetRoot(unittest.TestCase):
     def test_the_environment_variable_points_the_fleet_elsewhere(self):
-        self.assertEqual(_fleet.fleet_root({_fleet.ROOT_ENV: "/tmp/elsewhere"}), Path("/tmp/elsewhere"))
+        with mock.patch.dict(os.environ, {_fleet.ROOT_ENV: "/tmp/elsewhere"}):
+            self.assertEqual(_fleet.fleet_root(), Path("/tmp/elsewhere"))
 
 
 class DescriptionWords(unittest.TestCase):

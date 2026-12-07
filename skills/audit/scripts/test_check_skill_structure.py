@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_skill_structure as C  # noqa: E402
+import skill_weight  # noqa: E402
 
 
 def make_skill(root, *, extra=None):
@@ -50,18 +51,18 @@ class RouteRows(unittest.TestCase):
             (skill / "references" / "big.md").write_text("word " * 30, encoding="utf-8")
             (skill / "SKILL.md").write_text("---\nname: fixture-skill\n---\n| Task | Load |\n|---|---|\n"
                                            "| Build it | `references/used.md`, `references/big.md` |\n", encoding="utf-8")
-            rows = C.route_rows(skill)
+            rows = skill_weight.route_rows(skill)
         self.assertEqual(rows, [(34, ["references/used.md", "references/big.md"], "Build it")])
         with tempfile.TemporaryDirectory() as tmp:
             skill = make_skill(tmp, extra=())
             (skill / "SKILL.md").write_text("---\nname: fixture-skill\n---\n- Build it: `references/used.md`\n", encoding="utf-8")
-            self.assertEqual(C.route_rows(skill)[0][1:], (["references/used.md"], "Build it"))
+            self.assertEqual(skill_weight.route_rows(skill)[0][1:], (["references/used.md"], "Build it"))
 
 
 class WeightRow(unittest.TestCase):
     def test_bad_fixture_flags_the_orphan_and_the_uncalled_script(self):
         with tempfile.TemporaryDirectory() as tmp:
-            row = C.weight_row(make_skill(tmp))
+            row = skill_weight.weight_row(make_skill(tmp))
         self.assertEqual(sorted(row["unref"]), ["references/orphan.md", "scripts/uncalled.py"])
         self.assertEqual(row["uncalled"], ["scripts/uncalled.py"])
         self.assertEqual(row["unloaded"], ["references/orphan.md"])
@@ -72,21 +73,21 @@ class WeightRow(unittest.TestCase):
             tests = skill.parent / "tests" / skill.name
             tests.mkdir(parents=True)
             (tests / "test_smoke.py").write_text("import used\n", encoding="utf-8")
-            self.assertEqual(C.weight_row(skill)["untested"], ["scripts/used.py"])
+            self.assertEqual(skill_weight.weight_row(skill)["untested"], ["scripts/used.py"])
             (tests / "test_smoke.py").write_text("import used\nassert used.run() == 1\n", encoding="utf-8")
-            self.assertEqual(C.weight_row(skill)["untested"], [])
+            self.assertEqual(skill_weight.weight_row(skill)["untested"], [])
             # A module imported under another name is exercised through that name.
             (tests / "test_smoke.py").write_text("import used as U\nassert U.run() == 1\n", encoding="utf-8")
-            self.assertEqual(C.weight_row(skill)["untested"], [])
+            self.assertEqual(skill_weight.weight_row(skill)["untested"], [])
             (tests / "test_smoke.py").write_text("import used as U\n", encoding="utf-8")
-            self.assertEqual(C.weight_row(skill)["untested"], ["scripts/used.py"])
+            self.assertEqual(skill_weight.weight_row(skill)["untested"], ["scripts/used.py"])
             # A name inside a longer word is not a test of the script.
             (tests / "test_smoke.py").write_text("reused = 1\nunused_value = 2\n", encoding="utf-8")
-            self.assertEqual(C.weight_row(skill)["untested"], ["scripts/used.py"])
+            self.assertEqual(skill_weight.weight_row(skill)["untested"], ["scripts/used.py"])
 
     def test_counts_and_description(self):
         with tempfile.TemporaryDirectory() as tmp:
-            row = C.weight_row(make_skill(tmp, extra=()))
+            row = skill_weight.weight_row(make_skill(tmp, extra=()))
         self.assertEqual(row["files"], 3)
         self.assertEqual(row["desc_words"], 6)
         self.assertGreater(row["skill_lines"], 3)
@@ -111,7 +112,7 @@ class WeightRow(unittest.TestCase):
                 for rel, text in extra.items():
                     (skill / rel).parent.mkdir(parents=True, exist_ok=True)
                     (skill / rel).write_text(text, encoding="utf-8")
-                self.assertEqual(C.weight_row(skill)[key], expected)
+                self.assertEqual(skill_weight.weight_row(skill)[key], expected)
 
 
 class WeightTable(unittest.TestCase):
@@ -268,17 +269,16 @@ class FileRefScan(unittest.TestCase):
             with mock.patch.object(C, "SKILLS_ROOT", Path(tmp)):
                 return C.file_ref_scan([skill])
 
-    def test_a_file_held_only_outside_the_skill_is_dangling(self):
-        self.assertEqual({"doc": {"elsewhere.md"}}, self.scan("Read `elsewhere.md`.\n"))
-
-    def test_a_file_inside_the_skill_resolves(self):
-        self.assertEqual({}, self.scan("Read `voice/a.md`.\n", {"voice/a.md": "x"}))
-
-    def test_the_family_ledger_and_the_fleet_readme_are_not_dangling(self):
-        self.assertEqual({}, self.scan("Reasons live in `DECISIONS.md`. Rows live in `README.md`.\n"))
-
-    def test_files_of_the_repo_the_skill_works_on_are_not_dangling(self):
-        self.assertEqual({}, self.scan("Read `docs/backlog-config.json`, `docs/VOICE.md` and `CLAUDE.md`.\n"))
+    def test_a_name_resolves_inside_the_skill_or_is_dangling(self):
+        cases = (
+            ("Read `elsewhere.md`.\n", None, {"doc": {"elsewhere.md"}}),
+            ("Read `voice/a.md`.\n", {"voice/a.md": "x"}, {}),
+            ("Reasons live in `DECISIONS.md`. Rows live in `README.md`.\n", None, {}),
+            ("Read `docs/backlog-config.json`, `docs/VOICE.md` and `CLAUDE.md`.\n", None, {}),
+        )
+        for text, extra, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.scan(text, extra))
 
     def test_a_missing_file_in_the_skills_own_folders_is_dangling(self):
         self.assertEqual({"doc": {"references/other.md"}}, self.scan("Read `references/other.md`.\n"))

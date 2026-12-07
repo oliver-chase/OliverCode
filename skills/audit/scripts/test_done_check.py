@@ -41,7 +41,9 @@ class DoneCheckTest(unittest.TestCase):
                 self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 
     def test_missing_verdict_and_a_failing_validation_fail(self):
-        results = done_check.checks(repo(), run=fake({"validate": (1, "boom\n")}))
+        root = repo()
+        (root / "package.json").write_text('{"scripts": {"validate": "x"}}')
+        results = done_check.checks(root, run=fake({"validate": (1, "boom\n")}))
         self.assertEqual(self.names(results), {"validation", "sharing verdict recorded"})
 
     def test_voice_and_sweep_rows_fail(self):
@@ -105,7 +107,9 @@ class DoneCheckTest(unittest.TestCase):
         def run(cmd, cwd):
             calls.append(cmd)
             return 0, ""
-        done_check.checks(repo("Sharing: portable\n"), run=run)
+        root = repo("Sharing: portable\n")
+        (root / "package.json").write_text('{"scripts": {"validate": "x"}}')
+        done_check.checks(root, run=run)
         self.assertEqual(1, sum("validate" in str(c) for c in calls))
         self.assertTrue(all("--time" not in c for c in calls if isinstance(c, list)))
 
@@ -118,10 +122,13 @@ class DoneCheckTest(unittest.TestCase):
         self.assertNotIn("sharing verdict recorded",
                          self.names(done_check.checks(repo("Sharing: personal - my own notes\n"), run=fake({}))))
 
-    def test_a_package_with_only_a_check_script_runs_it(self):
+    def test_validation_is_the_claude_md_script_then_validate_or_check_then_none(self):
         root = repo("Sharing: portable\n")
-        (root / "package.json").write_text('{"scripts": {"check": "x"}}')
+        self.assertIsNone(validation_command(root))
+        (root / "package.json").write_text('{"scripts": {"check": "x", "verify": "y"}}')
         self.assertEqual("npm run check", validation_command(root))
+        (root / "CLAUDE.md").write_text("Run `npm run verify` before a commit.\n")
+        self.assertEqual("npm run verify", validation_command(root))
 
     def test_personal_verdict_only_counts_secrets(self):
         out = {"portability.py": (1, "personal-email  1-addresses  x\nhistory-secret  2-commits  y\nsignals: none\nportability: 2 blocker(s)\n")}

@@ -4,18 +4,16 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT_ENV = "SKILL_FLEET_ROOT"
 NON_SKILL_DIRS = {"docs"}
 
 
-def fleet_root(environ=None):
+def fleet_root():
     """The folder that holds the skills: `$SKILL_FLEET_ROOT` when set, else the skills folder
     this skill sits in, two folders above `scripts/`."""
-    environ = os.environ if environ is None else environ
-    return Path(environ[ROOT_ENV]).expanduser() if environ.get(ROOT_ENV) else Path(__file__).resolve().parents[2]
+    return Path(os.environ[ROOT_ENV]).expanduser() if os.environ.get(ROOT_ENV) else Path(__file__).resolve().parents[2]
 
 
 FLEET_ROOT = fleet_root()
@@ -30,48 +28,43 @@ def is_test(rel):
     return bool(TEST.search(rel))
 
 
-def local_config_path():
-    """The settings file: `$OLIVERCODE_LOCAL_CONFIG` when set, else `olivercode.local.json` at the root of the git repo
-    this skill sits in, else in the working folder."""
-    if os.environ.get("OLIVERCODE_LOCAL_CONFIG"):
-        return Path(os.environ["OLIVERCODE_LOCAL_CONFIG"]).expanduser()
-    here = Path(__file__).resolve()
-    root = next((d for d in here.parents if (d / ".git").exists()), Path.cwd())
-    return root / "olivercode.local.json"
-
-
 def load_local():
-    """The settings file's contents, or {} when it is missing or unreadable."""
+    """The settings file's contents, or {} when it is missing or unreadable. The file is `$OLIVERCODE_LOCAL_CONFIG` when
+    set, else `olivercode.local.json` at the root of the git repo this skill sits in, else in the working folder."""
+    if os.environ.get("OLIVERCODE_LOCAL_CONFIG"):
+        path = Path(os.environ["OLIVERCODE_LOCAL_CONFIG"]).expanduser()
+    else:
+        here = Path(__file__).resolve()
+        path = next((d for d in here.parents if (d / ".git").exists()), Path.cwd()) / "olivercode.local.json"
     try:
-        return json.loads(local_config_path().read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def archived_state(repo):
-    """"archived" when GitHub says the repo is, else None. It runs OliverCode's scripts/lib/repo_state.py
-    as a program when this skill sits in a checkout of it; a copy elsewhere has no lookup and skips nothing."""
-    script = Path(__file__).resolve().parents[3] / "scripts" / "lib" / "repo_state.py"
-    if not script.is_file():
-        return None
-    try:
-        done = subprocess.run([sys.executable, str(script), str(repo)], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    state = done.stdout.strip().splitlines()[-1:] or [""]
-    return state[0] if done.returncode == 0 and state[0] == "archived" else None
-
-
 def validation_command(repo):
-    """The repo's own validation: scripts/validate.sh, else its package's validate script, else its check script."""
+    """The repo's own validation as a shell command, or None when it has none: scripts/validate.sh, then the `npm run NAME`
+    that its CLAUDE.md names and package.json defines, then its validate or check script. A copy of scripts/lib/agent_loop.py's
+    validation_command, kept because this skill runs alone in any fleet, where OliverCode's lib may be absent, and because
+    fleet_check and done_check run it through a shell as a string."""
     repo = Path(repo)
-    if (repo / "scripts/validate.sh").exists():
+    if (repo / "scripts/validate.sh").is_file():
         return "bash scripts/validate.sh"
     try:
         scripts = json.loads((repo / "package.json").read_text(encoding="utf-8")).get("scripts", {})
-    except (OSError, ValueError):
-        scripts = {}
-    return "npm run check" if "validate" not in scripts and "check" in scripts else "npm run validate"
+    except (OSError, ValueError, AttributeError):
+        return None
+    try:
+        text = (repo / "CLAUDE.md").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        text = ""
+    for name in re.findall(r"npm run ([\w:.-]+)", text):
+        if name in scripts:
+            return f"npm run {name}"
+    for name in ("validate", "check"):
+        if name in scripts:
+            return f"npm run {name}"
+    return None
 
 
 def read(repo, rel):
