@@ -9,6 +9,7 @@ from _support import REPO_ROOT, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_guide, local_config  # noqa: E402
+from lib.cli import COMMANDS  # noqa: E402
 
 
 class TestTour(unittest.TestCase):
@@ -28,3 +29,7 @@ class TestTour(unittest.TestCase):
         rows = cmd_guide.gate_rows(REPO_ROOT)
         self.assertTrue(rows)
         self.assertFalse({"Check", "Validation", "Daily record"} & {name for name, _ in rows})
+        for cmd, path in (("sync-hooks", "cmd_fleet.py"), ("update", "cmd_fleet.py"), ("uninstall", "cmd_install.py"), ("gh-limit", "cmd_repo.py")):
+            self.assertEqual(f"scripts/lib/{path}", cmd_guide._lives(REPO_ROOT, cmd), cmd)
+        for cmd, _ in COMMANDS:
+            self.assertTrue((REPO_ROOT / cmd_guide._lives(REPO_ROOT, cmd.split()[1])).is_file(), cmd)

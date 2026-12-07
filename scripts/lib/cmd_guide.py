@@ -64,10 +64,10 @@ WHEN_TO_USE = (
     ("Checking progress", "`watch`"),
     ("Finding decisions or blockers", "`owner list`"),
 )
-# The scheduled jobs as the README names them, each with the command `--schedule` goes on, with any argument it needs, and what it does.
+# The scheduled jobs as the README names them: each key is the command `--schedule` goes on, and the value says what it does.
 JOBS = {
-    "maintain": ("maintain", "Daily, checks this machine and repairs what is safe"),
-    "gh-limit": ("gh-limit", "Every 10 minutes, sends the GitHub writes queued during a rate limit"),
+    "maintain": "Daily, checks this machine and repairs what is safe",
+    "gh-limit": "Every 10 minutes, sends the GitHub writes queued during a rate limit",
 }
 # One line on what each setting in olivercode.local.json does. The guide tests fail for a setting the code reads that has no line here.
 SETTING_LINES = {
@@ -149,6 +149,9 @@ def _lives(oc_root: Path, name: str) -> str:
     for cand in (f"cmd_{stem}.py", f"cmd_{stem.replace('_', '')}.py", f"{stem}.py"):
         if (oc_root / "scripts" / "lib" / cand).is_file():
             return f"scripts/lib/{cand}"
+    for path in sorted((oc_root / "scripts" / "lib").glob("*.py")):  # the module whose command_ function the launcher dispatches to
+        if re.search(rf"^def command_{stem}\(", path.read_text(encoding="utf-8"), re.M):
+            return f"scripts/lib/{path.name}"
     return "scripts/olivercode"
 
 
@@ -167,7 +170,7 @@ def explain(oc_root: Path, name: str) -> list[str]:
             out.append(f"Command: {cmd}\n  {desc}\n  Lives in {_lives(oc_root, words[1])}")
             break
     if key in JOBS:
-        out.append(f"Scheduled job: `olivercode {JOBS[key][0]} --schedule` installs it through launchd and `--unschedule` removes it. It starts no model.")
+        out.append(f"Scheduled job: `olivercode {key} --schedule` installs it through launchd and `--unschedule` removes it. It starts no model.")
     for skill, text in skill_triggers(oc_root):
         if skill == key:
             out.append(f"Skill: {skill}\n  {text}\n  Lives in skills/{skill}/SKILL.md")
@@ -232,7 +235,7 @@ def _tour_topic(oc_root: Path) -> list[str]:
         ("Commands", [(cmd.split()[1], first_sentence(desc) + (f"\n      {cmd}" if len(cmd.split()) > 2 else "")) for cmd, desc in COMMANDS]),
         ("Skills", skill_triggers(oc_root)),
         ("Modes, and how to ask for each", [(name, line) for name, line in MODE_LINES.items()]),
-        ("Scheduled jobs", [(name, f"{line}. `olivercode {cmd} --schedule` turns it on") for name, (cmd, line) in JOBS.items()]),
+        ("Scheduled jobs", [(name, f"{line}. `olivercode {name} --schedule` turns it on") for name, line in JOBS.items()]),
         ("Gates, with what each blocks", [(name, first_sentence(text)) for name, text in gate_rows(oc_root)]),
         ("Guards", guard_rows(oc_root)),
         ("Settings in olivercode.local.json",
