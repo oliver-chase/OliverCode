@@ -63,11 +63,18 @@ class CleanRemoteBranches(RemoteCase):
     def test_apply_deletes_the_merged_branch_and_keeps_unmerged_and_default(self):
         push_branch(self.work, "story/done", merged=True)
         push_branch(self.work, "story/open", merged=False)
-        lines = placement.remote_branches(self.cfg, apply=True)
+        (self.work / "f.txt").write_text("same")
+        git(self.work, "add", "f.txt")
+        git(self.work, "commit", "-q", "-m", "on main")
+        git(self.work, "checkout", "-q", "-b", "dup", "main~1")
+        git(self.work, "cherry-pick", "-x", "main")  # the same change as a different commit; refresh-engine is kept only as the engineBranch
+        git(self.work, "push", "-q", "origin", "main", *(f"dup:refs/heads/{n}" for n in ("story/dup", "refresh-dup", "feature-dup", "refresh-engine")))
+        with mock.patch("lib.local_config.setting", return_value="refresh-engine"):
+            lines = placement.remote_branches(self.cfg, apply=True)
         self.assertTrue(any(line.startswith("REMOVE") and "origin/story/done" in line for line in lines))
         remaining = origin_branches(self.origin)
         self.assertNotIn("story/done", remaining)
-        self.assertTrue({"story/open", "main"} <= remaining)
+        self.assertEqual({"story/open", "main", "feature-dup", "refresh-engine"}, remaining)
 
     def test_a_branch_a_worktree_has_checked_out_is_never_deleted(self):
         push_branch(self.work, "story/live", merged=True)
@@ -138,7 +145,7 @@ class TestRemoteBranches(unittest.TestCase):
 
     def test_only_a_merged_story_branch_is_listed(self):
         with mock.patch.object(placement, "_open_pr", return_value=False):
-            self.assertEqual(["REMOVE app: origin/story/7 (merged into origin/main; run with --apply)"], placement.remote_branches(self.cfg))
+            self.assertEqual(["REMOVE app: origin/story/7 (changes already on origin/main; run with --apply)"], placement.remote_branches(self.cfg))
 
     def ask_github(self, stdout="0\n", returncode=0, refused=""):
         """The real _open_pr with GitHub's answer faked. Returns its verdict and the mock that stood in for gh."""

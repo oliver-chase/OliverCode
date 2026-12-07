@@ -246,14 +246,15 @@ class TestTidy(Base):
 
     def tidy(self, fix, ps="", tasks=None, today="2026-11-20"):
         trees = self.trees()
-        clean = mock.Mock(return_value=[f"REMOVE {trees[0].path}"])
+        clean = mock.Mock(return_value=[f"REMOVE {trees[0].path}", "REMOVE app: origin/story/7 (changes already on origin/main)"])
         with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", clean):
             return maintain.check_tidy(self.cfg, fix, ps_text=ps, tasks_dir=tasks or self.claude / "none", today=today), clean
 
     def test_merged_and_clean_worktrees_are_removed_with_fix_and_only_listed_without(self):
         found, clean = self.tidy(True)
-        clean.assert_called_once_with(self.cfg, apply=True, remote=False)
+        clean.assert_called_once_with(self.cfg, apply=True)
         self.assertTrue(any(p.fixed and "removed 1" in p.text and " freed" in p.text for p in found))
+        self.assertIn(("deleted 1 origin branch(es) whose changes main holds: origin/story/7", "1 origin branch(es)"), [(p.text, p.removed) for p in found])
         found, clean = self.tidy(False)
         clean.assert_not_called()
         self.assertFalse(any(p.fixed for p in found))

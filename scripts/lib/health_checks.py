@@ -915,17 +915,17 @@ def _branches_gap(repo: Path) -> Gap | None:
             continue
         if gitfiles.run(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
             state = "not safe to delete: its merge state is unknown here"
-        elif gitfiles.run(repo, "merge-base", "--is-ancestor", sha, f"origin/{default}").returncode:
+        elif not placement.held_by_default(repo, sha, f"origin/{default}"):
             state = f"not safe to delete: it has commits not on {default}"
         elif placement.prunable_remote(repo, name):
-            state = f"safe to delete: merged into {default}"
+            state = f"safe to delete: its changes are on {default}"
         else:
-            state = f"not safe to delete: merged into {default}, and clean keeps it"
+            state = f"not safe to delete: its changes are on {default}, and clean keeps it"
         others.append(f"{name} ({state})")
     if not others:
         return None
     return Gap("branches", f"origin has branches besides {default}: " + "; ".join(others),
-               "olivercode clean --apply deletes the merged story/* branches with no open pull request; delete the rest with git push origin --delete <branch>", ())
+               "olivercode clean --apply deletes the story/* and refresh-* branches whose changes are on the default branch, with no open pull request; delete the rest with git push origin --delete <branch>", ())
 
 
 def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:

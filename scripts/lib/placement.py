@@ -379,10 +379,9 @@ def _runs_olivercode(path: Path) -> bool:
     return inside(OC_ROOT, path) or inside(claude_dir() / "CLAUDE.md", path)
 
 
-def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -> list[str]:
+def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
     """Lines saying what happens to each worktree: merged and clean ones are removed unless OliverCode runs from them or held_reason
-    keeps them, and the rest are kept and why. Remote branches merged into their repo's default branch follow, see remote_branches,
-    unless `remote` is False."""
+    keeps them, and the rest are kept and why. The origin branches remote_branches finds follow."""
     cfg = cfg or config()
     lines = []
     for wt in list(worktrees(cfg)):
@@ -401,9 +400,7 @@ def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -
                 _reading[-1] = [w for w in _reading[-1] if w is not wt]
         else:
             lines.append(f"REMOVE {wt.path} (merged and clean; run with --apply)")
-    if remote:
-        lines += remote_branches(cfg, apply=apply)
-    return lines
+    return lines + remote_branches(cfg, apply=apply)
 
 
 def checked_out(listing: str) -> set[str]:  # branches `git worktree list --porcelain` shows: a session may be live, so never touched
@@ -463,15 +460,22 @@ def _open_pr(repo: Path, name: str) -> bool:
     return done.returncode != 0 or not count.isdigit() or int(count) > 0
 
 
+def held_by_default(repo: Path, ref: str, default: str) -> bool:
+    """True when `default` holds every commit of `ref` or an equal change by patch id (git cherry), so deleting it loses nothing."""
+    done = gitfiles.run(repo, "cherry", default, ref, timeout=30)
+    return done.returncode == 0 and not any(line.startswith("+") for line in done.stdout.splitlines())
+
+
 def prunable_remote(repo: Path, name: str) -> bool:
-    """True when clean --apply may delete this merged origin branch: a story/* branch with no open pull request."""
-    return name.startswith("story/") and not _open_pr(repo, name)
+    """True when clean --apply may delete this origin branch: story/* or refresh-*, not protected or the engineBranch, with no open pull request."""
+    from lib import local_config  # local import: local_config imports modules that import this one
+    return (name.startswith(("story/", "refresh-")) and name not in PROTECTED_REMOTE_BRANCHES | {local_config.setting("engineBranch")}
+            and not _open_pr(repo, name))
 
 
 def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]:
-    """One line per origin story/* branch merged into its repo's default branch, unless it has an open pull request. With apply it is
-    deleted on origin. Any other branch is someone's own and is never listed. A branch a worktree has checked out, and the protected
-    names, are never touched."""
+    """One line per origin branch prunable_remote allows whose changes its repo's default branch holds (held_by_default). With apply it is
+    deleted on origin. Any other branch is someone's own and is never listed, and a branch a worktree has checked out is never touched."""
     cfg = cfg or config()
     if not cfg.root.is_dir():
         return []
@@ -488,20 +492,17 @@ def remote_branches(cfg: Config | None = None, apply: bool = False) -> list[str]
             lines.append(f"FAILED {repo.name}: could not list its worktrees, so no remote branch was checked")
             continue
         busy = checked_out(listing.stdout)
-        merged = gitfiles.run(repo, "branch", "-r", "--merged", default, "--format=%(refname:short)", timeout=30).stdout.split()
-        for ref in sorted(merged):
-            name = ref[len("origin/"):] if ref.startswith("origin/") else ""
-            if not name or name == "HEAD" or ref == default or name in busy or name in PROTECTED_REMOTE_BRANCHES:
-                continue
-            if not prunable_remote(repo, name):
+        for ref in sorted(gitfiles.run(repo, "branch", "-r", "--format=%(refname:short)", timeout=30).stdout.split()):
+            name = ref.removeprefix("origin/")
+            if ref == default or name in busy or not held_by_default(repo, ref, default) or not prunable_remote(repo, name):  # git before GitHub
                 continue
             if not apply:
-                lines.append(f"REMOVE {repo.name}: {ref} (merged into {default}; run with --apply)")
+                lines.append(f"REMOVE {repo.name}: {ref} (changes already on {default}; run with --apply)")
                 continue
             # The lease makes the push refuse if origin's branch has moved since the merge check, so unmerged commits survive.
             sha = gitfiles.run(repo, "rev-parse", "--verify", "--quiet", ref, timeout=30).stdout.strip()
             done = gitfiles.run(repo, "push", f"--force-with-lease=refs/heads/{name}:{sha}", "origin", "--delete", name, timeout=30)
-            lines.append(f"REMOVE {repo.name}: {ref} (merged into {default})" if done.returncode == 0
+            lines.append(f"REMOVE {repo.name}: {ref} (changes already on {default})" if done.returncode == 0
                          else f"FAILED {repo.name}: {ref} {done.stderr.strip()[:80]}")
     return lines
 

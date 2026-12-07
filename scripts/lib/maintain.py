@@ -153,7 +153,7 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
                         if b.startswith("origin/story/"))
         if mergeable or remote:
             text = f"{repo.name}: {len(mergeable)} merged local branch(es)" + (f" ({', '.join(mergeable[:4])})" if mergeable else "")
-            text += f" and {len(remote)} merged remote branch(es) on origin, deleted only when deleteMergedRemoteBranches is true in olivercode.local.json" if remote else ""
+            text += f" and {len(remote)} merged remote branch(es) on origin, which the daily tidy deletes" if remote else ""
             problem = Problem("branches", text, fixable=bool(mergeable))
             if fix and mergeable:
                 for name in mergeable:
@@ -429,8 +429,10 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
         if gone_lines := [l[7:] for l in reclaimed if l.startswith("REMOVE")]:
             what = f"{len(gone_lines)} finished worktree(s) and local branch(es): {'; '.join(gone_lines)}"
             found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
-        lines = placement.clean(cfg, apply=True, remote=local_config.delete_merged_remote_branches())  # deleting on origin is the owner's call
-        removed = [l for l in lines if l.startswith("REMOVE")]
+        lines = placement.clean(cfg, apply=True)  # a branch whose changes main holds loses nothing
+        removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
+        if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
+            found.append(Problem("tidy", f"deleted {len(branches)} origin branch(es) whose changes main holds: " + "; ".join(branches), fixable=True, fixed=True, removed=f"{len(branches)} origin branch(es)"))
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
     gone = {l.split(" ", 1)[1] for l in removed}
     busy = []  # kept while in use: the report names them, the owner is never asked

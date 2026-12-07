@@ -37,7 +37,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
-    "deleteMergedRemoteBranches": False, "designFile": None, "engineBranch": None, "maxBuilders": None,
+    "designFile": None, "engineBranch": None, "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
     "skillsRoot": None, "standing": [], "timeZone": "local", "voiceFile": None, "watchRoots": None,
@@ -56,11 +56,6 @@ def load_local() -> dict:
         return {}
     with open(path) as f:
         return json.load(f)
-
-
-def delete_merged_remote_branches() -> bool:
-    """True only when the owner set deleteMergedRemoteBranches in olivercode.local.json. The daily job lists merged origin branches and deletes them only with this."""
-    return load_local().get("deleteMergedRemoteBranches") is True
 
 
 def _path(value: str | None) -> Path | None:

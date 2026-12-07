@@ -219,10 +219,10 @@ class TestRepoStandards(unittest.TestCase):
                     "add a test for the code that matters most to widgets"):
             self.assertIn(fix, out)
         (branches,) = [text for text in found if "[FAIL] widgets: branches: " in text]
-        self.assertIn(f"origin has branches besides {self.branch}: story/9-stray (not safe to delete: merged into {self.branch}, and clean keeps it). Fix: ", branches)
+        self.assertIn(f"origin has branches besides {self.branch}: story/9-stray (not safe to delete: its changes are on {self.branch}, and clean keeps it). Fix: ", branches)
         with mock.patch.object(placement, "_open_pr", return_value=False):
             _, out = self.check()
-        self.assertIn(f"story/9-stray (safe to delete: merged into {self.branch})", out)
+        self.assertIn(f"story/9-stray (safe to delete: its changes are on {self.branch})", out)
         self.assertEqual(len(self.REQUIREMENTS), result[1])
 
     def test_a_branch_check_that_cannot_reach_origin_is_skipped_and_not_passed(self):

@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, local_config, maintain, placement, repo_gates  # noqa: E402
+from lib import cmd_land, maintain, placement, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
@@ -133,7 +133,7 @@ class TestFindings(unittest.TestCase):
                 mock.patch.object(placement, "_runs_olivercode", return_value=False), mock.patch.object(placement, "held_reason", return_value=""), \
                 mock.patch.object(placement.gitfiles, "run", return_value=mock.Mock(returncode=0)), \
                 placement.one_reading():
-            placement.clean(self.cfg, apply=True, remote=False)
+            placement.clean(self.cfg, apply=True)
             self.assertEqual([kept], placement.worktrees())
 
 
@@ -222,7 +222,7 @@ class TestClean(unittest.TestCase):
 
     def test_the_daily_tidy_keeps_the_engine_worktree_and_asks_nothing_about_it(self):  # #1724
         path = self.add("engine")
-        with mock.patch.object(placement, "OC_ROOT", path), mock.patch.object(local_config, "delete_merged_remote_branches", return_value=False):
+        with mock.patch.object(placement, "OC_ROOT", path), mock.patch.object(placement, "remote_branches", return_value=[]):
             problems = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.cfg.root / "none")
         self.assertTrue(path.exists())
         self.assertEqual([], problems)

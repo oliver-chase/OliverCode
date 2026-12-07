@@ -10,12 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, HomeCase, temp_dir
+from _support import REPO_ROOT, HomeCase
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
-from lib import cmd_dispatch, cmd_owner, gh_budget, local_config
+from lib import cmd_dispatch, cmd_owner, gh_budget
 import log_action  # noqa: E402
 
 
@@ -142,20 +142,6 @@ class ClaimAuthors(StateCase):
     def test_a_claim_past_the_first_page_is_read(self):
         for holder in self.holders([self.row("hello")] * 30, [self.claim()]):
             self.assertTrue(holder.startswith("claimed by b1 at "), holder)
-
-
-class RemoteBranches(unittest.TestCase):
-    def test_remote_deletion_needs_the_owners_setting(self):
-        from lib import placement
-        cfg = temp_dir(self) / "local.json"
-        cfg.write_text("{}")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(cfg)}):
-            self.assertFalse(local_config.delete_merged_remote_branches())
-            cfg.write_text('{"deleteMergedRemoteBranches": true}')
-            self.assertTrue(local_config.delete_merged_remote_branches())
-        with mock.patch.object(placement, "remote_branches", return_value=["x"]) as remote, mock.patch.object(placement, "worktrees", return_value=[]):
-            self.assertEqual([], placement.clean(apply=True, remote=False))
-            remote.assert_not_called()
 
 
 if __name__ == "__main__":

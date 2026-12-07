@@ -76,7 +76,6 @@ SETTING_LINES = {
     "clearToolCaches": "Tool caches (npm, pip, brew) the daily job clears once over 2 GB",
     "dailyCapDollars": "The day's spend at API prices past which a chat is warned once",
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
-    "deleteMergedRemoteBranches": "Lets the daily job delete merged story branches on origin",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
     "engineBranch": "Makes this install a maintainer of OliverCode, whose stories start from and land on this branch",
     "maxBuilders": "How many builder sessions run at once on this machine",

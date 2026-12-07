@@ -5,7 +5,6 @@
   "clearToolCaches": [],
   "dailyCapDollars": 100,
   "dailyRepoChanges": false,
-  "deleteMergedRemoteBranches": false,
   "designFile": null,
   "engineBranch": null,
   "maxBuilders": null,
