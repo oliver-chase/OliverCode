@@ -204,9 +204,9 @@ class TestLandSquash(Base):
         self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
         self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
 
-    def test_a_lone_commit_gains_the_story_number_only_when_it_names_none(self):  # #1819
+    def test_a_lone_commit_gains_the_story_number_unless_its_subject_ends_in_it(self):  # #1819, #2424
         for n, (message, landed) in enumerate((("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."), ("Add d (#90)", "Add d (#9)"),
-                                               ("Add e\n\nRefs #9.", "Add e\n\nRefs #9."))):
+                                               ("Story #9: add e\n\nWhy.", "Story #9: add e (#9)\n\nWhy."), ("Add f (#9)\n\nWhy.", "Add f (#9)\n\nWhy."))):
             with self.subTest(message):
                 wt = self.root / f"lone{n}"
                 git(self.main, "fetch", "-q", "origin")
