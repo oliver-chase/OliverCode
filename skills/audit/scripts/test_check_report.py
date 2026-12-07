@@ -17,35 +17,35 @@ Smaller.
 100 lines.
 ## 4. Findings
 Autonomy and user flow: one card needs a mouse, which blocks keyboard users. Next: make every card reachable by keyboard.
-Self-containment: nothing found, so no fix is needed for this lens.
+Self-containment: nothing found in batch 1, so no fix is needed for this lens.
 Accuracy: one comment is stale and misleads the next reader. Next: correct it with the change in #25.
 One home per concept: two copies of one rule drift apart. Next: keep one copy and point to it, in #25.
 Over-engineering and unused parts: one file is dead. Next: delete it in #24.
 Cost in use: a whole file is read on each call. Next: read only the section needed, in #29.
 Voice: contrast framing appears in one reply. Next: rewrite it per the voice rules, in #28.
 Documentation coverage: two scripts have no docs. Next: document them in #27.
-Functionality gaps: nothing found, so no story is needed for this lens.
+Functionality gaps: nothing found in batch 1, so no story is needed for this lens.
 Portability and sharing: a personal email sits in history. Next: remove it, in #30.
 Test necessity: three tests duplicate one another. Next: cut the duplicates in #24.
-Design: nothing found, so no fix is needed for this lens.
-Leftovers: nothing found, so no fix is needed for this lens.
-Script candidates: nothing found, so no fix is needed for this lens.
+Design: nothing found in batch 1, so no fix is needed for this lens.
+Leftovers: nothing found by sweep.py orphan, 0 rows, so no fix is needed for this lens.
+Script candidates: nothing found in batch 1, so no fix is needed for this lens.
 | Lens | Finding | Issue |
 |---|---|---|
 | Autonomy and user flow | cards need a mouse | #26 |
-| Self-containment | Checked, nothing found | |
+| Self-containment | Checked, nothing found in batch 1 | |
 | Accuracy | stale comment | #25 |
 | One home per concept | two copies | #25 |
 | Unused parts | dead file | #24 |
 | Cost in use | whole file read | #29 |
 | Voice | contrast framing | #28 |
-| Design | Checked, nothing found | |
+| Design | Checked, nothing found in batch 1 | |
 | Documentation coverage | two scripts undocumented | #27 |
-| Functionality gaps | Checked, nothing found | |
+| Functionality gaps | Checked, nothing found in batch 1 | |
 | Portability and sharing | personal email in history | #30 |
 | Test necessity | three duplicates | #24 |
-| Leftovers | Checked, nothing found | |
-| Script candidates | Checked, nothing found | |
+| Leftovers | Checked, nothing found by sweep.py orphan, 0 rows | |
+| Script candidates | Checked, nothing found in batch 1 | |
 ## 5. Cuts and simplifications
 | Cut | Lines | Issue |
 |---|---|---|
@@ -110,7 +110,9 @@ class ReportCheckTest(unittest.TestCase):
                                ("not the last", GOOD + "## 11. Extra\ntext\n"),
                                ("no Why column", GOOD.replace(" | Why |", " | Note |")),
                                ("empty Why", GOOD.replace("| The audit found waste |", "|  |")),
-                               ("engine parts", GOOD.split("## 10.")[0])):
+                               ("engine parts", GOOD.split("## 10.")[0]),
+                               ("clean lens has no script run: leftovers", GOOD.replace("| Leftovers | Checked, nothing found by sweep.py orphan, 0 rows | |", "| Leftovers | Checked, nothing found | |")),
+                               ("clean lens has no reader batch: design", GOOD.replace("Design: nothing found in batch 1,", "Design: nothing found,"))):
             with self.subTest(reason=reason):
                 self.assertTrue(any(reason in p for p in problems(report)))
 

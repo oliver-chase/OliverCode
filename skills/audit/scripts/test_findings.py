@@ -322,6 +322,17 @@ class Pipeline(Base):
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
         self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
+        base = fake_run([], issues)
+
+        def sweep_prints(args, cwd=None, input=None):  # a sweep that prints a row gives its lens no clean row, so the check refuses
+            if "sweep.py" in " ".join(args):
+                return subprocess.CompletedProcess(args, 0, "orphan  a.py:1  unused\n", "")
+            return base(args, cwd, input)
+
+        with mock.patch.object(findings, "run", sweep_prints):
+            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any("findings never mention the lens: leftovers" in p for p in check_report.check(out)))
 
 
 if __name__ == "__main__":

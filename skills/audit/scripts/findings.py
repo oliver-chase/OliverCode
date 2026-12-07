@@ -202,6 +202,25 @@ def _unproven_row(f):
             f"{_cell(f['defect'])} | Blocker: {_cell(f['verdict']['blocker'])} | | |")
 
 
+SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "leftovers": "sweep.py", "test necessity": "cut_measure.py"}
+
+
+def _clean_rows(lenses, target, chunks):
+    """A Checked row for each lens no finding names: the batches that read it, or its script run's row count. A script
+    that still prints rows gives its lens no clean row, so the owner judges those rows and the report refuses until then."""
+    rows = []
+    batches = ", ".join(f"batch {i}" for i in range(1, len(chunks) + 1))
+    for lens in lenses:
+        if lens not in SCRIPT_RUNS:
+            rows.append(f"| {lens.capitalize()} | Checked, nothing found in {batches} | | | | | | |")
+            continue
+        script = SCRIPT_RUNS[lens]
+        printed = len(run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target]).stdout.splitlines())
+        if not printed:
+            rows.append(f"| {lens.capitalize()} | Checked, nothing found by {script}, 0 rows | | | | | | |")
+    return rows
+
+
 def report(led, session):
     """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
     _owner(led, session)
@@ -221,7 +240,7 @@ def report(led, session):
                      f"{_cell(f['defect'])} | {_cell(f['evidence'])} | {_cell(f['fix'])} | #{f['issue']} |")
     lines += [_unproven_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
-    lines += [f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |" for lens in LENSES if lens not in seen]
+    lines += _clean_rows([lens for lens in LENSES if lens not in seen], led["target"], led["chunks"])
     return "\n".join(lines)
 
 
@@ -443,7 +462,7 @@ def report_full(led, session, prose, target):
                             f"{cell('; '.join(f['evidence'] for f in mine))} | {cell('; '.join(f['fix'] for f in mine))} | #{issue} |")
         rows += [_unproven_row(f) for f in unproven if f["lens"] == lens]
         if len(rows) == 2:
-            rows.append(f"| {lens.capitalize()} | Checked, nothing found across every chunk | | | | | | |")
+            rows += _clean_rows([lens], target, led["chunks"])
         findings_lines += rows
     board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]

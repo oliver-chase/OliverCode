@@ -31,6 +31,11 @@ LENSES = {
 }
 ISSUE = re.compile(r"#\d+")
 SEPARATOR = re.compile(r"^\|?[\s:|-]+\|[\s:|-]*$")
+# A lens a script measures is clean only with the run behind it: the command and its row count. Any other lens is clean
+# only with the fresh reader's batch id, so a clean lens always names what looked at it.
+SCRIPT_LENSES = ("over-engineering and unused parts", "leftovers", "test necessity")
+RUN = re.compile(r"\b(?:sweep|cut_measure)\.py\b.*?\b\d+ rows?\b")
+BATCH = re.compile(r"\bbatch \d+\b")
 
 
 def sections(text):
@@ -45,6 +50,11 @@ def sections(text):
         elif name is not None:
             parts[name].append(line)
     return order, parts
+
+
+def lead(line):
+    """The first cell of a table row, or the first 80 characters of any other line."""
+    return line.strip("| ").split("|")[0] if line.lstrip().startswith("|") else line[:80]
 
 
 def rows_without_issue(lines):
@@ -96,11 +106,17 @@ def check(text, repo=None):
     # A lens counts when a finding row or a "Checked" line names it in its first cell or leading words, so a
     # passing mention deep inside an unrelated row does not satisfy it, and an opening sentence alone does not either.
     section = parts.get(found[3] or "", [])
-    body = "\n".join(l.strip("| ").split("|")[0] if l.lstrip().startswith("|") else l[:80]
-                     for l in section if l.lstrip().startswith("|") or "Checked" in l[:80])
+    body = "\n".join(lead(l) for l in section if l.lstrip().startswith("|") or "Checked" in l[:80])
     for lens, rx in LENSES.items():
         if not re.search(rx, body, re.I):
             problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
+    for lens, rx in LENSES.items():
+        clean = [l for l in section if "nothing found" in l.lower() and re.search(rx, lead(l), re.I)]
+        if lens in SCRIPT_LENSES:
+            if clean and not all(RUN.search(l) for l in clean):
+                problems.append(f"clean lens has no script run: {lens}. Fix: name the sweep.py or cut_measure.py command and its row count for that lens")
+        elif clean and not all(BATCH.search(l) for l in clean):
+            problems.append(f"clean lens has no reader batch: {lens}. Fix: name the fresh reader's batch id, such as batch 1, for that lens")
     # Each lens opens with one or two plain sentences before its first table row, so the owner reads its meaning first.
     for lens, rx in LENSES.items():
         opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith(("|", "#")) and re.search(rx, l[:80], re.I)), None)
