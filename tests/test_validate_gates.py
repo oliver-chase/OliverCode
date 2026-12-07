@@ -239,9 +239,11 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertEqual(8, smoke_runner.jobs())
         with mock.patch("os.getloadavg", return_value=(0.9, 0, 0)):  # under 1 takes no core
             self.assertEqual(8, smoke_runner.jobs())
-        with mock.patch("os.getloadavg", return_value=(6.0, 0, 0)):  # 8 cores less the 6 the load takes
-            self.assertEqual(2, smoke_runner.jobs())
-            self.assertIn("Test processes at once: 2, set by the one-minute load", self.run_two_modules())
+        with mock.patch("os.getloadavg", return_value=(6.0, 0, 0)):  # 8 cores less the 6 the load takes, but never under half
+            self.assertEqual(4, smoke_runner.jobs())
+            self.assertIn("Test processes at once: 4, set by the one-minute load", self.run_two_modules())
+        with mock.patch("os.getloadavg", return_value=(75.0, 0, 0)):  # a load of 75 still leaves half the cores (#2433)
+            self.assertEqual(4, smoke_runner.jobs())
 
     def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
         rows = (  # GB available, cores, GB a process takes, other runs' slots, the count
