@@ -21,8 +21,12 @@ Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 
 import ast
 import collections
+import io
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -134,17 +138,31 @@ def call_rows(files, text, words):
     return rows
 
 
+def head_rows(repo):
+    """{(kind, file, detail)} of the sweep run on a copy of the HEAD tree: the rows a commit finds already there. Empty when there is no commit."""
+    done = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", "HEAD"], capture_output=True)
+    if done.returncode:
+        return set()
+    with tempfile.TemporaryDirectory() as d:
+        tarfile.open(fileobj=io.BytesIO(done.stdout)).extractall(d, filter="data")
+        return {(kind, where.rsplit(":", 1)[0], detail) for kind, where, detail in sweep(d)}
+
+
 def gate_rows(repo, files):
     """The rows this commit adds on the files named: not already at HEAD, not accepted."""
-    keep, new = accepted(repo), []
+    keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo):
         rel = where.rsplit(":", 1)[0]
         if kind == "debt" or rel not in files or (kind, where) in keep or (kind, rel) in keep:
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
-        if kind in ("unused-def", "test-only", "no-assert", "duplicate-test", "unpassed-param", "one-caller") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
+        if kind in ("unused-def", "test-only", "no-assert") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
             continue
+        if kind in ("unpassed-param", "one-caller", "duplicate-test"):
+            at_head = head_rows(repo) if at_head is None else at_head
+            if (kind, rel, detail) in at_head:
+                continue
         if kind == "orphan" and head:
             continue
         if kind == "oversized" and head.count("\n") > LIMIT:

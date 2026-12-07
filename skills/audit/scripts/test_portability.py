@@ -85,12 +85,6 @@ class PortabilityTest(unittest.TestCase):
         rows = [r[1:] for r in portability.scan(root)[0] if r[0] == "personal-email"]
         self.assertEqual([("1-addresses", "2 author or committer entries; use a noreply address")], rows)
 
-    def test_the_accepted_rows_file_may_name_an_address_and_no_other_file_may(self):
-        quiet = repo({"README.md": "# T\n", "LICENSE": "x\n", "docs/AUDIT-ACCEPTED.md": f"Accepted: personal-email {PERSONAL} - kept\n"})
-        self.assertNotIn("owner-identity", kinds(quiet))
-        loud = repo({"README.md": "# T\n", "LICENSE": "x\n", "docs/NOTES.md": f"{PERSONAL}\n"})
-        self.assertIn("owner-identity", kinds(loud))
-
     def test_a_gitignore_must_ignore_dot_env_itself(self):
         for line, ignored in ((None, False), (".env.local", False), (".env", True), ("/.env", True), (".env*", True)):
             with self.subTest(line):

@@ -86,11 +86,18 @@ class SweepTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def test_a_commit_added_unused_def_is_refused_until_it_is_committed(self):
+    def test_a_commit_added_row_is_refused_until_it_is_committed(self):
         root = git_repo({"scripts/lib/x.py": "def dead():\n    pass\n"})
         self.assertIn(("unused-def", "scripts/lib/x.py:1", "dead"), sweep.gate_rows(root, ["scripts/lib/x.py"]))
         commit(root)
         self.assertEqual([], sweep.gate_rows(root, ["scripts/lib/x.py"]))
+        root = git_repo({"scripts/lib/m.py": "def f(a):\n    return a\n", "scripts/lib/n.py": "from m import f\nf(1)\nf(2)\n"})
+        commit(root)
+        (root / "scripts/lib/m.py").write_text("def f(a, b=1):\n    return a\n")
+        self.assertEqual([("unpassed-param", "scripts/lib/m.py:1", "f b")], sweep.gate_rows(root, ["scripts/lib/m.py"]))
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        commit(root)
+        self.assertEqual([], sweep.gate_rows(root, ["scripts/lib/m.py"]))
 
     def test_a_test_that_cannot_fail_is_refused_and_a_test_that_can_is_not(self):
         root = git_repo({"tests/test_c.py": "import unittest\n\nclass C(unittest.TestCase):\n"

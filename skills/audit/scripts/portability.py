@@ -51,7 +51,6 @@ IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", r
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)
 QUIET = {"LICENSE", "LICENSE.md", "CHANGELOG.md", "AUTHORS", "COPYING"}
-# done_check.py reads the accepted rows from this file, so it names each accepted address by design.
 
 # Skill rules.
 OC_SKILLS = Path(__file__).resolve().parents[2]   # OliverCode's own skills/ folder, whose skills may read $OC/
@@ -110,7 +109,7 @@ def scan(repo):
         rows.append(("personal-email", f"{len(personal)}-addresses", f"{entries} author or committer entries; use a noreply address"))
     needles = personal | {nm for (nm, _) in people if len(nm) >= 5 and " " in nm}
     for f, t in texts.items():
-        if Path(f).name in QUIET or f == ACCEPTED_FILE:
+        if Path(f).name in QUIET:
             continue
         hits = sum(1 for needle in needles if needle in t)
         if hits:

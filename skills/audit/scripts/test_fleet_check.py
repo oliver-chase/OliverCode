@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_check  # noqa: E402
+
+REAL_VOICE_CONFIGURED = fleet_check.voice_configured  # setUpModule mocks the name for the other tests
 
 BASELINE_FILE = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
 BASELINE = json.loads(BASELINE_FILE.read_text(encoding="utf-8")) if BASELINE_FILE.is_file() else None
@@ -107,6 +110,17 @@ class Voice(unittest.TestCase):
                 code, out = run(str(repo))
             self.assertEqual(code, 0)
             self.assertIn("voice: skipped, no voice file is configured", out)
+
+    def test_voice_configured_is_true_only_for_a_named_file_that_exists_or_the_home_voice_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".claude").mkdir()
+            gone = str(home / "gone.md")
+            with mock.patch.dict(os.environ, {"HOME": tmp, "OLIVERCODE_VOICE_FILE": gone}, clear=True), \
+                    mock.patch.object(fleet_check, "load_local", return_value={"voiceFile": gone}):
+                self.assertFalse(REAL_VOICE_CONFIGURED())
+                (home / ".claude" / "VOICE.md").write_text("x\n")
+                self.assertTrue(REAL_VOICE_CONFIGURED())
 
     def test_names_the_file_and_line_of_each_violation(self):
         with tempfile.TemporaryDirectory() as tmp:

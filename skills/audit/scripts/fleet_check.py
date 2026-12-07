@@ -60,10 +60,9 @@ def names_the_repo(text, repo, stripped):
 
 def voice_configured():
     """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
-    if os.environ.get("OLIVERCODE_VOICE_FILE"):
-        return Path(os.environ["OLIVERCODE_VOICE_FILE"]).expanduser().is_file()
-    if load_local().get("voiceFile"):
-        return True
+    for named in (os.environ.get("OLIVERCODE_VOICE_FILE"), load_local().get("voiceFile")):
+        if named and Path(named).expanduser().is_file():
+            return True
     return (Path.home() / ".claude" / "VOICE.md").is_file()
 
 
