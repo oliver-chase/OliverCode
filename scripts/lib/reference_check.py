@@ -50,7 +50,6 @@ PLACEHOLDER_CHARS = set("<>*|$")
 DOWNSTREAM_RELATIVE = frozenset(
     {
         "docs/repo-structure-contract.md",
-        ".githooks/pre-commit-private",
     }
 )
 

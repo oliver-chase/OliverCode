@@ -163,9 +163,9 @@ def held(paths: list[Path]) -> set[Path]:
     return found
 
 
-def temp_folder(base: str | None = None) -> tuple[int, int, list[tuple[str, int]]]:
+def temp_folder(base: str) -> tuple[int, int, list[tuple[str, int]]]:
     """The entries in the temp folder, their bytes with links left out, and the three most common name prefixes with their counts (#1617)."""
-    root = Path(base or BASE)
+    root = Path(base)
     if not root.is_dir():
         return 0, 0, []
     names = list(root.iterdir())

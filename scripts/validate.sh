@@ -133,7 +133,6 @@ main() {
       echo "                         OLIVERCODE_VALIDATE_JOBS sets the smoke test parallelism"
       echo "  --tree                 Same as no args (the pre-commit gates always scan every tracked file)"
       echo "  --check-repo <dir>     Run the bloat and code quality checks on another checkout"
-      echo "  --rehearse [--clone]   Rehearse install and adoption in sandboxes (scripts/qa/rehearse-install.sh)"
       echo "  --help                 Show this help"
       ;;
     --gate)
@@ -151,9 +150,6 @@ main() {
       run_bloat_check "$dir" || rc=1
       exit "$rc"
       ;;
-    --rehearse)
-      exec bash "${SCRIPT_DIR}/qa/rehearse-install.sh" "${@:2}"
-      ;;
     all|--tree)
       # The tree is snapshotted before the gates start, so an edit made during the run is never stamped as validated.
       local tree
@@ -164,7 +160,7 @@ main() {
       ;;
     *)
       echo "Unknown option: $mode" >&2
-      echo "Usage: bash scripts/validate.sh [--help | --tree | --gate NAME | --check-repo <dir> | --rehearse]" >&2
+      echo "Usage: bash scripts/validate.sh [--help | --tree | --gate NAME | --check-repo <dir>]" >&2
       exit 2
       ;;
   esac
