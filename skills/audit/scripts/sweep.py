@@ -7,6 +7,8 @@ Usage:
 Kinds:
     unused-def   a top-level function or class in non-test code that nothing else names
     test-only    a top-level function or class that only its own tests name
+    unpassed-param  a parameter with a default that no call in the repo passes, on a function something calls
+    one-caller   a top-level function in non-test code with one call site, named in no test but its own
     orphan       a tracked script, doc or reference under scripts/, docs/, core/ or a skill's scripts/ and references/ that nothing else names by path or basename, bar the shipped files OliverCode reads and a folder and name a program quotes
     oversized    a tracked code file over 400 lines
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
@@ -79,6 +81,59 @@ def test_rows(repo, files):
     return rows
 
 
+def _sites(node, fn="<module>"):
+    """Every call under node as (called name, enclosing function, Call)."""
+    for ch in ast.iter_child_nodes(node):
+        if isinstance(ch, ast.Call):
+            f = ch.func
+            yield (f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""), fn, ch
+        yield from _sites(ch, ch.name if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
+
+
+def _passes(call, i, param):
+    """True when the call hands the parameter a value: by keyword, by position i, or through * or **."""
+    return (any(k.arg in (None, param) for k in call.keywords)
+            or any(isinstance(a, ast.Starred) for a in call.args) or (i is not None and len(call.args) > i))
+
+
+def call_rows(files, text, words):
+    """unpassed-param and one-caller rows from the calls in every tracked .py file."""
+    trees = {}
+    for rel in files:
+        if rel.endswith(".py"):
+            try:
+                trees[rel] = ast.parse(text[rel])
+            except SyntaxError:
+                pass
+    calls = collections.defaultdict(list)
+    for rel, tree in trees.items():
+        for name, fn, call in _sites(tree):
+            calls[name].append((rel, fn, call))
+    rows = []
+    for rel, tree in trees.items():
+        if is_test(rel):
+            continue
+        for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            if fn.name in RUNTIME or fn.name.startswith("__") or not calls[fn.name]:
+                continue
+            a = fn.args
+            pos = a.posonlyargs + a.args
+            skip = int(bool(pos) and pos[0].arg in ("self", "cls"))
+            withdef = [(p.arg, i - skip) for i, p in enumerate(pos) if i >= len(pos) - len(a.defaults)]
+            withdef += [(p.arg, None) for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is not None]
+            for param, i in withdef:
+                if not any(_passes(c, i, param) for _, _, c in calls[fn.name]):
+                    rows.append(("unpassed-param", f"{rel}:{fn.lineno}", f"{fn.name} {param}"))
+        for fn in (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            own = [s for s in calls[fn.name] if s[1] != fn.name and not is_test(s[0])]
+            stem = Path(rel).stem
+            others = [o for o in files if is_test(o) and Path(o).stem != f"test_{stem}" and fn.name in words[o]]
+            if fn.name in RUNTIME or fn.name.startswith("__") or len(own) != 1 or others:
+                continue
+            rows.append(("one-caller", f"{rel}:{fn.lineno}", f"{fn.name} called by {own[0][0]}:{own[0][1]}"))
+    return rows
+
+
 def gate_rows(repo, files):
     """The rows this commit adds on the files named: not already at HEAD, not accepted."""
     keep, new = accepted(repo), []
@@ -88,7 +143,7 @@ def gate_rows(repo, files):
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
-        if kind in ("unused-def", "test-only", "no-assert", "duplicate-test") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
+        if kind in ("unused-def", "test-only", "no-assert", "duplicate-test", "unpassed-param", "one-caller") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
             continue
         if kind == "orphan" and head:
             continue
@@ -138,7 +193,7 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows + test_rows(repo, set(files))
+    return rows + call_rows(files, text, words) + test_rows(repo, set(files))
 
 
 def show(kind, where, detail):

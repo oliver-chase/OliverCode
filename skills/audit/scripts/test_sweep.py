@@ -67,6 +67,11 @@ class SweepTest(unittest.TestCase):
               "scripts/build.py": 'GATES = "gates"\nfor g in ["pii"]:\n    pass\n'},
              ("orphan",), "", {"core/hooks/gates/secrets.sh", "scripts/docs_check.py", "scripts/build.py"}),
         ]
+        cases += [
+            ({"scripts/lib/m.py": "def run(a, b=1, *, c=2):\n    pass\n\ndef solo():\n    pass\n\ndef twice():\n    pass\n",
+              "scripts/lib/n.py": "from m import run, solo, twice\n\ndef go():\n    run(1, c=3)\n    solo()\n    twice()\n    twice()\n"},
+             ("unpassed-param", "one-caller"), "m.py", {"scripts/lib/m.py:1", "scripts/lib/m.py:4"}),
+        ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):
                 flagged = {r[1] for r in sweep.sweep(git_repo(files)) if r[0] in kinds and only in r[1]}

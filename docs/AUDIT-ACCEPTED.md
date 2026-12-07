@@ -9,3 +9,4 @@ Accepted: history-secret 1-commits - the one commit is a made-up test fixture fo
 
 Owner answer, 1 December: keep all four features (usage report, heads down runs, rewrite of stopped stories, bug intake). Reason: the owner uses heads down runs and wants speed and cost comparisons, and the other two keep drains moving and turn failures into stories without the owner. No removal stories filed.
 Accepted: oversized skills/audit/scripts/findings.py:1 - kept as one ledger module; splitting it is out of scope
+Accepted: one-caller skills/audit/scripts/sweep.py - _sites, _passes and call_rows are named steps of one sweep, kept apart so no function grows past reading
