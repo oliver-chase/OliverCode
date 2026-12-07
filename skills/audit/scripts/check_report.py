@@ -202,7 +202,7 @@ def main(argv):
         print("REPORT: the report was delivered as a file. Fix: pipe it on stdin with `check_report.py -` and print it as one message in the thread")
         return 1
     text = sys.stdin.read()
-    if route:  # a small route's report is a findings list: at least one line, and a report with nothing found says what was checked
+    if route:  # a small route's report is a findings list: at least one line
         problems = [] if text.strip() else ["the report is empty. Fix: list each finding with its file:line and fix, or write \"Checked, nothing found\" with what was checked"]
     else:
         problems = check(text, repo) + (unread(repo, text) if repo else [])

@@ -26,6 +26,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from _fleet import BACKLOG_SKILL
 from check_report import LENSES
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -355,7 +356,7 @@ def stories(path, led, session, epic, dry_run=False):
                 pri, size = _size_pri(cur)
                 text = Path(tmp) / "story.md"
                 text.write_text(body(epic, cur, files), encoding="utf-8")
-                _gate([sys.executable, str(ROOT / "skills/backlog/scripts/check_story_format.py"), str(text), "--title", title, "--new"],
+                _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"],
                       f"{title}: story format", led["target"])
                 _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text)], f"{title}: repo name check", led["target"])
                 fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)], f"{title}: board fit", led["target"])
@@ -384,7 +385,7 @@ def stories(path, led, session, epic, dry_run=False):
         finally:
             if filed:
                 batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]}
-                r = run([sys.executable, str(ROOT / "skills/backlog/scripts/batch_project.py"), "--config", str(config), "--input", "-"],
+                r = run([sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config), "--input", "-"],
                         cwd=led["target"], input=json.dumps(batch))
                 if r.returncode != 0:
                     msg = f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. Fix: the stories are filed; run batch_project for them"

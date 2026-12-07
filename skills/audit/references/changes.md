@@ -3,11 +3,11 @@
 The work a session produced, reviewed before it is called done. It runs at two sizes.
 
 - **Each unit, before its commit.** One backlog item sized M or above, or a bug fix or feature slice of that size, gets its own review of its own diff before it is committed. An XS or S unit relies on the repo's validation. Every finding is fixed or filed first
-- **The session, before it closes.** A session with 5 or more commits or 500 or more changed lines gets one wider review over its whole range, which catches what a per-unit review cannot see: duplication across units, drift between them, and the tracker
+- **The session, before it closes.** A session with 5 or more commits or 500 or more changed lines gets one wider review over its whole range, which catches what a per-unit review cannot see: duplication across units and drift between them
 
 ## The review
 
-1. **Scope the range.** `git log --oneline <base>..HEAD`, where the base is the Reviewed-through commit in `docs/BACKLOG.md` or the session's first commit. Review only this session's commits when other sessions commit to the same repo
+1. **Scope the range.** `git log --oneline <base>..HEAD`, where the base is the session's first commit. Review only this session's commits when other sessions commit to the same repo
 2. **One reviewer agent on `sonnet`** for a diff over 3,000 changed lines, and the audit session for a smaller one, reads the full diff of each file with its surrounding code. Brief it tightly: name the commands to run and the edge cases that matter, with one fresh fixture per code path. It hunts, in order:
    - Correctness: logic errors, missing-file and empty handling, races, references broken by a rename, wiring whose selectors no longer match
    - Security: injection, auth and scope leaks, secrets in the diff, a guard that fails open
@@ -18,7 +18,3 @@ The work a session produced, reviewed before it is called done. It runs at two s
 5. **Remove legacy the review finds.** Check that nothing references it, then delete it, since git holds the history. Keep any file that records current state, such as the backlog. When unsure, ask the owner
 6. **Verify on the real environment** anything marked unverified, or file it at the top of the open items
 7. **Check closed issues** where the repo names a backlog: the cited paths still say what the close claims, the commit exists, and the fix is in the code today
-
-## The tracker
-
-The repo's `docs/BACKLOG.md` records coverage in one line, "Reviewed through: `<sha>`", under "Coverage". Update it when a review finishes, and only to a commit the review read.

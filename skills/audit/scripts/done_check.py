@@ -2,7 +2,7 @@
 """The done check: is a repo finished by the audit's own definition?
 
 Usage:
-    done_check.py [repo] [--epic N]... [--validate "command"]   # exit 0 only when every check passes
+    done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
 Checks: the repo's validation passes (scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds nothing; a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters; and, with --epic, the epic and every story citing it are
@@ -18,14 +18,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _fleet import FLEET_ROOT, accepted, validation_command
+from _fleet import BACKLOG_SKILL, accepted, validation_command
 
 HERE = Path(__file__).resolve().parent
 # "personal" counts only with its reason after a dash or colon.
 VERDICT = re.compile(r"^\W*Sharing:\W*\s*(portable\b|personal(?=[ \t]*[-:\u2013\u2014][ \t]*\S))", re.I | re.M)
 ROW = re.compile(r"^([a-z-]+)\s+(\"[^\"]*\"|\S+)")
 PERSONAL_BLOCKERS = {"secret-file", "history-secret"}
-HYGIENE = FLEET_ROOT / "backlog" / "scripts" / "check_board_hygiene.py"
+HYGIENE = BACKLOG_SKILL / "scripts" / "check_board_hygiene.py"
 OWNER_ACTION = "owner-action"  # an open issue only the owner can do, with its steps in the body
 PROGRAM = "program"  # an open issue of a fleet program tracked on its own epic, outside this repo's audit
 
@@ -64,11 +64,11 @@ def crashed(text, rc=0):
     return [f"helper exited {rc}: {last}"] if rc > 1 else []
 
 
-def checks(repo, epics=(), validate=None, run=sh):
+def checks(repo, epics=(), run=sh):
     repo = Path(repo)
     skip = accepted(repo)
     out = []
-    cmd = validate or validation_command(repo) or "false"  # no validation fails the row, as the docstring says
+    cmd = validation_command(repo) or "false"  # no validation fails the row, as the docstring says
     rc, text = run(cmd, repo)
     out.append(("validation", rc == 0, "" if rc == 0 else text.strip().splitlines()[-1][:120] if text.strip() else "failed"))
     rc, text = run([sys.executable, str(HERE / "fleet_check.py"), str(repo)], repo)
@@ -127,14 +127,13 @@ def backlog(repo, run):
 
 def main(argv):
     args = argv[1:]
-    if args and args[-1] in ("--epic", "--validate"):
+    if args and args[-1] == "--epic":
         print(__doc__.strip())
         return 2
     epics = [args[i + 1] for i, a in enumerate(args) if a == "--epic"]
-    validate = args[args.index("--validate") + 1] if "--validate" in args else None
-    positional = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--epic", "--validate"))]
+    positional = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--epic")]
     repo = Path(positional[0]) if positional else Path(".")
-    results = checks(repo, epics, validate)
+    results = checks(repo, epics)
     for name, ok, detail in results:
         print(f"{'ok  ' if ok else 'FAIL'} {name}{': ' + detail if detail else ''}")
     failing = [r for r in results if not r[1]]

@@ -17,6 +17,7 @@ def fleet_root():
 
 
 FLEET_ROOT = fleet_root()
+BACKLOG_SKILL = Path(__file__).resolve().parents[2] / "backlog"  # beside this audit, whatever SKILL_FLEET_ROOT scans
 ACCEPTED_FILE = "docs/AUDIT-ACCEPTED.md"
 # One `Accepted: <kind> <where> - <reason>` row; a quoted where may hold a space. A row with no reason after the dash does not count.
 ACCEPTED = re.compile(r"^Accepted:[ \t]*(\S+)[ \t]+(\"[^\"]*\"|\S+)[ \t]+-[ \t]*\S", re.M)
