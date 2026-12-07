@@ -345,6 +345,14 @@ def parse(text: str) -> tuple[str | None, str]:
     return next((a for a in ("bug", "regression") if word.startswith(a)), "not a bug"), rest
 
 
+def verdict_word(answer: str) -> str:
+    return "not a bug" if answer == "not a bug" else answer.split()[0]
+
+
+def format_failure(problems: list) -> str:
+    return f"the story fails the format check ({', '.join(part for part, _ in problems)})"
+
+
 def story_text(rest: str, candidate: dict, epic: int) -> tuple[str, str]:
     """(title, body): the reader's story with the lines the runner owns: the second-opinion result, a Fit line when the reader wrote none,
     Epic, Blocked by and Priority, P1 for CI on the engine branch and for a slowdown, and P2 otherwise."""
@@ -402,11 +410,7 @@ def epic_state(slug: str, epic: int, gh=gh_api) -> str:
 
 def closed_at(slug: str, number: int, gh=gh_api) -> str:
     """When GitHub closed the issue, or '' when it is open or cannot be read."""
-    done = gh([f"repos/{slug}/issues/{number}"])
-    try:
-        return (json.loads(done.stdout).get("closed_at") or "") if done.returncode == 0 else ""
-    except (ValueError, AttributeError):
-        return ""
+    return api_json(gh, f"repos/{slug}/issues/{number}").get("closed_at") or ""
 
 
 def refused(slug: str, where: Path, gh, asked: dict) -> bool:
@@ -788,7 +792,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     filed = sum(1 for e in seen.values() if e.get("filed_on") == today)
     told: set[Path] = set()  # repos this run already asked for an errorEpic
 
-    def file_entry(sig: str, entry: dict, quiet: bool = False) -> str | None:
+    def file_entry(entry: dict, quiet: bool = False) -> str | None:
         """None once the entry's story is filed, else why it is not: '' while its epic cannot be read. QUIET leaves the errorEpic line to the caller."""
         nonlocal filed
         where = Path(entry.get("repo") or root)
@@ -831,7 +835,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         series = c["series"]
         before, recent = cmd_status.sides(series["points"], series["newest"])
         then, latest = cmd_status.middle(before, series["floor"]), cmd_status.middle(recent, series["floor"])
-        entry = {"verdict": "not a bug" if answer == "not a bug" else answer.split()[0], "at": c["at"], "then": then, "now": latest, "reason": rest}
+        entry = {"verdict": verdict_word(answer), "at": c["at"], "then": then, "now": latest, "reason": rest}
         created = False
         stated = CAUSE.search(rest)
         fix = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
@@ -852,9 +856,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             else:
                 story = draft(c, rest, where)
                 if problems := format_problems(story):
-                    why = f"the story fails the format check ({', '.join(part for part, _ in problems)})"
+                    why = format_failure(problems)
                 else:
-                    why = file_entry(c["sig"], story)
+                    why = file_entry(story)
                     if why == "":
                         return False  # GitHub could not be read, so a later run reads the rise again
             if why is None:
@@ -897,9 +901,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             card = {"priority": "P1", "size": "S", **story_card(cfg)}
             entry = {"verdict": "speed", "repo": str(root), "title": title, "body": body, "fields": card}
             if problems := check_body(body, files=False, blocker=True, root=root, fit=True, title=title, new=True):
-                why = f"the story fails the format check ({', '.join(part for part, _ in problems)})"
+                why = format_failure(problems)
             else:
-                why = file_entry(sig, entry, quiet=True)
+                why = file_entry(entry, quiet=True)
             if why is None:
                 seen[sig] = entry
                 say(f"{said} Filed as speed story #{entry['story']}.")
@@ -913,9 +917,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         return 0
     new = 0
     try:
-        for sig, entry in seen.items():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
+        for entry in seen.values():  # a held bug waits in bug-seen.json for the next day or for its repo's errorEpic
             if entry["verdict"] in ("bug", "regression") and not entry.get("story") and "body" in entry:
-                new += file_entry(sig, entry) is None
+                new += file_entry(entry) is None
         rises = []
         # shortcut: two bug intakes at once can each read one new task rise, lock bug-seen.json when that is seen
         for what, check in ((slug, lambda: slowdowns(slug)), ("the scheduled tasks", task_slowdowns)):
@@ -967,7 +971,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             if slow:
                 new += report_slowdown(c, answer, rest)
                 continue
-            entry = seen[c["sig"]] = {"verdict": answer.split()[0] if answer != "not a bug" else "not a bug", "at": c["at"]}
+            entry = seen[c["sig"]] = {"verdict": verdict_word(answer), "at": c["at"]}
             if answer.startswith("covered"):
                 number = int(answer.split("#")[1])
                 if number in open_numbers:  # a closed story gets no comment and is not recorded
@@ -982,13 +986,13 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                 drafted = draft(c, rest, where)
                 if problems := format_problems(drafted):
                     stated = CAUSE.search(rest)  # the verdict stays and no body is kept, so the held loop never files it
-                    entry.update(reason=rest, not_filed=f"the story fails the format check ({', '.join(part for part, _ in problems)})")
+                    entry.update(reason=rest, not_filed=format_failure(problems))
                     cause = cmd_status._safe(stated[1] if stated else rest or "none given", 400)
                     cmd_owner.add("bug-intake", f"Bug in {slug}: {cmd_status._safe(c['text'], 160)}. No story was filed: {entry['not_filed']}. Root cause: {cause}",
                                   extra={"key": c["sig"]})
                     continue
                 entry.update(drafted)
-                new += file_entry(c["sig"], entry) is None
+                new += file_entry(entry) is None
         if over:  # after the rises, so a story the slowdown check just filed covers it
             new += speed_story()
     finally:
