@@ -240,6 +240,14 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertTrue(gh_budget.blocked_until("rest"))  # the drain reads the hold and waits before it closes this story again
 
+    def test_an_archived_card_after_the_close_is_settled(self):
+        queue = Path(os.environ["OLIVERCODE_HOME"]) / gh_budget.QUEUE
+        code, out, calls = self.run_it("builder-only.json", fail="graphql", failtext="The item is archived and cannot be updated")
+        self.assertEqual(0, code)
+        self.assertTrue(any("state=closed" in c for c in calls))
+        self.assertFalse(queue.exists() and queue.read_text().strip())
+        self.assertIn("already archived", out)
+
     def test_a_story_whose_commit_is_not_on_origin_main_is_refused_and_nothing_is_written(self):
         code, text, calls = self.run_it("builder-only.json", pushed=lambda commit, root=None: f"commit {commit} is not on origin/main; push it first: git push origin HEAD:main")
         self.assertEqual(code, 1)
@@ -591,7 +599,8 @@ class CloseEpics(unittest.TestCase):
     def test_a_refused_card_write_after_the_epic_closed_is_queued_to_run_again(self):
         self.issue(5, [(7, "completed")])
         self.refuse = "updateProjectV2ItemFieldValue"
-        _, _, err = self.check()
+        closed, _, err = self.check()
+        self.assertEqual([5], closed)  # the close counts, so the drain reports no refusal
         self.assertEqual(1, len(err.splitlines()), err)
         queued = (self.home / "gh-queue.jsonl").read_text()
         self.assertIn("updateProjectV2ItemFieldValue", queued)

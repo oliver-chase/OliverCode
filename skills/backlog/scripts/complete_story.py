@@ -352,10 +352,10 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     return code
 
 
-def close(cfg, number, name, evidence, runner, out, err, requeue=False):
+def close(cfg, number, name, evidence, runner, out, err):
     """Comment the evidence on issue `number`, close it, then move its card to the finished lane and archive it. `name` is how each line
-    names the issue. With `requeue`, for a close nobody runs again, a failed card write joins the shared gh queue. Returns 0 when all of it
-    succeeded or queued, else 1."""
+    names the issue. A failed card write joins the shared gh queue, and an archived card is settled. Returns 0 when the issue closed,
+    else 1."""
     repo = f"{cfg['repoOwner']}/{cfg['repoName']}"
     status_id, option = finished_lane(cfg)
     evidence = f"{evidence}\n\n{CLOSE_MARKER}"  # the mark check_board_hygiene.py reads to tell this close from an API close
@@ -394,12 +394,14 @@ def close(cfg, number, name, evidence, runner, out, err, requeue=False):
             call(runner, move)
             board_mirror.invalidate()  # the Status changed and the card left the board, so the shared board copy is stale
         except (RuntimeError, ValueError) as exc:
+            if "The item is archived and cannot be updated" in str(exc):  # GitHub settled the card, as gh_budget._replay reads it
+                print(f"{name} is commented and closed; its card was already archived", file=out)
+                return 0
             if not gh_budget.is_limit(str(exc)):
-                if requeue:
-                    gh_budget.enqueue(["gh", "api", *move], lane=lane)
+                gh_budget.enqueue(["gh", "api", *move], lane=lane)
                 print(f"complete_story: {name}: status write failed ({exc}); already done: "
-                      f"evidence comment posted, issue closed{'; the card write is queued' if requeue else ''}", file=err)
-                return 1
+                      "evidence comment posted, issue closed; the card write is queued", file=err)
+                return 0
             gh_budget.note_limit(who="complete_story", resources=gh_budget.limit_resources("gh api graphql", str(exc)))
             queued = "GraphQL hit its limit"
     if queued:
@@ -476,7 +478,7 @@ def close_epics(cfg, root, done=(), runner=None, out=None, err=None, pushed=comm
                     print(f"complete_story: the epics of {repo} were not closed: {why}", file=err)
                     return closed
                 allowed = True
-                if close(cfg, number, name, evidence, runner, out, err, requeue=True) == 0:
+                if close(cfg, number, name, evidence, runner, out, err) == 0:
                     closed.append(number)
             except failures as exc:
                 judged.add(number)
