@@ -902,3 +902,16 @@ class TestMemoryAndVersion(unittest.TestCase):
         self.assertIn("1 commit(s) behind upstream/main", text)
         self.assertIn("Closed #99", text)
         self.assertEqual(result, (0, 0, 1))
+
+
+class StateLimits(unittest.TestCase):
+    def test_a_valid_file_gives_its_ceilings_and_a_missing_or_non_object_one_gives_none(self):
+        root = temp_dir(self)
+        none = {key: None for key in health.STATE_KEYS}
+        self.assertEqual(none, health.state_limits(root))  # missing
+        path = root / health.LIMITS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[1]")
+        self.assertEqual(none, health.state_limits(root))
+        path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
+        self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, health.state_limits(root))

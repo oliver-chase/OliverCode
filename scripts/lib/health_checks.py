@@ -745,11 +745,7 @@ TEMP_LINE = "temp folder "  # each temp folder line starts with it, so maintain 
 
 def state_limits(root: Path | None = None) -> dict:
     """The state folder's ceilings in docs/LIMITS.json (#997). A key the file lacks reads as None, which switches its check off."""
-    try:
-        data = json.loads(((root or OC_ROOT) / LIMITS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
+    data = _read_json((root or OC_ROOT) / LIMITS_FILE)
     return {key: data.get(key) for key in STATE_KEYS}
 
 

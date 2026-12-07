@@ -133,6 +133,8 @@ def _excluded(repo: Path) -> bool:
 
 def _exclude(repo: Path) -> None:
     """Tell git to ignore `.git.nosync`, which it would otherwise list as untracked content for `git add .` to pick up."""
+    if _excluded(repo):
+        return
     exclude = repo / NOSYNC / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
     with open(exclude, "a", encoding="utf-8") as f:
@@ -184,13 +186,11 @@ def protect_git(repo: Path, archive: Path | None = None) -> str:
         # a sync service renamed the link to ".git 2": drop those copies and link again
         _clear_strays(repo, archive)
         git.symlink_to(NOSYNC)
-        if not _excluded(repo):
-            _exclude(repo)
+        _exclude(repo)
         return "" if gitfiles.out(repo, "rev-parse", "--git-dir", timeout=60).strip() else "git did not work through the restored link"
     if git.is_symlink() and nosync.is_dir():
         _clear_strays(repo, archive)
-        if not _excluded(repo):
-            _exclude(repo)
+        _exclude(repo)
         return ""
     if git.is_symlink() or not git.is_dir():
         return "not a plain .git folder"
@@ -221,7 +221,7 @@ def last_changed(repo: Path) -> dict[str, int]:
     return times
 
 
-def stale_docs(repo: Path, days: int = STALE_DAYS) -> list[str]:
+def stale_docs(repo: Path) -> list[str]:
     """`doc names file (changed N days after it)` for each root or docs/ markdown file that trails a file it names."""
     times = last_changed(repo)
     out = []
@@ -234,7 +234,7 @@ def stale_docs(repo: Path, days: int = STALE_DAYS) -> list[str]:
             if ref != doc and ref in times and not ref.endswith(".md") and times[ref] > newest:
                 newest, newest_path = times[ref], ref
         gap = (newest - times[doc]) // 86400 if newest else 0
-        if gap > days:
+        if gap > STALE_DAYS:
             out.append(f"{doc} names {newest_path}, which changed {gap} days after it")
     return out[:MAX_STALE_PER_REPO]
 
@@ -248,9 +248,9 @@ def _blank_columns(body: bytes) -> list[str]:
     return [name or f"column {i + 1}" for i, name in enumerate(head) if all(not (row[i].strip() if i < len(row) else "") for row in body)]
 
 
-def dead_weight(repo: Path, now: float, days: int = STALE_DAYS) -> list[str]:
+def dead_weight(repo: Path, now: float) -> list[str]:
     """One `item: why, recommendation` line per blank CSV column, unread untouched file and replaced v1 twin. A file with a reader or an edit
-    under `days` old is not listed. Nothing is removed."""
+    under STALE_DAYS old is not listed. Nothing is removed."""
     times = last_changed(repo)
     tracked = [p for p in times if (repo / p).is_file() and not evicted(repo / p)]
     text = {rel: (repo / rel).read_bytes() for rel in tracked if (repo / rel).stat().st_size <= MAX_READ}  # each file is read once, for the CSV columns and the readers
@@ -269,8 +269,8 @@ def dead_weight(repo: Path, now: float, days: int = STALE_DAYS) -> list[str]:
         name = Path(rel).name
         if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
             continue
-        if now - max(times[rel], (repo / rel).stat().st_mtime) < days * 86400:
+        if now - max(times[rel], (repo / rel).stat().st_mtime) < STALE_DAYS * 86400:
             continue
         if not any(name.encode() in body for other, body in text.items() if other != rel):
-            out.append(f"{rel}: no reader and no edit for {days} days, recommend archive")
+            out.append(f"{rel}: no reader and no edit for {STALE_DAYS} days, recommend archive")
     return out

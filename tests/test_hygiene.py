@@ -101,5 +101,15 @@ class TestStaleDocs(Base):
         self.assertIn("docs/A.md names run.sh", found[0])
 
 
+class TestExclude(Base):
+    def test_the_exclude_line_is_written_once_however_often_it_is_asked_for(self):
+        repo = self.root / "app"
+        scratch_repo(repo)
+        (repo / ".git.nosync").mkdir()
+        hygiene._exclude(repo)
+        hygiene._exclude(repo)
+        self.assertEqual(["/.git.nosync"], (repo / ".git.nosync" / "info" / "exclude").read_text().splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()
