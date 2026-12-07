@@ -2,7 +2,9 @@
 
 import contextlib
 import io
+import os
 import plistlib
+import time
 import unittest
 from unittest import mock
 
@@ -255,6 +257,42 @@ class TestTidy(Base):
         found, clean = self.tidy(False)
         clean.assert_not_called()
         self.assertFalse(any(p.fixed for p in found))
+
+    def test_stray_output_files_and_scratch_folders_older_than_three_days_are_swept_and_named(self):  # #2360
+        folder = self.cfg.worktrees
+        (folder / "scratch-a").mkdir(parents=True)
+        (folder / "out-b.txt").write_text("x")
+        (folder / "keep").mkdir()
+        (folder / "out-new.txt").write_text("x")
+        later = time.time() + 4 * 86400  # ctime cannot be set back, so the clock moves on and out-new is touched after it
+        with mock.patch.object(maintain.time, "time", return_value=later):
+            os.utime(folder / "out-new.txt", (later + 60, later + 60))
+            found = maintain.stray_worktree_files(self.cfg, True)
+        self.assertIn("scratch-a", found[0].text)
+        self.assertIn("out-b.txt", found[0].text)
+        self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
+
+    def test_a_closed_story_whose_commits_are_on_the_engine_branch_is_reclaimed_and_an_open_or_unlanded_one_stays(self):  # #2360
+        _, work = self.origin_and_work("a.txt", "a")
+        W = placement.Worktree
+        trees = []
+        for number in (7, 8, 9):
+            path = self.root / f"wt{number}"
+            git(work, "worktree", "add", "-q", "-b", f"story/{number}", str(path), "main")
+            (path / f"{number}.txt").write_text("x")
+            git(path, "add", "."); git(path, "commit", "-q", "-m", f"s (#{number})")
+            if number != 9:  # 9 never reached the engine branch
+                git(work, "cherry-pick", f"story/{number}")
+            trees.append(W(path, f"story/{number}", False, False, work))
+        git(work, "push", "-q", "origin", "main")
+        git(work, "fetch", "-q", "origin")
+        with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "held_reason", return_value=""), \
+                mock.patch.object(placement.repo_state, "origin", return_value="o/r"), \
+                mock.patch.object(placement.open_issues, "fetch", return_value=[{"number": 8}]):
+            lines = placement.reclaim(self.cfg)
+        self.assertEqual([f"REMOVE {trees[0].path} (branch story/7)"], lines)
+        self.assertEqual(["story/8", "story/9"], [b for b in ("story/8", "story/9") if b in git(work, "branch").stdout])
+        self.assertNotIn("story/7", git(work, "branch").stdout)
 
     def test_a_dirty_worktree_and_one_with_unpushed_commits_are_named_with_their_reason_and_never_removed(self):
         text = " ".join(p.text for p in self.tidy(True)[0])

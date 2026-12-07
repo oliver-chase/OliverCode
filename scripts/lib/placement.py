@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from lib import gh_budget, repo_gates
+from lib import gh_budget, open_issues, repo_gates
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
 from lib import gitfiles, repo_state
 
@@ -371,6 +371,34 @@ def clean(cfg: Config | None = None, apply: bool = False, remote: bool = True) -
             lines.append(f"REMOVE {wt.path} (merged and clean; run with --apply)")
     if remote:
         lines += remote_branches(cfg, apply=apply)
+    return lines
+
+
+def reclaim(cfg: Config | None = None) -> list[str]:
+    """Remove each story/N worktree and its local branch when story N is closed, the worktree is clean, nothing holds it and every commit on its branch has an
+    equivalent change on the engine branch (`git cherry` lists none unmatched). A story GitHub cannot say is closed stays. One line `REMOVE path (branch b)` or
+    `FAILED path: why` per worktree."""
+    opened: dict[Path, set[str] | None] = {}
+    lines = []
+    for wt in list(worktrees(cfg or config())):
+        story = re.fullmatch(r"story/(\d+)", wt.branch)
+        if not story or wt.dirty or _runs_olivercode(wt.path) or held_reason(wt):
+            continue
+        if wt.common not in opened:
+            slug = repo_state.origin(wt.common, timeout=30)
+            rows = open_issues.fetch(slug) if slug else None
+            opened[wt.common] = None if rows is None else {str(r["number"]) for r in rows}
+        if opened[wt.common] is None or story.group(1) in opened[wt.common]:
+            continue
+        cherry = gitfiles.run(wt.path, "cherry", _default_ref(wt.path), "HEAD", timeout=60)
+        if cherry.returncode or any(l.startswith("+") for l in cherry.stdout.splitlines()):
+            continue
+        done = gitfiles.run(wt.common, "worktree", "remove", str(wt.path), timeout=30)
+        if done.returncode == 0:
+            done = gitfiles.run(wt.common, "branch", "-D", wt.branch, timeout=30)  # -D: a squashed land never makes the branch an ancestor
+        lines.append(f"REMOVE {wt.path} (branch {wt.branch})" if done.returncode == 0 else f"FAILED {wt.path}: {done.stderr.strip()[:80]}")
+        if _reading and _reading[-1] is not None and not os.path.lexists(wt.path):  # the shared list no longer holds it
+            _reading[-1] = [w for w in _reading[-1] if w is not wt]
     return lines
 
 

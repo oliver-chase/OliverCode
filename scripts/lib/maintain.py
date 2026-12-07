@@ -399,16 +399,33 @@ def _stray_processes(ps_text: str, own_pid: int, user: str | None = None) -> lis
     return out
 
 
+STRAY_FILE = re.compile(r"out-.*")
+STRAY_FOLDER = re.compile(r"scratch-.*")
+
+
+def stray_worktree_files(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """Each plain file named out-* and each folder named scratch-* in the worktrees folder that nothing changed for 3 days. With --fix each is removed and named."""
+    def ours(path: Path) -> bool:
+        return _is_old(path, STRAY_FOLDER, True) or (path.is_file() and _is_old(path, STRAY_FILE, False))
+    return sweep(fix, [cfg.worktrees], "stray file(s) or folder(s) in the worktrees folder", ours, remove_temp, TEMP_SWEEP_STEP)
+
+
 def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tasks_dir: Path | None = None, today: str | None = None) -> list[Problem]:
     """The daily tidy: with --fix, remove merged and clean worktrees (the `olivercode clean --apply` step). List, and delete none of, the
     worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day,
     and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
     removed, kept = [], []
+    found += stray_worktree_files(cfg, fix)
     trees = placement.worktrees(cfg)
     from lib import storage  # noqa: PLC0415 -- storage imports this module
     sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
+        reclaimed = placement.reclaim(cfg)  # before clean, so the shared list no longer holds what it took
+        found += [Problem("tidy", l, fixable=True) for l in reclaimed if l.startswith("FAILED")]
+        if gone_lines := [l[7:] for l in reclaimed if l.startswith("REMOVE")]:
+            what = f"{len(gone_lines)} finished worktree(s) and local branch(es): {'; '.join(gone_lines)}"
+            found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
         lines = placement.clean(cfg, apply=True, remote=local_config.delete_merged_remote_branches())  # deleting on origin is the owner's call
         removed = [l for l in lines if l.startswith("REMOVE")]
         found += [Problem("tidy", l, fixable=True) for l in lines if l.startswith("FAILED")]
