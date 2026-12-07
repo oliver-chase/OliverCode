@@ -19,18 +19,6 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def _set_aside(path: Path, backups: list[str]) -> None:
-    """Rename `path` to a free backup name, never replacing an earlier backup, and add the name to `backups`."""
-    from lib.cmd_install import BACKUP_SUFFIX
-    backup = path.with_name(path.name + BACKUP_SUFFIX)
-    n = 1
-    while backup.exists() or backup.is_symlink():
-        n += 1
-        backup = path.with_name(f"{path.name}{BACKUP_SUFFIX}.{n}")
-    path.rename(backup)
-    backups.append(str(backup))
-
-
 # --- the `olivercode` command on the PATH (#777) ---
 
 LAUNCHER_NAME = "olivercode"
@@ -98,7 +86,8 @@ def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
             if _points_at_olivercode(path):
                 path.unlink()
             else:
-                _set_aside(path, backups)
+                from lib.cmd_install import set_aside  # cmd_install imports this module, so the import waits for the call
+                set_aside(path, backups)
                 status = "backed-up"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.symlink_to(target)

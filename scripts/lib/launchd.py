@@ -25,10 +25,6 @@ def agents_dir(home: Path | None = None) -> Path:
     return (home or Path.home()) / "Library" / "LaunchAgents"
 
 
-def plist_path(label: str, home: Path | None = None) -> Path:
-    return agents_dir(home) / f"{label}.plist"
-
-
 def loaded(label: str) -> bool:
     """True when launchd holds the job LABEL for this user."""
     return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, timeout=5).returncode == 0
@@ -83,7 +79,7 @@ def job(label: str, args: list[str], log: str, **timing) -> dict:
 def schedule(on: bool, label: str, build, removed: str, installed: str) -> int:
     """Replace the job LABEL with the plist BUILD returns, or remove it when ON is false. Removing it leaves a marker that install and
     health read, and turning it on clears the marker (#1609)."""
-    domain, path = f"gui/{os.getuid()}", plist_path(label)
+    domain, path = f"gui/{os.getuid()}", agents_dir() / f"{label}.plist"
     if not supported():
         return _schedule_without_launchd(on, label, build, removed)
     marker = removed_path(label)

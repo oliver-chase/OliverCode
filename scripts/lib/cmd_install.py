@@ -232,6 +232,15 @@ def _unused(path: Path, sep: str) -> Path:
     return found
 
 
+def set_aside(path: Path, backups: list[str]) -> None:
+    """Rename `path` to a free backup name, never replacing an earlier backup, and add the name to `backups`."""
+    # BACKUP-COLLISION-1: rename() overwrites an existing destination on POSIX, so the
+    # backup name keeps counting until it is free and no earlier backup is ever replaced.
+    backup = _unused(path.with_name(path.name + BACKUP_SUFFIX), ".")
+    path.rename(backup)
+    backups.append(str(backup))
+
+
 class Job(NamedTuple):
     """A job install schedules, with the words install, health and the session start check say about it."""
     name: str
@@ -666,11 +675,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
                 target.symlink_to(source)
                 return "relinked"
         if target.exists() or target.is_symlink():
-            # BACKUP-COLLISION-1: rename() overwrites an existing destination on POSIX, so the
-            # backup name keeps counting until it is free and no earlier backup is ever replaced.
-            backup = _unused(target.with_name(target.name + BACKUP_SUFFIX), ".")
-            target.rename(backup)
-            backups.append(str(backup))
+            set_aside(target, backups)
             target.symlink_to(source)
             return "backed-up"
         target.symlink_to(source)
