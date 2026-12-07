@@ -149,9 +149,11 @@ PATH_LIKE = re.compile(r"[/.]")
 
 
 def related_to(body, stories):
-    """Numbers of the open stories whose Files area shares a file or folder with this body's. No model call."""
-    mine = files_area(body)
-    return sorted(n for n, s in stories.items() if overlaps(mine, files_area(s.get("body") or "")))
+    """Numbers of the open stories whose Files area shares a file or folder with this body's. A word with no slash or dot is not a path,
+    so it never relates two stories. No model call."""
+    paths = lambda text: [p for p in files_area(text) if PATH_LIKE.search(p)]  # noqa: E731
+    mine = paths(body)
+    return sorted(n for n, s in stories.items() if overlaps(mine, paths(s.get("body") or "")))
 
 
 def landing(root):

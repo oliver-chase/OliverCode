@@ -417,6 +417,20 @@ class StoryFormat(unittest.TestCase):
                 sf.main([path, "--offline"])
             self.assertEqual(1, read.call_count)
             self.assertNotIn("Overlap check", out.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:  # #2397: --config names the repo and its checkout, not the cwd
+            config = Path(tmp) / "docs" / "backlog-config.json"
+            config.parent.mkdir()
+            config.write_text('{"repoOwner": "acme", "repoName": "widget"}', encoding="utf-8")
+            with mock.patch.object(sf, "open_stories", return_value={}) as read, \
+                    mock.patch.object(sf, "check_body", wraps=sf.check_body) as check, contextlib.redirect_stdout(io.StringIO()):
+                sf.main([path, "--config", str(config)])
+            read.assert_called_once_with(Path(tmp).resolve(), "acme/widget")
+            self.assertEqual(Path(tmp).resolve(), check.call_args.kwargs["root"])
+            with mock.patch.object(backlog_setup, "origin_owner_name") as origin, \
+                    mock.patch.object(intake, "open_stories", return_value={}) as issues:
+                sf.open_stories(Path(tmp), "acme/widget")
+            origin.assert_not_called()
+            issues.assert_called_once_with("acme/widget")
 
     def test_the_command_reads_stdin_and_sets_the_exit_status(self):
         good = run_check(body("story-good.body"))

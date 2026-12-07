@@ -996,7 +996,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     def board() -> Gap | None:
         config = backlog_config(repo)
         kanban = backlog_setup.kanban
-        problems = kanban.check_baseline(kanban.read_fields_from_gh(config), kanban.load_baseline(), config)
+        problems = kanban.check_baseline(kanban.read_fields_from_gh(config), kanban.load_baseline())
         if not problems:
             return None
         return Gap("board", "; ".join(problems), f"olivercode backlog-setup {shlex.quote(str(repo))} --apply", ())

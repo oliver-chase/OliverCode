@@ -276,7 +276,7 @@ class TestNewRepo(SetupCase):
         self.assertEqual(0, self.run_setup())
         project = next(iter(self.fake.projects.values()))
         self.assertEqual("widgets", project["title"])
-        self.assertEqual([], kanban.check_baseline(backlog_setup.gh_field_list(project), kanban.load_baseline(), self.config()))
+        self.assertEqual([], kanban.check_baseline(backlog_setup.gh_field_list(project), kanban.load_baseline()))
         status = self.fake.field(project, "Status")
         self.assertEqual(["Backlog", "Ready", "In Progress", "QA", "Complete"], [o["name"] for o in status["options"]])
         self.assert_config_matches_board(project)
@@ -356,7 +356,7 @@ class TestExistingBoard(SetupCase):
         status = {o["name"]: o["id"] for o in self.fake.field(project, "Status")["options"]}
         self.assertEqual(ids_before["Todo"], status["Backlog"])
         self.assertEqual(ids_before["Done"], status["Complete"])
-        self.assertEqual([], kanban.check_baseline(backlog_setup.gh_field_list(project), kanban.load_baseline(), self.config()))
+        self.assertEqual([], kanban.check_baseline(backlog_setup.gh_field_list(project), kanban.load_baseline()))
         self.assertEqual(0, self.run_setup())
         self.assertIn("Nothing to change", self.text)
 

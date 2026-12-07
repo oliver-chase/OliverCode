@@ -82,7 +82,7 @@ class CompleteStory(unittest.TestCase):
     def test_a_landed_builder_gets_its_entry_from_the_close_and_the_close_follows(self):  # #2029
         comments, logged = [], []
 
-        def write_entry(story, root, config):
+        def write_entry(story, root, config, runner):
             logged.append(story)
             comments.append(self.entry("abc1234", "OWNER"))
             return True
@@ -752,21 +752,21 @@ class LogLandedBuilder(unittest.TestCase):
         git("init", "-q", "-b", "main")
         git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "--allow-empty", "-qm", subject)
         git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("remote", "add", "origin", "https://github.com/o/r.git")
+        (root / "docs").mkdir()
+        (root / "docs" / "backlog-config.json").write_text('{"repoOwner": "o", "repoName": "r"}', encoding="utf-8")
         return root
 
     def test_a_commit_that_names_the_story_writes_the_entry(self):
-        root = self.make_repo("Do the thing (#7)")
-        real, seen = subprocess.run, []
-        def fake(args, **kw):
-            if args[0] == "git":
-                return real(args, **kw)
+        root, seen = self.make_repo("Do the thing (#7)"), []  # run from any folder: the commit is read in the config's checkout
+        def runner(args):
             seen.append(args)
-            return subprocess.CompletedProcess(args, 0, "", "")
-        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"), unittest.mock.patch.object(cs.subprocess, "run", side_effect=fake):
-            self.assertTrue(cs.log_landed_builder(7, root, "docs/backlog-config.json"))
-        self.assertEqual("builder", seen[0][seen[0].index("--role") + 1])
+            return subprocess.CompletedProcess(args, 0, '{"permissions": {"push": true}}' if args == ["repos/o/r"] else "https://x/1", "")
+        with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
+            self.assertTrue(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", runner))
+        self.assertIn("- Role: builder", seen[-1][-3])
 
     def test_no_commit_that_names_the_story_refuses(self):
         root = self.make_repo("Do another thing (#8)")
         with unittest.mock.patch.object(cs.agent_loop, "default_branch", return_value="main"):
-            self.assertFalse(cs.log_landed_builder(7, root, "docs/backlog-config.json"))
+            self.assertFalse(cs.log_landed_builder(7, root, root / "docs" / "backlog-config.json", lambda a: self.fail(f"posted {a}")))

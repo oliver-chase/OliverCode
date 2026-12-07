@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compares a GitHub Project's field list with the kanban baseline in shared/kanban-baseline.json.
-Never edits a board. Each difference prints with its fix. `backlog/SKILL.md` states the baseline.
+Never edits a board. Each difference prints with its fix.
 It runs as `check_board_hygiene.py --verify-baseline`.
 """
 
@@ -53,7 +53,7 @@ def _compare_options(label, live, wanted, fix_field):
     return problems
 
 
-def check_baseline(fields, baseline, config=None):
+def check_baseline(fields, baseline):
     """Differences between a field list and the baseline, each with its fix."""
     problems = []
     live = _by_name(fields)
@@ -81,9 +81,9 @@ def check_baseline(fields, baseline, config=None):
     return problems
 
 
-def run(fields, config=None, out=print):
+def run(fields, out=print):
     """Print the result and return the number of differences."""
-    problems = check_baseline(fields, load_baseline(BASELINE_PATH), config)
+    problems = check_baseline(fields, load_baseline(BASELINE_PATH))
     if not problems:
         out("kanban baseline: the board matches.")
     else:

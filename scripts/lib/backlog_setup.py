@@ -377,7 +377,7 @@ def _run_setup(target, apply, api, oc_root, out) -> int:
     # 5. Report
     verdict = 0
     if apply and board:
-        problems = kanban.check_baseline(gh_field_list(board), baseline, config)
+        problems = kanban.check_baseline(gh_field_list(board), baseline)
         if problems:
             verdict = 1
             out(f"The board is still {len(problems)} difference(s) from the baseline:")

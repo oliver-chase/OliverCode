@@ -25,7 +25,7 @@ import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
 import gh_budget  # noqa: E402
 import complete_story as cs  # noqa: E402
-from lib import cmd_dispatch  # noqa: E402
+from lib import backlog_setup, cmd_dispatch  # noqa: E402
 from log_action import gh_api  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 
@@ -113,12 +113,17 @@ def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
     return problems
 
 
-def status_drift(items, states, repo=None, finished="Complete"):
+def status_drift(items, states, repo, finished):
     """The one drift rule: [(issue number, "close" | "reopen" | "add")] for a repo's cards against its issue states.
     A closed issue's card not at `finished` closes, an open issue's card at `finished` reopens, an open issue with no card is added."""
     cards = {c["number"]: i.get("status") for i in items if (c := i.get("content") or {}).get("number") and (c.get("repository") or repo) == repo}
     return [(n, "close" if s == "CLOSED" else "reopen" if n in cards else "add") for n, s in sorted(states.items())
             if (s == "CLOSED" and n in cards and cards[n] != finished) or (s == "OPEN" and (n not in cards or cards[n] == finished))]
+
+
+def own_repo(config):
+    """OWNER/NAME of the config's own repo."""
+    return f"{config['repoOwner']}/{config['repoName']}"
 
 
 def check_status_drift(items, config, finished="Complete"):
@@ -137,7 +142,7 @@ def check_status_drift(items, config, finished="Complete"):
                          "Raise ITEM_LIMIT in check_board_hygiene.py and run again.")
         by_number = {x["number"]: x for x in issues}
         cards = {(i.get("content") or {}).get("number"): i for i in items if (i.get("content") or {}).get("repository") == repo}
-        own = repo.lower() == f"{config['repoOwner']}/{config['repoName']}".lower()  # only the config's own repo is expected to be fully on this board
+        own = repo.lower() == own_repo(config).lower()  # only the config's own repo is expected to be fully on this board
         for n, kind in status_drift(items, {n: x["state"] for n, x in by_number.items()}, repo, finished):
             if kind != "add":
                 c = cards[n]
@@ -184,7 +189,7 @@ def check_close_gate(items, config, finished="Complete", runner=gh_api):
         return []
     if isinstance(start, bool) or not isinstance(start, int):
         sys.exit(f"closeGateFromIssue must be an issue number or null, not {start!r}")
-    own = f"{config['repoOwner']}/{config['repoName']}"
+    own = own_repo(config)
     problems = []
     for i in items:
         c = i.get("content", {})
@@ -214,14 +219,14 @@ EPIC_CHUNK = 25
 def is_foreign(item, config):
     """A card whose issue lives in a repo other than the config's own."""
     repo = item.get("content", {}).get("repository")
-    return bool(repo) and repo.lower() != f"{config['repoOwner']}/{config['repoName']}".lower()
+    return bool(repo) and repo.lower() != own_repo(config).lower()
 
 
 def open_issue_comments(items, config, runner=run_gh):
     """The own people's comments for the open items still in a waiting lane, the only ones built_not_moved reads.
     Each read is one REST call, so the shared GraphQL budget stays untouched. A card of another repo
     is skipped: its number belongs to that repo, so the lookup here would be a 404."""
-    repo = f"{config['repoOwner']}/{config['repoName']}"
+    repo = own_repo(config)
     out = {}
     for i in items:
         number = i.get("content", {}).get("number")
@@ -235,7 +240,7 @@ def open_issue_comments(items, config, runner=run_gh):
 
 def epic_summaries(items, config, finished, runner=run_gh):
     """Sub-issue totals for the open epics, read in aliased GraphQL queries of EPIC_CHUNK epics each."""
-    own = f'{config["repoOwner"]}/{config["repoName"]}'.lower()
+    own = own_repo(config).lower()
     numbers = [i["content"]["number"] for i in items
                if i.get("content", {}).get("number") and field(i, "work type") == "Epic" and i.get("status") != finished
                and (i["content"].get("repository") or own).lower() == own]
@@ -268,16 +273,6 @@ def placeholder_values(config):
     return "your-github-org-or-user" in text or '"..."' in text or '"PVT_..."' in text
 
 
-def origin_slug(folder):
-    """owner/repo of the git origin for `folder`, or None when it is no repo or has no origin."""
-    result = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        return None
-    match = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", result.stdout.strip())
-    return match.group(1).lower() if match else None
-
-
 def verify_config(config, path):
     """Stop a run that would reach a Project this checkout does not own. Two cases are refused:
     a config that still holds placeholders, and a config whose repo is not the git origin of the
@@ -285,10 +280,9 @@ def verify_config(config, path):
     if placeholder_values(config):
         sys.exit(f"{path} still holds the example's placeholder values, so it names no Project. "
                  "Run `olivercode backlog-setup --apply` from your own repo.")
-    named = f"{config['repoOwner']}/{config['repoName']}".lower()
-    origin = origin_slug(Path(path).resolve().parent)
-    if origin and origin != named:
-        sys.exit(f"{path} names {config['repoOwner']}/{config['repoName']}'s Project, but this checkout's origin is "
+    origin = "/".join(backlog_setup.origin_owner_name(Path(path).resolve().parent) or ()).lower()
+    if origin and origin != own_repo(config).lower():
+        sys.exit(f"{path} names {own_repo(config)}'s Project, but this checkout's origin is "
                  f"{origin}, so this is a fork carrying the owner's config. Nothing was read or written. "
                  "Run `olivercode backlog-setup --apply` from your own repo.")
 
@@ -296,7 +290,7 @@ def verify_config(config, path):
 def verify_push_access(config):
     """Stop unless GitHub says this account can push to the config's repo. An unchanged clone passes `verify_config`,
     and a story filed from it would land in someone else's repo."""
-    repo = f"{config['repoOwner']}/{config['repoName']}"
+    repo = own_repo(config)
     push = (run_gh_soft(["api", f"repos/{repo}", "--jq", ".permissions.push"]) or "").strip()
     if push == "false":
         sys.exit(f"This account cannot push to {repo}, so nothing was written. Point origin at your own repo, "
@@ -354,7 +348,7 @@ def main():
     config = load_config(args.config)
     if args.verify_config:
         verify_push_access(config)
-        print(f"{args.config}: names {config['repoOwner']}/{config['repoName']}, Project {config['projectNumber']}.")
+        print(f"{args.config}: names {own_repo(config)}, Project {config['projectNumber']}.")
         absent = missing_lanes(config)
         if absent:
             print(f"The config lists no status option for {', '.join(absent)}. Run --verify-baseline to compare the board.")
@@ -362,7 +356,7 @@ def main():
     if args.verify_baseline:
         fields = json.loads(args.fields_file.read_text(encoding="utf-8")) if args.fields_file \
             else kanban.read_fields_from_gh(config)
-        sys.exit(1 if kanban.run(fields, config) else 0)
+        sys.exit(1 if kanban.run(fields) else 0)
     items = load_items(config, use_cache=not args.no_cache)
     finished, open_statuses = resolve_statuses(config, live_status_names(config) if any(wanted(args.dimension, d) for d in STATUS_DIMENSIONS) else {})
 

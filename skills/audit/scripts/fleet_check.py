@@ -111,7 +111,7 @@ def board_drift(repo, fields_file):
             import check_board_hygiene as hygiene
             hygiene.verify_config(config, config_path)  # a fork's inherited config names another repo's board
         fields = json.loads(Path(fields_file).read_text(encoding="utf-8")) if fields_file else mod.read_fields_from_gh(config)
-        return name, mod.check_baseline(fields, mod.load_baseline(), config), ""
+        return name, mod.check_baseline(fields, mod.load_baseline()), ""
     except (SystemExit, OSError, ValueError) as exc:
         return name, None, str(exc)
 

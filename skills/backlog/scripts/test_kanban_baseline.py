@@ -32,8 +32,8 @@ def saved(name, folder):
     return str(path)
 
 
-def check(fields, config=None):
-    return kb.check_baseline(fields, kb.load_baseline(), config)
+def check(fields):
+    return kb.check_baseline(fields, kb.load_baseline())
 
 
 class Baseline(unittest.TestCase):

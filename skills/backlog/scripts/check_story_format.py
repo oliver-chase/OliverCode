@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Check that an issue body follows references/story-template.md.
 
-Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new]
+Usage: check_story_format.py [BODY_FILE|-] [--title TITLE] [--offline] [--new] [--config CONFIG]
 Reads the body from BODY_FILE, or from stdin when the file is omitted or "-". Prints each
 missing part with its fix and exits 1 when any part is missing, 0 when the body is complete,
 2 on a usage error. A story also lists each open story whose Files area shares a file or folder
 with it, read once through gh; `--offline` skips that read. `--new` is for a body being filed
-for the first time and requires a story's Repeatable and Left out lines.
+for the first time and requires a story's Repeatable and Left out lines. `--config` names the repo the story
+changes, which is the current directory's without it.
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -124,36 +126,25 @@ def files_of(body):
     return intake._tokens(area.group(1)) if area else []
 
 
-def shares_files(mine, theirs):
-    """True when a path in `mine` is a path in `theirs`, or one is a folder that holds the other.
-    A word with no slash or dot is not a path, so it never overlaps another story."""
-    paths = lambda entries: [x.rstrip("/") for x in entries if re.search(r"[/.]", x)]  # noqa: E731
-    for a in paths(mine):
-        for b in paths(theirs):
-            if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
-                return True
-    return False
-
-
-def open_stories(root):
-    """{number: {"title", "body"}} of the open issues of the repo whose origin remote is at `root`, read through
+def open_stories(root, slug=None):
+    """{number: {"title", "body"}} of the open issues of `slug` (OWNER/NAME), else of the repo whose origin remote is at `root`, read through
     intake.open_stories. Raises RuntimeError when there is no origin remote or GitHub cannot read them."""
-    origin = backlog_setup.origin_owner_name(Path(root or "."))
+    origin = (slug,) if slug else backlog_setup.origin_owner_name(Path(root or "."))
     if origin is None:
         raise RuntimeError("this checkout has no origin remote to name the repo")
-    return intake.open_stories(f"{origin[0]}/{origin[1]}")
+    return intake.open_stories("/".join(origin))
 
 
 def overlap_problems(body, stories):
-    """(part, fix) for each open story in `stories` ({number: {"title", "body"}}) that shares a Files area path with the body.
+    """(part, fix) for each open story in `stories` ({number: {"title", "body"}}) that intake.related_to relates to the body.
     The body passes an overlap only when its Existing coverage checked line names that story's number."""
-    mine = files_of(body)
     coverage = COVERAGE_TEXT.search(body)
     named = set(re.findall(r"#(\d+)", coverage.group(1))) if coverage else set()
     problems = []
-    for number, story in sorted(stories.items()):
-        if str(number) in named or not shares_files(mine, files_of(story.get("body") or "")):
+    for number in intake.related_to(body, stories):
+        if str(number) in named:
             continue
+        story = stories[number]
         problems.append((f"Open story #{number} \"{story.get('title') or ''}\" touches the same files",
                          f"add the new scenarios to #{number}, or name #{number} in `Existing coverage checked:` and say why this work is separate"))
     return problems
@@ -313,6 +304,7 @@ def main(argv=None):
     ap.add_argument("--title", default="", help="issue title, read by the size check")
     ap.add_argument("--offline", action="store_true", help="skip the read of open stories that lists the overlaps")
     ap.add_argument("--new", action="store_true", help="the body is a new filing, so a story needs its Repeatable and Left out lines")
+    ap.add_argument("--config", help="the backlog config of the repo the story changes; without it the repo is the current directory's")
     args = ap.parse_args(argv)
     try:
         body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
@@ -322,12 +314,21 @@ def main(argv=None):
     if not body.strip():
         print("The body is empty. Write it from " + TEMPLATE + ".", file=sys.stderr)
         return 1
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    root = (top.stdout.strip() or None) if top.returncode == 0 else None
+    slug = None
+    if args.config:  # the slug and root as intake.command_fit reads them
+        try:
+            cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+            slug, root = f"{cfg['repoOwner']}/{cfg['repoName']}", Path(args.config).resolve().parent.parent
+        except (OSError, ValueError, KeyError) as e:
+            print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
+            return 2
+    else:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        root = (top.stdout.strip() or None) if top.returncode == 0 else None
     problems = check_body(body, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
     if not args.offline and kind_of(body) == "Story":
         try:
-            stories = open_stories(root)
+            stories = open_stories(root, slug)
             if args.title and not args.new:  # a rewrite of a filed story is not an overlap with itself
                 stories = {n: s for n, s in stories.items() if s.get("title") != args.title}
             problems += overlap_problems(body, stories)

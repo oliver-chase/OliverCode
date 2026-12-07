@@ -171,16 +171,11 @@ def post_comment(repo, story, body, runner=gh_api):
     return result.stdout.strip()
 
 
-def git_author(commit):
-    """The author name of `commit`, from git in the current directory. Tests pass their own."""
-    done = subprocess.run(["git", "log", "-1", "--format=%an", commit], capture_output=True, text=True)
+def git_author(commit, root=None):
+    """The author name of `commit`, from git in the checkout at `root`. Tests pass their own."""
+    git = ["git"] + (["-C", str(root)] if root else [])
+    done = subprocess.run(git + ["log", "-1", "--format=%an", commit], capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
-
-
-def repo_from_config(path):
-    with open(path, encoding="utf-8") as handle:
-        config = json.load(handle)
-    return f"{config['repoOwner']}/{config['repoName']}"
 
 
 def parse_args(argv):
@@ -212,15 +207,16 @@ def parse_args(argv):
 def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author, pushed=commit_pushed, names=None, names_story=commit_names_story):
     args = parse_args(argv)
     problems = []
+    root = Path(args.config).resolve().parent.parent if args.config else None  # the config sits in <repo>/docs
     plain = args.check_claim or args.role == "claim"
     if not plain and not HASH.match(args.commit):
         problems.append(f"--commit {args.commit!r} is not a commit hash (7 to 40 hex characters)")
     if args.role == "builder" and not args.dry_run and HASH.match(args.commit or ""):
-        reason = pushed(args.commit)
+        reason = pushed(args.commit, root)
         if reason:
             problems.append(reason)
         elif args.story is not None:
-            reason = names_story(args.commit, args.story)
+            reason = names_story(args.commit, args.story, root)
             if reason:
                 problems.append(reason)
     if not plain and args.files < 0:
@@ -230,7 +226,7 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
         if args.role != "builder" or args.agent:
             problems.append("--agent-from-commit needs --role builder and no --agent")
         elif HASH.match(args.commit):
-            agent = git(args.commit)
+            agent = git(args.commit, root)
             if not agent:
                 problems.append(f"git found no author for commit {args.commit}")
     if args.check_claim and args.role:
@@ -243,7 +239,8 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
             problems.append("pass --config or --repo so the comment has a repo to go to")
         else:
             try:
-                repo = repo_from_config(args.config)
+                config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+                repo = f"{config['repoOwner']}/{config['repoName']}"
             except (OSError, KeyError, ValueError) as exc:
                 problems.append(f"cannot read the repo from {args.config}: {exc}")
     if repo and not REPO.match(repo):

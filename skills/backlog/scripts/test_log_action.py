@@ -42,9 +42,9 @@ class Recorder:
         return self.reply
 
 
-def run(argv, runner, names=None, pushed=lambda commit: None):
+def run(argv, runner, names=None, pushed=lambda commit, root: None):
     out, err = io.StringIO(), io.StringIO()
-    code = la.main(argv, runner=runner, out=out, err=err, pushed=pushed, names=names, names_story=lambda commit, story: None)
+    code = la.main(argv, runner=runner, out=out, err=err, pushed=pushed, names=names, names_story=lambda commit, story, root: None)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -130,7 +130,7 @@ class LogAction(unittest.TestCase):
             self.assertIsNone(la.commit_names_story(mine, 5, tmp))
         argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         out, err = io.StringIO(), io.StringIO()
-        code = la.main(argv, runner=Recorder(), out=out, err=err, pushed=lambda c: None, names_story=lambda c, s: "commit abc1234 does not name #5 in its message")
+        code = la.main(argv, runner=Recorder(), out=out, err=err, pushed=lambda c, r: None, names_story=lambda c, s, r: "commit abc1234 does not name #5 in its message")
         self.assertEqual(2, code)
         self.assertIn("does not name #5", err.getvalue())
 
@@ -138,7 +138,7 @@ class LogAction(unittest.TestCase):
         argv = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
         posted = []
         runner = lambda a: access(a) or (posted.append(a), subprocess.CompletedProcess([], 0, "https://x/1", ""))[1]
-        code, _, err = run(argv, runner, pushed=lambda commit: f"commit {commit} is not on origin/main; push it first")
+        code, _, err = run(argv, runner, pushed=lambda commit, root: f"commit {commit} is not on origin/main; push it first")
         self.assertEqual((2, []), (code, posted))
         self.assertIn("not on origin/main", err)
         self.assertEqual(0, run(argv, runner)[0])
@@ -186,9 +186,10 @@ class LogAction(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = checkout(tmp, "own", "name", "https://github.com/own/name.git")
             argv = [a for a in ARGS if a not in ("--repo", "o/r")] + ["--config", str(cfg)]
-            rec = Recorder()
-            self.assertEqual(0, run(argv, rec)[0])
+            rec, roots = Recorder(), []
+            self.assertEqual(0, run(argv, rec, pushed=lambda c, root: roots.append(root))[0])
             self.assertEqual("repos/own/name/issues/53/comments", rec.calls[0][0])
+            self.assertEqual([Path(tmp).resolve()], roots, "the commit is read in the config's checkout")
 
     def test_bad_input_exits_two_and_posts_nothing(self):
         rec = Recorder()
@@ -203,10 +204,10 @@ class LogAction(unittest.TestCase):
         pre = ["--repo", "o/r", "--story", "5", "--role", "builder", "--commit", "abc1234",
                "--files", "1", "--result", "ok", "--agent-from-commit", "--dry-run"]
         out = io.StringIO()
-        self.assertEqual(0, la.main(pre, out=out, git=lambda commit: "Dana"))
+        self.assertEqual(0, la.main(pre, out=out, git=lambda commit, root: "Dana"))
         self.assertIn("- Agent: Dana", out.getvalue())
-        self.assertEqual(2, la.main(pre, out=out, err=io.StringIO(), git=lambda commit: ""))
-        self.assertEqual(2, la.main(pre + ["--agent", "x"], out=out, err=io.StringIO(), git=lambda c: "D"))
+        self.assertEqual(2, la.main(pre, out=out, err=io.StringIO(), git=lambda commit, root: ""))
+        self.assertEqual(2, la.main(pre + ["--agent", "x"], out=out, err=io.StringIO(), git=lambda c, r: "D"))
 
     def test_a_claim_comment_names_the_session_and_the_time(self):
         posted = []

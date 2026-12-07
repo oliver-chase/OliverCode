@@ -2,20 +2,11 @@
 """Close a story or epic: check its builder entry or sub-issues, then move it to Complete, comment the evidence and close it.
 
 Usage: complete_story.py --story N --config CONFIG --evidence TEXT [--report]
-A story needs a builder entry by an owner, member or collaborator of the repo, and every commit such entries name on origin/main. An epic (an issue with sub-issues) needs no
-builder entry: every sub-issue closed, at least one as completed, each other one named in TEXT, and run output in TEXT.
-An open sub-issue, or a run output line starting `FAILED (`, refuses any close. With --report the story's work was already met and TEXT is
-the checked report: it needs no builder entry, always needs run output, and is refused while branch story/N holds a commit the default branch lacks. On a refusal it prints the reason and
-changes nothing. On success it finds the story's project item through the REST items list, posts TEXT as a
-comment and closes the issue through REST, then sets Status to Complete by the config's ids and archives the card (the only GraphQL calls besides one one-issue lookup of the item when REST cannot read the whole board; the writes queue for the reset replay while GraphQL is held). A story in the OliverCode repo also closes only
-once the installed checkout at $OC holds its commits (live_check, run after `olivercode update` when the checkout is
-behind) and the hook entry or launchd job the story's files define or schedule is loaded; the evidence comment names that proof.
-After each close, and in the daily job, close_epics closes every finished epic (docs/RULES.md, "The backlog").
-Neither writes anything in a repo log_action.write_refusal gives a reason for.
-Exits 0 when all three writes succeeded or queued, 1 on a refusal or a
-failed call, 2 on a usage error.
+Exits 0 when all three writes succeeded or queued, 1 on a refusal or a failed call, 2 on a usage error.
+Each check is in references/project-fields.md ("Complete a story").
 """
 import argparse
+import io
 import json
 import os
 import re
@@ -32,6 +23,7 @@ from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
 from lib import cmd_dispatch  # noqa: E402
+import log_action  # noqa: E402
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
 ITEM_JQ = '.[] | select(.content.number != null) | {number: .content.number, id: .node_id, repo: (.content.repository_url // "")}'
@@ -84,16 +76,15 @@ def sub_issues(repo, story, runner):
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def log_landed_builder(story, root, config):
+def log_landed_builder(story, root, config, runner=gh_api):
     """Write the builder entry of a story whose commit subject names it on the landing branch, and return True when it was written."""
     base = f"origin/{agent_loop.default_branch(root)}"
     found = _git(root, "log", base, "--format=%h", "--fixed-strings", f"--grep=(#{story})", "-n", "1").stdout.split()
     if not found:
         return False
-    run = subprocess.run([sys.executable, str(Path(__file__).with_name("log_action.py")), "--config", str(config), "--story", str(story),
-                          "--agent", "claude", "--role", "builder", "--commit", found[0], "--files", "1", "--result", "Landed; entry written by the close"],
-                         capture_output=True, text=True)
-    return run.returncode == 0
+    quiet = io.StringIO()
+    return log_action.main(["--config", str(config), "--story", str(story), "--agent", "claude", "--role", "builder", "--commit", found[0],
+                            "--files", "1", "--result", "Landed; entry written by the close"], runner=runner, out=quiet, err=quiet) == 0
 
 
 def epic_refusal(subs, evidence):
@@ -303,7 +294,8 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
         return 1
-    if not builder and not subs and not args.report and log_landed_builder(args.story, Path(args.config).resolve().parent.parent, args.config):
+    root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
+    if not builder and not subs and not args.report and log_landed_builder(args.story, root, args.config, runner):
         bodies, body = fetch(repo, args.story, runner)  # the entry the close just wrote counts
         builder = any(parse_action(b) == "builder" for b in bodies)
     if not builder and not subs and not args.report:
@@ -317,7 +309,6 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
         print(f"complete_story: #{args.story} not completed: the run output shows a failed run: `{line}`. "
               "Fix it, run the scenario again and pass the new output", file=out)
         return 1
-    root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
     if args.report and (reason := unlanded(args.story, root)):
         print(f"complete_story: #{args.story} not completed: {reason}", file=out)
         return 1
