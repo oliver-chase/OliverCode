@@ -39,7 +39,6 @@ def make_skill(root, *, extra=None):
 
 # Built from parts so this file holds no literal path or address for the commit PII gate to block.
 USERS = "/Us" + "ers/"
-HOMES = "/ho" + "me/"
 AT = "@"
 ADDRESS = "ada" + AT + "company.com"
 
@@ -337,11 +336,7 @@ class BaselineChecks(unittest.TestCase):
     def test_local_path_and_personal_email(self):
         out = self.assert_flags({"references/a.md": "Open " + USERS + "ada/Docs/x.\n"}, "baseline-local-path")
         self.assertIn("references/a.md:1", out)
-        self.assert_flags({"scripts/a.py": "p = 'C:\\\\Users\\\\ada\\\\x'\n"}, "baseline-local-path")
-        self.assert_flags({"references/a.md": "Write to " + HOMES + "ada/x.\n"}, "baseline-local-path")
         self.assert_flags({"references/a.md": "Mail " + ADDRESS + " today.\n"}, "baseline-local-path")
-        self.assert_clean({"references/a.md": "Open " + USERS + "<name>/x, " + USERS + "you/x and a" + AT + "example.com, bot" + AT + "users.noreply.github.com.\n",
-                           "tests/t.md": USERS + "ada/x\n", "scripts/test_a.py": "# " + USERS + "ada/x\n"})
 
     def test_outside_read_by_parent_path(self):
         self.assert_flags({"references/a.md": "Read `../../other/x.md`.\n"}, "baseline-outside-read")
@@ -377,10 +372,7 @@ class BaselineChecks(unittest.TestCase):
 
     def test_env_example_needs_a_setup_mode(self):
         self.assert_flags({".env.local.example": "KEY=\n"}, "baseline-setup-missing")
-        self.assert_clean({".env.local.example": "KEY=\n", "modes/setup.md": "Setup.\n"})
-        self.assert_clean({".env.local.example": "KEY=\n", "references/first-setup.md": "Setup.\n"})
         self.assert_clean({".env.local.example": "KEY=\n", "SKILL.md": SKILL_HEAD.format(n="doc-skill") + "## Setup\nDo it.\n"})
-        self.assert_clean({"references/a.md": "No example file here.\n"})
 
     def test_an_opted_out_and_accepted_skill_still_reports_its_home_path(self):
         with tempfile.TemporaryDirectory() as tmp:

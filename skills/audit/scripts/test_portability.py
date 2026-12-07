@@ -19,6 +19,7 @@ ENV = {"GIT_AUTHOR_NAME": "Pat Example", "GIT_COMMITTER_NAME": "Pat Example",
        "GIT_AUTHOR_EMAIL": PERSONAL, "GIT_COMMITTER_EMAIL": PERSONAL,
        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+NOREPLY_ENV = dict(ENV, GIT_AUTHOR_EMAIL=NOREPLY, GIT_COMMITTER_EMAIL=NOREPLY)
 
 
 def repo(files, email=None):
@@ -55,7 +56,7 @@ class PortabilityTest(unittest.TestCase):
         # A key file by name, and a private key that only the history holds.
         keyed = repo({"deploy/id_rsa": "x\n", "README.md": "-----BEGIN RSA " + "PRIVATE KEY-----\n"}, email=NOREPLY)
         (keyed / "README.md").write_text("# T\n")
-        subprocess.run(["git", "-C", str(keyed), "commit", "-qam", "drop"], check=True, capture_output=True, env={**ENV, "GIT_AUTHOR_EMAIL": NOREPLY, "GIT_COMMITTER_EMAIL": NOREPLY})
+        subprocess.run(["git", "-C", str(keyed), "commit", "-qam", "drop"], check=True, capture_output=True, env=NOREPLY_ENV)
         self.assertTrue({"secret-file", "history-secret"} <= kinds(keyed))
 
     def test_placeholder_home_paths_and_example_env_pass_and_the_skill_pattern_is_shared(self):
@@ -116,26 +117,23 @@ class PortabilityTest(unittest.TestCase):
     def test_a_secret_added_in_history_is_found_even_after_removal(self):
         root = repo({"README.md": "# T\n", "LICENSE": "x\n", "c.py": "api" + "_key" + ' = "' + "abcdefghij" * 2 + '"\n'},
                     email=NOREPLY)
-        env = dict(ENV, GIT_AUTHOR_EMAIL=NOREPLY, GIT_COMMITTER_EMAIL=NOREPLY)
         (root / "c.py").write_text("x = 1\n")
-        subprocess.run(["git", "-C", str(root), "commit", "-qam", "remove"], check=True, capture_output=True, env=env)
+        subprocess.run(["git", "-C", str(root), "commit", "-qam", "remove"], check=True, capture_output=True, env=NOREPLY_ENV)
         self.assertIn("history-secret", kinds(root))
 
     def test_history_secrets_match_any_case_and_unquoted_and_count_every_commit(self):
         files = {"README.md": "# T\n", "LICENSE": "x\n"}
         root = repo(files, email=NOREPLY)
-        env = dict(ENV, GIT_AUTHOR_EMAIL=NOREPLY, GIT_COMMITTER_EMAIL=NOREPLY)
         for i in range(12):
             (root / "c.env").write_text("Api" + "Key=" + chr(97 + i) * 24 + "\n")
-            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True, env=env)
-            subprocess.run(["git", "-C", str(root), "commit", "-qm", str(i)], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True, env=NOREPLY_ENV)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", str(i)], check=True, capture_output=True, env=NOREPLY_ENV)
         rows = [r for r in portability.scan(root)[0] if r[0] == "history-secret"]
         self.assertEqual([("history-secret", "12-commits")], [r[:2] for r in rows])
 
     def test_a_branch_other_than_the_checked_out_one_is_scanned(self):
         root = repo({"README.md": "# T\n", "LICENSE": "x\n"}, email=NOREPLY)
-        env = dict(ENV, GIT_AUTHOR_EMAIL=NOREPLY, GIT_COMMITTER_EMAIL=NOREPLY)
-        run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=env)
+        run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, env=NOREPLY_ENV)
         run("checkout", "-qb", "side")
         (root / "c.env").write_text("Api" + "Key=" + "q" * 24 + "\n")
         run("add", ".")
@@ -150,15 +148,13 @@ class PortabilityTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(root), "rm", "-qf", "c.env"], check=True, capture_output=True, env=env)
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "drop"], check=True, capture_output=True, env=env)
         hashes = subprocess.run(["git", "-C", str(root), "log", "--all", "--format=%H"], check=True, capture_output=True, text=True).stdout.split()
-        shown = io.StringIO()
-        with contextlib.redirect_stdout(shown):
-            portability.main(["portability.py", str(root)])
-        self.assertIn("personal-email", shown.getvalue())
         for argv in ([str(root)], ["--skills", str(root)], ["--staged", str(root)], ["--help"]):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sys.stdin", io.StringIO("")):
                 portability.main(["portability.py", *argv])
             text = out.getvalue() + err.getvalue()
+            if argv == [str(root)]:
+                self.assertIn("personal-email", text)
             for leak in (PERSONAL, "z" * 24, *hashes, *(h[:7] for h in hashes)):
                 self.assertNotIn(leak, text, (argv, leak))
 

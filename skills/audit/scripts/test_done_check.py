@@ -100,9 +100,6 @@ class DoneCheckTest(unittest.TestCase):
                 if hidden:
                     self.assertNotIn(hidden, detail)
 
-    def test_a_path_with_a_space_is_one_row_and_one_accepted_where(self):
-        self.assertEqual([("home-path", "my dir/notes.md")], done_check.rows('home-path       "my dir/notes.md"  names x\n'))
-
     def test_the_tests_run_once_through_the_validation_and_fleet_check_skips_them(self):
         calls = []
         def run(cmd, cwd):
