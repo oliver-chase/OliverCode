@@ -17,6 +17,7 @@ for d in $(git ls-files | cut -d/ -f1 | sort -u); do printf "%-30s %5s files %7s
 4. Run `python3 "$OC/skills/audit/scripts/portability.py" <target>`, and hand its rows to the docs and self-containment readers
 5. A reader judges the sweep rows and does not search for them again
 6. Run the old-version scan in `references/leftovers.md` (step 2), and give its lines to the readers with the batch
+7. The audit session runs the mutation that moves each `edge` row's cutoff in a scratch copy, within the cap of 10 mutations and only while `load_guard.py` prints `mutations: yes`, and files a row whose mutation no test fails as a finding
 
 ## The reviewer brief
 

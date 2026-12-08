@@ -67,6 +67,15 @@ class SweepTest(unittest.TestCase):
              ("orphan",), "", {"core/hooks/gates/secrets.sh", "scripts/docs_check.py", "scripts/build.py"}),
         ]
         cases += [
+            ({"scripts/lib/intake.py": "REPEAT_HOURS = 24\n\ndef stale(age):\n    return age > REPEAT_HOURS\n\ndef late(delta):\n    return delta > timedelta(hours=72)\n",
+              "tests/test_intake.py": "from intake import stale\nassert stale(25)\n"},
+             ("edge",), "intake.py", {"scripts/lib/intake.py:4", "scripts/lib/intake.py:7"}),
+            ({"scripts/lib/intake.py": "REPEAT_HOURS = 24\n\ndef stale(age):\n    return age > REPEAT_HOURS\n\ndef late(delta):\n    return delta > timedelta(hours=72)\n",
+              "tests/test_intake.py": "from intake import REPEAT_HOURS, stale\nassert stale(REPEAT_HOURS)\nassert late(72)\n"},
+             ("edge",), "intake.py", set()),
+            ({"scripts/lib/cli.py": 'MIN_GH_TEXT = "2.48"\n', "tests/test_health_checks.py": 'import cli\nassert cli.MIN_GH_TEXT == "2.48"\n',
+              "tests/test_other.py": 'x = "2.48"\n'},
+             ("pinned-literal",), "", {"tests/test_health_checks.py:2"}),
             ({"scripts/lib/m.py": "def run(a, b=1, *, c=2):\n    pass\n\ndef solo():\n    pass\n\ndef twice():\n    pass\n",
               "scripts/lib/n.py": "from m import run, solo, twice\n\ndef go():\n    run(1, c=3)\n    solo()\n    twice()\n    twice()\n"},
              ("unpassed-param", "one-caller"), "m.py", {"scripts/lib/m.py:1", "scripts/lib/m.py:4"}),

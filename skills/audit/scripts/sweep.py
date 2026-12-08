@@ -14,6 +14,8 @@ Kinds:
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
     similar      (gate only) a function the commit adds or changes, five lines or more, 70% or more alike to one in another tracked .py file
+    edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant (not gated)
+    pinned-literal  a test string equal to a constant of a module the test imports (not gated)
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -86,6 +88,104 @@ def test_rows(text, files):
                 rows.append(("duplicate-test", where, f"{fn.name} repeats {seen[key]}"))
             if key:
                 seen.setdefault(key, where)
+    return rows
+
+
+def _tree(body):
+    try:
+        return ast.parse(body)
+    except SyntaxError:
+        return None
+
+
+def _constants(tree):
+    """The top-level UPPER_CASE names bound to one number or string, with their values."""
+    out = {}
+    for n in tree.body:
+        if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id.isupper()
+                and isinstance(n.value, ast.Constant) and isinstance(n.value.value, (int, float, str)) and not isinstance(n.value.value, bool)):
+            out[n.targets[0].id] = n.value.value
+    return out
+
+
+def _imported(tree):
+    """The last dotted part of each module a tree imports, and each name it imports from one."""
+    names = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom):
+            names.add((n.module or "").split(".")[-1])
+            names.update(a.name for a in n.names)
+        elif isinstance(n, ast.Import):
+            names.update(a.name.split(".")[-1] for a in n.names)
+    return names
+
+
+def _numbers(node, consts):
+    """The numbers a cutoff operand holds: a literal, a module constant, or arithmetic on them. 0 and 1 are sign tests, not cutoffs."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        found = [node.value]
+    elif isinstance(node, ast.Name) and isinstance(consts.get(node.id), (int, float)):
+        found = [consts[node.id]]
+    elif isinstance(node, ast.BinOp):
+        found = _numbers(node.left, consts) + _numbers(node.right, consts)
+    elif isinstance(node, ast.UnaryOp):
+        found = _numbers(node.operand, consts)
+    else:
+        found = []
+    return [v for v in found if v not in (0, 1)]
+
+
+def _cutoffs(tree, consts):
+    """(line, number) for each number under an ordering comparison or in a timedelta call."""
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Compare) and any(isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) for op in n.ops):
+            operands = [n.left, *n.comparators]
+        elif isinstance(n, ast.Call) and "timedelta" in (getattr(n.func, "id", None), getattr(n.func, "attr", None)):
+            operands = [k.value for k in n.keywords]
+        else:
+            continue
+        for operand in operands:
+            for v in _numbers(operand, consts):
+                yield n.lineno, v
+
+
+def guard_rows(text, files):
+    """edge and pinned-literal rows. An edge row is a cutoff in a non-test script that no test of its module names, by its value or by
+    a constant's name. A module's tests are test_<name>.py or any test that imports it. A pinned-literal row is a test string equal to a
+    constant of a module the test imports."""
+    trees = {}
+    for rel in files:
+        tree = _tree(text[rel]) if rel.endswith(".py") else None
+        if tree is not None:
+            trees[rel] = tree
+    consts = {rel: _constants(t) for rel, t in trees.items()}
+    imports = {rel: _imported(t) for rel, t in trees.items()}
+    tests = [rel for rel in trees if is_test(rel)]
+    modules = collections.defaultdict(list)
+    for rel in trees:
+        if not is_test(rel):
+            modules[Path(rel).stem].append(rel)
+    rows = []
+    for rel in tests:
+        pinned = collections.defaultdict(list)
+        for mod in (m for stem in imports[rel] for m in modules.get(stem, [])):
+            for name, value in consts[mod].items():
+                if isinstance(value, str):
+                    pinned[value].append(name)
+        for n in ast.walk(trees[rel]):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in pinned:
+                rows.append(("pinned-literal", f"{rel}:{n.lineno}", ", ".join(pinned[n.value])))
+    for rel in trees:
+        if is_test(rel) or "/scripts/" not in "/" + rel:
+            continue
+        stem = Path(rel).stem
+        owners = [t for t in tests if Path(t).stem == f"test_{stem}" or stem in imports[t]]
+        names = "\n".join(text[t] for t in owners)
+        for line, value in _cutoffs(trees[rel], consts[rel]):
+            named = [k for k, v in consts[rel].items() if v == value]
+            guarded = re.search(r"(?<![\w.])%s(?![\w.])" % re.escape(str(value)), names) or any(re.search(r"\b%s\b" % k, names) for k in named)
+            if not guarded:
+                rows.append(("edge", f"{rel}:{line}", str(value)))
     return rows
 
 
@@ -203,7 +303,7 @@ def gate_rows(repo, files):
     keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo):
         rel = where.rsplit(":", 1)[0]
-        if kind == "debt" or rel not in files or (kind, where) in keep or (kind, rel) in keep:
+        if kind in ("debt", "edge", "pinned-literal") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
@@ -263,7 +363,7 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows + call_rows(files, text, words) + test_rows(text, set(files))
+    return rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files)
 
 
 def show(kind, where, detail):
