@@ -1514,8 +1514,9 @@ class TestHealthStep(Base):
 
     def setUp(self):
         super().setUp()
-        for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text"):  # health reads no live process or memory figure
+        for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text", "_pmset_text"):  # health reads no live process, memory or sleep figure
             started(self, mock.patch.object(health_machine, name, lambda: ""))
+        started(self, mock.patch.object(health_machine.launchd, "loaded", lambda label: True))  # no launchctl: every job counts as loaded
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
         finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
@@ -1523,7 +1524,7 @@ class TestHealthStep(Base):
                 mock.patch.object(maintain.placement, "_read_worktrees", return_value=[]) as read, \
                 mock.patch.object(cmd_health, "_claude_dir", lambda: self.claude):
             problems, _ = quiet(maintain.run, False, self.cfg)
-        self.assertEqual([("placement", 1)], [(p.step, 1) for p in problems if "checkout out of place: /x/repo" in p.text])
+        self.assertEqual(["placement"], [p.step for p in problems if "checkout out of place: /x/repo" in p.text])
         self.assertEqual(1, read.call_count)  # the tidy, the hook checks and health's spent lines share one reading
 
     def test_a_stale_worktree_is_named_once(self):

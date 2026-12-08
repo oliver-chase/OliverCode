@@ -11,7 +11,6 @@ from _maintain_case import Base
 from _support import REPO_ROOT, git
 
 import sys
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 from lib import main_checkout, placement  # noqa: E402
 
