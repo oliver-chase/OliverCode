@@ -28,7 +28,7 @@ Written by each whole-repo audit from the readers' folder rows (`skills/audit/re
 | skills/audit/scripts | The audit's mechanical checks: sweep, cut measures, fleet and portability checks, the ledgers, the findings ledger and the report check | the test_*.py beside each script |
 | skills/backlog | The skill that files, works, logs, closes and sweeps a repo's GitHub Project stories | none |
 | skills/backlog/references | The story template and the Project field commands the backlog skill loads | none |
-| skills/backlog/scripts | The board scripts: batched field writes, REST reads, the hygiene sweep, the baseline check, the story format check, the close and the action log | the test_*.py beside each script |
+| skills/backlog/scripts | The board scripts: batched field writes, REST reads, the hygiene sweep, the baseline check, the story format check, the close, its live check and the action log | the test_*.py beside each script, such as test_live_check.py for live_check.py |
 | skills/backlog/scripts/fixtures | Saved inputs for the baseline, close and format tests | skills/backlog/scripts/test_kanban_baseline.py, test_complete_story.py, test_story_format.py |
 | skills/diagnosing-bugs | A six-phase diagnosis discipline for hard bugs and regressions | none |
 | skills/diagnosing-bugs/scripts | A shell walker for manual repros that redacts named secrets | skills/diagnosing-bugs/scripts/test_hitl_loop.py |

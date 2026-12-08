@@ -866,7 +866,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("none", agent_loop.review_mode("S", files=["skills/x/policy.py"], priority="P2"))
 
     def test_a_named_risky_path_is_risky_and_a_look_alike_is_not(self):
-        for path in ("scripts/lib/cmd_land.py", "scripts/lib/cmd_drain.py", "scripts/lib/drain_io.py", "scripts/lib/drain_story.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py",
+        for path in ("scripts/lib/cmd_land.py", "scripts/lib/cmd_drain.py", "scripts/lib/drain_io.py", "scripts/lib/drain_story.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py", "skills/backlog/scripts/live_check.py",
                      "core/hooks/guard.py", "scripts/hooks/gh_guard.py", "scripts/lib/policy.py", "scripts/lib/main_checkout.py", "scripts/lib/placement.py", "scripts/lib/placement_gate.py",
                      "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py"):
             with self.subTest(path=path):
