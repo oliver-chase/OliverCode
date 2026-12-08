@@ -285,6 +285,11 @@ class DrainCase(Patched):
         self.run_drain(io)
         self.assertEqual(["", drain_story.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
+        for line in ("- Run output: ok", "* Run output: ok", "**Run output:** ok"):  # #2453
+            with self.subTest(line):
+                io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": f"Done.\n{line}"}]})
+                self.run_drain(io)
+                self.assertEqual(([1], []), (io.closed, io.comments))
 
     def test_a_story_that_stops_with_saved_work_gets_one_comment_naming_branch_files_and_reason(self):
         io = FakeIo([issue(1)], cap=1, builds={1: [{"done": False, "reason": "max_turns"}] * 2})

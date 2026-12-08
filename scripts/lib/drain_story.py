@@ -299,7 +299,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             io.comment(n, f"Drain blocked: {out['reason']}")
             return False, tokens
         if out["done"]:
-            if not re.search(r"^\s*Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on
+            if not re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Run output:", out.get("summary", ""), re.M):  # ask once, and never send a report with no run output on
                 if not asked:
                     asked, tries, note = True, restart, NO_RUN_OUTPUT
                     continue
