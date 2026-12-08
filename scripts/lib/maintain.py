@@ -539,15 +539,12 @@ def check_queues(fix: bool) -> list[Problem]:
 def check_outsiders(fix: bool) -> list[Problem]:
     """Each warning of `outsiders.warn` is a fixable problem, so the report lists it and queues no owner line. With `fix` it reads OliverCode's
     own board, when that has a backlog config whose repo is the checkout's origin (#982)."""
-    from lib import outsiders
+    from lib import outsiders  # its import puts the backlog scripts on sys.path, for check_board_hygiene
     slugs = []
-    config = OC_ROOT / "docs" / "backlog-config.json"
     with contextlib.suppress(OSError, ValueError, KeyError, SystemExit):  # a config that names another repo's Project is never read (#687)
-        if fix and {"projectOwner", "projectNumber"} <= local_config.backlog_config(OC_ROOT).keys():
-            sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
+        if fix and {"projectOwner", "projectNumber"} <= (cfg := local_config.backlog_config(OC_ROOT)).keys():
             import check_board_hygiene  # noqa: PLC0415
-            cfg = json.loads(config.read_text(encoding="utf-8"))
-            check_board_hygiene.verify_config(cfg, config)
+            check_board_hygiene.verify_config(cfg, OC_ROOT / "docs" / "backlog-config.json")
             slugs = [f"{cfg['repoOwner']}/{cfg['repoName']}"]
     try:
         return [Problem("outsiders", line, fixable=True, unread=" did not run for " in line or " was not checked: " in line) for line in outsiders.warn(slugs)]

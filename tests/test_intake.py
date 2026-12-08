@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, access, commit_paths, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
+from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
@@ -119,6 +119,18 @@ class TestFit(unittest.TestCase):
             self.assertEqual({4: {"number": 4, "title": "t", "body": "b", "labels": ["x"]}}, intake.open_stories("o/r"))
         with mock.patch.object(intake.open_issues, "fetch", return_value=None):
             self.assertRaisesRegex(RuntimeError, "held", intake.open_stories, "o/r")
+
+    def test_board_fit_reads_a_forks_local_overlay_for_its_repo(self):  # #2489
+        _, _, clone = _origin_and_clone(self, ["scripts/lib/intake.py"])
+        (clone / "docs").mkdir()
+        (clone / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "upstream", "repoName": "OliverCode"}))
+        (clone / "docs" / "backlog-config.local.json").write_text(json.dumps({"repoOwner": "fork"}))
+        body = clone / "body.md"
+        body.write_text("Files area: scripts/lib/intake.py\n", encoding="utf-8")
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]) as fetch:
+            code, _ = quiet(intake.command_fit, [str(body), "--title", "New", "--config", str(clone / "docs" / "backlog-config.json")])
+        self.assertEqual(0, code)
+        fetch.assert_called_once_with("fork/OliverCode")
 
     def test_a_path_not_on_origin_main_and_not_created_is_printed_with_the_ref_read(self):
         _, _, clone = _origin_and_clone(self, ["a.py"])

@@ -222,9 +222,9 @@ def command_fit(argv):
     if len(argv) != 5 or argv[0].startswith("--") or set(opts) != {"--title", "--config"}:
         print("Usage: olivercode board fit BODY_FILE --title TITLE --config FILE")
         return 1
-    config = Path(opts["--config"])
-    cfg = json.loads(config.read_text(encoding="utf-8"))
-    slug, root = f"{cfg['repoOwner']}/{cfg['repoName']}", config.resolve().parent.parent
+    root = Path(opts["--config"]).resolve().parent.parent
+    cfg = backlog_config(root)
+    slug = f"{cfg['repoOwner']}/{cfg['repoName']}"
     path = Path(argv[0])
     try:
         stories = open_stories(slug)

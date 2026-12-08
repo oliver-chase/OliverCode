@@ -85,6 +85,15 @@ class TestOutsideWarnings(Base):
         self.assertIn("[NOT FIXED] outsiders: outside comment on o/r#7 by stranger", out)
         self.assertEqual([], cmd_owner.items())
 
+    def test_a_forks_local_overlay_names_the_board_the_outsider_check_reads(self):  # #2489
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "up", "repoName": "x"}))
+        (self.root / "docs" / "backlog-config.local.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectOwner": "o", "projectNumber": 1}))
+        with mock.patch.object(maintain, "OC_ROOT", self.root), mock.patch.dict(sys.modules, check_board_hygiene=mock.Mock()), \
+                mock.patch("lib.outsiders.warn", return_value=[]) as warn:
+            maintain.check_outsiders(True)
+        warn.assert_called_once_with(["o/r"])
+
     def test_the_outsider_check_names_a_failure_and_does_not_raise(self):
         with mock.patch("lib.outsiders.warn", side_effect=OSError("no boards")):
             found = maintain.check_outsiders(True)
