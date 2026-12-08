@@ -145,6 +145,19 @@ def scratch_repo(path, *, bare=False, branch=None, identity=True):
     return path
 
 
+class RepoCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = temp_dir(self, "olivercode-claudehooks-", resolve=True)
+        self.repo = scratch_repo(self.tmp / "repo")
+
+    def gates(self, point_git_at_them: bool):
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+        (self.repo / ".githooks" / "pre-commit").chmod(0o755)
+        if point_git_at_them:
+            git(self.repo, "config", "core.hooksPath", ".githooks")
+
+
 def refusing_git(verb, code, stderr):
     """A patch of gitfiles.run that answers VERB with CODE and STDERR and runs every other git call for real."""
     sys.path.insert(0, str(REPO_ROOT / "scripts"))  # lib.* is importable only once scripts/ is on the path, as in run_install
