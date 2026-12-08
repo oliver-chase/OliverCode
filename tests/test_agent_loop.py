@@ -722,6 +722,7 @@ class TestLoop(unittest.TestCase):
         with mock.patch.object(agent_loop, "review", return_value={"verdict": "pass", "text": "PASS"}) as read:
             out = self.loop(run, [(True, "")])
         self.assertEqual((True, 1, ["s1"]), (out["done"], read.call_count, calls))
+        self.assertIn("The commit messages:\nwork", read.call_args.args[3])  # the reader sees a quoted sweep row (#2555)
 
     def test_a_changed_safety_file_is_read_even_after_the_fix_round_removes_it(self):  # #1760
         def commits():
@@ -957,7 +958,8 @@ class TestLoop(unittest.TestCase):
         for ask in ("breaks nothing and keeps the builder rules on simplicity, callers, tests, docs and sharing",
                     "Report such a miss only when you can name its file", "Never report style, and never ask to cut a safety check",
                     "repeats what another test checks is such a miss: name both tests", *agent_loop.BLOAT,
-                    "The size of an addition is not itself a finding", "leaves the old one in place, is a finding that names both"):
+                    "The size of an addition is not itself a finding", "leaves the old one in place, is a finding that names both",
+                    "An edit outside the story's Files area is a finding, unless it only removes a function that a sweep.py --gate row quoted"):
             self.assertIn(ask, agent_loop.REVIEW_BRIEF)
 
     def test_a_brief_swaps_the_question_and_skips_the_diff_it_does_not_name(self):
