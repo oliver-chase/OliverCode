@@ -1,7 +1,8 @@
 """What `olivercode bootstrap` leaves in a new repo works: the files it names exist, the
 validation passes, and the board config is a placeholder.
 
-Each test bootstraps into a scratch repo with HOME and git config isolated, and reaches no network.
+Bootstrap runs once per module, into a template repo with an origin. Each BootstrapOutput test works in its
+own copy, and every test isolates HOME and git config and reaches no network.
 """
 
 import json
@@ -10,7 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 
@@ -20,9 +23,27 @@ from lib import agent_loop, policy  # noqa: E402
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 BACKLOG_CHECK = REPO_ROOT / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
 
+
 def run_bootstrap(repo, env, *flags):
     """Run `olivercode bootstrap` on repo and return the finished process; callers assert the exit code."""
     return subprocess.run([sys.executable, str(LAUNCHER), "bootstrap", str(repo), *flags], env=env, capture_output=True, text=True)
+
+
+def setUpModule():
+    """One template repo with an origin and a docs gate, bootstrapped once; each BootstrapOutput test copies it."""
+    tmp = Path(tempfile.mkdtemp(prefix="olivercode-bootout-template-"))
+    unittest.addModuleCleanup(shutil.rmtree, tmp, ignore_errors=True)
+    home = tmp / "home"
+    home.mkdir()
+    repo = scratch_repo(tmp / "repo")
+    git(repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
+    done = run_bootstrap(repo, git_env(HOME=str(home)))
+    if done.returncode:
+        raise RuntimeError(done.stdout + done.stderr)
+    BootstrapOutput._template = repo
+    BootstrapOutput._template_out = done.stdout
 
 
 class BootstrapOutput(unittest.TestCase):
@@ -30,14 +51,10 @@ class BootstrapOutput(unittest.TestCase):
         self.tmp = temp_dir(self, "olivercode-bootout-")
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.repo = scratch_repo(self.tmp / "repo")
-        git(self.repo, "remote", "add", "origin", "https://github.com/jane-doe/shop.git")
+        self.repo = self.tmp / "repo"
+        shutil.copytree(self._template, self.repo, symlinks=True)
         self.env = git_env(HOME=str(self.home))
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "GATES.md").write_text("# Gates\n")  # a docs gate, so bootstrap ships docs_check
-        done = run_bootstrap(self.repo, self.env)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.out = done.stdout
+        self.out = self._template_out.replace(str(self._template), str(self.repo))
 
     def test_a_repo_with_no_docs_gates_gets_no_docs_script(self):
         bare = scratch_repo(self.tmp / "bare")
@@ -55,11 +72,13 @@ class BootstrapOutput(unittest.TestCase):
         self.assertFalse((self.repo / "scripts" / "docs_check.py").exists())
         self.assertIn("[REMOVED  ] scripts/docs_check.py", done.stdout)
 
-    def test_every_file_claude_md_names_exists(self):
+    def test_bootstrap_writes_the_default_policy_and_prints_the_next_steps(self):
         self.assertEqual(policy.DEFAULT, json.loads((self.repo / policy.POLICY_FILE).read_text()))
         self.assertIn(f"olivercode backlog-setup {self.repo} --apply", self.out)
         self.assertNotIn("Add this line", self.out)  # the new CLAUDE.md names the command
         self.assertNotIn("public set", self.out)  # the repo has an origin
+
+    def test_every_file_claude_md_names_exists(self):
         claude = (self.repo / "CLAUDE.md").read_text()
         named = set(re.findall(r"`(?:bash )?((?:scripts|docs)/[A-Za-z0-9_./-]+\.(?:sh|json))`", claude))
         self.assertTrue({"scripts/validate.sh", "docs/backlog-config.json"} <= named)
@@ -134,8 +153,9 @@ class BootstrapOutput(unittest.TestCase):
         self.assertTrue(os.access(hook, os.X_OK))
 
 
-class TestCodeOwnersFile(unittest.TestCase):
-    """Bootstrap writes no code owner file, and a repo that holds its own keeps it byte for byte."""
+class TestBootstrapWithoutOrigin(unittest.TestCase):
+    """Bootstrap into a repo with no origin: a repo's own code owner file is kept byte for byte, an npm validation
+    command stays the repo's, and the structure contract script passes without GitHub."""
 
     def setUp(self):
         self.repo = temp_dir(self, "olivercode-offered-")
