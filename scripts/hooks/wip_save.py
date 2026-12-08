@@ -4,7 +4,9 @@
 At the end of a turn it calls `olivercode wip save` for the session's repo and its worktrees, at
 most once every 10 minutes per session (the last save time lives in ~/.olivercode/wip-last.json).
 The snapshot is a ref under refs/wip/, so the working tree, the index and every branch stay as they
-were. The whole call is held to 2 seconds, and it fails open with one stderr line on any error.
+were. A 2-second budget decides which trees start: a tree not started by then is skipped with its
+own stderr line and left for the next save, and the prune of old snapshots runs after the budget.
+It fails open with one stderr line on any error.
 """
 
 from __future__ import annotations

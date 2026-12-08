@@ -3,6 +3,7 @@
 Each case builds a real scratch git repo and a temporary OLIVERCODE_HOME, so nothing touches the machine's repos or home.
 """
 
+import io
 import json
 import os
 import subprocess
@@ -11,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, git, git_env, quiet, scratch_repo, run_hook, temp_dir
+from _support import REPO_ROOT, git, git_env, load_script, quiet, scratch_repo, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import wip  # noqa: E402
@@ -62,7 +63,7 @@ class TestSave(WipCase):
         self.assertIn("new.txt", files)
         self.assertNotIn("ignored.log", files)
 
-    def test_a_clean_repo_makes_no_ref(self):
+    def test_a_clean_repo_or_a_held_index_lock_makes_no_ref(self):
         for name, dirty, lock in (("a clean repo", False, False), ("a held index lock", True, True)):
             with self.subTest(name):
                 if dirty:
@@ -73,11 +74,24 @@ class TestSave(WipCase):
                 self.assertEqual(made, [])
                 self.assertEqual(self.refs(), [])
 
-    def test_an_unchanged_dirty_repo_does_not_add_a_second_ref(self):
+    def test_an_unchanged_dirty_repo_does_not_add_a_second_ref_within_the_last_50(self):
         self.dirty()
-        quiet(wip.save, self.repo, "sess1", now=1_700_000_000)
-        quiet(wip.save, self.repo, "sess1", now=1_700_000_100)
-        self.assertEqual(len(self.refs()), 1)
+        for fillers, made in ((0, 0), (49, 0), (50, 1)):
+            with self.subTest(fillers=fillers):
+                for ref in self.refs():
+                    git(self.repo, "update-ref", "-d", ref)
+                quiet(wip.save, self.repo, "sess1", now=1_700_000_000)
+                other = subprocess.run(["git", "-C", str(self.repo), "commit-tree", "HEAD^{tree}", "-m", "wip other"],
+                                       capture_output=True, text=True, check=True,
+                                       env=git_env(GIT_COMMITTER_DATE="1700000050 +0000")).stdout.strip()
+                for n in range(fillers):
+                    git(self.repo, "update-ref", f"refs/wip/sess1/f{n:02}", other)
+                self.assertEqual(len(quiet(wip.save, self.repo, "sess1", now=1_700_000_100)[0]), made)
+
+    def test_the_label_is_cut_to_sixty_characters(self):
+        for size in (60, 61):
+            with self.subTest(size=size):
+                self.assertEqual(wip.label_for("x" * size), "x" * 60)
 
     def test_a_worktree_of_the_repo_is_snapshotted_too(self):
         tree = self.repo.parent / "tree"
@@ -89,11 +103,13 @@ class TestSave(WipCase):
 
     def test_refs_older_than_seven_days_are_pruned_on_save(self):
         self.dirty()
-        quiet(wip.save, self.repo, "old", now=time.time() - 8 * 86400)
-        self.assertEqual(len(self.refs()), 1)
+        now = time.time()
+        quiet(wip.save, self.repo, "old", now=now - 7 * 86400 - 60)
+        quiet(wip.save, self.repo, "young", now=now - 7 * 86400 + 60)
+        self.assertEqual(len(self.refs()), 2)
         (self.repo / "b.txt").write_text("again\n")
-        quiet(wip.save, self.repo, "new")
-        self.assertEqual([r.split("/")[2] for r in self.refs()], ["new"])
+        quiet(wip.save, self.repo, "new", now=now)
+        self.assertEqual(sorted(r.split("/")[2] for r in self.refs()), ["new", "young"])
 
 
 class TestListAndRestore(WipCase):
@@ -124,10 +140,16 @@ class TestListAndRestore(WipCase):
         self.assertIn("wip-restore", out)
         self.assertEqual(len(list((self.home / "oc" / "wip-restore").glob("*/new.txt"))), 1)
 
-    def test_restore_refuses_a_folder_that_already_holds_files(self):
-        code, _ = quiet(wip.command_wip, ["restore", self.refs()[0], "--to", str(self.repo)], cwd=self.repo)
-        self.assertEqual(code, 1)
-        self.assertEqual((self.repo / "a.txt").read_text(), "two\n")
+    def test_restore_refuses_a_folder_that_holds_files_or_sits_in_the_repo(self):
+        empty = self.repo / "empty"
+        empty.mkdir()
+        for target in (self.repo, empty):
+            with self.subTest(target=target.name):
+                before = state(self.repo)
+                code, _ = quiet(wip.command_wip, ["restore", self.refs()[0], "--to", str(target)], cwd=self.repo)
+                self.assertEqual(code, 1)
+                self.assertEqual(state(self.repo), before)
+        self.assertEqual(list(empty.iterdir()), [])
 
 
 class TestHook(WipCase):
@@ -140,13 +162,38 @@ class TestHook(WipCase):
         self.assertEqual((first.returncode, first.stderr), (0, ""))
         self.assertEqual(len(self.refs()), 1)
         (self.repo / "a.txt").write_text("three\n")
+        marks_file = self.home / "oc" / "wip-last.json"
+        for minutes, refs in ((9, 1), (11, 2)):
+            marks = json.loads(marks_file.read_text())
+            marks["s1"] = time.time() - minutes * 60
+            marks_file.write_text(json.dumps(marks))
+            self.run_hook()
+            self.assertEqual(len(self.refs()), refs)
+
+    def test_session_marks_older_than_seven_days_are_dropped(self):
+        marks_file = self.home / "oc" / "wip-last.json"
+        marks_file.parent.mkdir(parents=True)
+        now = time.time()
+        marks_file.write_text(json.dumps({"old": now - 7 * 86400 - 60, "young": now - 7 * 86400 + 60}))
         self.run_hook()
-        self.assertEqual(len(self.refs()), 1)
-        marks = json.loads((self.home / "oc" / "wip-last.json").read_text())
-        marks["s1"] -= 11 * 60
-        (self.home / "oc" / "wip-last.json").write_text(json.dumps(marks))
-        self.run_hook()
-        self.assertEqual(len(self.refs()), 2)
+        self.assertEqual(sorted(json.loads(marks_file.read_text())), ["s1", "young"])
+
+    def test_the_two_second_budget_decides_which_trees_start(self):
+        hook = load_script("scripts/hooks/wip_save.py", "wip_save_hook")
+        self.dirty()
+        tree = self.repo.parent / "tree"
+        git(self.repo, "worktree", "add", "-q", "-b", "side", str(tree))
+        (tree / "wt.txt").write_text("in the worktree\n")
+        for session, elapsed, made in (("b1", 1.0, 2), ("b2", 2.0, 1)):
+            with self.subTest(elapsed=elapsed):
+                clock = mock.Mock(wraps=time)
+                clock.monotonic.side_effect = [0, 0, elapsed]
+                payload = io.StringIO(json.dumps({"session_id": session, "cwd": str(self.repo)}))
+                with mock.patch.object(wip, "time", clock), mock.patch("sys.stdin", payload), \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                    self.assertEqual(hook.main(), 0)
+                self.assertEqual(len([r for r in self.refs() if r.split("/")[2] == session]), made)
+                self.assertEqual(err.getvalue().count("out of time, skipped"), 2 - made)
 
     def test_the_throttle_is_per_session(self):
         self.dirty()
@@ -158,8 +205,11 @@ class TestHook(WipCase):
     def test_the_hook_fails_open_with_one_stderr_line(self):
         bad = subprocess.run([sys.executable, str(HOOK)], input="not json", capture_output=True, text=True,
                              env=git_env(OLIVERCODE_HOME=str(self.home / "oc"), HOME=str(self.home)))
-        self.assertEqual(bad.returncode, 0)
-        self.assertLessEqual(len(bad.stderr.strip().splitlines()), 1)
+        self.assertEqual((bad.returncode, bad.stderr), (0, ""))
+        (self.home / "oc").write_text("a file where the home folder should be\n")
+        raised = self.run_hook()
+        self.assertEqual(raised.returncode, 0)
+        self.assertRegex(raised.stderr, r"^wip_save failed open: \w+: .*\n$")
 
 
 if __name__ == "__main__":
