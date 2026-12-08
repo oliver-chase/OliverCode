@@ -452,8 +452,12 @@ class TestRealIo(unittest.TestCase):
         """#1328: the changes go to story/N by one commit that names the story, and the card then moves to Backlog."""
         remote = scratch_repo(temp_dir(self), bare=True)
         git(self.repo, "remote", "add", "origin", str(remote))
-        (self.repo / "half.py").write_text("x = 1\n")
-        self.assertEqual(["half.py"], self.io.save_work(self.repo, 7))
+        (self.repo / "old.py").write_text("x = 0\n")
+        git(self.repo, "add", "old.py")
+        git(self.repo, "commit", "-qm", "base")
+        git(self.repo, "mv", "old.py", "new.py")
+        (self.repo / "half one.py").write_text("x = 1\n")
+        self.assertEqual(["new.py", "half one.py"], self.io.save_work(self.repo, 7))  # a rename names its new path once, and a spaced path has no quotes
         self.assertIn("Partial work from a stopped builder (#7)", git(self.repo, "log", "-1", "--format=%s").stdout)
         self.assertIn("refs/heads/story/7", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())

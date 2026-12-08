@@ -47,15 +47,10 @@ def personal_findings(root: Path, paths: list[str]) -> list[str]:
     return found
 
 
-def staged_paths(root: Path) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACMR"], capture_output=True, text=True, check=False)
-    return [line for line in out.stdout.splitlines() if line]
-
-
 def main(argv: list[str]) -> int:
-    """The commit gate: refuse the staged files named in ARGV (all staged files when none) that are personal."""
+    """The commit gate: refuse the staged files named in ARGV that are personal."""
     root = Path.cwd()
-    found = personal_findings(root, argv or staged_paths(root))
+    found = personal_findings(root, argv)
     for line in found:
         print(f"BLOCKED: {line}")
     return 1 if found else 0

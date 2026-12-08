@@ -432,7 +432,7 @@ def command_gh_limit(argv: list[str]) -> int:
     if argv == ["report"]:
         print(gh_budget.report())
         return 0
-    if argv[:1] == ["queue"] and argv[1:2] in (["--"], []) and argv[2:3] == ["gh"]:
+    if argv[:3] == ["queue", "--", "gh"]:
         print(f"Queued. {gh_budget.enqueue(argv[2:])} gh command(s) wait for the GraphQL reset.")
         return 0
     if argv == ["replay"]:

@@ -771,8 +771,13 @@ class Io:
         """Commit and push what a stopped builder left uncommitted in its worktree to story/N, and return the files changed. A clean worktree
         makes no commit and returns []. The push is the branch only, so nothing lands until a story built from it passes validation and review.
         shortcut: --no-verify, since partial work cannot pass the commit hooks, and the landing runs validation and review before anything reaches main."""
-        status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True)
-        files = [line[3:].strip() for line in status.stdout.splitlines() if line.strip()] if status.returncode == 0 else []
+        status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain", "-z"], capture_output=True, text=True)
+        entries, files = iter(status.stdout.split("\0") if status.returncode == 0 else []), []
+        for entry in entries:
+            if entry:
+                files.append(entry[3:])
+                if "R" in entry[:2] or "C" in entry[:2]:
+                    next(entries, None)  # a rename or copy is followed by its old path, which is not a file changed
         if not files:
             return []
         steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"], ["push", "--no-verify", "origin", f"HEAD:refs/heads/story/{n}"])

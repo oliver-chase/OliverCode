@@ -27,7 +27,9 @@ def make_repo(case, files):
     return repo
 
 
-def gate(repo, config, *paths):
+def gate(repo, config):
+    """Run the gate on the staged files, as the commit hook passes them."""
+    paths = git(repo, "diff", "--cached", "--name-only").stdout.split()
     return subprocess.run([sys.executable, "-m", "lib.engine_only", *paths], cwd=repo, capture_output=True, text=True,
                           env={"PYTHONPATH": str(REPO_ROOT / "scripts"), "OLIVERCODE_LOCAL_CONFIG": str(config),
                                "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"})
