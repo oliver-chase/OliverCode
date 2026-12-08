@@ -25,7 +25,6 @@ It prints nothing else when nothing is wrong, so a healthy session pays no conte
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
@@ -86,8 +85,10 @@ def old_changes(root: Path) -> list[str]:
     if days < 2:
         return []
     return [f"{root.name} holds {len(paths)} uncommitted file(s), the oldest edit {days} days old. "
-            f"Land them with `git -C {root} add -A && git -C {root} commit -m 'Describe the change (#<story>)'` on a story branch, "
-            f"or discard them with `git -C {root} checkout -- . && git -C {root} clean -fd`."]
+            f"A main checkout takes no commit, so to land them make a worktree with `git -C {root} worktree add -b story/N WORKTREE origin/main`, "
+            "move the changes there, commit and run `olivercode land WORKTREE STORY`. "
+            f"To discard them, first save a snapshot with `cd {root} && olivercode wip save`, then run "
+            f"`git -C {root} checkout -- . && git -C {root} clean -fd`, where `clean -fd` deletes untracked files for good."]
 
 
 def failed_open(what: str, exc: Exception) -> None:
