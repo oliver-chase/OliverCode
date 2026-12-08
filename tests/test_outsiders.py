@@ -50,8 +50,10 @@ class TestOutsideWarnings(Base):
 
     def test_an_outside_comment_or_issue_is_named_with_repo_number_author_and_link(self):
         cases = [
-            ("comments", [comment(7, "stranger", body="see https://evil.example/x"), comment(8, "other", "CONTRIBUTOR")],
-             ["outside comment on o/r#7 by stranger, holds a link", "outside comment on o/r#8 by other, holds no link"]),
+            ("comments", [comment(7, "stranger", body="see https://evil.example/x"), comment(8, "other", "CONTRIBUTOR"),
+                          comment(9, "stranger", age=7 - 1 / 1440)],  # a minute inside the 7 days
+             ["outside comment on o/r#7 by stranger, holds a link", "outside comment on o/r#8 by other, holds no link",
+              "outside comment on o/r#9 by stranger, holds no link"]),
             ("issues", [issue(5, "stranger", body="go to WWW.evil.example"), issue(6, "other", title="http://evil.example", body=None)],
              ["outside issue on o/r#5 by stranger, holds a link", "outside issue on o/r#6 by other, holds a link"]),
         ]
@@ -62,8 +64,8 @@ class TestOutsideWarnings(Base):
                 self.assertEqual(expected, self.warn())
 
     def test_the_repos_own_people_older_items_and_pull_requests_are_not_named(self):
-        self.issues = [issue(1, "a", "OWNER"), issue(2, "b", age=8), issue(3, "c", pr=True)]
-        self.comments = [comment(1, "a", "MEMBER"), comment(1, "d", "COLLABORATOR"), comment(2, "b", age=8)]
+        self.issues = [issue(1, "a", "OWNER"), issue(2, "b", age=7 + 1 / 1440), issue(3, "c", pr=True)]  # a minute past the 7 days
+        self.comments = [comment(1, "a", "MEMBER"), comment(1, "d", "COLLABORATOR"), comment(2, "b", age=7 + 1 / 1440)]
         self.assertEqual([], self.warn())
 
     def test_the_warning_holds_no_title_text_link_or_page_address(self):
@@ -117,9 +119,11 @@ class TestOutsideWarnings(Base):
         ends = when(29)
         self.limit = {"limit": "collaborators_only", "expires_at": ends}
         self.assertEqual([f"the comment limit on o/r (collaborators_only) ends on {ends[:10]}"], self.warn())
+        self.limit = {"limit": "collaborators_only", "expires_at": when(30 - 1 / 1440)}  # a minute inside the 30 days
+        self.assertEqual(1, len(self.warn()))
 
     def test_a_later_limit_no_limit_and_a_private_repo_are_quiet(self):
-        self.limit = {"limit": "collaborators_only", "expires_at": when(31)}
+        self.limit = {"limit": "collaborators_only", "expires_at": when(30 + 1 / 1440)}  # a minute past the 30 days
         self.assertEqual([], self.warn())
         self.limit = {}
         self.assertEqual([], self.warn())

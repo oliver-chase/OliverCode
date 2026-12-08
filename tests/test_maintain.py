@@ -315,7 +315,8 @@ class TestBranches(Base):
     def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
-        found = maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)
+        self.assertEqual([], maintain.check_branches(self.cfg, False, now=time.time() + 24 * 3600 - 60))  # a minute short of a day: no problem
+        found = maintain.check_branches(self.cfg, True, now=time.time() + 24 * 3600 + 60)  # a minute past
         self.assertEqual(1, len(found))
         self.assertIn("old", found[0].text)
         self.assertFalse(found[0].fixable)
@@ -338,7 +339,8 @@ class TestBranches(Base):
             local_config.add_standing("maintain-placement", "discard-after-snapshot", "2026-12-03")
             self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # no rule for this kind of branch yet
             local_config.add_standing("maintain-branches", "discard-after-snapshot", "2026-12-03")
-            self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
+            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=time.time() + 14 * 86400 - 60)))  # a minute short of 14 days: kept
+            self.assertEqual([], maintain.check_branches(self.cfg, True, now=time.time() + 14 * 86400 + 60))  # a minute past: discarded
         self.assertEqual(["main"], git(repo, "branch", "--format=%(refname:short)").stdout.split())
         self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/story/7").stdout.strip())
         self.assertEqual(("story/7", "maintain-branches discard-after-snapshot 2026-12-03"), (log.call_args[0][0]["branch"], log.call_args[0][0]["rule"]))
@@ -491,11 +493,13 @@ class TestCleanCloneSuite(unittest.TestCase):
         self.assertEqual((1, 40), (record["exit"], record["tests"]))
 
     def test_health_reads_the_suite_record_by_its_result_age_and_commit(self):
-        old = maintain.suite_record(0, SUITE_PASS)
-        old["at"] -= 3 * 86400
+        old, near = maintain.suite_record(0, SUITE_PASS), maintain.suite_record(0, SUITE_PASS)
+        old["at"] -= 2 * 86400 + 60  # a minute past two days
+        near["at"] -= 2 * 86400 - 60  # a minute inside two days
         cases = (
             ("a failed run", maintain.suite_record(1, SUITE_FAIL), "", (0, 1, 0), ("[FAIL]", "test_maintain, test_policy")),
-            ("a record older than two days", old, "", (0, 1, 0), ("3.0 days ago",)),
+            ("a record a minute past two days", old, "", (0, 1, 0), ("2.0 days ago",)),
+            ("a record a minute inside two days", near, "", (1, 0, 0), ("[OK]",)),
             ("a record for another commit", {**maintain.suite_record(1, SUITE_FAIL), "commit": "a" * 40}, "b" * 40, (0, 0, 1), ("[INFO]", "aaaaaaaa")),
             ("a fresh green record", maintain.suite_record(0, SUITE_PASS), "", (1, 0, 0), ("[OK]",)),
         )
@@ -1219,6 +1223,13 @@ class TestStateFolder(Base):
         maintain_state.check_state(True, self.home, self.LIMITS)  # a marker past MARK_DAYS goes and a fresh one stays
         self.assertFalse(aged.exists())
         self.assertTrue(all(p.exists() for p in kept))
+        near, past = self.home / "marks" / "spend-shown-near", self.home / "marks" / "spend-shown-past"
+        for path, age in ((near, 30 * 86400 - 60), (past, 30 * 86400 + 60)):  # a minute either side of 30 days
+            path.write_text("x")
+            os.utime(path, (time.time() - age,) * 2)
+        maintain_state.check_state(True, self.home, self.LIMITS)
+        self.assertTrue(near.exists())
+        self.assertFalse(past.exists())
 
     def test_a_log_over_its_limit_is_cut_to_its_newest_whole_lines(self):
         log = self.home / "maintenance.log"
@@ -1265,6 +1276,10 @@ class TestStateFolder(Base):
         log.write_text("".join(f"line {n:03d}\n" for n in range(40)))
         self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
         self.assertEqual(360, log.stat().st_size)
+        os.utime(log, (time.time() - 3600 + 60,) * 2)  # a minute short of an hour: a writer may still be at it
+        self.assertEqual([], maintain_state.check_state(True, self.home, self.LIMITS))
+        os.utime(log, (time.time() - 3600 - 60,) * 2)  # a minute past
+        self.assertIn("1 log(s) over 100 bytes", maintain_state.check_state(True, self.home, self.LIMITS)[0].text)
 
     def test_health_fails_over_the_entry_limit_and_passes_under_it(self):
         for n in range(3):
@@ -1382,6 +1397,11 @@ class TestTempSweep(Base):
         self.young(deep / "file")
         self.assertEqual([], maintain_state.sweep_test_leftovers(True, [str(self.tmp)]))
         self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb"], self.names())
+        os.utime(self.folder("olivercode-test-cccccccc"), (self.later - 3 * 86400 + 60,) * 2)  # a minute short of 3 days: stays
+        os.utime(self.folder("olivercode-test-dddddddd"), (self.later - 3 * 86400 - 60,) * 2)  # a minute past: removed
+        [problem] = maintain_state.sweep_test_leftovers(True, [str(self.tmp)])
+        self.assertIn("olivercode-test-dddddddd", problem.text)
+        self.assertEqual(["olivercode-test-aaaaaaaa", "olivercode-test-bbbbbbbb", "olivercode-test-cccccccc"], self.names())
 
     def test_an_entry_just_made_with_an_old_modification_time_stays(self):
         self.clock.stop()

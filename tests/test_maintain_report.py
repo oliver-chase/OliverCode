@@ -269,8 +269,11 @@ class TestTidy(Base):
         self.assertIn("scratch-a", found[0].text)
         self.assertIn("out-b.txt", found[0].text)
         self.assertCountEqual(["keep", "out-new.txt"], [p.name for p in folder.iterdir()])
-        with mock.patch.object(maintain.time, "time", return_value=time.time() + 8 * 86400), mock.patch.object(placement, "work_dir", return_value=work):
-            self.assertIn("a.txt", maintain.stray_worktree_files(self.cfg, True)[0].text)
+        with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 - 60), mock.patch.object(placement, "work_dir", return_value=work):
+            maintain.stray_worktree_files(self.cfg, True)
+            self.assertEqual(["a.txt"], [p.name for p in work.iterdir()])  # a minute short of 7 days: stays
+        with mock.patch.object(maintain.time, "time", return_value=time.time() + 7 * 86400 + 60), mock.patch.object(placement, "work_dir", return_value=work):
+            self.assertIn("a.txt", maintain.stray_worktree_files(self.cfg, True)[0].text)  # a minute past: removed
         self.assertEqual([], list(work.iterdir()))
 
     def test_a_closed_story_whose_commits_are_on_the_engine_branch_is_reclaimed_and_an_open_or_unlanded_one_stays(self):  # #2360
