@@ -26,7 +26,8 @@ OUTPUT_SUFFIXES = {".log", ".out", ".err"}
 SYSTEM_PREFIXES = ("/bin/", "/sbin/", "/usr/", "/dev/", "/tmp/", "/etc/", "/var/", "/opt/", "/private/",
                    "/System/", "/Library/", "/Applications/")
 LAST_RUNS = 3
-PATH = re.compile(r"(?<![\w:./~$-])(~/|/)[A-Za-z0-9_.@+\-/]+")
+# A path in backticks or quotes is read whole (it may hold spaces or accents); a glob or variable inside one is not a path.
+PATH = re.compile(r"(?P<q>[`'\"])(?P<quoted>(?:~/|/)[^\n*?\[\]{}$<]*?)(?P=q)|(?<![\w:./~$-])(?P<bare>(?:~/|/)[A-Za-z0-9_.@+\-/]+)")
 SPACED = re.compile(r" ([A-Za-z0-9_.@+\-][A-Za-z0-9_.@+\-/]*)")
 
 
@@ -52,41 +53,60 @@ def settings() -> dict:
     return load_local().get("schedules", {})
 
 
+def _expanded(raw: str, home: Path) -> str | None:
+    """The full path for raw, or None for nothing, a bare root or home, or a system folder that is not the owner's."""
+    if raw in ("", "~", "/", "~/"):
+        return None
+    path = str(home / raw[2:]) if raw.startswith("~/") else raw
+    if path.startswith(SYSTEM_PREFIXES) and not path.startswith(str(home) + "/"):
+        return None
+    return path
+
+
 def paths_in(text: str, home: Path | None = None) -> list[str]:
-    """Absolute and ~-relative paths named in the text, expanded, in order, without repeats."""
+    """Absolute and ~-relative paths named in the text, expanded, in order, without repeats. A quoted or backticked path is read whole."""
     home = home or Path.home()
     found: list[str] = []
     for m in PATH.finditer(text):
-        raw, end = m.group(0), m.end()
-        # A folder name with a space ("Notes Vault") ends the match early, so extend it across a space
-        # while the longer folder exists on disk.
-        while True:
-            nxt = SPACED.match(text, end)
-            if not nxt:
-                break
-            head = raw + " " + nxt.group(1).split("/")[0]
-            full = str(home / head[2:]) if head.startswith("~/") else head
-            if not os.path.exists(full):
-                break
-            raw, end = raw + " " + nxt.group(1), nxt.end()
-        if text[end:end + 1] in ("*", "<", "{", "$", "["):
-            continue
-        raw = raw.rstrip(".,;:)'\"/")
-        if raw in ("~", "/", "~/"):
-            continue
-        path = str(home / raw[2:]) if raw.startswith("~/") else raw
-        if path.startswith(SYSTEM_PREFIXES) and not path.startswith(str(home) + "/"):
-            continue
-        if path not in found:
+        if m.group("quoted") is not None:
+            raw = m.group("quoted")
+        else:
+            raw, end = m.group("bare"), m.end()
+            # A folder name with a space ("Notes Vault") ends the match early, so extend it across a space
+            # while the longer folder exists on disk.
+            while True:
+                nxt = SPACED.match(text, end)
+                if not nxt:
+                    break
+                head = raw + " " + nxt.group(1).split("/")[0]
+                full = str(home / head[2:]) if head.startswith("~/") else head
+                if not os.path.exists(full):
+                    break
+                raw, end = raw + " " + nxt.group(1), nxt.end()
+            if text[end:end + 1] in ("*", "<", "{", "$", "["):
+                continue
+            raw = raw.rstrip(".,;:)'\"/")
+        path = _expanded(raw, home)
+        if path and path not in found:
             found.append(path)
     return found
 
 
 def _plist_paths(data: dict, home: Path) -> list[str]:
-    values = [str(a) for a in data.get("ProgramArguments", [])]
-    values.append(str(data.get("WorkingDirectory", "")))
-    values += [str(v) for v in data.get("EnvironmentVariables", {}).values()]
-    return [p for v in values for p in paths_in(" " + v, home)]
+    """The paths a launchd job names. An argument, working folder or variable value that starts with / or ~/ is one path, read whole; the rest is scanned. A variable value is split on colons first, as a PATH is."""
+    entries = [str(a) for a in data.get("ProgramArguments", [])]
+    entries.append(str(data.get("WorkingDirectory", "")))
+    for value in data.get("EnvironmentVariables", {}).values():
+        entries += str(value).split(":")
+    found: list[str] = []
+    for e in entries:
+        if e.startswith(("/", "~/")):
+            path = _expanded(e, home)
+            if path:
+                found.append(path)
+        else:
+            found += paths_in(" " + e, home)
+    return found
 
 
 def _ours(label: str, paths: list[str], home: Path, prefixes: tuple[str, ...]) -> bool:

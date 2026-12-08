@@ -54,6 +54,28 @@ class Schedules(unittest.TestCase):
         self.task("notes", f"Run python3 {spaced}/refresh.py each morning.")
         self.assertEqual([f for f in self.check() if "does not exist" in f.text], [])
 
+    def test_a_quoted_path_is_read_whole(self):
+        cases = [("Run `~/Notes (old)/a.py` now.", "Notes (old)/a.py"),
+                 ('Read "~/café menu/b.md" first.', "café menu/b.md"),
+                 ("Open `~/Kiana's Files/c.md` next.", "Kiana's Files/c.md"),
+                 ("Run `~/Notes Vault/scripts/refresh.py` each morning.", "Notes Vault/scripts/refresh.py"),
+                 ("Glob `~/Notes/*.py` here.", None)]
+        for text, rel in cases:
+            with self.subTest(text=text):
+                self.assertEqual(schedules.paths_in(text, self.tmp), [str(self.tmp / rel)] if rel else [])
+
+    def test_launchd_paths_are_read_whole(self):
+        names = ["01 - Skills", "Kiana's Files", "café menu", "Notes (old)", "Q1, 2026", "A & B", "two  spaces",
+                 "Library/Mobile Documents/com~apple~CloudDocs"]
+        for i, name in enumerate(names):
+            (self.tmp / name).mkdir(parents=True)
+            (self.tmp / name / "run.txt").write_text("x\n")
+            self.plist(f"{i}.plist", "co.mine.job", ["/bin/sh", str(self.tmp / name / "run.txt")])
+        self.assertEqual(self.check(prefixes=("co.mine.",)), [])
+        gone = self.tmp / "01 - Skills" / "gone.py"
+        self.plist("gone.plist", "co.mine.gone", ["/bin/sh", str(gone)])
+        self.assertEqual([f.text for f in self.check(prefixes=("co.mine.",))], [f"{gone} does not exist"])
+
     def test_retired_name_fails(self):
         self.task("old", "Read ~/Documents/old-vault and the legacy-flow folder.")
         with mock.patch.object(schedules, "settings", return_value={"retiredNames": ["legacy-flow", "Documents/old-vault"]}):
