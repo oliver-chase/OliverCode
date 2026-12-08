@@ -1053,8 +1053,8 @@ class BuilderCount(unittest.TestCase):
                         mock.patch.object(os, "cpu_count", lambda: self.cores),
                         mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
-                        mock.patch("lib.health_checks._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
-                        mock.patch("lib.health_checks._top_text", lambda: ""),  # no real `top -l 1` run
+                        mock.patch("lib.health_machine._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
+                        mock.patch("lib.health_machine._top_text", lambda: ""),  # no real `top -l 1` run
                         mock.patch.object(cmd_drain.agent_loop, "processes", lambda: []),  # no real ps run
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)
@@ -1130,9 +1130,9 @@ class BuilderCount(unittest.TestCase):
 
     def test_pressure_that_cannot_be_read_counts_as_normal(self):
         for failure in (FileNotFoundError("sysctl"), subprocess.CalledProcessError(1, "sysctl")):
-            with mock.patch("lib.health_checks._sysctl_text", side_effect=failure):
+            with mock.patch("lib.health_machine._sysctl_text", side_effect=failure):
                 self.assertEqual(2, self.allowed(1))
-        with mock.patch("lib.health_checks._sysctl_text", return_value=""):
+        with mock.patch("lib.health_machine._sysctl_text", return_value=""):
             self.assertEqual(2, self.allowed(1))
 
 

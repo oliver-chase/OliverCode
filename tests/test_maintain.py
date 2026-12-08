@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, temp_dir, tree_bytes
-from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, health_machine, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -86,11 +86,11 @@ class TestMemory(Base):
         super().setUp()
         from lib import session_reap
         self.levels = []
-        for patch in (mock.patch.object(health_checks.sys, "platform", "darwin"),
-                      mock.patch.object(health_checks, "_sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.levels.pop(0)}\n"
+        for patch in (mock.patch.object(sys, "platform", "darwin"),
+                      mock.patch.object(health_machine, "_sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.levels.pop(0)}\n"
                                         "vm.swapusage: total = 3072.00M  used = 1024.00M  free = 2048.00M\n"),
-                      mock.patch.object(health_checks, "_top_text", lambda: "PID    MEM\n50    2G\n"),
-                      mock.patch.object(health_checks, "_names_text", lambda: "50 1024 /opt/bin/editor\n"),
+                      mock.patch.object(health_machine, "_top_text", lambda: "PID    MEM\n50    2G\n"),
+                      mock.patch.object(health_machine, "_names_text", lambda: "50 1024 /opt/bin/editor\n"),
                       mock.patch.object(session_reap, "_ps", lambda *args: "50 /opt/bin/editor\n" if args[-1] == "pid=,command=" else "50 1 50 S /opt/bin/editor\n")):
             started(self, patch)
 
@@ -515,7 +515,7 @@ class TestDailyRow(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_LOCAL_CONFIG": str(settings)}),
                       mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_health", "check_suite"))),  # these two run for real: the row holds their results
                       mock.patch.object(maintain.placement, "config"),
-                      mock.patch.object(health_checks, "_sysctl_text", lambda: ""),
+                      mock.patch.object(health_machine, "_sysctl_text", lambda: ""),
                       mock.patch.object(maintain, "run_clean_clone_suite", return_value=record),
                       mock.patch.object(maintain.repo_repair, "check", return_value=[]),
                       mock.patch("lib.cmd_health.command_health", health)):
@@ -1482,7 +1482,7 @@ class TestHealthStep(Base):
     def setUp(self):
         super().setUp()
         for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text"):  # health reads no live process or memory figure
-            started(self, mock.patch.object(health_checks, name, lambda: ""))
+            started(self, mock.patch.object(health_machine, name, lambda: ""))
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
         finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
@@ -1497,7 +1497,7 @@ class TestHealthStep(Base):
         repo = scratch_repo(temp_dir(self) / "widget")
         wt = mock.Mock(path=repo)
         with mock.patch.object(maintain.placement, "worktrees", return_value=[wt]), \
-                mock.patch("lib.health_checks.stale_hook", return_value="hooks.py changed on origin/main"):
+                mock.patch("lib.health_standards.stale_hook", return_value="hooks.py changed on origin/main"):
             problems = maintain.check_worktree_hooks(self.cfg)
         self.assertEqual(1, len(problems))
         self.assertTrue(problems[0].text.startswith(str(repo)))

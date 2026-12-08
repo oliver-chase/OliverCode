@@ -148,8 +148,29 @@ def head_rows(repo):
         return {(kind, where.rsplit(":", 1)[0], detail) for kind, where, detail in sweep(d)}
 
 
+def _source(text, name):
+    """The source of the top-level function or class `name` in `text`, or None."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    return next((ast.get_source_segment(text, n) for n in tree.body
+                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name), None)
+
+
+def moved_from(repo, rel, name):
+    """The other files that held the top-level function or class `name` at HEAD with the source it has in `rel` now: it moved unchanged."""
+    body = _source(read(repo, rel), name)
+    if body is None:
+        return []
+    found = git(repo, "grep", "-lE", rf"^(async[[:space:]]+)?(def|class)[[:space:]]+{name}([^[:alnum:]_]|$)", "HEAD", "--", "*.py")
+    olds = [line.split(":", 1)[1] for line in found.splitlines()]
+    return [o for o in olds if o != rel and _source(git(repo, "show", f"HEAD:{o}"), name) == body]
+
+
 def gate_rows(repo, files):
-    """The rows this commit adds on the files named: not already at HEAD, not accepted."""
+    """The rows this commit adds on the files named: not already at HEAD, not accepted. A function moved unchanged from another file
+    keeps the rows it had there."""
     keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo):
         rel = where.rsplit(":", 1)[0]
@@ -157,11 +178,13 @@ def gate_rows(repo, files):
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
-        if kind in ("unused-def", "test-only", "no-assert") and re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M):
+        olds = moved_from(repo, rel, name) if kind in ("unused-def", "test-only", "unpassed-param", "one-caller") else []
+        if kind in ("unused-def", "test-only", "no-assert") and (olds or re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M)):
             continue
         if kind in ("unpassed-param", "one-caller", "duplicate-test"):
             at_head = head_rows(repo) if at_head is None else at_head
-            if (kind, rel, detail) in at_head:
+            key = detail.split(" called by ")[0]  # a moved caller renames the site, so a one-caller row is matched by its function
+            if (kind, rel, detail) in at_head or any(k == kind and f in olds and d.split(" called by ")[0] == key for k, f, d in at_head):
                 continue
         if kind == "orphan" and head:
             continue

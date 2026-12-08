@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import claude_settings, cmd_ghreplay, cmd_install, health_checks, maintain  # noqa: E402
+from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_checks, health_topology, maintain  # noqa: E402
 from test_launcher_commands import HomeCase, _launch  # noqa: E402
 
 
@@ -21,7 +21,7 @@ class BoardStep(unittest.TestCase):
     """Install gives each registered repo its board once gh is ready, and stops before any board when it is not (#994)."""
 
     def gh(self, code, scopes="'project', 'repo'"):
-        return mock.patch.object(health_checks, "_gh_auth_status", return_value=gh_auth_answer(code, scopes))
+        return mock.patch.object(health_topology, "_gh_auth_status", return_value=gh_auth_answer(code, scopes))
 
     def test_a_signed_out_gh_stops_the_board_step_before_any_repo(self):
         repo = temp_dir(self) / "widget"
@@ -335,7 +335,7 @@ class AutoCompactWindow(unittest.TestCase):
         self.claude.mkdir()
         self.settings = self.claude / "settings.json"
         patches = (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(root / "oc-home"), "OLIVERCODE_LOCAL_CONFIG": str(root / "local.json")}, clear=True),
-                   mock.patch.object(health_checks, "MANAGED_SETTINGS", root / "managed.json"))
+                   mock.patch.object(health_chat, "MANAGED_SETTINGS", root / "managed.json"))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)

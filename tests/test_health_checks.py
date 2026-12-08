@@ -6,6 +6,7 @@ degrade to a skip when that context is missing, and must fail only on a real pro
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -16,7 +17,7 @@ from unittest import mock
 from _support import clean_compact_env, gh_auth_answer, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, gh_budget, health_topology, run_scope  # noqa: E402
+from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
@@ -213,7 +214,7 @@ class GitHubStandards(HealthBase):
         with mock.patch.object(health.subprocess, "run", side_effect=fake_run) as run, \
                 mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=board_error, return_value={}) as read, \
                 mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=list(problems)):
-            gaps = health._github_gaps(self.repo, {"why": stop})
+            gaps = health_standards._github_gaps(self.repo, {"why": stop})
         return gaps, run, read
 
     def test_a_board_that_differs_and_a_kept_branch_each_fail_with_their_fix(self):
@@ -247,19 +248,19 @@ class GitHubStandards(HealthBase):
 
 class PythonVersion(unittest.TestCase):
     def check(self, version):
-        with mock.patch.object(health.shutil, "which", return_value="/x/python3"), \
-                mock.patch.object(health, "python_version", return_value=version):
+        with mock.patch.object(shutil, "which", return_value="/x/python3"), \
+                mock.patch.object(health_topology, "python_version", return_value=version):
             return quiet(health._check_python)
 
     def test_an_old_python_fails_naming_found_minimum_and_fix(self):
         (result, out) = self.check((3, 9))
         self.assertEqual(result, (0, 1, 0))
         self.assertIn("3.9", out)
-        self.assertIn(f"{health.MIN_PYTHON[0]}.{health.MIN_PYTHON[1]}", out)
+        self.assertIn(f"{health_topology.MIN_PYTHON[0]}.{health_topology.MIN_PYTHON[1]}", out)
         self.assertIn(FIX_COMMAND, out)
 
     def test_a_missing_python_fails(self):
-        with mock.patch.object(health.shutil, "which", return_value=None):
+        with mock.patch.object(shutil, "which", return_value=None):
             result, out = quiet(health._check_python)
         self.assertEqual(result, (0, 1, 0))
         self.assertIn(FIX_COMMAND, out)
@@ -313,7 +314,7 @@ class PathCheckout(HealthBase):
         self.claude_md.symlink_to(self.staging / "CLAUDE.md")
 
     def check(self, which_path):
-        with mock.patch.object(health.shutil, "which", return_value=which_path):
+        with mock.patch.object(shutil, "which", return_value=which_path):
             return quiet(health._check_path_checkout, self.claude_md)
 
     def test_path_on_another_checkout_fails_naming_both(self):
@@ -390,7 +391,7 @@ class ManagedHooksOnly(HealthBase):
         self.assertIn("[WARN]", text)
         self.assertIn("ignores", text)
         self.assertIn("managed settings", text)
-        carried = {"allowManagedHooksOnly": True, "hooks": health._claude_settings.merge({}, health._claude_settings.HOOKS_DIR)["hooks"]}
+        carried = {"allowManagedHooksOnly": True, "hooks": health_standards._claude_settings.merge({}, health_standards._claude_settings.HOOKS_DIR)["hooks"]}
         result, text = self.check(self.managed(carried))
         self.assertEqual(((1, 0, 0)), result)
 
@@ -419,7 +420,7 @@ class LongRunningClaude(unittest.TestCase):
     TOP = "PID    MEM\n101    300M\n102    50M\n"
 
     def setUp(self):
-        patch = mock.patch.object(health, "_top_text", lambda: self.TOP)  # no test reads the live machine
+        patch = mock.patch.object(health_machine, "_top_text", lambda: self.TOP)  # no test reads the live machine
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -474,7 +475,7 @@ class MemoryPressure(unittest.TestCase):
         from lib import session_reap
         self.machine = dict(self.MACHINE)
         self.level, self.swap = 2, "2048.00M"
-        for patch in (mock.patch.object(session_reap, "_ps", self.work_ps), mock.patch.object(health, "_pid_path", lambda pid: ""),
+        for patch in (mock.patch.object(session_reap, "_ps", self.work_ps), mock.patch.object(health_machine, "_pid_path", lambda pid: ""),
                       mock.patch("os.kill", side_effect=AssertionError("no process is ended"))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -625,9 +626,9 @@ class StaleWorktreeHook(HealthBase):
 
     def test_a_checkout_without_origin_main_warns_instead_of_ok(self):
         bare = scratch_repo(self.root / "bare-checkout", branch="main")
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health, "OC_ROOT", bare):
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
             self.assertEqual((0, 0, 1), quiet(health._check_worktree_hooks)[0])
-        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health, "OC_ROOT", self.repo):
+        with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
             self.assertEqual((1, 0, 0), quiet(health._check_worktree_hooks)[0])
 
     def test_a_checkout_without_gates_or_without_origin_main_says_nothing(self):
@@ -648,7 +649,7 @@ class WeakenedCommitGate(HealthBase):
         self.repo = scratch_repo(self.root / "app", branch="main")
         hooks = self.repo / ".githooks"
         hooks.mkdir()
-        for name in health.COMMIT_HOOKS:
+        for name in health_standards.COMMIT_HOOKS:
             (hooks / name).write_text(f"#!/bin/sh\n# {name} gate\n")
             (hooks / name).chmod(0o755)
         git(self.repo, "add", "-A")
@@ -709,7 +710,7 @@ class Transcripts(HealthBase):
         self.record = home / health.AUTO_COMPACT_RECORD
         self.record.write_text(json.dumps({"window": 283000, "at": self.SET_AT}))
         for patch in (mock.patch.dict(os.environ, {**clean_compact_env(), "OLIVERCODE_HOME": str(home)}, clear=True),
-                      mock.patch.object(health, "MANAGED_SETTINGS", self.root / "managed.json")):
+                      mock.patch.object(health_chat, "MANAGED_SETTINGS", self.root / "managed.json")):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -817,10 +818,10 @@ class ChatStart(Transcripts):
         self.chat("repeat", self.reply(40_000, "r"), self.reply(40_000, "r"), self.reply(40_000, "r2"))  # one reply, two content lines
         _, out = self.check()
         self.assertIn("1 chat(s) summarized within their first 20 calls", out)
-        calls = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
+        calls = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1) if c[0].stem == "repeat"]
         self.assertEqual(2, len(calls))
-        capped = [c for c in health._chat_calls(self.claude / "projects", self.SET_AT - 1, health.EARLY_CALLS + 1) if c[0].stem == "late"]
-        self.assertEqual(["call"] * (health.EARLY_CALLS + 1), [c[2] for c in capped])
+        capped = [c for c in health_chat._chat_calls(self.claude / "projects", self.SET_AT - 1, health_chat.EARLY_CALLS + 1) if c[0].stem == "late"]
+        self.assertEqual(["call"] * (health_chat.EARLY_CALLS + 1), [c[2] for c in capped])
 
 
 class TestGhVersion(unittest.TestCase):

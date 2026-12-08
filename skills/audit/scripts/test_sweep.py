@@ -96,6 +96,23 @@ class GateTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
         commit(root)
         self.assertEqual([], sweep.gate_rows(root, ["scripts/lib/m.py"]))
+        (root / "scripts/lib/m.py").unlink()
+        (root / "scripts/lib/n.py").write_text("from k import f\nf(1)\nf(2)\n")
+        for body, rows in (("def f(a, b=1):\n    return a\n", []), ("def f(a, b=1):\n    return b\n", [("unpassed-param", "scripts/lib/k.py:1", "f b")])):
+            with self.subTest(body=body):
+                (root / "scripts/lib/k.py").write_text(body)
+                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+                self.assertEqual(rows, sweep.gate_rows(root, ["scripts/lib/k.py"]))
+        root = git_repo({"scripts/lib/m.py": "def solo():\n    pass\n", "scripts/lib/n.py": "from m import solo\n\ndef go():\n    solo()\n"})
+        commit(root)
+        (root / "scripts/lib/m.py").unlink()
+        (root / "scripts/lib/n.py").unlink()
+        (root / "scripts/lib/j.py").write_text("from k import solo\n\n\ndef go():\n    solo()\n")
+        for body, rows in (("def solo():\n    pass\n", []), ("def solo():\n    return 1\n", [("one-caller", "scripts/lib/k.py:1", "solo called by scripts/lib/j.py:go")])):
+            with self.subTest(moved_caller=body):
+                (root / "scripts/lib/k.py").write_text(body)
+                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+                self.assertEqual(rows, [r for r in sweep.gate_rows(root, ["scripts/lib/k.py"]) if r[0] == "one-caller"])
 
     def test_a_test_that_cannot_fail_is_refused_and_a_test_that_can_is_not(self):
         root = git_repo({"tests/test_c.py": "import unittest\n\nclass C(unittest.TestCase):\n"

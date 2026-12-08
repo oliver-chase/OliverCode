@@ -259,7 +259,7 @@ class TestInstallNotice(unittest.TestCase):
                 self.assertEqual([], self.notes())
                 self.write(name, "changed\n")
                 self.assertEqual([self.LINE], self.notes())
-        for name, old, new in (("health_checks.py", "AUTO_COMPACT_WINDOW = 283_000", "AUTO_COMPACT_WINDOW = 300_000"),
+        for name, old, new in (("health_chat.py", "AUTO_COMPACT_WINDOW = 283_000", "AUTO_COMPACT_WINDOW = 300_000"),
                                ("maintain.py", '"Hour": 6,', '"Hour": 7,'),
                                ("cmd_ghreplay.py", 'StartInterval=600', 'StartInterval=900'),
                                ("cmd_ghreplay.py", '"com.olivercode.gh-replay"', '"com.olivercode.replay"')):

@@ -1,0 +1,377 @@
+"""Standards checks: the commit hooks each repo runs and the docs/CONTRACT.md requirements an adopted repo misses.
+
+`health_checks.py` re-exports these names for `cmd_health.py`. Every check returns (passed, failed, skipped) for the launcher's tally.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+from datetime import date
+from pathlib import Path
+from typing import NamedTuple
+
+from lib import claude_settings as _claude_settings
+from lib import gitfiles, repo_gates, repo_state
+from lib.cmd_repo import wanted
+from lib.local_config import OC_ROOT, claude_dir as _claude_dir
+
+
+MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
+
+
+def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[int, int, int]:
+    """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
+
+    Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
+    A user cannot lift the lock, so this is a WARN that names the fix. No managed file, an unreadable
+    one or a lock that is off says nothing.
+    """
+    try:
+        managed = json.loads(managed_path.read_text())
+    except (OSError, ValueError):
+        return 0, 0, 0
+    if not isinstance(managed, dict) or managed.get("allowManagedHooksOnly") is not True:
+        return 0, 0, 0
+    lacking = _claude_settings.missing(managed_path)
+    print("\nManaged hooks lock:")
+    if not lacking:
+        print("  [OK] managed settings lock hooks and carry all OliverCode hooks")
+        return 1, 0, 0
+    print(f"  [WARN] {managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
+          f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
+          "since a user cannot lift the lock")
+    return 0, 0, 1
+
+
+# The sources a worktree's commit hooks are built from. A worktree builds them from its own branch, so they are older than
+# origin/main once main changes any of these after the worktree branched (#902).
+GATE_SOURCES = (".githooks", "core/hooks", "scripts/build-hooks.py", "core/templates/project/pre-commit*",
+                "core/templates/project/pre-push", "core/templates/project/commit-msg")
+
+
+def stale_hook(path: Path, base: str = "origin/main") -> str:
+    """Why a worktree's commit hooks predate `base`, or "" when they are current or the worktree has no gates (#902)."""
+    if not repo_gates.has_gates(path):
+        return ""
+    fork = subprocess.run(["git", "-C", str(path), "merge-base", "HEAD", base], capture_output=True, text=True)
+    if fork.returncode or not fork.stdout.strip():
+        return ""
+    changed = subprocess.run(["git", "-C", str(path), "diff", "--name-only", fork.stdout.strip(), base, "--", *GATE_SOURCES],
+                             capture_output=True, text=True)
+    if changed.returncode or not changed.stdout.strip():
+        return ""
+    return f"{changed.stdout.split()[0]} changed on {base} after this worktree branched"
+
+
+def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
+    """(path, why) for each worktree whose commit hooks predate origin/main (#902)."""
+    return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
+
+
+def stale_hook_text(path, why: str) -> str:
+    """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
+    return (f"{path} runs commit hooks older than origin/main ({why}). Rebase it with "
+            f"`git -C \"{path}\" rebase origin/main`, then run `olivercode worktree fix \"{path}\"`. "
+            "Once it is merged, `olivercode clean --apply` removes it")
+
+
+def _check_worktree_hooks() -> tuple[int, int, int]:
+    """Warn on each linked worktree whose commit hooks predate origin/main, and name it with its fix (#902). It warns because every hook change
+    leaves each older branch behind on a correct machine. A worktree with no gates says nothing."""
+    from lib import placement
+    stale = stale_worktree_hooks(placement.worktrees())
+    print("\nWorktree hooks:")
+    if not stale:
+        if subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "--verify", "-q", "origin/main"], capture_output=True).returncode:
+            # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
+            print("  [WARN] origin/main is not in this checkout, so commit hooks were not compared with it")
+            return 0, 0, 1
+        print("  [OK] every worktree's commit hooks are current with origin/main")
+        return 1, 0, 0
+    for path, why in stale:
+        print(f"  [WARN] {stale_hook_text(path, why)}")
+    return 0, 0, len(stale)
+
+
+COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
+
+
+def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
+    """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
+    different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
+    A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
+    def git_code(*args: str) -> int:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode
+
+    found = []
+    for name in COMMIT_HOOKS:
+        if git_code("cat-file", "-e", f"{ref}:.githooks/{name}"):
+            continue  # ref holds no such hook, so there is nothing to compare
+        paths = [f".githooks/{name}", f"core/templates/project/{name}"]
+        if not os.path.lexists(repo / ".githooks" / name):
+            found.append(f"no {name} in {repo / '.githooks'}, which {ref} holds. Restore it with `git -C \"{repo}\" checkout {ref} -- .githooks/{name}`")
+        elif git_code("diff", "--quiet", "--", *paths) == 1:
+            found.append(f"{name} differs from {ref} by an uncommitted edit. Commit or discard the edit")
+        elif git_code("diff", "--quiet", ref, "HEAD", "--", *paths) == 1:
+            if git_code("merge-base", "--is-ancestor", "HEAD", ref) == 0:
+                found.append(f"{name} differs from {ref}, and this checkout is behind it. Run `git -C \"{repo}\" pull --ff-only`")
+            else:
+                found.append(f"{name} is committed, not on {ref}. Land the commit that holds it")
+    return found
+
+
+def stopped_hook(repo: Path, oc_root: Path = OC_ROOT, private: bool = False, templates: Path | None = None,
+                 drift: list[str] | None = None) -> str:
+    """Why git runs none of the repo's commit gates, or the commit hooks that differ from origin/main, or "" when both are right.
+    A repo that runs its own hooks folder passes. `drift` is hook_drift(repo), passed in when the caller already read it."""
+    if repo_gates.own_hooks_path(repo):
+        return ""
+    if repo.resolve() == oc_root.resolve():
+        # The engine's hooks are symlinks into core/templates, which hook_problems cannot compare, so only the gate is read here.
+        problems = [repo_gates.gate_problem(repo)]
+    else:
+        problems = repo_gates.hook_problems(repo, templates or repo_gates.hook_templates(oc_root), private)
+    return "; ".join([p for p in problems if p] + (hook_drift(repo) if drift is None else drift))
+
+
+def install_linked(oc_root: Path) -> bool:
+    """True when ~/.claude/CLAUDE.md links to this checkout, so install ran on this machine."""
+    claude_md = _claude_dir() / "CLAUDE.md"
+    return claude_md.is_symlink() and claude_md.resolve() == (oc_root / "CLAUDE.md").resolve()
+
+
+# Each credential path git must ignore, with the .gitignore pattern the fix adds for it.
+IGNORE_SAMPLES = {".env.local": ".env.local", ".env": ".env", "credentials.pem": "*.pem", "private.key": "*.key", ".secrets/token": ".secrets/*"}
+EXCEPTION_LINE = re.compile(r"^- (?P<id>[a-z-]+): (?P<reason>\S.*?)\.? Expires (?P<expires>\d{4}-\d{2}-\d{2})\s*$")
+
+
+def contract_exceptions(repo: Path) -> dict[str, str]:
+    """The reason and date, by requirement id, of each exception under "Contract exceptions" in the repo's docs/repo-structure-contract.md
+    whose date has not passed. An unreadable or expired entry grants nothing."""
+    try:
+        text = (repo / "docs" / "repo-structure-contract.md").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return {}
+    section = re.search(r"^#+ Contract exceptions\s*\n(.*?)(?=^#+ |\Z)", text, re.S | re.M)
+    granted = {}
+    for line in section.group(1).splitlines() if section else []:
+        match = EXCEPTION_LINE.match(line)
+        if not match:
+            continue
+        try:
+            expires = date.fromisoformat(match["expires"])
+        except ValueError:
+            continue
+        if expires >= date.today():
+            granted[match["id"]] = f"{match['reason']} (expires {expires})"
+    return granted
+
+
+class Gap(NamedTuple):
+    requirement: str
+    why: str
+    fix: str
+    paths: tuple[str, ...]  # the repo's files that miss the requirement
+    needs: tuple[str, ...] = ()  # managed-files: OliverCode's source of each path. ignore: the patterns .gitignore lacks
+    warn: bool = False  # a skipped check (origin unreachable): printed as WARN, passes nothing and files no repair story
+
+
+CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts", ".tsx", ".sh", ".swift", ".go", ".rs", ".rb", ".java", ".kt")
+TEST_NAME = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.(test|spec)\.[a-z]+$|_(test|spec)\.[a-z]+$|Tests?\.(java|kt)$")
+
+
+def _tests_gap(repo: Path) -> Gap | None:
+    """The gap when a repo with code tracks no test file (#1833, the check conform ran before #1286)."""
+    tracked = gitfiles.tracked_files(repo)
+    if any(f.endswith(CODE_SUFFIXES) and not TEST_NAME.search(f) for f in tracked) and not any(TEST_NAME.search(f) for f in tracked):
+        return Gap("tests", "the repo has code and no tracked test file", f"add a test for the code that matters most to {repo.name}", ())
+    return None
+
+
+def _branches_gap(repo: Path) -> Gap | None:
+    """One gap naming each origin branch besides its default, and whether clean --apply may delete it. When origin cannot be read the
+    check is skipped, a warning and not a pass (#1833, the check conform ran before #1286)."""
+    from lib import placement
+    listing = gitfiles.run(repo, "ls-remote", "--symref", "origin", timeout=60)  # one round trip answers the default branch and the heads
+    if listing.returncode:
+        return Gap("branches", "origin cannot be reached, so the branch check is skipped",
+                   f"git -C {shlex.quote(str(repo))} ls-remote --symref origin", (), warn=True)
+    default = next((line.split()[1].removeprefix("refs/heads/") for line in listing.stdout.splitlines() if line.startswith("ref: ")), "main")
+    others = []
+    for line in listing.stdout.splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/heads/")
+        if not ref.startswith("refs/heads/") or name == default:
+            continue
+        if gitfiles.run(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
+            state = "not safe to delete: its merge state is unknown here"
+        elif not placement.held_by_default(repo, sha, f"origin/{default}"):
+            state = f"not safe to delete: it has commits not on {default}"
+        elif placement.prunable_remote(repo, name):
+            state = f"safe to delete: its changes are on {default}"
+        else:
+            state = f"not safe to delete: its changes are on {default}, and clean keeps it"
+        others.append(f"{name} ({state})")
+    if not others:
+        return None
+    return Gap("branches", f"origin has branches besides {default}: " + "; ".join(others),
+               "olivercode clean --apply deletes the story/* and refresh-* branches whose changes are on the default branch, with no open pull request; delete the rest with git push origin --delete <branch>", ())
+
+
+def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
+    """One Gap for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
+    from lib import agent_loop, policy
+
+    gaps = []
+    quoted = shlex.quote(str(repo))
+    bootstrap = f"olivercode bootstrap {quoted}"
+    # Only the repo's own .gitignore counts: this machine's excludes file is switched off, and -v names the file that matched.
+    done = gitfiles.run(repo, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "-v", "--no-index", *IGNORE_SAMPLES, timeout=15)
+    ignored = set()
+    for row in done.stdout.splitlines():
+        match, sample = row.split("\t", 1)
+        source, _, pattern = match.split(":", 2)
+        if Path(source).name == ".gitignore" and not pattern.startswith("!"):  # not .git/info/exclude, and not a re-include
+            ignored.add(sample)
+    missing = [sample for sample in IGNORE_SAMPLES if sample not in ignored]
+    if done.returncode in (0, 1) and missing:  # any other code means git could not answer
+        lacking = tuple(IGNORE_SAMPLES[sample] for sample in missing)
+        patterns = " ".join(shlex.quote(pattern) for pattern in lacking)
+        gaps.append(Gap("ignore", f"git does not ignore {', '.join(missing)}",
+                        f"printf '%s\\n' '' {patterns} >> {shlex.quote(str(repo / '.gitignore'))}", (".gitignore",), lacking))
+    command = agent_loop.validation_command(repo)
+    claude = repo / "CLAUDE.md"
+    if command is None:
+        gaps.append(Gap("validation", "it has no validation command", bootstrap, ("scripts/validate.sh",)))
+    else:
+        run = " ".join(command)
+        if not claude.is_file() or run.removeprefix("bash ") not in claude.read_text(encoding="utf-8", errors="ignore"):
+            line = shlex.quote(f"Run `{run}` before every commit.")
+            gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
+    manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
+    changed = [(entry["target"], entry["source"]) for entry in manifest["templatedFiles"]
+               if entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
+               and wanted(repo, entry)  # a file the repo cannot use is not asked for
+               and not ((repo / entry["target"]).is_file() and (repo / entry["target"]).read_bytes() == (oc_root / entry["source"]).read_bytes())]
+    if changed:
+        targets, sources = zip(*changed)
+        gaps.append(Gap("managed-files", f"missing or changed: {', '.join(targets)}", bootstrap, targets, sources))
+    if not (repo / policy.POLICY_FILE).is_file():
+        gaps.append(Gap("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}",
+                        (policy.POLICY_FILE,)))
+    gaps += [gap for gap in (_tests_gap(repo), _branches_gap(repo)) if gap]
+    return gaps
+
+
+def _read_github(stop: dict, requirement: str, read) -> Gap | None:
+    """What `read()` finds for one requirement, or a skipped Gap once GitHub is on hold or a read has failed (#1834). The first
+    failure sets stop["why"], so no later GitHub read is made in the run."""
+    if not stop["why"]:
+        try:
+            return read()
+        except (OSError, ValueError, KeyError, SystemExit, subprocess.SubprocessError) as exc:
+            from lib import gh_budget
+            if gh_budget.is_limit(str(exc)):  # a rate limit holds later calls too, so the hold is recorded (#1886)
+                gh_budget.note_limit(who="health", resources=gh_budget.limit_resources("gh", str(exc)))
+            stop["why"] = f"the GitHub read failed ({exc})"
+    return Gap(requirement, f"{stop['why']}, so the check is skipped", "run olivercode health again once GitHub answers", (), warn=True)
+
+
+def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
+    """The board and delete-on-merge gaps of one repo, each read from GitHub now (#1834). It only reads: the owner changes a board
+    with `olivercode backlog-setup` and a setting with the command the gap names, and no repair story is filed for either."""
+    from lib import backlog_setup
+    from lib.local_config import backlog_config, has_backlog_config
+
+    def board() -> Gap | None:
+        config = backlog_config(repo)
+        kanban = backlog_setup.kanban
+        problems = kanban.check_baseline(kanban.read_fields_from_gh(config), kanban.load_baseline())
+        if not problems:
+            return None
+        return Gap("board", "; ".join(problems), f"olivercode backlog-setup {shlex.quote(str(repo))} --apply", ())
+
+    def merge(owner: str, name: str) -> Gap | None:
+        done = subprocess.run(["gh", "api", f"repos/{owner}/{name}", "--jq", ".delete_branch_on_merge"],
+                              capture_output=True, text=True, timeout=30)
+        if done.returncode or done.stdout.strip() not in ("true", "false"):
+            raise ValueError(done.stderr.strip() or "gh api gave no setting")
+        if done.stdout.strip() == "true":
+            return None
+        return Gap("delete-on-merge", "GitHub keeps the branch of a merged pull request", f"gh repo edit {owner}/{name} --delete-branch-on-merge", ())
+
+    gaps = []
+    if has_backlog_config(repo):
+        gaps.append(_read_github(stop, "board", board))
+    origin = backlog_setup.origin_owner_name(repo)
+    if origin:
+        gaps.append(_read_github(stop, "delete-on-merge", lambda: merge(*origin)))
+    return [gap for gap in gaps if gap is not None]
+
+
+def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int, int]:
+    """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
+
+    An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
+    information line. OliverCode itself is checked for stopped hooks (#1286). A recorded exception that has not expired prints
+    as an exception. Only the files a repo holds now are read, so no past commit or story counts, and no repo is changed.
+    """
+    from lib import cmd_fleet, cmd_repo, gh_budget, placement
+    from lib.backlog_setup import origin_owner_name
+
+    print("\nRepo standards (docs/CONTRACT.md):")
+    linked = install_linked(oc_root)
+    passed = failed = 0
+    skipped = int(not linked)
+    if not linked:
+        print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
+    github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
+    templates = repo_gates.hook_templates(oc_root) if linked else None
+    listed = {path.resolve() for path in private.values()}
+    found = [(path.name, path) for path in cmd_fleet._repos_under_root(oc_root)
+             if path.resolve() not in listed and not placement.is_worktree(path)]
+    for name, path in [(oc_root.name, oc_root), *private.items(), *found]:
+        engine = path.resolve() == oc_root.resolve()
+        if not (path / ".git").exists() or (engine and not linked):
+            continue
+        if not engine:
+            if placement.belongs_to_other_device(name, repo_state.origin(path)):
+                continue
+            if not (path / "QUALITY_BASELINE.md").is_file():
+                print(f"  [INFO] {name}: no QUALITY_BASELINE.md, so it has not adopted the standards and nothing is checked")
+                continue
+            if repo_state.skipped(name, path):
+                continue
+        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root) + _github_gaps(path, github)]
+        if linked:
+            # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one. Drift is read once
+            # and shared, and the public result is reused unless GitHub says the repo is private.
+            drift = hook_drift(path)
+            is_private = not engine and path.resolve() in listed
+            why = None if engine or is_private else stopped_hook(path, oc_root, False, templates, drift)
+            if why:
+                is_private = cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"
+            if why is None or is_private:
+                why = stopped_hook(path, oc_root, is_private, templates, drift)
+            if why:
+                fix = repo_gates.fix_command(path) if engine else f"olivercode sync-hooks {shlex.quote(str(path))} --commit --story N"
+                # Git runs the files on disk, so current hooks that are only uncommitted still run every gate. A hook that differs
+                # from origin/main is never current: it fails (#1753).
+                current = not engine and not repo_gates.hook_problems(path, templates, is_private, committed=False) and not drift
+                gaps.append(("hooks", why, fix, current))
+        granted = contract_exceptions(path)
+        for requirement, why, fix, warn in gaps:
+            if requirement in granted:
+                print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
+                continue
+            print(f"  [{'WARN' if warn else 'FAIL'}] {name}: {requirement}: {why}. Fix: {fix}")
+            skipped += warn
+            failed += not warn
+        passed += not gaps
+    if passed and not failed:
+        print(f"  [OK] {passed} repo(s) miss no standard that health checks")
+    return passed, failed, skipped

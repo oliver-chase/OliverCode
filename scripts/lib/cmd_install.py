@@ -137,7 +137,7 @@ def _read_record(claude_dir: Path) -> dict | None:
 # shortcut: only these files and definitions count as install code, with the hook registrations in claude_settings; add one when install sets up something from it
 SETUP_FILES = ("scripts/lib/cmd_install.py", "scripts/lib/claude_settings.py", "scripts/lib/launcher.py", "scripts/lib/launchd.py")
 # Files that change for other reasons too, so only the definitions install writes from count: the compaction window and the scheduled jobs.
-SETUP_DEFINITIONS = {"scripts/lib/health_checks.py": ("AUTO_COMPACT_KEY", "AUTO_COMPACT_WINDOW"),
+SETUP_DEFINITIONS = {"scripts/lib/health_chat.py": ("AUTO_COMPACT_KEY", "AUTO_COMPACT_WINDOW"),
                      "scripts/lib/maintain.py": ("LABEL", "plist"),
                      "scripts/lib/cmd_ghreplay.py": ("LABEL", "plist")}
 

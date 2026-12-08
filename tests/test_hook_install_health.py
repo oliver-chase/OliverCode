@@ -17,7 +17,7 @@ TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
-from lib import health_checks, placement  # noqa: E402
+from lib import health_checks, health_machine, health_standards, launchd, placement  # noqa: E402
 
 
 class TestHookProblems(unittest.TestCase):
@@ -135,14 +135,14 @@ class TestSessionNotesForStoppedGates(unittest.TestCase):
         (repo / "QUALITY_BASELINE.md").write_text("adopted\n")
         git(repo, "config", "--unset", "core.hooksPath")
         with mock.patch.object(health_checks, "OC_ROOT", REPO_ROOT), \
-                mock.patch.object(health_checks, "install_linked", return_value=True), \
-                mock.patch.object(health_checks.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
+                mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards.repo_gates, "hook_templates", wraps=repo_gates.hook_templates) as built:
             _, out = quiet(health_checks._check_standards, REPO_ROOT, {"notes": repo, "more": repo, "third": repo})
         self.assertEqual(1, built.call_count)
         self.assertEqual(3, out.count(": hooks: core.hooksPath is unset"))
         self.assertIn("[FAIL] notes: hooks:", out)
         self.assertIn(f"Fix: olivercode sync-hooks {repo} --commit --story N", out)
-        with mock.patch.object(health_checks, "install_linked", return_value=False):
+        with mock.patch.object(health_standards, "install_linked", return_value=False):
             _, out = quiet(health_checks._check_standards, REPO_ROOT, {"notes": repo})
         self.assertIn("[WARN] install has not linked this checkout", out)
         self.assertNotIn(": hooks:", out)
@@ -174,8 +174,8 @@ class TestRepoStandards(unittest.TestCase):
         self.root = root
         config = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
         # These tests name file standards only. The board and delete-on-merge reads have their own tests (#1834), so GitHub is not read here.
-        for patcher in (mock.patch.object(health_checks, "install_linked", return_value=True),
-                        mock.patch.object(health_checks, "_github_gaps", return_value=[]),
+        for patcher in (mock.patch.object(health_standards, "install_linked", return_value=True),
+                        mock.patch.object(health_standards, "_github_gaps", return_value=[]),
                         mock.patch.object(placement, "config", return_value=config)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -202,7 +202,7 @@ class TestRepoStandards(unittest.TestCase):
 
     def test_each_gap_gets_one_line_with_the_repo_the_requirement_and_the_fix(self):
         self.break_all()
-        with mock.patch.object(health_checks, "hook_drift", wraps=health_checks.hook_drift) as drift:
+        with mock.patch.object(health_standards, "hook_drift", wraps=health_checks.hook_drift) as drift:
             result, out = self.check()
         self.assertEqual(1, sum(c.args[0].resolve() == self.repo.resolve() for c in drift.call_args_list))  # read once for the repo (#2384)
         found = self.lines(out)
@@ -294,8 +294,8 @@ class TestMissingJobs(unittest.TestCase):
 
     def run_with(self, loaded):
         for patcher in (mock.patch.object(cmd_install, "real_home", return_value=True),
-                        mock.patch.object(health_checks, "install_linked", return_value=True),
-                        mock.patch.object(health_checks.launchd, "loaded", side_effect=lambda label: label in loaded),
+                        mock.patch.object(health_machine, "install_linked", return_value=True),
+                        mock.patch.object(launchd, "loaded", side_effect=lambda label: label in loaded),
                         mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": ""})):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -318,6 +318,6 @@ class TestMissingJobs(unittest.TestCase):
         session_check = self.run_with({"com.olivercode.gh-replay", "com.olivercode.maintain"})
         self.assertEqual([], session_check.job_notes())
         self.assertEqual(((0, 0, 0), ""), quiet(health_checks._check_scheduled_jobs, temp_dir(self)))
-        with mock.patch.object(cmd_install, "real_home", return_value=False), mock.patch.object(health_checks.launchd, "loaded") as asked:
+        with mock.patch.object(cmd_install, "real_home", return_value=False), mock.patch.object(launchd, "loaded") as asked:
             self.assertEqual([], session_check.job_notes())
         asked.assert_not_called()
