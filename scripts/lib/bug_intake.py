@@ -24,6 +24,7 @@ MAX_READS = 3
 LOG_LINES = 40  # the end of a failing CI job's log, which is where the failure is
 CRASH = re.compile(r"^(Drain blocked: (the worker crashed|the landing queue crashed|The model finished, but nothing checked)|Close refused:)")
 OWN_CRASH = re.compile(r"^Drain blocked: the (worker|landing queue) crashed")  # the runner's own code raised
+LANDING = re.compile(r"^Landing refused: ([a-z][a-z-]+)$")  # a landing the gate refused, by its RESULT kind
 CAUSE = re.compile(r"^\W*(?:Proposed fix|Root cause):\**\s*(.+)$", re.M)  # the cause a reader states, in a slowdown or a bug line
 STORY_ASK = ("a line `Title: <short title>`, "
              "then `**As the owner**, I want ..., so that ...`, a gherkin block in which every scenario has a Given, a When and a Then line, in that order, "
@@ -66,10 +67,20 @@ def read_seen() -> dict:
 
 
 def run_candidates(rows: list[dict], repo: str = "") -> list[dict]:
-    """Stopped rows of the run log that a crash, a fatal stop or a refused close wrote, for REPO's drain when it is named. A failed test, a cap, a held review, a policy stop and the usage limit never match."""
-    return [{"sig": signature("drain", r["reason"]), "at": r.get("at", ""), "branch": "", "own": bool(OWN_CRASH.match(r["reason"])),
-             "text": f"A drain stopped story {r.get('story')}: {public_text(r['reason'], 500)}"}
-            for r in rows if (not repo or r.get("repo") == repo) and r.get("stage") == "stopped" and CRASH.match(str(r.get("reason") or ""))]
+    """Stopped rows of the run log that a crash, a fatal stop or a refused close wrote, for REPO's drain when it is named. A failed test, a cap, a held review, a policy stop and the usage limit never match.
+    Three or more different stories stopped by one landing refusal kind are one candidate for that kind. Its gate is OliverCode's code, so it is the maintainer's."""
+    stopped = [r for r in rows if (not repo or r.get("repo") == repo) and r.get("stage") == "stopped"]
+    kinds: dict[str, dict] = {}
+    for r in stopped:
+        if m := LANDING.match(str(r.get("reason") or "")):
+            kinds.setdefault(m.group(1), {})[r.get("story")] = r  # the story's latest refusal of each kind
+    crashes = [{"sig": signature("drain", r["reason"]), "at": r.get("at", ""), "branch": "", "own": bool(OWN_CRASH.match(r["reason"])),
+                "text": f"A drain stopped story {r.get('story')}: {public_text(r['reason'], 500)}"}
+               for r in stopped if CRASH.match(str(r.get("reason") or ""))]
+    refusals = [{"sig": signature("landing", k), "at": max(r.get("at", "") for r in s.values()), "branch": "", "own": True,
+                 "text": f"{len(s)} stories stopped with the landing refused for RESULT {k}:\n" + "\n".join(f"- {n}: {public_text(r['reason'], 500)}" for n, r in s.items())}
+                for k, s in kinds.items() if len(s) >= 3]
+    return crashes + refusals
 
 
 def hook_candidates(repo: str = "") -> list[dict]:

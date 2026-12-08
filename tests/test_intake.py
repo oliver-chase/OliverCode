@@ -308,11 +308,16 @@ class TestBugIntake(unittest.TestCase):
         self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
         self.assertEqual([], self.bodies)
 
-    def test_only_a_crash_a_fatal_stop_or_a_refused_close_is_a_candidate(self):
+    def test_a_crash_a_fatal_stop_or_a_refused_close_is_a_candidate_and_three_stories_refused_for_one_kind_are_one(self):
         rows = [{"stage": "stopped", "reason": r} for r in ("Drain blocked: the worker crashed with ValueError()", "Drain blocked: the landing queue crashed with x.",
                                                             "Close refused: no commit", "Drain blocked: The model finished, but nothing checked the result.")]
         rows += [{"stage": "stopped", "reason": r} for r in ("Drain stopped: the story spent its ceiling", "Held by the fresh reader", "tests failed", "usage limit")]
         self.assertEqual(4, len(bug_intake.run_candidates(rows)))
+        refused = [{"story": f"story-{n}", "stage": "stopped", "reason": "Landing refused: weakened-test", "at": "2999-01-01T00:00:00Z"} for n in (1, 2, 3)]
+        self.assertEqual(4, len(bug_intake.run_candidates(rows + refused[:2])))  # two stories are not a pattern
+        found = bug_intake.run_candidates(rows + refused)
+        self.assertEqual(5, len(found))
+        self.assertIn("- story-3: Landing refused: weakened-test", found[-1]["text"])
 
     def test_candidates_that_differ_in_hex_numbers_or_worktree_paths_share_a_signature(self):
         a = intake.signature("drain", "crash 12 at /x/_worktrees/oc-1/f.py in deadbeef01")
