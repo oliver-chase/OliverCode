@@ -70,6 +70,7 @@ def named_blockers(body: str, slug: str) -> set[int]:
             for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
+PINS = re.compile(r"^\W*Pins behavior:(.*)$", re.I | re.M)
 
 
 def read_entry(word: str) -> str:
@@ -99,14 +100,19 @@ def files_area(body: str) -> list[str]:
     return _listed(AREA, body)
 
 
+def named_tests(line: re.Pattern, body: str) -> list[str]:
+    """The `file::test` names on every line `line` matches in a story body (REMOVES, CUTS or PINS), or [] when it has none."""
+    return [t for found in line.findall(body or "") for t in _tokens(found) if "::" in t]
+
+
 def removed_tests(body: str) -> list[str]:
-    """The `file::test` names on the story's `Removes tests:` lines, the tests it removes by design, or [] when it has none."""
-    return [t for line in REMOVES.findall(body or "") for t in _tokens(line) if "::" in t]
+    """The `file::test` names on the story's `Removes tests:` lines, the tests it removes by design."""
+    return named_tests(REMOVES, body)
 
 
 def removed_assertions(body: str) -> list[str]:
-    """The `file::test` names on the story's `Removes assertions:` lines, or [] when it has none."""
-    return [t for line in CUTS.findall(body or "") for t in _tokens(line) if "::" in t]
+    """The `file::test` names on the story's `Removes assertions:` lines."""
+    return named_tests(CUTS, body)
 
 
 def folders(area: list[str], root) -> list[str]:

@@ -224,7 +224,7 @@ class DrainCase(Patched):
         self.assertEqual([1], io.released)
 
     def test_a_story_in_a_batch_fails_its_own_landing_and_only_it_returns_to_ready(self):  # #1317, #1515
-        for result in ("validate-failed", "cut-grew", "unplanned-file"):  # #2426, #2444: each stop gets one retry
+        for result in ("validate-failed", "cut-grew", "unplanned-file", "unproven-test"):  # #2426, #2444, #2446: each stop gets one retry
             with self.subTest(result):
                 io = FakeIo([issue(1), issue(2)], cap=2)
                 real_land = io.land

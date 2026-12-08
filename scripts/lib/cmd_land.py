@@ -2,7 +2,7 @@
 
 It squashes a branch of several commits into one whose message is the first commit's title and the story number, adds that number to a lone commit that names no story, rebases that on origin/main, so a merge of main on the branch keeps its resolution, runs the repo's validation up to twice unless a passing run already recorded the same tree, pushes the landing branch and retries up to four times when main moves. After a push it fast-forwards the main
 checkout when that is clean and prints how far behind an edited or diverged one is. The log is ~/.olivercode/land/land-REPO-N.log (under OLIVERCODE_HOME when set) and ends
-with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files), `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits add more lines than they remove), `RESULT unplanned-file` (an added file no Creates line names, other than the test file of a created module), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
+with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files), `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits add more lines than they remove), `RESULT unplanned-file` (an added file no Creates line names, other than the test file of a created module), `RESULT unproven-test` (an added test that passes on the base, unless a `Pins behavior: file::test` line names it), `RESULT push-failed` (the push failed while main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten minutes while main moves and each rebase is clean). A second land for a story that is already running refuses.
 A commit that changes a file outside its story's Files area lands and the story gets a comment naming the files; a commit that adds a skip or `|| true` to a test, or removes assertions without removing code, ends with `RESULT weakened-test`, except a signal guard in a stop function, skips rewritten as one name and skips moved with a deleted test file into a new one and an assertion moved into an existing test file the commit edits; a story that cannot be read over REST ends with `RESULT scope-unchecked`.
 A story's `Removes tests: file::test` line lets that test go when the commit deletes it whole and the Files area lists its file; the log and a story comment name it. A `Removes assertions: file::test` line lets the first assertion the commit cuts from that test go when the test stays and the Files area lists its file; a second cut, or a file the area omits, refuses.
 A pushed story whose body has a section headed `After landing` or `Machine step` gets one open owner-queue line naming the step, and the land prints and logs it, unless the section starts with `Nothing`.
@@ -64,7 +64,7 @@ STEP_HEAD = r"(?:After landing|Machine step)\b"
 AFTER_LANDING = re.compile(
     rf"^[ \t]*(?:#{{1,6}}[ \t]*\**{STEP_HEAD}[^\n]*|\*\*{STEP_HEAD}[^\n]*?(?:\*\*|$))(.*?)"
     rf"(?=^[ \t]*(?:#{{1,6}}[ \t]|\*\*{STEP_HEAD}|\*\*[^*\n]+\*\*[ \t:\r]*$)"
-    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Related):"
+    r"|^[ \t*]*(?:Epic|Blocked by|Priority|Size|Work type|Existing coverage checked|Fit|Repeatable|Left out|Files area|Removes tests|Removes assertions|Renames|Creates|Pins behavior|Related):"
     r"|\Z)", re.I | re.M | re.S)
 
 
@@ -885,6 +885,53 @@ def weakening(wt: Path, since: str, body: str) -> tuple[str, list[str]]:
     return f"Refused: this commit weakens a test, so nothing landed: {'; '.join(found)}." if found else "", gone
 
 
+def _bodies(source: str) -> dict[str, str]:
+    """{name: its stripped lines below the def line} of each test function in a Python file, so a moved or renamed test keeps its body."""
+    lines, found = source.split("\n"), {}
+    for name, (first, last) in (_test_functions(source) or {}).items():
+        if name.split("::")[-1].startswith("test"):
+            held = [line.strip() for line in lines[first - 1:last]]
+            found[name] = "\n".join(held[next((i for i, line in enumerate(held) if re.match(r"(?:async\s+)?def\b", line)), 0) + 1:])
+    return found
+
+
+def unproven(wt: Path, since: str, body: str) -> str:
+    """The refusal of a commit that adds a test that passes on `since`, or "". A test a `Pins behavior: file::test` line names guards behavior that
+    already worked, and one whose body a changed test file held on the base has moved, so neither runs (#2446).
+    shortcut: each test runs alone as `python3 -m unittest` from its folder, as smoke_runner runs it; upgrade when a repo's tests need another runner."""
+    pins = {tuple(t.split("::", 1)) for t in intake.named_tests(intake.PINS, body)}
+    changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
+    tests = [(s, p) for s, p in changed if COLLECTED.search(p)]
+    old = {p: _bodies(gitfiles.run(wt, "show", f"{since}:{p}").stdout) for s, p in tests if s != "A"}
+    was = {text for bodies in old.values() for text in bodies.values()}
+    new = {p: gitfiles.run(wt, "show", f"HEAD:{p}").stdout for s, p in tests if s != "D"}
+    added = [(p, name) for p, source in new.items() for name, text in _bodies(source).items() if name not in old.get(p, {}) and text not in was
+             and not any(f == p and (n == name or name.endswith(f"::{n}")) for f, n in pins)]
+    if not added:
+        return ""
+    passing = []
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp, "base")
+        if gitfiles.run(wt, "worktree", "add", "-q", "--detach", str(base), since).returncode:
+            return f"Refused: the base {since} could not be checked out to run the added tests on, so nothing landed."
+        try:
+            link_venv(_main_checkout(wt) or wt, base)
+            for p, name in added:
+                (base / p).parent.mkdir(parents=True, exist_ok=True)
+                (base / p).write_text(new[p], encoding="utf-8")
+                try:
+                    run = subprocess.run(["python3", "-m", "unittest", "-b", f"{Path(p).stem}.{name.replace('::', '.')}"],
+                                         cwd=(base / p).parent, capture_output=True, timeout=agent_loop.VALIDATE_TIMEOUT)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if run.returncode == 0:
+                    passing.append(f"{p}::{name}")
+        finally:
+            gitfiles.run(wt, "worktree", "remove", "--force", str(base))
+    return (f"Refused: {', '.join(passing)} passes on the code before this commit, so it tests no change and nothing landed. Make it fail on the "
+            "old code, or name it on a Pins behavior line when it guards behavior that already worked.") if passing else ""
+
+
 CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M)
 
 
@@ -955,6 +1002,10 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
         if extra:
             log.write(extra + "\n")
             raise _Stop("unplanned-file")
+        weak = unproven(wt, f"origin/{base}", body)
+        if weak:
+            log.write(weak + "\n")
+            raise _Stop("unproven-test")
         if gone:
             names = ", ".join(gone)
             log.write(f"Removed tests that story #{story} names: {names}.\n")
