@@ -7,17 +7,76 @@ import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from _support import REPO_ROOT, temp_dir  # noqa: E402
 import _drain_case  # noqa: E402  its fake drain and the helpers of the judging tests
-from _drain_case import OWNER_ASK, RETRY, SettleIo, issue, judgement, reads, said  # noqa: E402
+from _drain_case import FakeIo, issue, reads, said  # noqa: E402
 from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude Code and its reply
 from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_owner, settle_stopped  # noqa: E402
+
+
+class SettleIo(FakeIo):
+    """A FakeIo as settle_stopped reads it: each story's comments, which the judgement joins, and the queued card writes it asks to send."""
+
+    def __init__(self, issues):
+        super().__init__(issues)
+        self.agent, self.notes, self.sent = "headsdown", {}, 0
+
+    def own_comments(self, n):
+        return list(self.notes.get(n, [])), ""
+
+    def comment(self, n, body):
+        super().comment(n, body)
+        self.notes.setdefault(n, []).append(said(body)[0])
+
+    def send_cards(self):
+        self.sent += 1
+
+def judgement(verdict="leave", recommend="Split the story.", reason="It is too wide.", **lines):
+    text = "\n".join([f"VERDICT: {verdict}", f"RECOMMENDED: {recommend}", f"REASON: {reason}", *(f"{k.upper()}: {v}" for k, v in lines.items())])
+    return {"verdict": "findings", "text": text}
+
+OWNER_ASK = judgement("owner", "Buy the licence.", category="spending", question="May the run buy the licence?")
+
+RETRY = judgement("retry", "Build it again.", "Its blocker landed.", changed="#9 landed after the stop.")
+
+
+class SettleStoppedCase(unittest.TestCase):
+    """#1655: the fake reviewer, the settle pass and the owner queue that the stopped-story tests share, with a home of their own."""
+
+    def setUp(self):
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
+        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
+        mock.patch.dict(agent_loop.STORY_SLUG).start()
+        self.addCleanup(mock.patch.stopall)
+        self.repo = {"name": "r", "slug": "o/r"}
+        self.record = {"start": time.time() - 60, "repos": [self.repo]}
+        self.asked, self.replies, self.said = [], {}, []
+        self.stamps = 0
+
+    def stop(self, n, reason="Drain stopped: Stuck: rounds 1 and 2 failed validation the same way.", **row):
+        self.stamps += 1
+        at = datetime.fromtimestamp(time.time() - 30 + self.stamps, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+        agent_loop.append_run_log({"story": f"story-{n}", "repo": "r", "slug": "o/r", "stage": "stopped", "at": at, "reason": reason, **row})
+
+    def review(self, task, cwd, session, tail, **kw):
+        self.asked.append((session, task, tail, kw))
+        reply = self.replies.get(session, judgement())
+        return reply() if callable(reply) else reply
+
+    def settle(self, io, may=True):
+        return settle_stopped.settle(self.record, self.repo, io, lambda: may, review=self.review, say=self.said.append)
+
+    def queued(self):
+        return [i for i in cmd_owner.items() if i["status"] == "open"]
 
 
 OLD_BODY = """**As the owner**, I want the thing to print its name, so that I can tell it ran.
@@ -51,10 +110,10 @@ def rewrite(body=NEW_BODY):
 
 
 def second_opinion(verdict="agree", reason="It asks no less.", **lines):
-    return _drain_case.judgement(verdict, "", reason, **lines)
+    return judgement(verdict, "", reason, **lines)
 
 
-class RewriteIo(_drain_case.SettleIo):
+class RewriteIo(SettleIo):
     """A SettleIo whose REST write replaces a story's body, as a fresh row, which each read of GitHub gives."""
 
     refuse = False
@@ -79,7 +138,7 @@ class RewriteIo(_drain_case.SettleIo):
 class TestRewrite(unittest.TestCase):
     """#1657: a rewrite is checked by a second fake reviewer and applied."""
 
-    setUp, stop, review, settle, queued = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle", "queued"))
+    setUp, stop, review, settle, queued = (vars(SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle", "queued"))
 
     def judge(self, io, *replies, may=True):
         """Stop story 1 and judge it, with the replies in the order the reviewers are asked. A callable reply runs when it is asked."""
@@ -176,6 +235,7 @@ class TestRewrite(unittest.TestCase):
                 self.assertEqual([], self.judge(io, rewrite(), second_opinion(verdict, "It buys a licence.", category="spending")))
                 self.assertKept(io)
                 self.assertEqual(1, len(self.queued()))
+                self.assertIn("(spending)", self.queued()[0]["step"])
         for added in ("release", "permission", "spending", "deleting", "public change", "account change", "write outside the repos in scope"):
             self.assertIn(added, settle_stopped.CHECK_BRIEF)
         self.assertIn("names five code files at most", settle_stopped.JUDGE_BRIEF)
@@ -259,12 +319,12 @@ class TestRewrite(unittest.TestCase):
 class TestSplit(unittest.TestCase):
     """#2042: a stop that reports items done keeps its finished part and files the rest as stories of at most 20 scenarios, and no reviewer starts for it."""
 
-    setUp, stop, review, settle = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle"))
+    setUp, stop, review, settle = (vars(SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "settle"))
 
     def test_a_stop_reporting_items_done_is_split_and_a_stop_with_none_done_is_judged_as_before(self):
         scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
         body = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n", scenarios)
-        io = _drain_case.SettleIo([_drain_case.issue(1, body, status="Backlog"), _drain_case.issue(2, status="Backlog"), _drain_case.issue(3, OLD_BODY, status="Backlog")])
+        io = SettleIo([_drain_case.issue(1, body, status="Backlog"), _drain_case.issue(2, status="Backlog"), _drain_case.issue(3, OLD_BODY, status="Backlog")])
         self.stop(1, reason="Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done, then it ran out of turns.")
         self.stop(2, reason="Drain stopped: 0 of 50 items done, and the rounds failed.")
         self.stop(3, reason="Drain stopped: 1 of 1 items done, and nothing is left.")
@@ -360,7 +420,7 @@ class TestGoalCheck(unittest.TestCase):
         self.assertEqual("unknown", self.check()["verdict"])
 
 
-class GroomIo(_drain_case.SettleIo):
+class GroomIo(SettleIo):
     """A board for a groom: a PATCH edits the story it names, and `gh` answers each closed story's state reason."""
 
     def __init__(self, *issues):
@@ -558,20 +618,20 @@ class TestGroom(unittest.TestCase):
 class TestOneMoreJudgement(unittest.TestCase):
     """#1659: with no run in progress, the answer's own command has the stopped story judged once more."""
 
-    setUp, stop, review, queued = (vars(_drain_case.SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "queued"))
+    setUp, stop, review, queued = (vars(SettleStoppedCase)[name] for name in ("setUp", "stop", "review", "queued"))
 
     def settle(self, io_):
         return settle_stopped.settle(self.record, self.repo, io_, lambda *_: True, review=self.review, say=lambda _: None)
 
     def test_the_answered_story_is_judged_once_more_with_the_answer_and_goes_back_to_ready(self):
-        io_ = _drain_case.SettleIo([_drain_case.issue(1, "Do it.", status="Backlog"), _drain_case.issue(2, status="Backlog")])
+        io_ = SettleIo([_drain_case.issue(1, "Do it.", status="Backlog"), _drain_case.issue(2, status="Backlog")])
         self.stop(1, f"{settle_stopped.cmd_drain.POLICY}: a gate.")
         self.stop(2)
         cmd_owner.add("drain", "Story #1 waits on you: a gate", extra={"key": "policy-stop:o/r#1", "story": 1})
         self.settle(io_)
         question = next(i for i in self.queued() if i["key"] == "settle:o/r#1")
         del self.asked[:]
-        self.replies["story-1"] = _drain_case.RETRY
+        self.replies["story-1"] = RETRY
         said = []
         judge = functools.partial(settle_stopped.judge_answer, say=said.append)
         real = functools.partial(settle_stopped.settle, review=self.review)
@@ -587,7 +647,7 @@ class TestOneMoreJudgement(unittest.TestCase):
         self.assertEqual(["Judged #1 in o/r: retry."], said)
 
     def test_an_answer_about_a_repo_oliver_code_may_not_write_in_is_not_judged_and_one_line_says_why(self):  # #1744
-        io_ = _drain_case.SettleIo([_drain_case.issue(1, status="Backlog")])
+        io_ = SettleIo([_drain_case.issue(1, status="Backlog")])
         io_.write_refusal = lambda: "this account cannot push to o/r"
         said = []
         with mock.patch.object(settle_stopped.cmd_drain, "Io", return_value=io_), \
@@ -597,20 +657,20 @@ class TestOneMoreJudgement(unittest.TestCase):
         self.assertEqual(([], 0, []), (io_.comments, io_.sent, self.asked))
 
     def test_a_run_judges_an_answer_once(self):
-        io_ = _drain_case.SettleIo([_drain_case.issue(1, status="Backlog")])
+        io_ = SettleIo([_drain_case.issue(1, status="Backlog")])
         self.stop(1)
-        self.replies["story-1"] = _drain_case.OWNER_ASK
+        self.replies["story-1"] = OWNER_ASK
         self.settle(io_)
         with mock.patch.object(settle_stopped, "judge_answer"):
             answer(self.queued()[0])
-        self.replies["story-1"] = _drain_case.judgement()
+        self.replies["story-1"] = judgement()
         self.settle(io_)
         self.settle(io_)
         self.assertEqual(2, len(self.asked))
         self.assertEqual("leave", self.repo["judgements"]["1"]["outcome"])
 
 
-class SettleStopped(_drain_case.SettleStoppedCase):
+class SettleStopped(SettleStoppedCase):
     """#1655: a second reviewer judges the stories a heads down run's drains stopped, with a fake reviewer and the owner queue in a home of its own."""
 
     def assertUntouched(self, io):

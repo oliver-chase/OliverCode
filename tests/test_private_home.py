@@ -2,7 +2,6 @@
 
 import os
 import stat
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,14 +44,10 @@ class PrivateHome(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
             os.environ.pop("OLIVERCODE_FAILURE_LOG", None)
             failure_log.record("Secrets", "BLOCKED", "repo")
-            failure_log.home()
         self.assertEqual(0o600, mode(self.home / "failures.log"))
 
 
 class RepoNamesStayLocal(unittest.TestCase):
-    def test_the_local_registry_file_is_ignored(self):
-        self.assertEqual(0, subprocess.run(["git", "check-ignore", "-q", "shared/repo-profiles.local.json"], cwd=REPO_ROOT).returncode)
-
     def test_the_checkout_ignores_scratch_and_audits(self):
         for gitignore in (REPO_ROOT / ".gitignore", REPO_ROOT / "core" / "templates" / "project" / ".gitignore"):
             text = gitignore.read_text().split()

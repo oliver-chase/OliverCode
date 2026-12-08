@@ -1,21 +1,15 @@
-"""The fakes and helpers the drain tests share: the fake drain (FakeIo), the settle fakes (SettleIo, judgement) and the stopped-story fixture (SettleStoppedCase)."""
+"""The fake drain (FakeIo) and the helpers the drain tests share."""
 
 import json
-import os
 import subprocess
 import sys
 import threading
-import time
-import unittest
-from datetime import datetime
 from pathlib import Path
-from unittest import mock
-from zoneinfo import ZoneInfo
 
-from _support import REPO_ROOT, temp_dir
+from _support import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_owner, settle_stopped  # noqa: E402
+from lib import cmd_drain  # noqa: E402
 
 
 OWN = {"author_association": "OWNER"}
@@ -156,59 +150,3 @@ class FakeIo:
     def policy_stop(self, n, wt): return self.stops.get(n)
     def read_report(self, i, wt, report): return self.verdict
     def queue_owner(self, n, stop): self.owner.append((n, stop))
-
-class SettleIo(FakeIo):
-    """A FakeIo as settle_stopped reads it: each story's comments, which the judgement joins, and the queued card writes it asks to send."""
-
-    def __init__(self, issues):
-        super().__init__(issues)
-        self.agent, self.notes, self.sent = "headsdown", {}, 0
-
-    def own_comments(self, n):
-        return list(self.notes.get(n, [])), ""
-
-    def comment(self, n, body):
-        super().comment(n, body)
-        self.notes.setdefault(n, []).append(said(body)[0])
-
-    def send_cards(self):
-        self.sent += 1
-
-def judgement(verdict="leave", recommend="Split the story.", reason="It is too wide.", **lines):
-    text = "\n".join([f"VERDICT: {verdict}", f"RECOMMENDED: {recommend}", f"REASON: {reason}", *(f"{k.upper()}: {v}" for k, v in lines.items())])
-    return {"verdict": "findings", "text": text}
-
-OWNER_ASK = judgement("owner", "Buy the licence.", category="spending", question="May the run buy the licence?")
-
-RETRY = judgement("retry", "Build it again.", "Its blocker landed.", changed="#9 landed after the stop.")
-
-
-class SettleStoppedCase(unittest.TestCase):
-    """#1655: the fake reviewer, the settle pass and the owner queue that the stopped-story tests share, with a home of their own."""
-
-    def setUp(self):
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
-        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
-        self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
-        mock.patch.dict(agent_loop.STORY_SLUG).start()
-        self.addCleanup(mock.patch.stopall)
-        self.repo = {"name": "r", "slug": "o/r"}
-        self.record = {"start": time.time() - 60, "repos": [self.repo]}
-        self.asked, self.replies, self.said = [], {}, []
-        self.stamps = 0
-
-    def stop(self, n, reason="Drain stopped: Stuck: rounds 1 and 2 failed validation the same way.", **row):
-        self.stamps += 1
-        at = datetime.fromtimestamp(time.time() - 30 + self.stamps, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
-        agent_loop.append_run_log({"story": f"story-{n}", "repo": "r", "slug": "o/r", "stage": "stopped", "at": at, "reason": reason, **row})
-
-    def review(self, task, cwd, session, tail, **kw):
-        self.asked.append((session, task, tail, kw))
-        reply = self.replies.get(session, judgement())
-        return reply() if callable(reply) else reply
-
-    def settle(self, io, may=True):
-        return settle_stopped.settle(self.record, self.repo, io, lambda: may, review=self.review, say=self.said.append)
-
-    def queued(self):
-        return [i for i in cmd_owner.items() if i["status"] == "open"]

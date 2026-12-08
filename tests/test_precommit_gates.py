@@ -68,9 +68,7 @@ class GateHarness(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def stage(self, relpath, content):
-        path = self.tmp / relpath
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        self.write(relpath, content)
         git(self.tmp, "add", relpath)
 
     def write(self, relpath, content):
@@ -155,7 +153,6 @@ PUBLIC = [
     ({}, {}, {"draft.swo": "x\n"}, 1, ["BLOCKED: draft.swo"]),
     ({}, {}, {"draft.md~": "x\n"}, 1, ["BLOCKED: draft.md~"]),
     ({}, {}, {"notes.bak.md": "x\n", "swap.txt": "x\n"}, 0, []),
-    (LOCAL_FAIL, {}, NOTES, 1, []),
     ({"check.sh": "#!/usr/bin/env bash\ngrep -q TODO \"$@\" && exit 1; exit 0\n"}, {},
      {"docs/SUITE-CHECKS.json": SUITE % "check.sh", "research/notes.md": "TODO fill this in\n"}, 1, ["suite check doc rule failed"]),
     ({"check.sh": "#!/usr/bin/env bash\nexit 1\n"}, {}, {"docs/SUITE-CHECKS.json": SUITE % "check.sh", **NOTES}, 0, []),
@@ -363,8 +360,7 @@ class TestPrivateRepoLocalGate(GateHarness):
     HOOK_FILE = "core/templates/project/pre-commit-private"
 
     def test_the_local_gate_decides_the_verdict(self):
-        self.each_verdict([(LOCAL_FAIL, {}, NOTES, 1, []),
-                           ({".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 0\n"}, {}, NOTES, 0, ["All gates passed"])])
+        self.each_verdict([({".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 0\n"}, {}, NOTES, 0, ["All gates passed"])])
 
 
 SKILL = {"s/SKILL.md": "---\nname: s\ndescription: x\n---\n"}

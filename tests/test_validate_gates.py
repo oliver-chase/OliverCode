@@ -1,6 +1,7 @@
 """Validation throughput (#757): the parallel gate runner, the per-run timeout and retry, and the smoke runner (scripts/lib/validate_gates.py, smoke_runner.py)."""
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -14,6 +15,10 @@ from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import smoke_runner  # noqa: E402
 import validate_gates  # noqa: E402
+
+
+PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
+FAILING = PASSING.replace("assertTrue(True)", "fail('planted failure')")
 
 
 def run(gates, **kw):
@@ -197,6 +202,32 @@ class SmokeRunner(unittest.TestCase):
         smoke_runner.save_timings({"kept": 3.0})
         self.assertEqual({"kept": 3.0}, smoke_runner.load_timings())
 
+    def test_named_files_run_alone_and_keep_the_other_timings(self):
+        repo, home = temp_dir(self), temp_dir(self)
+        for name, text in (("shared.py", ""), ("tests/test_a.py", "import shared\n" + PASSING), ("tests/test_unnamed.py", FAILING),
+                           ("more/test_b.py", FAILING)):
+            (repo / name).parent.mkdir(exist_ok=True)
+            (repo / name).write_text(text, encoding="utf-8")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}):
+            smoke_runner.save_timings({"test_unnamed": 5.0}, repo)
+            timings = smoke_runner.timings_file(repo)
+
+        def runner(*named):
+            return subprocess.run([sys.executable, smoke_runner.__file__, str(repo), *named], capture_output=True, text=True,
+                                  env=git_env(OLIVERCODE_HOME=str(home)))
+
+        done = runner("tests/test_a.py")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual({"test_a", "test_unnamed"}, set(json.loads(timings.read_text())))
+        done = runner("tests/test_a.py", "more/test_b.py")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("planted failure", done.stdout)
+        self.assertIn("Ran 2 tests across 2 modules, 1 failed: more-test_b", done.stdout)
+        for path in ("tests/test_missing.py", "shared.py"):
+            with self.subTest(path):
+                done = runner("tests/test_a.py", path)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(f"No test module found in {repo / path}\n", done.stdout)
 
 
 def taken(mine):
@@ -211,7 +242,6 @@ def other_runner(case, count):
         mine = block.__enter__()
     case.addCleanup(block.__exit__, None, None, None)
     return mine
-
 
 class JobsFollowMemoryAndSharing(unittest.TestCase):
     """#1639: one runner starts no more test processes than the cores, the available memory and the other runners leave."""
