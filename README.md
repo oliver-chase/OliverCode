@@ -16,7 +16,7 @@ Commit gates refuse secrets, personal data and any change not tied to a story. T
 
 ## Install and use
 
-Clone the public repository, or fork it on GitHub and clone your fork. OliverCode runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer and `gh`.
+Clone the public repository, or fork it on GitHub and clone your fork. OliverCode runs on macOS and Linux with `git`, `bash`, `python3` 3.12 or newer, `gh` and the Claude Code CLI (`claude`), signed in.
 
 ```bash
 mkdir -p ~/Developer/Repos && cd ~/Developer/Repos
@@ -59,7 +59,6 @@ This table lists every command by its job. `--help` gives the arguments. `mainta
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
 | [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Map of each folder and the tests that guard it |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Review marker for the GitHub Project backlog |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |
 | [`skills/INDEX.md`](skills/INDEX.md) | Skill catalog |
 
