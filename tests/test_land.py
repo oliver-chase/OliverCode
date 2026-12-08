@@ -1600,8 +1600,8 @@ class TestStoryReads(Base):
         story = {"body": "Work type: Story.\nSize goal: at most 5 lines", "labels": []}
         for issues, goal in (([story], None), ([story, {"body": "Work type: Epic\nSize goal: at most 66,000 lines", "labels": []}], 66000),
                              ([{"body": "Size goal: at most 7 lines", "labels": [{"name": "epic"}]}], 7)):
-            with self.subTest(goal=goal), mock.patch.object(cmd_land.open_issues, "fetch", return_value=issues):
-                self.assertEqual(goal, cmd_land._size_goal("o/r"))
+            with self.subTest(goal=goal):
+                self.assertEqual(goal, cmd_land._size_goal(issues))
 
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
@@ -1751,7 +1751,7 @@ class PromoteBase(Base):
                   mock.patch.object(cmd_land, "_story_slug", return_value="o/r"),
                   mock.patch.object(cmd_land.open_issues, "fetch", side_effect=lambda slug: self.open),
                   mock.patch.object(cmd_land, "_unread", side_effect=lambda wt: self.unread),
-                  mock.patch.object(cmd_land, "_size_goal", side_effect=lambda slug: self.goal),
+                  mock.patch.object(cmd_land, "_size_goal", side_effect=lambda issues: self.goal),
                   mock.patch.object(cmd_land, "_rehearse_upgrade", side_effect=lambda *a: self.rehearsal(*a)),
                   mock.patch.object(cmd_land.subprocess, "run", side_effect=run)):
             p.start(); self.addCleanup(p.stop)
@@ -1784,6 +1784,8 @@ class TestPromote(PromoteBase):
         self.assertEqual(["Story 5 (#5)", "Story 6 (#6)"], git(self.main, "log", "--reverse", "--format=%s", "-2", "origin/main").stdout.splitlines())
         self.assertEqual(["repos/o/r/issues/5/labels", "repos/o/r/issues/6/labels"], self.labels)
         self.assertEqual([stg], self.runs)  # one validation, and none of main
+        self.assertEqual(1, cmd_land.open_issues.fetch.call_count)  # one read serves the P0 check and the size goal (#2472)
+        cmd_land._size_goal.assert_called_once_with(self.open)
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
         self.assertIn("2 stories carry on-main.", out)
         self.assertFalse(self.queue().exists())
@@ -1846,14 +1848,16 @@ class TestPromote(PromoteBase):
         self.assertIn("unit is in_progress", out)
         self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
-    def test_an_open_p0_refuses_and_names_it(self):  # #2184
+    def test_an_open_p0_refuses_and_names_it(self):  # #2184; a failed read refuses too (#2472)
         main = self.sha("origin/main")
-        self.open = [{"number": 8, "body": "Priority: P1"}, {"number": 9, "body": "Priority: P0"}]
-        code, out = self.promote()
-        self.assertEqual(1, code)
-        self.assertIn("(#9)", out)
-        self.assertNotIn("#8", out)
-        self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
+        for issues, said in (([{"number": 8, "body": "Priority: P1"}, {"number": 9, "body": "Priority: P0"}], "(#9)"), (None, "open stories could not be read")):
+            with self.subTest(said=said):
+                self.open = issues
+                code, out = self.promote()
+                self.assertEqual(1, code)
+                self.assertIn(said, out)
+                self.assertNotIn("#8", out)
+                self.assertEqual((main, [], []), (self.sha("origin/main"), self.runs, self.labels))
 
     def test_failed_validation_changes_nothing(self):
         main, staging = self.sha("origin/main"), self.sha("origin/staging")
@@ -1872,7 +1876,10 @@ class TestPromote(PromoteBase):
         self.assertEqual(([stg], main, []), (self.runs, self.sha("origin/main"), self.labels))
 
     def test_promote_reports_audit_coverage_and_size_against_the_goal(self):  # #2089
-        main = self.sha("origin/main")
+        (self.main / "tests").mkdir(exist_ok=True)
+        (self.main / "tests" / "test_a.py").write_text("x\n" * 5)  # promote leaves test lines out of its count, as limits check does (#2472)
+        git(self.main, "add", "."); git(self.main, "commit", "-q", "-m", "A test"); git(self.main, "push", "-q", "origin", "stg:staging")
+        main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
         for unread, goal, code, said in ((3, None, 1, "3 files changed since the audit read them"), (0, 0, 1, "lines, over the epic's goal of 0"),
                                          (None, None, 1, "the audit ledger could not be read"),
                                          (0, 10**6, 0, "within the epic's goal of 1000000")):  # the last row moves main, so it runs last
@@ -1881,6 +1888,7 @@ class TestPromote(PromoteBase):
                 got, out = self.promote()
                 self.assertEqual(code, got, out)
                 self.assertIn(said, out)
+                self.assertIn(f"hold {lines} lines" if unread == 0 else said, out)
                 if code:
                     self.assertEqual(main, self.sha("origin/main"))
                     self.assertIn({3: "audit_ledger.py --pending", 0: "lines"}.get(unread, "nothing was promoted"), out)

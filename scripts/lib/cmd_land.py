@@ -30,7 +30,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, usage_sessions, validated
+from lib import agent_loop, backlog_setup, bug_speed, cmd_owner, failure_log, gh_budget, intake, limits, local_config, maintain, open_issues, repo_gates, repo_state, run_lock, run_scope, usage_sessions, validated
 from lib.validate_gates import PROGRESS  # the lines that also print on the terminal while a land validates (#776)
 from lib.limits import TEST_FILE
 from lib.local_config import OC_ROOT
@@ -1237,9 +1237,8 @@ def _ci_refusal(slug: str, sha: str) -> str:
     return "" if runs else f"Refused: CI has no check on {sha[:8]}, so nothing was promoted."
 
 
-def _p0_refusal(slug: str) -> str:
-    """The refusal naming every open P0 story, or when the open stories cannot be read, else ""."""
-    issues = open_issues.fetch(slug) if slug else None
+def _p0_refusal(issues: list | None) -> str:
+    """The refusal naming every open P0 story, or when the open stories could not be read (None), else ""."""
     if issues is None:
         return "Refused: the open stories could not be read, so nothing was promoted."
     p0 = [f"#{i['number']}" for i in issues if open_issues.priority(i) == "P0"]
@@ -1256,24 +1255,22 @@ def _unread(wt: Path) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _size_goal(slug: str) -> int | None:
+def _size_goal(issues: list) -> int | None:
     """The line limit in an open epic's `Size goal: at most N lines`, else None. An epic carries the epic label or a `Work type: Epic` line (#2456)."""
-    epics = [i.get("body") or "" for i in (open_issues.fetch(slug) if slug else None) or []
+    epics = [i.get("body") or "" for i in issues
              if re.search(r"Work type:\s*Epic\b", i.get("body") or "") or any((l.get("name") if isinstance(l, dict) else l) == "epic" for l in i.get("labels") or [])]
     m = re.search(r"Size goal:\s*at most ([\d,]+) lines", "\n".join(epics))
     return int(m.group(1).replace(",", "")) if m else None
 
 
-def _size_refusal(wt: Path, slug: str) -> str:
+def _size_refusal(wt: Path, issues: list) -> str:
     """The refusal when the audit has not read every changed file or the tracked lines pass the open epic's goal, else a line with both figures."""
     unread = _unread(wt)
     if unread is None:
         return "Refused: the audit ledger could not be read, so nothing was promoted."
     if unread:
         return f"Refused: {unread} files changed since the audit read them, so nothing was promoted. List them: python3 skills/audit/scripts/audit_ledger.py --pending"
-    names = gitfiles.run(wt, "ls-files", "-z").stdout.split("\0")
-    lines = sum((wt / n).read_bytes().count(b"\n") for n in names if n and (wt / n).is_file())
-    goal = _size_goal(slug)
+    lines, goal = limits.line_totals(wt)[0], _size_goal(issues)
     if goal is not None and lines > goal:
         return f"Refused: the tracked files hold {lines} lines, over the epic's goal of {goal}, so nothing was promoted."
     return f"No file is unread since it changed, and the tracked files hold {lines} lines" + (f", within the epic's goal of {goal}." if goal is not None else ".")
@@ -1302,7 +1299,8 @@ def promote(repo: Path) -> int:
         print(f"origin/{staging} holds nothing that origin/{main} lacks, so nothing was promoted.")
         return 0
     head = gitfiles.run(repo, "rev-parse", f"origin/{staging}").stdout.strip()
-    why = _p0_refusal(slug) or _ci_refusal(slug, head)
+    issues = open_issues.fetch(slug) if slug else None  # one read serves the P0 check and the size goal (#2472)
+    why = _p0_refusal(issues) or _ci_refusal(slug, head)
     if why:
         print(why)
         return 1
@@ -1314,7 +1312,7 @@ def promote(repo: Path) -> int:
                 print("Refused: a worktree for the promotion could not be made.")
                 return 1
             link_venv(repo, wt)
-            audited = _size_refusal(wt, slug)
+            audited = _size_refusal(wt, issues)
             print(audited)
             if audited.startswith("Refused"):
                 return 1

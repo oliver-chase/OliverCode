@@ -18,14 +18,16 @@ TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spe
 USAGE = "Usage: olivercode limits check [--root DIR]"
 
 
-def tracked_lines(root: Path) -> dict[str, int]:
-    """Path to line count of every text file at HEAD, test files included. The limits file and the generated changelog are left out: they are not the weight."""
+def line_totals(root: Path) -> tuple[int, int]:
+    """The text lines at HEAD outside test files, then the test lines: the count limits check prints and promote's size gate measures (#2472).
+    The limits file and the generated changelog are left out: they are not the weight."""
     counts: dict[str, int] = {}
     for row in gitfiles.out(root, "grep", "-I", "-c", "", "HEAD", timeout=120).splitlines():
         path, _, n = row[len("HEAD:"):].rpartition(":")
         if n.isdigit() and path not in (LIMITS_FILE, "CHANGELOG.md"):
             counts[path] = int(n)
-    return counts
+    tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
+    return sum(counts.values()) - tests, tests
 
 
 def read_limits(root: Path) -> dict:
@@ -39,10 +41,9 @@ def read_limits(root: Path) -> dict:
 
 def check(root: Path) -> list[str]:
     """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total. Nothing here fails a commit or a land."""
-    counts, cap = tracked_lines(root), read_limits(root).get("limit")
+    (total, tests), cap = line_totals(root), read_limits(root).get("limit")
     cap = cap if isinstance(cap, int) else None  # the ceiling: None when the file is missing or has no number
-    tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
-    total, test_line = sum(counts.values()) - tests, f"Test files hold {tests} lines, which are not in that count."
+    test_line = f"Test files hold {tests} lines, which are not in that count."
     if cap is None:
         return [f"The repo holds {total} tracked lines and {LIMITS_FILE} has no readable ceiling.", test_line]
     line = f"The repo holds {total} tracked lines against a ceiling of {cap}."
