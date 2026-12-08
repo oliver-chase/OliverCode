@@ -157,7 +157,7 @@ def command_health(daily_run: bool = False) -> int:
     else:
         t.warn(f"OliverCode has no permission policy, so no command or path is limited. Run `olivercode policy init {OC_ROOT}` for the default")
     within, text = context_budget.report()  # a session in ~/Desktop/Claude: no repo CLAUDE.md is loaded (#1495)
-    t.ok(text.splitlines()[0]) if within else t.fail(text.splitlines()[0])
+    t.ok(text.splitlines()[0]) if within else t.fail(text)  # a failure names the largest files and the trim
 
     # Topology. The gates cover what goes INTO a commit; these cover whether the
     # pieces are still wired together and recoverable. See health_checks.py for the

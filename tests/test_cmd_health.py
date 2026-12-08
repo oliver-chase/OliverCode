@@ -1,4 +1,4 @@
-"""cmd_health: the spent-worktree line `olivercode health` prints, the skill-placement drift check and the tally it sums into."""
+"""cmd_health: the spent-worktree line `olivercode health` prints, the context-budget line, the skill-placement drift check and the tally it sums into."""
 
 import contextlib
 import io
@@ -11,7 +11,30 @@ from _fleet_case import ScratchHome
 from _support import REPO_ROOT, quiet
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_health, placement  # noqa: E402
+from lib import cmd_health, context_budget, placement  # noqa: E402
+
+
+class BudgetLine(ScratchHome):
+    def health(self, within, text):
+        still = ("_check_remotes_resolve", "_check_long_claude", "_check_pressure", "_check_temp_folder")  # live machine readings
+        with mock.patch.object(cmd_health, "_claude_dir", lambda: self.home / ".claude"), \
+                mock.patch.object(context_budget, "report", return_value=(within, text)), \
+                mock.patch.multiple(cmd_health, **{name: mock.Mock(return_value=(0, 0, 0)) for name in still}):
+            return quiet(cmd_health.command_health)[1]
+
+    def test_a_failed_budget_prints_the_whole_report_and_a_pass_only_its_first_line(self):
+        over = (f"Over budget: a session loads 500 words, 50 past the recorded 450. Largest files:\n"
+                f"   300 words  {self.home}/VOICE.md\n"
+                f"Trim the growth, or raise the record in {self.home}/context-words.json with the reason on the story.")
+        with self.subTest("failed"):
+            out = self.health(False, over)
+            self.assertIn("[FAIL] Over budget", out)
+            self.assertIn(f"{self.home}/VOICE.md", out)
+            self.assertIn("Trim the growth", out)
+        with self.subTest("passed"):
+            out = self.health(True, "A session loads 500 words, within the recorded 500.\n   300 words  /x/VOICE.md")
+            self.assertIn("[OK] A session loads 500 words, within the recorded 500.", out)
+            self.assertNotIn("/x/VOICE.md", out)
 
 
 class SpentWorktrees(unittest.TestCase):
