@@ -328,11 +328,6 @@ def epic_of(where: Path, root: Path, gh=gh_api, *, asked: dict) -> tuple[str, in
     return slug, int(epic), state
 
 
-def run_rows() -> list[dict]:
-    """The run log's JSON object rows, oldest first. A half-written line is skipped."""
-    return agent_loop.run_log_rows()
-
-
 def runner(row: dict) -> str:
     """Who wrote a run-log row: "drain" when the row has no runner field."""
     return row.get("runner") or "drain"

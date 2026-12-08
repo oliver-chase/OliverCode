@@ -92,7 +92,7 @@ def spend_line(data: dict) -> str:
     shown = f"spend-shown-{day}"
     if not interactive_session(data) or not from_owner(str(data.get("prompt") or "")) or (marks / shown).exists():
         return ""
-    from lib import intake, local_config, usage_sessions
+    from lib import agent_loop, intake, local_config, usage_sessions
     try:
         state = json.loads((marks / "spend-day.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -107,7 +107,7 @@ def spend_line(data: dict) -> str:
         builds = set((marks / "build-sessions").read_text(encoding="utf-8").split())
     except OSError:
         builds = set()
-    builds |= {row.get("session") for row in intake.run_rows() if intake.runner(row) == "drain"}
+    builds |= {row.get("session") for row in agent_loop.run_log_rows() if intake.runner(row) == "drain"}
     built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
     try:
         mark_path(shown).touch(exist_ok=False)

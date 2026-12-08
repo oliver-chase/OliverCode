@@ -106,7 +106,7 @@ class TestHeadsDown(HeadsDownCase):
         io = FakeDrains()
         io.open_stories = lambda repo: ([{"number": 7}], "")
         rows = [{"story": "story-7", "stage": "stopped", "runner": "drain", "slug": "o/a", "at": "2999-01-01T00:00:00", "reason": "Landing refused: weakened-test"}]
-        with mock.patch.object(cmd_headsdown.settle_stopped.intake, "run_rows", return_value=rows), \
+        with mock.patch.object(cmd_headsdown.settle_stopped.agent_loop, "run_log_rows", return_value=rows), \
                 mock.patch.object(cmd_headsdown.settle_stopped.intake, "runner", return_value="drain"):
             record = self.run_it(io, repos=self.repos[:1])
         self.assertTrue(record["why"].startswith("Stopped, not done"))

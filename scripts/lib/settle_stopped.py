@@ -111,7 +111,7 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     """The stopped rows a drain wrote for each story of the repo since the run started, oldest first, by story number.
     shortcut: a `dispatch` of a story during the run writes the same rows and counts too; tell them apart once a row names its run."""
     found: dict[int, list[dict]] = {}
-    for row in intake.run_rows():
+    for row in agent_loop.run_log_rows():
         story = re.fullmatch(r"story-(\d+)", str(row.get("story")))
         if (story and row.get("stage") == "stopped" and intake.runner(row) == "drain" and cmd_status._epoch(row.get("at")) >= int(since)
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):

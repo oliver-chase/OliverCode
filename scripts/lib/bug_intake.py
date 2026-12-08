@@ -12,7 +12,7 @@ from lib import agent_loop, cmd_owner, failure_log, open_issues, slowdowns as sl
 from lib.bug_speed import (
     SLOW_RUNS, close_recovered, queue_slowdown, scheduled_task, slow_validation, slowdown_task, slowdowns, speed_story_text, task_slowdowns,
 )
-from lib.intake import api_json, engine_checkout, epic_of, epic_state, failed_ci_run, file_story, gh_api, public_text, refused, run_rows, signature, story_card
+from lib.intake import api_json, engine_checkout, epic_of, epic_state, failed_ci_run, file_story, gh_api, public_text, refused, signature, story_card
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config, setting
 
 
@@ -179,7 +179,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
     asked: dict = {}
     if refused(slug, root, gh, asked):
         return 0
-    rows = run_rows()
+    rows = agent_loop.run_log_rows()
     over = slow_validation(root, rows)
     branch = agent_loop.default_branch(root)
     opened = open_issues.fetch(slug)
