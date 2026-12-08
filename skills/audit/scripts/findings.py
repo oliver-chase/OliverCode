@@ -77,8 +77,8 @@ def add(led, chunk, item):
     missing = [f for f in FIELDS if not str(item.get(f) or "").strip()]
     if missing:
         raise Refused(f"finding lacks {', '.join(missing)}. Fix: give every field in the one schema")
-    if item["priority"] not in SCALE:
-        raise Refused(f"priority {item['priority']!r} is off the scale. Fix: use P0, P1 or P2")
+    if item["priority"] not in (*SCALE, "-"):  # a dash is an unproven line's priority, and verdict clears it
+        raise Refused(f"priority {item['priority']!r} is off the scale. Fix: use P0, P1 or P2, or - for an unproven line")
     lens = item["lens"].strip()
     if lens.lower() not in LENSES:
         raise Refused(f"unknown lens {lens!r}. Fix: use one of {', '.join(LENSES)}")
@@ -215,24 +215,34 @@ def _unproven_row(f):
 SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "leftovers": "sweep.py", "test necessity": "cut_measure.py"}
 
 
-def _clean_rows(lenses, target, chunks):
-    """A Checked row for each lens no finding names: the batches that read it, or its script run's row count. A script
-    that still prints rows gives its lens no clean row, so the owner judges those rows and the report refuses until then."""
-    rows = []
+def _flagged(script, out):
+    """The rows of a script's output that name a finding: every sweep row, and of cut_measure only the test rows with a
+    repeated, text-only or doc-reading count, since its other rows measure commits and bursts."""
+    lines = out.splitlines()
+    if script == "cut_measure.py":
+        return [l for l in lines if l.startswith("test\t") and any(int(n) for n in l.split("\t")[4:7])]
+    return lines
+
+
+def _clean_rows(target, chunks):
+    """A Checked row for each lens: the batches that read it, or for a script lens its run's count of flagged rows. Each script
+    runs once. A script lens with a flagged row gets no clean row, so the owner judges that row and the report refuses until then."""
+    rows, counts = {}, {}
     batches = ", ".join(f"batch {i}" for i in range(1, len(chunks) + 1))
-    for lens in lenses:
+    for lens in LENSES:
         if lens not in SCRIPT_RUNS:
-            rows.append(f"| {lens.capitalize()} | Checked, nothing found in {batches} | | | | | | |")
+            rows[lens] = f"| {lens.capitalize()} | Checked, nothing found in {batches} | | | | | | |"
             continue
         script = SCRIPT_RUNS[lens]
-        printed = len(run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target]).stdout.splitlines())
-        if not printed:
-            rows.append(f"| {lens.capitalize()} | Checked, nothing found by {script}, 0 rows | | | | | | |")
+        if script not in counts:
+            counts[script] = len(_flagged(script, run([sys.executable, str(ROOT / "skills/audit/scripts" / script), target]).stdout))
+        if not counts[script]:
+            rows[lens] = f"| {lens.capitalize()} | Checked, nothing found by {script}, 0 rows | | | | | | |"
     return rows
 
 
-def report(led, session):
-    """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
+def _ready(led, session):
+    """The checks report and report --full share: the coordinator, the cross pass, a verdict on each finding, an issue on each confirmed one."""
     _owner(led, session)
     if not led["cross"]:
         raise Refused("the cross-cutting pass has not run. Fix: run cross first")
@@ -242,6 +252,11 @@ def report(led, session):
     unfiled = [f["id"] for f in led["findings"] if f["verdict"]["status"] == "confirmed" and not f["issue"]]
     if unfiled:
         raise Refused(f"findings with no issue: {', '.join(unfiled)}. Fix: file each one")
+
+
+def report(led, session):
+    """One Findings table in one priority order, every lens named, ready for the report's Findings section."""
+    _ready(led, session)
     unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
     order = sorted((f for f in led["findings"] if f["verdict"]["status"] == "confirmed"), key=lambda f: (f["priority"], int(f["id"][1:])))
     lines = list(TABLE_HEAD)
@@ -249,7 +264,7 @@ def report(led, session):
         lines.append(_row(f["lens"], f["priority"], f["id"], ", ".join(f["where"]), f["defect"], f["evidence"], f["fix"], f"#{f['issue']}"))
     lines += [_unproven_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
-    lines += _clean_rows([lens for lens in LENSES if lens not in seen], led["target"], led["chunks"])
+    lines += [row for lens, row in _clean_rows(led["target"], led["chunks"]).items() if lens not in seen]
     return "\n".join(lines)
 
 
@@ -413,7 +428,7 @@ def verdicts(led, session, source, claims):
             continue
         parts = [p.strip() for p in line.split("|", 4)]
         if len(parts) != 5 or parts[1] not in VERDICTS:
-            raise Refused(f"verdict line {line[:80]!r} lacks a field. Fix: use `ID | confirmed|unproven|rejected | P0|P1|P2 | what I ran | smallest fix`")
+            raise Refused(f"verdict line {line[:80]!r} lacks a field. Fix: use `ID | confirmed|unproven|rejected | P0|P1|P2|- | what I ran | smallest fix`")
         fid, status, prio, ran, fix = parts
         claim = Path(claims) / f"{fid}.txt"
         if not claim.exists():
@@ -453,7 +468,7 @@ def report_full(led, session, prose, target):
     missing = [k for k in (*PROSE, *LENSES) if not str(prose.get(k) or "").strip()]
     if missing:
         raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
-    report(led, session)  # refuses while a finding has no verdict or a confirmed one has no issue
+    _ready(led, session)  # refuses while a finding has no verdict or a confirmed one has no issue
     _, repo = _slug(target)
     # shortcut: 10000 issues per repo, upgrade to gh api --paginate when a repo passes that
     r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000", "--json", "number,state,stateReason"])
@@ -466,6 +481,7 @@ def report_full(led, session, prose, target):
         if f["issue"]:
             by_issue.setdefault(f["issue"], []).append(f)
     unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
+    clean = _clean_rows(target, led["chunks"])
     findings_lines = []
     for lens in LENSES:
         findings_lines += ["", prose[lens], ""]
@@ -477,8 +493,8 @@ def report_full(led, session, prose, target):
                                  ", ".join(dict.fromkeys(w for f in mine for w in f["where"])), "; ".join(f["defect"] for f in mine),
                                  "; ".join(f["evidence"] for f in mine), "; ".join(f["fix"] for f in mine), f"#{issue}"))
         rows += [_unproven_row(f) for f in unproven if f["lens"] == lens]
-        if len(rows) == 2:
-            rows += _clean_rows([lens], target, led["chunks"])
+        if len(rows) == 2 and lens in clean:
+            rows.append(clean[lens])
         findings_lines += rows
     board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]

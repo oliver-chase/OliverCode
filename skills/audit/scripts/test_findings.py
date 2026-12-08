@@ -16,7 +16,9 @@ def fake_run(calls, issues=()):
     def run(args, cwd=None, input=None):
         calls.append(args)
         out = ""
-        if args[:2] == ["gh", "issue"]:
+        if "cut_measure.py" in " ".join(args):  # an unflagged test row and a commit row: test necessity still gets its clean row
+            out = "test\tt.py\t9\t1\t0\t0\t0\t3\ncommit\tabc\t1\n"
+        elif args[:2] == ["gh", "issue"]:
             out = json.dumps(list(issues))
         elif args[0] == "gh" and "POST" in args and not any("sub_issues" in a for a in args):
             out = f"{100 + len(calls)} {1000 + len(calls)}\n"
@@ -235,13 +237,16 @@ class Pipeline(Base):
         (claims / "B1-R1.txt").write_text("- **B1-R1** Accuracy, suspected. `a.py:1` counts wrong.\n")
         (claims / "B1-R2.txt").write_text("- **B1-R2** Accuracy, suspected. `b.py:2` is fine.\n")
         (claims / "B1-R3.txt").write_text("- **B1-R3** Self-containment, a.py reads a home path. `a.py:3` reads it.\n")
+        (claims / "B1-R4.txt").write_text("- **B1-R4** Accuracy, suspected. `d.py:4` counts wrong.\n")
+        src.write_text(src.read_text() + "B1-R4 | unproven | - | needs the prod log | probe it\n")
         calls = []
         with mock.patch.object(findings, "run", fake_run(calls)):
             code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
         led = findings.load(self.path)
         self.assertEqual(code, 0, out)
         self.assertEqual([(f["lens"], f["priority"], f["verdict"]["status"], f["claim"]) for f in led["findings"]],
-                         [("accuracy", "P1", "confirmed", "B1-R1"), ("self-containment", "P2", "confirmed", "B1-R3")])
+                         [("accuracy", "P1", "confirmed", "B1-R1"), ("self-containment", "P2", "confirmed", "B1-R3"),
+                          ("accuracy", None, "unproven", "B1-R4")])
         rejects = [c for c in calls if "--reject" in c]
         self.assertEqual(len(rejects), 1)
         self.assertIn("b.py", rejects[0])
@@ -250,7 +255,7 @@ class Pipeline(Base):
         with mock.patch.object(findings, "run", fake_run([])):
             code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
         self.assertEqual(code, 0, out)  # a later batch files its rows on the same ledger and crosses them again
-        self.assertEqual(len(findings.load(self.path)["findings"]), 3)
+        self.assertEqual(len(findings.load(self.path)["findings"]), 4)
 
     def test_group_is_one_story_per_folder_at_most_five_files_and_a_split_alone(self):
         two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
@@ -346,21 +351,25 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         listing = next(c for c in calls if c[:2] == ["gh", "issue"])
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
+        self.assertEqual([sum(s in " ".join(c) for c in calls) for s in ("sweep.py", "cut_measure.py")], [1, 1])  # each script runs once
         self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
         self.assertFalse(Path(self.path).exists())  # the printed report took the ledger with it
         findings.save(self.path, self.led)
         base = fake_run([], issues)
 
-        def sweep_prints(args, cwd=None, input=None):  # a sweep that prints a row gives its lens no clean row, so the check refuses
+        def scripts_print(args, cwd=None, input=None):  # a sweep row and a flagged test row give their lenses no clean row, so the check refuses
             if "sweep.py" in " ".join(args):
                 return subprocess.CompletedProcess(args, 0, "orphan  a.py:1  unused\n", "")
+            if "cut_measure.py" in " ".join(args):
+                return subprocess.CompletedProcess(args, 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", "")
             return base(args, cwd, input)
 
-        with mock.patch.object(findings, "run", sweep_prints):
+        with mock.patch.object(findings, "run", scripts_print):
             code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
         self.assertTrue(any("findings never mention the lens: leftovers" in p for p in check_report.check(out)))
+        self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
 
 
 if __name__ == "__main__":
