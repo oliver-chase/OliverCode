@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Record an agent action on its story as an issue comment. A builder entry is refused while its commit is not on origin/main.
+"""Record an agent action on its story as an issue comment. A builder entry is refused unless its commit is on origin's default branch
+(or the engine branch in an OliverCode checkout) and its message names #STORY.
 
 Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (claim a story)
        log_action.py --config CONFIG --story N --check-claim   (prints "claimed by NAME at TIME" or "free")
@@ -21,11 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
 
-import gh_budget  # noqa: E402
-import repo_name_guard  # noqa: E402
-from lib import agent_loop, backlog_setup  # noqa: E402
+from lib import agent_loop, backlog_setup, gh_budget, repo_name_guard  # noqa: E402
 
 ROLES = ("builder", "claim")
 CLAIM_HOURS = 2

@@ -18,8 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import board_mirror  # noqa: E402
-import gh_budget  # noqa: E402
+from lib import gh_budget  # noqa: E402
 
 CHUNK = 15
 

@@ -120,9 +120,6 @@ class BoardSpelling(unittest.TestCase):
                 mock.patch.object(bh, "run_gh", lambda args: json.dumps([{"number": 1, "state": "CLOSED", "title": "t"}])):
             self.assertEqual([], bh.check_status_drift([item(1, "Done")], self.CFG, "Done"))
 
-    def test_the_check_and_the_drain_load_one_gh_budget_under_both_names(self):
-        self.assertIs(bh.cs.gh_budget, sys.modules["lib.gh_budget"])
-
     def test_the_issue_list_and_the_board_come_from_rest_when_it_answers(self):
         rest_issues = [{"number": 1, "state": "CLOSED", "title": "t"}]
         with mock.patch.object(bh.board_rest, "repo_issues", return_value=rest_issues), \

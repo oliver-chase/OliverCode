@@ -23,9 +23,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import check_kanban_baseline as kanban  # noqa: E402
 import board_mirror  # noqa: E402
 import board_rest  # noqa: E402
-import gh_budget  # noqa: E402
 import complete_story as cs  # noqa: E402
-from lib import backlog_setup, cmd_dispatch  # noqa: E402
+from lib import backlog_setup, cmd_dispatch, gh_budget  # noqa: E402
 from log_action import gh_api  # noqa: E402
 from board_grooming import WAITING_STATUSES, built_not_moved, epic_rollup, field, overlapping_titles  # noqa: E402
 

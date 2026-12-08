@@ -18,7 +18,7 @@ from pathlib import Path
 os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
 
 import complete_story as cs  # noqa: E402
-import gh_budget  # noqa: E402
+from lib import gh_budget  # noqa: E402
 import log_action  # noqa: E402
 from test_log_action import access  # noqa: E402
 
