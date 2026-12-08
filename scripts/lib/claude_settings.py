@@ -43,27 +43,25 @@ TIMEOUT_S = 10
 # auto memory Claude Code would write is redundant and its instructions cost tokens. Install sets it false (#1686).
 AUTO_MEMORY = "autoMemoryEnabled"
 MEMORY_DIR = ".claude-optimization/memory"
-# Tools a session needs without a permission prompt: session control, worktree cleanup and the repo's own validation.
-# Install adds the ones the owner lacks to permissions.allow beside the owner's entries, records them, and
-# uninstall takes out only those (#1859); health reports any missing.
+# Tools a session needs without a permission prompt: continuing a subagent and worktree cleanup. Install adds the ones the
+# owner lacks to permissions.allow beside the owner's entries, records them, and uninstall takes out only those (#1859);
+# health reports any missing.
 ALLOW = (
+    "SendMessage",
+    "Bash(olivercode clean*)",
+    "Bash(git worktree prune*)",
+)
+# Rules an earlier install added for a session handoff that #1778 and #1944 removed. Install takes them out of an older file (#2463).
+RETIRED_ALLOW = (
     "mcp__ccd_session__start_session",
     "mcp__ccd_session__dismiss_task",
     "mcp__ccd_session_mgmt__stop_session",
     "mcp__ccd_session_mgmt__send_message",
     "mcp__ccd_session_mgmt__detach_session",
-    "SendMessage",
-    "Bash(olivercode clean*)",
-    "Bash(git worktree prune*)",
 )
 
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
-    "mcp__ccd_session__start_session": "start a new Claude Code session, for a builder on a backlog story",
-    "mcp__ccd_session__dismiss_task": "withdraw a session proposal that went stale",
-    "mcp__ccd_session_mgmt__stop_session": "stop a builder session that was started for a story",
-    "mcp__ccd_session_mgmt__send_message": "send a message to another session",
-    "mcp__ccd_session_mgmt__detach_session": "detach a session from its window",
     "SendMessage": "continue a subagent that already ran",
     "Bash(olivercode clean*)": "remove the merged, clean worktrees, and keep any that hold unlanded work",
     "Bash(git worktree prune*)": "clear the records of worktrees already deleted",
@@ -87,14 +85,16 @@ AUTOMODE = {  # names the checkout they were written for (#719)
         f"OliverCode's own repo is {OC_ROOT}. Its pre-push gate requires a passing scripts/validate.sh "
         "run on the exact tree being pushed.",
     ),
-    "allow": (
-        "Starting, messaging, titling, pinning, detaching or stopping Claude Code desktop sessions "
-        "(mcp__ccd_session__start_session, mcp__ccd_session_mgmt__*) to run a builder for a backlog story, "
-        "when the prompt names that story",
-        "Listing Claude Code desktop sessions (mcp__ccd_session_mgmt__list_sessions) to find the session that runs "
-        "a story's builder",
-    ),
 }
+# The two autoMode "allow" strings an earlier install wrote for the retired session handoff (#2463). The owner's terminal
+# install takes them out of an older file.
+RETIRED_AUTOMODE = (
+    "Starting, messaging, titling, pinning, detaching or stopping Claude Code desktop sessions "
+    "(mcp__ccd_session__start_session, mcp__ccd_session_mgmt__*) to run a builder for a backlog story, "
+    "when the prompt names that story",
+    "Listing Claude Code desktop sessions (mcp__ccd_session_mgmt__list_sessions) to find the session that runs "
+    "a story's builder",
+)
 
 
 DEFAULTS = "$defaults"
@@ -213,6 +213,8 @@ def merge(settings: dict, hooks_dir: Path = HOOKS_DIR, allow_rules: bool = True,
     perms = out.get("permissions", {})
     if not isinstance(perms, dict) or not isinstance(perms.get("allow", []), list):
         raise ValueError('"permissions.allow" is not a list')
+    if "allow" in perms:
+        out["permissions"]["allow"] = [a for a in perms["allow"] if a not in RETIRED_ALLOW]
     if allow_rules:  # a no to the rules writes no permissions block at all (#2266)
         allow = out.setdefault("permissions", {}).setdefault("allow", [])
         allow.extend(a for a in ALLOW if a not in allow)
@@ -231,8 +233,8 @@ def missing_allow(settings_path: Path) -> list[str]:
 
 
 def dead(settings_path: Path) -> list[str]:
-    """The managed-form hook commands in the settings whose script file does not exist. Such an entry makes python exit 2,
-    which blocks every tool call it matches, so health fails on one."""
+    """The managed-form hook commands in the settings whose script file does not exist. Only the older python3 path form blocks
+    on one (python exits 2 and blocks every tool call it matches), so health fails on one (#1270)."""
     try:
         current = _read(settings_path)
     except (OSError, ValueError):
@@ -374,11 +376,15 @@ def install_automode(settings_path: Path) -> tuple[str, Path | None]:
     am = current.get("autoMode", {})
     if not isinstance(am, dict) or any(not isinstance(am.get(k, []), list) for k in AUTOMODE):
         raise ValueError('"autoMode" is not an object of lists')
-    if not automode_missing(current):
+    retired = any(e in RETIRED_AUTOMODE for lst in am.values() if isinstance(lst, list) for e in lst)
+    if not automode_missing(current) and not retired:
         return "already", None
     backup = _backup_settings(settings_path)
     out = json.loads(json.dumps(current))
     am = out.setdefault("autoMode", {})
+    for key in am:  # the retired session-handoff strings come out of every list (#2463)
+        if isinstance(am[key], list):
+            am[key] = [e for e in am[key] if e not in RETIRED_AUTOMODE]
     for key, rules in AUTOMODE.items():
         lst = am.setdefault(key, [DEFAULTS])
         gone = _stale_rules(rules, lst)

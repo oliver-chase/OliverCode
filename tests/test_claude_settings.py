@@ -33,17 +33,17 @@ class TestSettingsMerge(unittest.TestCase):
             self.assertEqual(sum(e == event and script in c for e, c in entries), 1, (event, script))
 
     def test_allow_entries_keep_the_owners_and_health_names_a_missing_one(self):
-        owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.ALLOW[0]]}}
+        owner = {"permissions": {"allow": ["Bash(ls)", claude_settings.ALLOW[0], *claude_settings.RETIRED_ALLOW]}}
         allow = claude_settings.merge(owner)["permissions"]["allow"]
-        self.assertEqual(allow, ["Bash(ls)", *claude_settings.ALLOW])
+        self.assertEqual(allow, ["Bash(ls)", *claude_settings.ALLOW])  # the retired session rules an older install wrote go (#2463)
         path = temp_dir(self, "olivercode-settings-") / "settings.json"
         path.write_text(json.dumps(owner))
         self.assertEqual(claude_settings.missing_allow(path), list(claude_settings.ALLOW[1:]))
         claude_settings.install(path)
         self.assertEqual(claude_settings.missing_allow(path), [])
-        for rule in ("mcp__ccd_session__start_session", "mcp__ccd_session_mgmt__send_message", "mcp__ccd_session_mgmt__detach_session", "mcp__ccd_session_mgmt__stop_session", "Bash(olivercode clean*)"):
-            self.assertIn(rule, claude_settings.ALLOW)
-        for rule in ("mcp__ccd_session_mgmt__set_session_title", "mcp__ccd_sidebar__set_pinned", "mcp__ccd_sidebar__move_sessions"):
+        self.assertFalse(set(claude_settings.RETIRED_ALLOW) & set(json.loads(path.read_text())["permissions"]["allow"]))
+        self.assertIn("Bash(olivercode clean*)", claude_settings.ALLOW)
+        for rule in (*claude_settings.RETIRED_ALLOW, "mcp__ccd_session_mgmt__set_session_title", "mcp__ccd_sidebar__set_pinned", "mcp__ccd_sidebar__move_sessions"):
             self.assertNotIn(rule, claude_settings.ALLOW)
 
     def test_a_saved_no_to_the_allow_rules_adds_none_and_keeps_the_owners_and_hooks(self):

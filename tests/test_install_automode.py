@@ -18,7 +18,7 @@ class TestAutoModeSettings(unittest.TestCase):
         self.path = self.dir / "settings.json"
 
     def test_owner_run_writes_rules_beside_existing_keys_and_backs_up(self):
-        before = {"theme": "dark", "autoMode": {"allow": ["$defaults", "mine"]}}
+        before = {"theme": "dark", "autoMode": {"allow": ["$defaults", "mine", *cs.RETIRED_AUTOMODE]}}
         self.path.write_text(json.dumps(before))
         self.path.chmod(0o600)
         old_umask = os.umask(0o022)
@@ -29,11 +29,10 @@ class TestAutoModeSettings(unittest.TestCase):
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)  # the backup keeps the private mode (#1859)
         now = json.loads(self.path.read_text())
         self.assertEqual(now["theme"], "dark")
-        self.assertEqual(now["autoMode"]["allow"][:2], ["$defaults", "mine"])
+        self.assertEqual(now["autoMode"]["allow"], ["$defaults", "mine"])  # the retired session strings come out (#2463)
         for key, rules in cs.AUTOMODE.items():
             for rule in rules:
                 self.assertIn(rule, now["autoMode"][key])
-        self.assertTrue(any("list_sessions" in r for r in now["autoMode"]["allow"]))
 
     def test_second_run_changes_nothing(self):
         cs.install_automode(self.path)
@@ -77,7 +76,7 @@ class TestInstallCommand(unittest.TestCase):
         return claude / "settings.json", out
 
     def test_the_owner_terminal_writes_the_rules_and_an_agent_run_prints_the_block_and_writes_none(self):
-        rows = ((True, ("autoMode rules",)), (False, ('"autoMode"', "autoMode rules", "mcp__ccd_session_mgmt__list_sessions")))
+        rows = ((True, ("autoMode rules",)), (False, ('"autoMode"', "autoMode rules", "olivercode drain")))
         for owner, printed in rows:
             with self.subTest(owner=owner):
                 path, out = self.run_install(owner)
