@@ -1235,6 +1235,7 @@ class DrainCase(Patched):
         for n, stop, fragments in (
             (1012, gate, ["Story #1012 waits on you", "at the Owner identifiers gate"]),
             (7, {"why": "its builder's rounds changed nothing."}, ["Story #7 waits on you: its builder's rounds changed nothing."]),
+            (8, {"why": "stories 1901 2008 2009 1902 failed"}, ["Story #8 waits on you: read it in the story"]),  # digits that pass the card check
         ):
             with self.subTest(n):
                 io = drain_io.Io(Path("/repo"), "o/r", runner=reads([]))

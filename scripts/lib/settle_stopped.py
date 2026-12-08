@@ -223,12 +223,6 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
     return ""
 
 
-def queue(io, kind: str, n: int, step: str, **extra) -> None:
-    """One open owner-queue line for story n under the key of `kind`."""
-    key = f"{kind}:{io.slug}#{n}"
-    cmd_owner.add(io.agent, step, extra={"story": n, **extra}, key=key)
-
-
 def has_security_label(issue: dict) -> bool:
     return any(str(l.get("name", "") if isinstance(l, dict) else l).lower() == "security" for l in issue.get("labels") or [])
 
@@ -317,7 +311,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             question = found.get("question") or "Will you allow what the policy asked about, or change the story?"
         held = [i for i, issue in sorted(issues.items()) if n in io.blockers(issue, set(issues))]
         also = f" It holds {', '.join(f'#{i}' for i in held)}." if held else ""
-        queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}",
+        drain_io.queue(io, "settle", n, f"Story #{n} waits on your answer ({category}): {question}{also}",
               recommend=found["recommended"], waits=", ".join(f"#{i}" for i in [n, *held]))
     if applied:
         if not write_body(io, n, f"{found['body']}\n"):
@@ -415,7 +409,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if unread:
             continue
         if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(drain_io.JUDGED) for c in comments)):
-            queue(io, "settle-again", n, f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours.")
+            drain_io.queue(io, "settle-again", n, f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours.")
             seen[key] = at
             continue
         if not question and key in judgements:
@@ -620,7 +614,7 @@ def ask(io, repo: dict, n: int, question: str, recommend: str) -> str:
     """Queue the owner's question about story n with the groom's recommendation, and change nothing else (#1667)."""
     if why := unsafe(f"{question} {recommend}", repo):
         return f"Not asked about #{n}, since {why}."
-    queue(io, "groom", n, f"Story #{n} needs your decision: {question}", recommend=recommend, waits=f"#{n}")
+    drain_io.queue(io, "groom", n, f"Story #{n} needs your decision: {question}", recommend=recommend, waits=f"#{n}")
     return f"Asked the owner about #{n}: {question}"
 
 

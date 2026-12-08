@@ -565,10 +565,9 @@ class Io:
 
     def queue_owner(self, n: int, stop: dict) -> None:
         """One open owner-queue line for a story a policy ask stopped, or for the cause `stop['why']` names. A story already waiting on the owner gets no second line."""
-        key = f"policy-stop:{self.slug}#{n}"
         gate = stop.get("gate", "")
         why = stop.get("why") or f"{stop['rule']} stopped its builder{f' at the {gate} gate' if gate else ''}, so drain did not restart it. The story comment names the next action."
-        cmd_owner.add(self.agent, f"Story #{n} waits on you: {why}", extra={"story": n}, key=key)
+        queue(self, "policy-stop", n, f"Story #{n} waits on you: {why}")
 
     def commits(self, worktree: Path, saved: bool = False) -> int:
         """How many commits worktree holds that origin's default branch lacks. It is 0 while the newest is saved partial work, since no builder added a commit
@@ -839,6 +838,16 @@ class Io:
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
         except RuntimeError:
             pass
+
+
+def queue(io, kind: str, n: int, step: str, **extra) -> None:
+    """One open owner-queue line for story n under the key of `kind`. A step the queue refuses as a secret, such as story numbers that pass
+    the card check, points at the story instead, so the question is never lost."""
+    key = f"{kind}:{io.slug}#{n}"
+    try:
+        cmd_owner.add(io.agent, step, extra={"story": n, **extra}, key=key)
+    except ValueError:
+        cmd_owner.add(io.agent, f"Story #{n} waits on you: read it in the story", extra={"story": n, **extra}, key=key)
 
 
 def policy_stop_in(repo: str, start: str) -> dict | None:

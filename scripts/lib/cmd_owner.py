@@ -85,8 +85,8 @@ def _luhn(number: str) -> bool:
 
 
 def holds_secret(text: str) -> bool:
-    """True when `add` refuses the text as a password, card number, key or code: a keyword value, or a digit run that passes the Luhn check,
-    so a 13-digit epoch is no card."""
+    """True when `add` refuses the text as a password, card number, key or code: a keyword value, or a digit run
+    that passes the Luhn check."""
     return bool(_KEYWORD.search(text) or any(_luhn(m.group()) for m in _DIGITS.finditer(text)))
 
 
@@ -108,12 +108,11 @@ def add(session: str, step: str, command: str = "", error: str = "", tab: str = 
         if key and any(i.get("key") == key for i in open_items()):
             return None  # one open line per key, tested under the lock so two callers never both queue it (#1901)
         nxt = max((i["id"] for i in _lines()), default=0) + 1
+        item = {"id": nxt, "created": _now().isoformat(timespec="seconds"), "session": session, "step": step, "command": command, "error": error}
         if tab.strip():
-            item = {"id": nxt, "created": _now().isoformat(timespec="seconds"), "session": session, "step": step,
-                    "command": "", "error": "", "tab": tab, "after": after, "check": check, "status": "open"}
+            item |= {"tab": tab, "after": after, "check": check, "status": "open"}
         else:
-            item = {"id": nxt, "created": _now().isoformat(timespec="seconds"), "session": session, "step": step,
-                    "command": command, "error": error, "status": "open", **({"key": key} if key else {}), **(extra or {})}
+            item |= {"status": "open", **({"key": key} if key else {}), **(extra or {})}
         _append(item)
     return item
 
@@ -174,8 +173,8 @@ def command_owner(argv: list[str]) -> int:
             return 1
         vals = parsed[0]
         prepared = bool(vals.get("--tab") or vals.get("--after"))
-        if prepared and decision or (not prepared and decision == bool(vals.get("--command") or vals.get("--error"))):
-            print("Refused: queue a step with the command tried and its error, with --decision, or with --tab and --after. Nothing was written.")
+        if prepared and decision or (not prepared and (vals.get("--check") or decision == bool(vals.get("--command") or vals.get("--error")))):
+            print("Refused: queue a step with the command tried and its error, with --decision, or with --tab, --after and an optional --check. Nothing was written.")
             return 1
         if len(vals.get("--step", "").split()) > 40:  # shortcut: only the owner's command is limited, so the longer automated lines are not refused, when to upgrade: shorten those lines to 40 words (#2358)
             print("Refused: state the step in 40 words or fewer, with the detail in a separate note. Nothing was written.")
