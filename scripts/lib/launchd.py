@@ -52,7 +52,7 @@ def job_arguments(plist_file: Path) -> list:
 def cron_line(plist: dict) -> str:
     """The crontab line that does what the plist's job does, from its interval or calendar timing."""
     if "StartInterval" in plist:
-        minutes = max(1, plist["StartInterval"] // 60)
+        minutes = plist["StartInterval"] // 60
         when = f"*/{minutes} * * * *"
     else:
         cal = plist.get("StartCalendarInterval", {})
