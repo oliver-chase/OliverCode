@@ -3,7 +3,8 @@
 Between drains the run calls `settle`. Each story a drain of the run stopped and left in Backlog or Ready gets one fresh reader (`agent_loop.review`)
 with its own brief, once in the run, and its recommended option and reason are commented on the story, which marks it judged. No reviewer reads a story
 that is owner-gated, held by an open blocker, claimed or written by an outside account, and none starts once the story or the run has no spend left. A
-reply with no verdict, or one that holds a secret or another repo's name, writes nothing to GitHub, and the run record says so. A question only the
+reply with no verdict, or one that holds a secret, writes nothing to GitHub, and the run record says so. Another repo's name in a reply is replaced
+by "another repo" before anything reads the reply, so its verdict is still acted on (#2554). A question only the
 owner can answer, which every policy ask is, joins the owner queue under `settle:OWNER/NAME#N`, and a judged story that stops again queues one line
 under `settle-again:OWNER/NAME#N`. A story's card goes to Ready for a `retry` verdict that names what changed since the stop, or with an applied rewrite.
 A `rewrite` verdict carries the new body, which replaces the old one only when it passes `loosened`, a second fresh reviewer agrees and the body did not
@@ -172,13 +173,17 @@ def loosened(issue: dict, new: str, root) -> str:
     problems = check_body(new, line_numbers=True, root=root, files=True, fit=True, title=issue.get("title") or "")
     return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
 
+def others(repo: dict) -> list[str]:
+    """The fleet's repo names but the story's own repo, which a reply may name (#2554)."""
+    own = {repo["name"].lower(), repo["slug"].rsplit("/", 1)[-1].lower()}
+    return [name for name in fleet_names() if name not in own]
+
 def unsafe(text: str, repo: dict) -> str:
-    """Why a reply may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
-    leaves out the story's own repo."""
+    """Why text may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
+    leaves out the story's own repo. A reviewer's reply is scrubbed first, so the name check reads what an owner's answer or a report names."""
     if cmd_owner.holds_secret(text) or any(shape.search(text) for shape in cmd_status.secret_shapes()):
         return "it holds a secret"
-    own = {repo["name"].lower(), repo["slug"].rsplit("/", 1)[-1].lower()}
-    if repo_name_guard.refusal(text, [name for name in fleet_names() if name not in own]):
+    if repo_name_guard.refusal(text, others(repo)):
         return "it names a private repo"
     return ""
 
@@ -406,6 +411,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         def review_with(brief: str, said: str) -> dict:
             nonlocal limited
             reply = review(task, io.repo, session, said, say=lambda *_: None, brief=brief, attempts=1)  # nothing it says is printed before it is checked
+            reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))  # #2554: another repo's name is replaced before the reply is read
             limited = bool(reply.get("usage_limit"))
             return reply
 

@@ -31,18 +31,27 @@ def is_olivercode(repo: str) -> bool:
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
 
 
+def _pattern(names: list[str]) -> re.Pattern:
+    return re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
+
+
 def hits(text: str, names: list[str] | None = None, root: Path = ROOT) -> list[tuple[int, str]]:
     """(line number, matched name) for each line of `text` that names a fleet repo."""
     names = fleet_names(root) if names is None else names
     if not names:
         return []
-    pattern = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z0-9])", re.IGNORECASE)
+    pattern = _pattern(names)
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         match = pattern.search(line)
         if match:
             found.append((number, match.group(1).lower()))
     return found
+
+
+def scrub(text: str, names: list[str]) -> str:
+    """`text` with each name in `names` replaced by "another repo", so a reviewer's reply that names one is still acted on (#2554)."""
+    return _pattern(names).sub("another repo", text) if names else text
 
 
 def refusal(text: str, names: list[str] | None = None) -> str:

@@ -23,6 +23,7 @@ class GuardTests(unittest.TestCase):
         self.assertIn("line 2", reason)
         self.assertIn("another repo", reason)
         self.assertNotIn("zz-example", reason)
+        self.assertEqual(guard.scrub("See ZZ-Example-Repo, not zz-example-repository", NAMES), "See another repo, not zz-example-repository")  # #2554
 
     def test_clean_text_longer_words_and_a_machine_with_no_other_repo_pass(self):
         self.assertEqual(guard.refusal("zz-example-repository is another word", NAMES), "")

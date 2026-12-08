@@ -11,9 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, local_config
+from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, local_config, repo_name_guard
 from lib.open_issues import priority
-from lib.settle_stopped import card_check, frozen, has_security_label, read_open, unsafe, write_body
+from lib.settle_stopped import card_check, frozen, has_security_label, others, read_open, unsafe, write_body
 
 
 GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read once while a heads down run starts or its backlog grows. You get the stories the "
@@ -244,7 +244,7 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
 def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_findings, say=print) -> bool:
     """Groom the repo's open stories once when the run starts, and once more when their number has grown by a quarter (#1667). One fresh reviewer, never
     below Sonnet, reads the repo's own stories and the board sweep's findings, and proposes operations. Each is read again and its claim checked before it
-    is written, and a reply with no verdict, a secret or another repo's name changes nothing. `may_review` is asked before the reviewer starts. Where
+    is written, and a reply with no verdict or a secret changes nothing; another repo's name in it is replaced by "another repo" first (#2554). `may_review` is asked before the reviewer starts. Where
     OliverCode may write nothing, one line says why, no reviewer starts and a later call tries again (#1744). Returns True when the reviewer was asked,
     which the growth groom counts as the run's one."""
     state = repo.setdefault("groom", {})
@@ -271,6 +271,7 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
                                                for n, issue in sorted(stories.items()))
     agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug  # so the reviewer's cost counts toward this repo's spending
     reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF, attempts=1, model_name=agent_loop.READER)
+    reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))  # #2554: another repo's name is replaced before the reply is read
     ops = None if reply["verdict"] == "none" else groom_ops(reply["text"])
     if ops is None:
         say(f"The backlog groom of {io.slug} gave no verdict, so nothing changed.")

@@ -523,7 +523,7 @@ class TestGroom(unittest.TestCase):
 
     def test_a_move_between_p1_and_p2_changes_the_body_line_and_the_card_together(self):
         io = GroomIo(_drain_case.issue(1, "Priority: P2. Size: S. Work type: Story."))
-        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | it is next"
+        self.reply = "VERDICT: groom\nMOVE: #1 to P1 | it is next, as secretproj wants"  # #2554: the name is replaced and the move still applies
         self.groom(io)
         self.assertIn("Priority: P1.", io.body(1))
         self.assertEqual([(1, {"priority": "P1"})], io.cards)
@@ -606,8 +606,7 @@ class TestGroom(unittest.TestCase):
     def test_a_failed_groom_changes_nothing(self):
         io = GroomIo(_drain_case.issue(1, "Priority: P2."))
         for label, reply, may in (("no verdict", "I would move #1", True), ("usage limit", None, True),
-                                  ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False),
-                                  ("private repo", "VERDICT: groom\nMOVE: #1 to P1 | see secretproj", True)):
+                                  ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False)):
             with self.subTest(label):
                 self.repo.pop("groom", None)
                 self.reply = reply
@@ -821,18 +820,21 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual(["story-1"], [a[0] for a in self.asked])
         self.assertNotIn("2", self.repo["judgements"])  # it is still to be judged
 
-    def test_a_reply_with_a_secret_or_a_private_name_is_not_posted_and_the_record_says_so(self):
-        replies = {1: (judgement("retry", reason="Set password: hunter2 first.", changed="x"), "a secret"),
-                   2: (judgement(reason="The key is " + "ghp_" + "a" * 36), "a secret"),
-                   3: (judgement("owner", category="spending", question="Does secretproj pay?"), "a private repo")}
+    def test_a_secret_is_not_posted_and_a_private_name_is_replaced_before_the_verdict_is_acted_on(self):  # #2554
+        replies = {1: judgement("retry", reason="Set password: hunter2 first.", changed="x"),
+                   2: judgement(reason="The key is " + "ghp_" + "a" * 36),
+                   3: judgement("owner", category="spending", question="Does secretproj pay?")}
         io = SettleIo([issue(n, status="Backlog") for n in replies])
-        for n, (reply, _) in replies.items():
+        for n, reply in replies.items():
             self.replies[f"story-{n}"] = reply
             self.stop(n)
         self.assertEqual([], self.settle(io))
-        self.assertUntouched(io)
-        for n, (_, why) in replies.items():
-            self.assertIn(f"not posted, since it {'holds' if 'secret' in why else 'names'} {why}", self.repo["judgements"][str(n)]["outcome"])
+        for n in (1, 2):
+            self.assertIn("not posted, since it holds a secret", self.repo["judgements"][str(n)]["outcome"])
+        self.assertEqual({3}, {n for n, _ in io.comments})
+        self.assertEqual(["settle:o/r#3"], [item["key"] for item in self.queued()])
+        self.assertIn("Does another repo pay?", self.queued()[0]["step"])
+        self.assertNotIn("secretproj", json.dumps(io.comments) + json.dumps(self.queued()))
         self.assertNotIn("hunter2", json.dumps(self.record) + "".join(self.said))
 
     def test_an_owner_question_is_queued_with_its_category_recommendation_and_what_waits(self):
