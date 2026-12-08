@@ -18,7 +18,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake, land_gate, usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -894,7 +894,7 @@ class TestUnprovenTest(Base):
 
 class TestLandKeepsItsCheck(Base):
     def test_the_landing_refuses_with_the_check_the_loop_runs_against_the_base_it_rebased_on(self):  # #1551
-        with mock.patch.object(cmd_land, "weakening", return_value=("Refused: weak.", [])) as check:
+        with mock.patch.object(land_gate, "weakening", return_value=("Refused: weak.", [])) as check:
             out = self.blocked()
         self.assertIn("RESULT weakened-test", out)
         check.assert_called_once_with(self.wt, "origin/main", self.body)
@@ -1070,9 +1070,9 @@ class TestDeclaredRemovals(Base):
         self.commit(twin)
         git(self.wt, "push", "-q", "origin", "HEAD:main")
         self.commit(GUIDE_TESTS)
-        self.assertEqual(([], {}), cmd_land._removed_whole(self.wt, "origin/main", [NAMED]))
+        self.assertEqual(([], {}), land_gate._removed_whole(self.wt, "origin/main", [NAMED]))
         by_class = NAMED.replace("::", "::TestOther::")
-        self.assertEqual([by_class], cmd_land._removed_whole(self.wt, "origin/main", [by_class])[0])
+        self.assertEqual([by_class], land_gate._removed_whole(self.wt, "origin/main", [by_class])[0])
 
     def test_a_named_test_that_is_renamed_excuses_no_assertion_removed_elsewhere(self):
         self.commit(GUIDE_TESTS.replace("names_every_command", "names_commands").replace(OPENS_ASSERTS, "        pass\n"))
@@ -1153,7 +1153,7 @@ class MoveBase(Base):
         for path, text in files.items():
             self.put(path, text)
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Move the lane (#9)")
-        return cmd_land.weakening(self.wt, "origin/main", body or self.body)[0]
+        return land_gate.weakening(self.wt, "origin/main", body or self.body)[0]
 
 
 class TestMovedTests(MoveBase):
@@ -1173,7 +1173,7 @@ class TestMovedTests(MoveBase):
         self.assertEqual("", self.move({MOVE_TO: skipped}))
         self.put(MOVE_TO, skipped + f"\n{SKIP_LINE}\ndef test_more():\n    pass\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Skip more (#9)")
-        refused = cmd_land.weakening(self.wt, "origin/main", self.body)[0]
+        refused = land_gate.weakening(self.wt, "origin/main", self.body)[0]
         self.assertEqual(1, refused.count("adds a skip"), refused)
 
     def test_a_split_into_collected_files_at_another_indentation_lands(self):
@@ -1316,7 +1316,7 @@ class CommitCheck(Base):
             for path, text in files.items():
                 self.put(path, text)
             git(self.wt, "add", "."); git(self.wt, "commit", "-q", "--allow-empty", "-m", f"{message} (#9)")
-        return cmd_land.weakening(self.wt, "HEAD~1", "")[0]
+        return land_gate.weakening(self.wt, "HEAD~1", "")[0]
 
 
 def _gated(module, reason="'needs the tool'", indent="    "):
@@ -1675,14 +1675,14 @@ class TestWeakenedTests(unittest.TestCase):
         return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n" + "".join(f"{line}\n" for line in lines)
 
     def test_assertions_removed_from_a_test_with_no_code_removed_are_refused_at_the_first_one(self):
-        rows = cmd_land._changed_lines(self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@",
+        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@",
                                                  "-        self.assertEqual(1, f())", "-        self.assertTrue(g())", "+        pass"))
-        self.assertEqual(["tests/test_a.py:5 removes 2 assertion(s) without removing the code they cover"], cmd_land.weakened(rows))
+        self.assertEqual(["tests/test_a.py:5 removes 2 assertion(s) without removing the code they cover"], land_gate.weakened(rows))
 
     def test_assertions_may_go_when_the_commit_also_removes_the_code_they_cover(self):
         diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
         diff += self.diff("scripts/lib/a.py", "@@ -9,1 +9,0 @@", "-def f(): return 1")
-        self.assertEqual([], cmd_land.weakened(cmd_land._changed_lines(diff)))
+        self.assertEqual([], land_gate.weakened(land_gate._changed_lines(diff)))
 
     def test_code_edits_that_remove_no_code_line_do_not_excuse_assertions_removed_from_a_test(self):
         for name, hunk, code in (("a one-line edit", "@@ -9,1 +9,1 @@", ("-def f(): return 1", "+def f(): return 2")),
@@ -1691,26 +1691,26 @@ class TestWeakenedTests(unittest.TestCase):
                 diff = self.diff("tests/test_a.py", "@@ -5,2 +5,1 @@", "-        self.assertEqual(1, f())", "+        pass")
                 diff += self.diff("scripts/lib/a.py", hunk, *code)
                 self.assertEqual(["tests/test_a.py:5 removes 1 assertion(s) without removing the code they cover"],
-                                 cmd_land.weakened(cmd_land._changed_lines(diff)))
+                                 land_gate.weakened(land_gate._changed_lines(diff)))
 
     def test_an_assertion_moved_to_another_line_is_not_a_loss(self):
-        rows = cmd_land._changed_lines(self.diff("tests/test_a.py", "@@ -5,1 +5,1 @@", "-        self.assertEqual(1, f())", "+        self.assertEqual(1, g())"))
-        self.assertEqual([], cmd_land.weakened(rows))
+        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -5,1 +5,1 @@", "-        self.assertEqual(1, f())", "+        self.assertEqual(1, g())"))
+        self.assertEqual([], land_gate.weakened(rows))
 
     def test_a_skip_added_to_a_test_names_its_line(self):
-        rows = cmd_land._changed_lines(self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE))
-        self.assertEqual(["tests/test_a.py:7 adds a skip"], cmd_land.weakened(rows))
+        rows = land_gate._changed_lines(self.diff("tests/test_a.py", "@@ -0,0 +7,1 @@", "+    " + SKIP_LINE))
+        self.assertEqual(["tests/test_a.py:7 adds a skip"], land_gate.weakened(rows))
 
     def test_or_true_added_to_a_validation_script_is_refused_but_not_added_to_product_code(self):
-        flagged = cmd_land._changed_lines(self.diff("scripts/validate.sh", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
-        self.assertEqual(["scripts/validate.sh:2 adds " + "|" + "| true to a test command"], cmd_land.weakened(flagged))
-        product = cmd_land._changed_lines(self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
-        self.assertEqual([], cmd_land.weakened(product))
+        flagged = land_gate._changed_lines(self.diff("scripts/validate.sh", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
+        self.assertEqual(["scripts/validate.sh:2 adds " + "|" + "| true to a test command"], land_gate.weakened(flagged))
+        product = land_gate._changed_lines(self.diff("scripts/lib/a.py", "@@ -1,0 +2,1 @@", "+" + OR_TRUE_LINE))
+        self.assertEqual([], land_gate.weakened(product))
 
     def test_a_deleted_test_file_counts_its_assertions_under_its_own_path(self):
         diff = ("diff --git a/tests/test_gone.py b/tests/test_gone.py\n--- a/tests/test_gone.py\n+++ /dev/null\n@@ -1,1 +0,0 @@\n"
                 "-        self.assertEqual(1, f())\n")
-        self.assertEqual(["tests/test_gone.py:1 removes 1 assertion(s) without removing the code they cover"], cmd_land.weakened(cmd_land._changed_lines(diff)))
+        self.assertEqual(["tests/test_gone.py:1 removes 1 assertion(s) without removing the code they cover"], land_gate.weakened(land_gate._changed_lines(diff)))
 
 
 class PromoteBase(Base):

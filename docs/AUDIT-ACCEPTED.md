@@ -46,3 +46,5 @@ These rows are command_update and its steps as they moved from cmd_fleet.py to u
 Accepted: unpassed-param scripts/lib/update_state.py:147 - command_update oc_root is the root the tests pass to point at a scratch checkout; the same parameter was rejected at cmd_fleet.py (docs/AUDITED.txt, rejected 10ce762)
 Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stable-tag step of _update, kept apart so _update reads as a list of steps
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
+
+Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, maintain_state, model, policy, run_lock, storage, validated
+from lib import agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, land_gate, local_config, maintain_state, model, policy, run_lock, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
@@ -509,7 +509,7 @@ class Io:
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             body = issue.get("body") or "" if body is None else body
             area = intake.files_area(body)
-            for word, refusal in (("weakened-test", lambda: cmd_land.weakening(worktree, since, body)[0]), ("cut-grew", lambda: cmd_land.growth(worktree, since, body)),
+            for word, refusal in (("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]), ("cut-grew", lambda: cmd_land.growth(worktree, since, body)),
                                   ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)), ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
