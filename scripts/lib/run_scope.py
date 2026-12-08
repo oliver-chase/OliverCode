@@ -5,7 +5,7 @@ runner is stopped, every process the run still holds is ended and the folder is 
 environment names the folder, and the descendants and process groups of both. A folder that cannot be removed is named in the run log.
 A folder is named for the runner's pid, so a folder a runner left behind when it was killed names a process that is gone, and `leftovers` finds it (#1617).
 shortcut: macOS shows no environment for a system binary, so one that starts its own session and outlives its parent is missed, and a bare `mktemp`
-there ignores TMPDIR. A folder made before the pid was in its name has no owner, so `leftovers` never lists it and maintain removes it by age (#1638).
+there ignores TMPDIR. A folder made before the pid was in its name has no owner, so `leftovers` never lists it and nothing removes it automatically (#1638).
 """
 
 from __future__ import annotations

@@ -82,10 +82,6 @@ def paths_in(text: str, home: Path | None = None) -> list[str]:
     return found
 
 
-def _is_output(path: Path) -> bool:
-    return path.suffix in OUTPUT_SUFFIXES and path.parent.is_dir()
-
-
 def _plist_paths(data: dict, home: Path) -> list[str]:
     values = [str(a) for a in data.get("ProgramArguments", [])]
     values.append(str(data.get("WorkingDirectory", "")))
@@ -186,7 +182,7 @@ def check(tasks_dir: Path | None = None, agents_dir: Path | None = None, runs=No
         for raw in paths:
             path = Path(raw)
             if not path.exists():
-                if not _is_output(path):
+                if not (path.suffix in OUTPUT_SUFFIXES and path.parent.is_dir()):
                     out.append(Finding("FAIL", name, f"{raw} does not exist"))
                 continue
             try:
