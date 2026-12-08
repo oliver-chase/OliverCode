@@ -349,6 +349,17 @@ class TestSplit(unittest.TestCase):
         self.assertIn((1, {"status": "Backlog"}), io.cards)
         self.assertEqual(["story-2", "story-3"], [a[0] for a in self.asked])  # a stop with none done, or with nothing left, is judged as before
 
+    def test_a_first_part_github_refuses_leaves_the_story_unsplit_with_no_card_or_comment_change(self):
+        scenarios = "".join(f"  Scenario: Runs {i}\n    Given a thing\n    When it runs\n    Then it prints {i}\n" for i in range(50))
+        body = OLD_BODY.replace("  Scenario: Runs\n    Given a thing\n    When it runs\n    Then it prints a name that nothing can know\n", scenarios)
+        io = SettleIo([_drain_case.issue(1, body, status="Backlog")])
+        self.stop(1, reason="Drain blocked: the builder stopped.\n\nThe builder's report:\n5 of 50 items done, then it ran out of turns.")
+        with mock.patch.object(settle_stopped.intake, "file_story", return_value=None):
+            self.assertEqual([], self.settle(io))
+        self.assertEqual([], io.comments)
+        self.assertEqual([], getattr(io, "cards", []))  # the fake creates the list on the first card write
+        self.assertTrue(any("#1 is not split, since GitHub refused part 1" in line for line in self.said))
+
 
 class TestGoalCheck(unittest.TestCase):
     """#1658: a stub reviewer judges a run's stated goal once it ends, with the owner queue in a home of its own."""
@@ -393,11 +404,13 @@ class TestGoalCheck(unittest.TestCase):
         self.git.run.assert_any_call(Path("/x/r"), "worktree", "remove", "--force", mock.ANY, timeout=120)
 
     def test_not_met_queues_one_owner_line_and_changes_nothing_else(self):
-        self.reply = {"verdict": "findings", "text": "VERDICT: not met\nEVIDENCE: No commit names a P1."}
-        self.assertEqual({"verdict": "not met", "evidence": "No commit names a P1."}, self.check())
-        self.assertEqual(1, len(self.queued()))
-        self.assertIn("clear the P1s", self.queued()[0]["step"])
-        self.assertEqual(f"goal:{int(self.record['start'])}", self.queued()[0]["key"])
+        for head in ("VERDICT: not met", "VERDICT: not met, the tests still fail"):
+            with self.subTest(head=head):
+                self.reply = {"verdict": "findings", "text": f"{head}\nEVIDENCE: No commit names a P1."}
+                self.assertEqual({"verdict": "not met", "evidence": "No commit names a P1."}, self.check())
+                self.assertEqual(1, len(self.queued()))
+                self.assertIn("clear the P1s", self.queued()[0]["step"])
+                self.assertEqual(f"goal:{int(self.record['start'])}", self.queued()[0]["key"])
 
     def test_no_goal_no_reviewer(self):
         self.assertEqual({"verdict": "", "evidence": "No goal was stated."}, self.check({**self.record, "goal": ""}))

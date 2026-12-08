@@ -366,8 +366,10 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
         if (number := intake.file_story(io.slug, io.repo, part, body, gh=lambda args: io.write(["api", *args]))) is None:
             break
         filed.append(number)
+    if not filed:  # shortcut: nothing filed means nothing to record, so the card stays as it is and a later stop splits again
+        return f"#{n} is not split, since GitHub refused part 1"
     io.send_cards()
-    nums = ", ".join(f"#{x}" for x in filed) or "none"
+    nums = ", ".join(f"#{x}" for x in filed)
     stalled = f"GitHub refused part {len(filed) + 1}, so only {len(filed)} of {len(parts)} parts are filed. " if len(filed) < len(parts) else ""
     io.set_card(n, {"status": "Backlog"})  # a drain builds a Ready story again from the start, which the split replaces
     io.comment(n, f"{SPLIT}: the builder finished {done} of {total} items, and its work is kept on story/{n}, which no drain lands by itself.\n\n"
@@ -711,8 +713,6 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
         return f"GitHub refused to close #{n}, so it stays open."
     text = (f"Closed as a duplicate by the heads down run's backlog groom: every scenario, Files area path and Removes tests, Creates and Renames line of "
             f"this story already stands word for word in #{m}, which keeps the work.")
-    if why := unsafe(text, repo):
-        return f"#{n} is closed, but its comment is not posted, since {why}."
     io.comment(n, text)
     io.set_card(n, {"status": "Complete"})
     repo.setdefault("changes", []).extend([{"story": n, "field": "State", "old": "open", "new": "closed as not planned"},
@@ -824,11 +824,12 @@ def goal_check(record: dict, opened, review=agent_loop.review, say=print) -> dic
     finally:
         gitfiles.run(first, "worktree", "remove", "--force", str(checkout), timeout=120)
         shutil.rmtree(tmp, ignore_errors=True)
-    word = "" if reply["verdict"] == "none" else agent_loop.verdict_line(reply["text"], r"verdict (?:met|not met|unknown)")[0]
-    evidence = " ".join(fields(reply["text"]).get("evidence", "").split()) if word else ""
-    if not word or not evidence:
+    line = "" if reply["verdict"] == "none" else agent_loop.verdict_line(reply["text"], r"verdict (?:met|not met|unknown)")[0]
+    found = re.match(r"verdict (not met|met|unknown)\b", line)  # the verdict alone: a reason after it is not part of the verdict
+    evidence = " ".join(fields(reply["text"]).get("evidence", "").split()) if found else ""
+    if not found or not evidence:
         return unknown("The reviewer gave no verdict with its evidence.")
-    verdict = word.split(" ", 1)[1]
+    verdict = found.group(1)
     if verdict == "not met":
         cmd_owner.add("headsdown", f"The heads down run's goal was not met: {goal}. The run report gives the evidence.",
                       key=f"goal:{int(record['start'])}")
