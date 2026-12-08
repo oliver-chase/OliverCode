@@ -600,11 +600,11 @@ class TestBugIntake(unittest.TestCase):
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
         for reply in (BODY, BODY.replace("Fit: reuses scripts/lib/a.py.\n\n", "")):
             body = bug_intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
-            self.assertEqual([], check_body(body, files=True, blocker=True, fit=True))
+            self.assertEqual([], check_body(body, files=True, fit=True))
             self.assertEqual(1, body.count("Fit:"))
         for form in ("**Blocked by:** #12", "- Blocked by: #12", "Blocked by: none."):  # #2148: the drain's pattern reads the same lines
             with self.subTest(form=form):
-                self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, blocker=True, fit=True))
+                self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, fit=True))
         self.assertIn("Priority: P1.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])  # a staging CI story is P1
         self.assertIn("Priority: P2.", bug_intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
 
@@ -715,8 +715,8 @@ class TestSlowValidation(unittest.TestCase):
             self.assertIn(part, body)
         self.assertNotIn("Files area", body)
         self.assertNotIn("older", body)
-        self.assertEqual([], check_body(body, files=False, blocker=True, line_numbers=True, fit=True, new=True))
-        self.assertEqual(["Files area"], [part for part, _ in check_body(body, files=True, blocker=True, fit=True, new=True)])
+        self.assertEqual([], check_body(body, files=False, line_numbers=True, fit=True, new=True))
+        self.assertEqual(["Files area"], [part for part, _ in check_body(body, files=True, fit=True, new=True)])
         record = json.loads(bug_intake.seen_path().read_text())["seen"]["speed:o/r:300"]
         self.assertEqual((77, True), (record["story"], bool(record["filed_on"])))
 

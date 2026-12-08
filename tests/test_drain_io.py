@@ -946,7 +946,7 @@ class NotTheStorysFailure(DrainStubs):
             self.assertIn(part, body)
         sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
         from check_story_format import check_body
-        self.assertEqual([], check_body(body, files=False, blocker=True, fit=True, title=title, new=True))
+        self.assertEqual([], check_body(body, files=False, fit=True, title=title, new=True))
         for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
             self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
             self.assertEqual({4: BROKEN}, self.io.fixes)

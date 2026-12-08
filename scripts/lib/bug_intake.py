@@ -225,7 +225,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
         return {"repo": str(where), "title": title, "body": body}
 
     def format_problems(entry: dict) -> list:
-        return check_body(entry["body"], files=True, blocker=True, root=Path(entry["repo"]), fit=True, title=entry["title"])
+        return check_body(entry["body"], files=True, root=Path(entry["repo"]), fit=True, title=entry["title"])
 
     def report_slowdown(c: dict, answer: str, rest: str) -> bool:
         """Record a read rise and queue its one owner line, unless the reader explained it. True when a story was filed."""
@@ -297,7 +297,7 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
             title, body = speed_story_text(over, root, sig)
             card = {"priority": "P1", "size": "S", **story_card(cfg)}
             entry = {"verdict": "speed", "repo": str(root), "title": title, "body": body, "fields": card}
-            if problems := check_body(body, files=False, blocker=True, root=root, fit=True, title=title, new=True):
+            if problems := check_body(body, files=False, root=root, fit=True, title=title, new=True):
                 why = format_failure(problems)
             else:
                 why = file_entry(entry, quiet=True)

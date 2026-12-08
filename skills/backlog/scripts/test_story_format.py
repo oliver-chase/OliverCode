@@ -26,10 +26,6 @@ def parts_of(text, **flags):
     return [p for p, _ in sf.check_body(text, **flags)]
 
 
-def with_blocker(text):
-    return text.replace("Priority:", "Blocked by: none.\nPriority:", 1)
-
-
 FIT = "Fit: extends the check in skills/backlog/scripts/check_story_format."
 
 
@@ -43,7 +39,7 @@ def sized(size, text=None):
 
 def run_check(text, *flags):
     return subprocess.run([sys.executable, str(HERE / "check_story_format.py"), "--offline", *flags],
-                          input=with_fit(with_blocker(text)), capture_output=True, text=True)
+                          input=with_fit(text), capture_output=True, text=True)
 
 
 class StorySize(unittest.TestCase):
@@ -228,7 +224,7 @@ class LeftOutLine(unittest.TestCase):
         self.assertNotIn("Left out line", parts_of(self.unanswered()))
 
     def test_a_rewrite_of_an_open_story_is_not_an_overlap_with_itself(self):
-        text = with_fit(with_blocker(body("story-good.body")))
+        text = with_fit(body("story-good.body"))
         filed = {9: {"title": "Show the status", "body": "Files area: skills/backlog/scripts/check_story_format.py"}}
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "body.md")
@@ -248,7 +244,7 @@ class DeletesLine(unittest.TestCase):
     """#1948: a story whose Fit line says it replaces or reworks something names the old version it deletes."""
 
     def replacing(self, fit="Fit: replaces the old status table with one view."):
-        return with_fit(with_blocker(body("story-good.body"))).replace(FIT, fit)
+        return with_fit(body("story-good.body")).replace(FIT, fit)
 
     def test_a_replacing_story_passes_with_what_goes_or_nothing_and_why(self):
         for line in ("Deletes: the old status table and its reader.", "Deletes: nothing, because the view is new."):
@@ -267,7 +263,7 @@ class FitNamesCode(unittest.TestCase):
     """#2363: a Fit line that says it extends or reuses code names the file or function, or a Creates line and why no file fits."""
 
     def test_a_fit_that_extends_names_code_the_story_also_names_or_gives_a_creates_reason(self):
-        base = with_fit(with_blocker(body("story-good.body")))
+        base = with_fit(body("story-good.body"))
         creates = base + "\nCreates: skills/backlog/scripts/new_check.py\n"
         for text, found in (
                 (base, []),
@@ -300,7 +296,7 @@ class StoryFormat(unittest.TestCase):
         examples = re.findall(r"````markdown\n(.*?)````", TEMPLATE.read_text(encoding="utf-8"), re.S)
         self.assertTrue(examples)
         for example in examples:
-            self.assertEqual([], sf.check_body(example, blocker=True, line_numbers=True, files=True, fit=True, new=True))
+            self.assertEqual([], sf.check_body(example, line_numbers=True, files=True, fit=True, new=True))
 
     def test_a_story_without_gherkin_is_rejected_with_a_fix(self):
         problems = sf.check_body(body("story-no-gherkin.body"))
@@ -348,12 +344,11 @@ class StoryFormat(unittest.TestCase):
 
     def test_a_story_with_no_blocker_line_fails_and_prints_the_fix(self):
         """A story is one session of work: it names what must land first, or says none."""
-        [(part, fix)] = sf.check_body(body("story-good.body"), blocker=True)
+        [(part, fix)] = sf.check_body(body("story-good.body").replace("Blocked by: none.\n", ""))
         self.assertEqual("Blocked by line", part)
         self.assertIn("Blocked by: none.", fix)
-        good = with_blocker(body("story-good.body"))
         for blocker in ("#1067", "o/r#1067"):
-            self.assertEqual([], sf.check_body(good.replace("Blocked by: none.", f"Blocked by: {blocker}"), blocker=True), blocker)
+            self.assertEqual([], sf.check_body(body("story-good.body").replace("Blocked by: none.", f"Blocked by: {blocker}")), blocker)
 
     def test_a_line_number_is_flagged_only_when_asked_and_not_in_a_code_block(self):
         """Intake's scan of older stories and the generated bodies use the library default, so an old body naming a line is not queued."""

@@ -15,6 +15,7 @@ Feature: Backup failure alert
 ```
 
 Epic: #50
+Blocked by: none.
 Priority: P5. Size: huge. Work type: Story.
 
 Existing coverage checked: a search of the repo for this behavior finds none.

@@ -169,7 +169,7 @@ def loosened(issue: dict, new: str, root) -> str:
         return f"the rewrite drops the scenario {', '.join(gone)}"
     if gone := set(intake.files_area(old)) - set(intake.files_area(new)):
         return f"the rewrite drops {', '.join(sorted(gone))} from the Files area"
-    problems = check_body(new, blocker=True, line_numbers=True, root=root, files=True, fit=True, title=issue.get("title") or "")
+    problems = check_body(new, line_numbers=True, root=root, files=True, fit=True, title=issue.get("title") or "")
     return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
 
 def unsafe(text: str, repo: dict) -> str:
@@ -320,7 +320,7 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
     if why := unsafe(report, repo):
         return f"#{n} is not split, since {why}"
     parts = [(f"{title} (part {k} of {len(bodies)})"[:120], body) for k, body in enumerate(bodies, 1)]
-    if any(check_body(body, blocker=True, line_numbers=True, root=io.repo, files=True, fit=True, title=part) for part, body in parts):
+    if any(check_body(body, line_numbers=True, root=io.repo, files=True, fit=True, title=part) for part, body in parts):
         return f"#{n} is not split, since a part fails the format check"
     filed = []
     for part, body in parts:

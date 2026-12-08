@@ -209,12 +209,11 @@ def removes_form_problems(body):
             for line in intake.REMOVES.findall(body) for t in intake._tokens(line) if "::" not in t]
 
 
-def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
+def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
-    `blocker=True` requires the Blocked by line, set by the command, bug intake and settle_stopped; `line_numbers=True`
-    flags a line number, set by the command and settle_stopped. The library default leaves both off so intake's scan and
-    the generated bodies are judged as they were.
+    A story always requires its Blocked by line. `line_numbers=True` flags a line number, set by the command and
+    settle_stopped; the library default leaves it off so intake's scan and the generated bodies are judged as they were.
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
@@ -234,7 +233,7 @@ def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, fi
     if kind == "Story" and not EPIC_LINE.search(body):
         problems.append(("Epic link", "add a line `Epic: #<number>` naming the epic this story belongs to; "
                                       "pick or create one first"))
-    if blocker and kind == "Story" and not any(BLOCKER_VALUE.match(v) for v in intake.BLOCKED_BY.findall(body)):
+    if kind == "Story" and not any(BLOCKER_VALUE.match(v) for v in intake.BLOCKED_BY.findall(body)):
         problems.append(("Blocked by line", "add `Blocked by: none.` or `Blocked by: #<number>` naming the story "
                                             "that must land first, as in " + TEMPLATE))
     if kind == "Story" and not COVERAGE_LINE.search(body):
@@ -326,7 +325,7 @@ def main(argv=None):
     else:
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         root = (top.stdout.strip() or None) if top.returncode == 0 else None
-    problems = check_body(body, blocker=True, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
+    problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
     if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root, slug)
