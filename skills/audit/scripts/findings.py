@@ -13,9 +13,10 @@ Usage:
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
-LEDGER is one JSON file for the whole audit, such as <target>/docs/AUDIT-FINDINGS.json. Ids run F1, F2 and so on
-across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at start runs cross, file,
-verdicts, stories and report, and cross waits until every chunk is done. Exit 1 on a refusal, with the reason.
+LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
+Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at
+start runs cross, file, verdicts, stories and report, and cross waits until every chunk is done. The report --full that
+prints the report removes the ledger. Exit 1 on a refusal, with the reason.
 Tests: python3 -m unittest test_findings
 """
 import json
@@ -544,6 +545,7 @@ def main(argv):
             t0 = time.perf_counter()
             print(report_full(led, opts.get("session", ""), prose, opts.get("target") or led["target"]))
             issues = {f["issue"] for f in led["findings"] if f["issue"]}
+            Path(path).unlink()  # the audit's last step: the ledger leaves with its printed report, so the next start is clean
             # on stderr, so the report on stdout stays clean for check_report.py
             print(f"report: {len(led['findings'])} findings, {len(issues)} issues, {time.perf_counter() - t0:.2f}s", file=sys.stderr)
             return 0

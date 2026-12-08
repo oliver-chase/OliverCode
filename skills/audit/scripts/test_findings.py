@@ -38,7 +38,7 @@ def confirm(led, fid, priority="P1"):
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.path = str(Path(self.tmp.name) / "docs" / "AUDIT-FINDINGS.json")
+        self.path = str(Path(self.tmp.name) / "audits" / "owner__repo" / "AUDIT-FINDINGS.json")
         self.led = findings.start(self.path, "repo", "lead", ["skills", "scripts"])
 
     def tearDown(self):
@@ -348,6 +348,8 @@ class Pipeline(Base):
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
         self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
+        self.assertFalse(Path(self.path).exists())  # the printed report took the ledger with it
+        findings.save(self.path, self.led)
         base = fake_run([], issues)
 
         def sweep_prints(args, cwd=None, input=None):  # a sweep that prints a row gives its lens no clean row, so the check refuses

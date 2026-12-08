@@ -65,9 +65,6 @@ TEMPLATE_PREFIX = "core/templates/"
 # A plan names paths that do not exist yet or live in another repo.
 PLANS_PREFIX = "docs/plans/"
 
-# The audit's findings ledger records each location as it stood on the audit's date.
-FINDINGS_LEDGER = "docs/AUDIT-FINDINGS.json"
-
 # A skill test names paths inside its own fixture.
 SKILL_TEST = re.compile(r"^skills/[^/]+/scripts/test_[^/]+\.py$")
 
@@ -148,7 +145,7 @@ def check_references(repo_root: Path) -> tuple[int, list[str]]:
     checked = 0
 
     for rel in _tracked_files(repo_root):
-        if rel.startswith(TEMPLATE_PREFIX) or rel.startswith(PLANS_PREFIX) or rel == FINDINGS_LEDGER or SKILL_TEST.match(rel):
+        if rel.startswith(TEMPLATE_PREFIX) or rel.startswith(PLANS_PREFIX) or SKILL_TEST.match(rel):
             continue
         if not rel.endswith((".md", ".json", ".sh", ".py", ".yml", ".yaml", ".mjs")):
             continue
