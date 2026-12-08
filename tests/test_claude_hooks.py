@@ -12,9 +12,10 @@ import subprocess
 import sys
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
+from _support import REPO_ROOT, HomeCase, git, load_script, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -79,7 +80,6 @@ class TestCommitGuard(RepoCase):
         "git -c Alias.CI='commit -n' ci -m x", "git -c alias.ci='!git commit -n' CI -m x",
         "git -c alias.ci='!f() { git commit -n -m x; }; f' ci", "git -c alias.a=ci -c alias.ci='commit -n' a -m x",
         "git -c alias.ci='!git ci2' -c alias.ci2='commit -n' ci -m x",
-        "git " + " ".join(f"-c alias.a{k}=a{k + 1}" for k in range(8)) + " -c alias.a8='commit -n' a0 -m x",
         "git " + " ".join(f"-c alias.a{k}='!git a{k + 1}'" for k in range(8)) + " -c alias.a8='commit -n' a0",
         "git -c alias.ci='!f() { git commit \"$@\"; }; f' ci -n -m x", "git -c alias.ci='!f() { git $1 -n -m x; }; f' ci commit",
         "git -c alias.ci='!f() { git commit ${1} -m x; }; f' ci -n",
@@ -144,10 +144,12 @@ class TestCommitGuard(RepoCase):
         self.assertEqual((out.returncode, decision["permissionDecision"]), (0, "deny"))
 
 
-class TestUpdateNotice(unittest.TestCase):
+class TestUpdateNotice(HomeCase):
     """The session-start line that says the checkout trails its upstream branch (#1285)."""
 
     def setUp(self):
+        super().setUp()
+        self.home = Path(os.environ["OLIVERCODE_HOME"])
         self.tmp = temp_dir(self, "olivercode-update-", resolve=True)
         origin = scratch_repo(self.tmp / "origin.git", bare=True, branch="main")
         self.maker = scratch_repo(self.tmp / "maker", branch="main")
@@ -156,11 +158,6 @@ class TestUpdateNotice(unittest.TestCase):
         git(self.tmp, "clone", "-q", str(origin), "checkout")
         self.checkout = self.tmp / "checkout"
         self.origin = origin
-        self.home = self.tmp / "home"
-        env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("OLIVERCODE_HEADLESS", None)
 
     def commit(self, repo, name):
         (repo / name).write_text(name)

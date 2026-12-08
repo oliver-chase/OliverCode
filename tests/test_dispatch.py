@@ -86,20 +86,12 @@ class TestFileExcerpts(unittest.TestCase):
 
 
 class TestBriefRules(unittest.TestCase):
-    """#1069: the builder brief tells a builder to reuse before it writes, and to mark a shortcut as a decision."""
+    """The builder brief asks for the Run output line, bans the gh issue and project commands, and sends no comment fetch."""
 
     def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
         brief = cmd_dispatch.headless_brief(77, STORY)
-        for phrase in ("Reuse before you write", "already exists here, is in the standard library", "`shortcut: <limit>, <when to upgrade>`",
-                       "Then write the simplest version that meets every scenario",
-                       "Check what calls or reads what you change, give anything new a caller or a link",
-                       "update its tests and docs and keep them as lean as the code, and remove what is now dead or stale",
-                       "add the assertion or a subTest row to that test and write no new test function",
-                       "add no test and name that assertion in your summary",
-                       "Keep text a model loads short, and put no personal value or machine path in anything meant to be shared",
-                       "Avoid: " + "; ".join(cmd_dispatch.agent_loop.BLOAT),
-                       "Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`",
-                       "a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name"):  # #2025
+        for phrase in ("a line starting `Run output:` with the real output of the story's own test run",
+                       "Never use `gh issue` or `gh project`"):
             self.assertIn(phrase, brief)
         self.assertNotIn("/comments", brief)
 

@@ -1,13 +1,11 @@
 """Tests for scripts/build-hooks.py: every hook is built from core/hooks/, and a hand edit does not survive a build."""
 
-import contextlib
-import io
 import shutil
 import subprocess
 import unittest
 import unittest.mock
 
-from _support import REPO_ROOT, load_script, temp_dir  # noqa: E402
+from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
 
 bh = load_script("scripts/build-hooks.py", "build_hooks")
 BUILT = (*bh.VARIANTS, bh.PRE_PUSH_TARGET, bh.COMMIT_MSG_TARGET)
@@ -24,8 +22,7 @@ class TestBuildHooks(unittest.TestCase):
             SECRET_PATTERNS=hooks / "secret-patterns.sh", PII_ROWS=hooks / "pii-rows.sh", PRE_PUSH=hooks / "pre-push.sh"))
 
     def build(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return bh.main()
+        return quiet(bh.main)[0]
 
     def test_a_build_writes_every_hook_and_replaces_a_hand_edit(self):
         self.assertEqual(self.build(), 0)
