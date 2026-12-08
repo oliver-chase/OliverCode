@@ -28,19 +28,31 @@ class TestVoiceCopies(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return _check_voice_copies(self.oc, skills or self.skills)
 
-    def test_matching_copy_passes(self):
+    def test_a_copy_may_add_sections_and_a_matching_design_copy_passes(self):
         (self.suite / "docs" / "VOICE.md").write_text("voice\n")
         self.assertEqual(self.check(), (1, 0, 0, 0))
         (self.suite / "docs" / "VOICE.md").write_text("voice\n\n## The dashboard\n")
         self.assertEqual(self.check(), (1, 0, 0, 0))
-
-    def test_drifted_copy_fails(self):
-        (self.suite / "docs" / "VOICE.md").write_text("old voice\n")
-        self.assertEqual(self.check(), (0, 1, 0, 0))
         # the design copy is checked beside the voice copy
         (self.oc / "docs" / "DESIGN.md").write_text("design\n")
         (self.suite / "docs" / "DESIGN.md").write_text("design\n\n## Brand\n")
-        self.assertEqual(self.check(), (1, 1, 0, 0))
+        self.assertEqual(self.check(), (2, 0, 0, 0))
+
+    def test_a_drifted_copy_fails(self):
+        (self.suite / "docs" / "VOICE.md").write_text("old voice\n")
+        self.assertEqual(self.check(), (0, 1, 0, 0))
+
+    def test_a_copy_of_an_earlier_release_warns(self):
+        _support.scratch_repo(self.oc)
+        (self.oc / "docs" / "VOICE.md").write_text("voice v1\n")
+        _support.commit_paths(self.oc, "Ship voice v1")
+        (self.oc / "docs" / "VOICE.md").write_text("voice v2\n")
+        _support.commit_paths(self.oc, "Ship voice v2")
+        (self.suite / "docs" / "VOICE.md").write_text("voice v1\n\n## The dashboard\n")
+        result, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
+        self.assertEqual(result, (0, 0, 0, 1))
+        self.assertIn("[WARN]", out)
+        self.assertIn("older release", out)
 
     def test_suite_without_copy_is_not_checked(self):
         self.assertEqual(self.check(), (0, 0, 0))
@@ -72,13 +84,10 @@ class TestVoiceCopies(unittest.TestCase):
         (self.suite / "docs" / "VOICE.md").write_text("voice\n")
         (self.suite / "docs" / "DESIGN.md").write_text("mine\nown rules\nmore\n")
         with mock.patch.dict(os.environ, {"OLIVERCODE_DESIGN_FILE": str(own)}):
-            _, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
-            self.assertIn("keeps", out)
-            self.assertIn("DESIGN.md", out)
+            # the suite's design copy matches the owner's file, not the shipped one, and passes
+            self.assertEqual(self.check(), (2, 0, 0, 0))
             (self.suite / "docs" / "DESIGN.md").write_text("other\n")
-            _, out = _support.quiet(_check_voice_copies, self.oc, self.skills)
-            self.assertIn("changes", out)
-            self.assertIn("DESIGN.md", out)
+            self.assertEqual(self.check(), (1, 1, 0, 0))
 
     def test_a_real_folder_in_the_skills_directory_is_not_a_suite(self):
         # ~/.claude/skills holds real, untracked folders beside the symlinks; only a link
