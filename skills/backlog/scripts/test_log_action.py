@@ -309,6 +309,9 @@ class WritesAreCounted(unittest.TestCase):
     def test_a_run_that_only_reads_records_nothing_and_leaves_the_guards_write_for_its_first_write(self):
         self.send(0)
         self.assertEqual(([], False), (self.stamps(), la._guard_write_used))
+        self.assertEqual(la.GH_TIMEOUT, self.sent.call_args.kwargs["timeout"])  # #2435: a hung call fails, and the run goes on
+        self.sent.side_effect = subprocess.TimeoutExpired("gh", la.GH_TIMEOUT)
+        self.assertEqual(1, la.gh_api(["repos/o/r"]).returncode)
 
     def test_at_the_cap_or_the_drains_share_a_write_is_sent_and_recorded(self):
         for lane, seeded, writes in (("", [time.time() - 120] * 250, 2), ("drain", [int(time.time()) - 120] * 150, 1)):

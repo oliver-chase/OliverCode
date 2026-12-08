@@ -37,17 +37,32 @@ REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 _guard_write_used = False  # True once this run has left out the one write the guard counted for its command
 
 
+GH_TIMEOUT = 120  # seconds before a gh call fails, so a hung call cannot stall an unattended run (#2435)
+
+
+def gh(args, lane: str | None = "", refuse: bool = False):
+    """The one gh runner: `gh ARGS` with a timeout, a hung call returning a failed CompletedProcess. With `refuse` the call is refused first
+    while the GitHub hold is on for what it spends: REST for `gh api` on a REST path, else GraphQL (#1603), and nothing is recorded.
+    Else a write is recorded in `lane`, else the environment's, and never refused. A `lane` of None records nothing: the write was counted."""
+    if refuse:
+        if why := gh_budget.refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql"):
+            return subprocess.CompletedProcess(args, 1, "", why)
+    elif lane is not None:
+        gh_budget.record_if_write(["gh", *args], lane)
+    try:
+        return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 1, "", f"gh timed out after {GH_TIMEOUT}s")
+
+
 def gh_api(args):
-    """Run `gh api ARGS` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
+    """Run `gh api ARGS` through `gh` and return the CompletedProcess. Tests pass their own runner instead. A write is recorded and never refused.
     Outside the drain's lane the run's first write is left out, since the session guard counted one for the command.
     shortcut: a run by hand in a terminal has no guard and records one write fewer, upgrade when the guard marks the commands it counted."""
     global _guard_write_used
-    argv = ["gh", "api", *args]
-    if not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(argv):
-        _guard_write_used = True
-    else:
-        gh_budget.record_if_write(argv)
-    return subprocess.run(argv, capture_output=True, text=True)
+    counted = not _guard_write_used and os.environ.get(gh_budget.LANE_ENV) != "drain" and gh_budget.sends_a_write(["gh", "api", *args])
+    _guard_write_used |= counted
+    return gh(["api", *args], None if counted else "")
 
 
 def write_refusal(repo, folder=None, runner=gh_api):

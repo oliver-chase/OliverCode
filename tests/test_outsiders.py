@@ -7,7 +7,8 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import quiet
-from lib import cmd_owner, gh_budget, maintain, outsiders
+from lib import cmd_owner, maintain, outsiders
+from log_action import gh_budget  # the module the one gh runner reads its hold from
 
 
 def when(days):

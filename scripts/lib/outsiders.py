@@ -7,7 +7,6 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-from lib import gh_budget
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -17,10 +16,9 @@ LINK = re.compile(r"https?://|\bwww\.", re.I)
 
 def rest_rows(path: str, jq: str = ".[]|tojson") -> list | None:
     """The rows of one paginated REST read, or None on a REST hold or a failed read. A GraphQL hold leaves REST free."""
-    if gh_budget.refusal("rest"):
-        return None
+    from log_action import gh  # noqa: PLC0415
     try:
-        ran = subprocess.run(["gh", "api", path, "--paginate", "--jq", jq], capture_output=True, text=True, timeout=120)
+        ran = gh(["api", path, "--paginate", "--jq", jq], refuse=True)
         # split on newlines only: an outsider's text may hold a Unicode line separator, which splitlines() would break a row at
         return None if ran.returncode else [json.loads(l) for l in ran.stdout.split("\n") if l.strip()]
     except (OSError, ValueError, subprocess.SubprocessError):

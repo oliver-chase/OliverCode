@@ -640,7 +640,7 @@ class RunnerWrites(unittest.TestCase):
         def intake_run(repo, gh):
             gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
 
-        with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.intake.subprocess, "run") as run:
+        with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
             self.io.find_bugs()
         self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
 

@@ -572,7 +572,7 @@ class TestIntakeWritesAreCounted(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_LANE": ""}))
-        self.sent = self.enterContext(mock.patch.object(intake.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr="")))
+        self.sent = self.enterContext(mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout='{"number": 7, "state": "open"}', stderr="")))
 
     def test_a_create_a_reopen_and_a_comment_each_record_one_write_and_a_read_none(self):
         self.assertEqual("open", intake.epic_state("o/r", 5))

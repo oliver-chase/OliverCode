@@ -10,7 +10,6 @@ import math
 import os
 import re
 import statistics
-import subprocess
 import sys
 from pathlib import Path
 
@@ -400,9 +399,9 @@ def own_code(root: Path, rest: str) -> bool:
 
 
 def gh_api(args, lane: str = ""):
-    """One `gh api` call. A write is recorded in `lane`, else the environment's, and never refused."""
-    gh_budget.record_if_write(["gh", "api", *args], lane)
-    return subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+    """One `gh api` call through log_action.gh. A write is recorded in `lane`, else the environment's, and never refused."""
+    from log_action import gh  # noqa: PLC0415
+    return gh(["api", *args], lane)
 
 
 def epic_state(slug: str, epic: int, gh=gh_api) -> str:

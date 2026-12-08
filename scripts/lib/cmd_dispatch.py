@@ -129,11 +129,8 @@ def file_excerpts(body: str, repo) -> str:
 
 
 def gh(args: list[str]):
-    """Run `gh`, refusing first while the shared GitHub hold is on for what the call spends: REST for `gh api` on a REST path, else GraphQL (#1603)."""
-    why = gh_budget.refusal("rest" if args[:1] == ["api"] and "graphql" not in args else "graphql")
-    if why:
-        return subprocess.CompletedProcess(args, 1, "", why)
-    return subprocess.run(["gh", *args], capture_output=True, text=True)
+    """Run `gh` through log_action.gh, refused first while the shared GitHub hold is on for what the call spends (#1603)."""
+    return log_action.gh(args, refuse=True)
 
 
 def origin_slug(repo, slug: str) -> str:

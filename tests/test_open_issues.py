@@ -7,7 +7,8 @@ from unittest import mock
 from _support import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import gh_budget, open_issues, outsiders  # noqa: E402
+from lib import open_issues, outsiders  # noqa: E402
+from log_action import gh_budget  # noqa: E402  the module the one gh runner reads its hold from
 
 
 def issue(n, title="T", body="", labels=()):
