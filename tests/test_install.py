@@ -14,7 +14,7 @@ from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_scr
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology, maintain  # noqa: E402
-from test_launcher_commands import HomeCase, _launch  # noqa: E402
+from _fleet_case import CheckoutHomeCase, _launch  # noqa: E402
 
 
 class BoardStep(unittest.TestCase):
@@ -622,7 +622,7 @@ class SessionCheckKeepsAFailure(unittest.TestCase):
         self.assertTrue(self.lines()[0][3].startswith("session_check: AttributeError"))
 
 
-class TestInstall(HomeCase):
+class TestInstall(CheckoutHomeCase):
     """`install` activates a checkout. Its one hard property: never destroy rules
     the operator already had -- that file is often their whole accumulated ruleset."""
 
@@ -799,7 +799,7 @@ class TestInstall(HomeCase):
         self.assertEqual((claude_dir / "settings.json").read_text(), "{not json")
 
 
-class TestUninstall(HomeCase):
+class TestUninstall(CheckoutHomeCase):
     """`uninstall` removes what install wrote in ~/.claude and nothing of the owner's."""
 
     def setUp(self):
