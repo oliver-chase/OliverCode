@@ -2,6 +2,9 @@
 
 One line per blocked commit or audit finding: time, repo, gate, reason, tab separated. The file sits in
 ~/.olivercode (OLIVERCODE_HOME overrides it), outside every repo, so no commit can carry it.
+
+It also holds the private-home helpers that every state file uses: home() makes the folder mode 700, locked() takes
+a flock for one writer at a time, write_private() replaces a file at mode 600, and headless() reads the session flag.
 """
 
 from __future__ import annotations

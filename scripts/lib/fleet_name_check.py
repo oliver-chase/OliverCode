@@ -19,9 +19,6 @@ from lib.local_config import LOCAL_FILE, OC_ROOT, private_repos
 
 # The framework's own name is in every path and every doc, so it is never a fleet name to find.
 OWN_NAMES = frozenset({"olivercode"})
-# Gate sources every fleet repo tracks a built copy of, so an edit here forces a commit in each repo.
-# Their example names are cleared at the next fleet-wide hook sync (#665), and this list empties then.
-SYNCED_GATES = frozenset({"core/hooks/gates/owner-identifiers.sh", ".githooks/pre-commit"})
 
 
 def _sources(root: Path) -> tuple[Path, dict]:

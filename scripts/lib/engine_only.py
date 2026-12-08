@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.fleet_name_check import SYNCED_GATES, fleet_names, name_pattern
+from lib.fleet_name_check import fleet_names, name_pattern
 
 # Paths that only ever hold one owner's data.
 PERSONAL_GLOBS = (
@@ -39,7 +39,7 @@ def personal_findings(root: Path, paths: list[str]) -> list[str]:
             continue
         if any(fnmatch.fnmatch(rel, g) for g in PERSONAL_GLOBS) and not rel.endswith(".example.json"):
             why = "is personal to one owner"
-        elif pattern and rel not in SYNCED_GATES and (pattern.search(rel) or pattern.search(_read(root, rel))):
+        elif pattern and (pattern.search(rel) or pattern.search(_read(root, rel))):
             why = "names a fleet repo"
         else:
             continue
