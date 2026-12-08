@@ -7,7 +7,6 @@ A clean linked worktree holds nothing to lose, so the reset is allowed there. Fa
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 

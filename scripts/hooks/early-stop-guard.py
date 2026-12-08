@@ -73,12 +73,15 @@ def _ask_text(block: dict) -> str | None:
     return None
 
 
-def _reversed_lines(f, block: int = 1 << 16):
+READ_BLOCK = 1 << 16
+
+
+def _reversed_lines(f):
     """The file's lines, last first, read from the end in blocks."""
     f.seek(0, os.SEEK_END)
     pos, rest = f.tell(), b""
     while pos > 0:
-        step = min(block, pos)
+        step = min(READ_BLOCK, pos)
         pos -= step
         f.seek(pos)
         lines = (f.read(step) + rest).split(b"\n")

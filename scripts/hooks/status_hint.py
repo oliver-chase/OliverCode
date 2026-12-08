@@ -12,7 +12,6 @@ local midnight gets one line with the total and its chat and build parts, once a
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys

@@ -12,10 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 AGENT_TOOLS = {"Agent", "Task"}
 FAMILIES = ("opus", "haiku", "fable")
@@ -64,15 +61,10 @@ def owner_messages(transcript: str) -> list[str]:
     return [m for m in messages if m]
 
 
-def _owner_text(transcript: str) -> str:
-    """Everything the owner typed in this session."""
-    return "\n".join(owner_messages(transcript))
-
-
 def _owner_named(data: dict, family: str) -> bool:
     """Whether the owner mentioned this model family in the session."""
     transcript = str(data.get("transcript_path") or "")
-    return bool(transcript and re.search(rf"\b{re.escape(family)}\b", _owner_text(transcript), re.I))
+    return bool(transcript and re.search(rf"\b{re.escape(family)}\b", "\n".join(owner_messages(transcript)), re.I))
 
 
 def default_input(data: dict) -> dict | None:
