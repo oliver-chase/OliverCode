@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Compares a GitHub Project's field list with the kanban baseline in shared/kanban-baseline.json.
 Never edits a board. Each difference prints with its fix.
 It runs as `check_board_hygiene.py --verify-baseline`.
@@ -11,17 +10,22 @@ import sys
 from pathlib import Path
 
 BASELINE_PATH = Path(__file__).resolve().parents[3] / "shared" / "kanban-baseline.json"
+sys.path.insert(0, str(BASELINE_PATH.parents[1] / "scripts" / "lib"))
+import gh_budget  # noqa: E402
+
 SINGLE_SELECT = "ProjectV2SingleSelectField"
 NOT_VISIBLE = ("A board's built-in workflows, such as one that moves an item when a pull request merges, "
                "do not appear in the field list, so this check cannot see them. If one sets Status from a pull request, "
                "turn it off on the Project's Workflows page.")
 
 
-def load_baseline(path=BASELINE_PATH):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def load_baseline():
+    return json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
 
 
 def read_fields_from_gh(config):
+    if refusal := gh_budget.points_refusal():
+        sys.exit(f"The baseline read did not run. {refusal}")
     result = subprocess.run(
         ["gh", "project", "field-list", str(config["projectNumber"]),
          "--owner", config["projectOwner"], "--format", "json", "--limit", "100"],
@@ -83,7 +87,7 @@ def check_baseline(fields, baseline):
 
 def run(fields, out=print):
     """Print the result and return the number of differences."""
-    problems = check_baseline(fields, load_baseline(BASELINE_PATH))
+    problems = check_baseline(fields, load_baseline())
     if not problems:
         out("kanban baseline: the board matches.")
     else:

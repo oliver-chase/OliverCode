@@ -1,6 +1,6 @@
 # Story template
 
-Every story and epic body uses this format, and `skills/backlog/scripts/check_story_format.py` verifies it. Run `python3 scripts/check_story_format.py BODY_FILE --title "TITLE" --new --config CONFIG` from this skill's folder, with CONFIG the backlog config of the repo the story changes, or pipe the body on stdin. Leave `--new` off for a rewrite of a filed story. The exit status is 1 when a part is missing, and each missing part prints with its fix.
+Every story and epic body uses this format, and `check_story_format.py` verifies it. The command is in `SKILL.md`, "File a story or epic", step 5. Leave `--new` off for a rewrite of a filed story. The exit status is 1 when a part is missing, and each missing part prints with its fix.
 
 ## The format
 

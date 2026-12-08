@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_board_hygiene as bh
 import check_kanban_baseline as kb
@@ -104,6 +105,13 @@ class Command(unittest.TestCase):
         self.assertIn("matches", lines[0])
         self.assertEqual(1, bad)
         self.assertIn("1 difference", "\n".join(lines))
+
+    def test_a_read_refused_for_graphql_points_stops_with_its_message_and_calls_no_gh(self):
+        with mock.patch.object(kb.gh_budget, "points_refusal", return_value="GitHub has 10 GraphQL points left."), \
+                mock.patch.object(kb.subprocess, "run") as run, self.assertRaises(SystemExit) as stop:
+            kb.read_fields_from_gh({"projectNumber": 1, "projectOwner": "o"})
+        self.assertIn("The baseline read did not run. GitHub has 10 GraphQL points left.", str(stop.exception))
+        run.assert_not_called()
 
     def test_verify_baseline_mode_reads_a_file_and_never_calls_gh(self):
         with tempfile.TemporaryDirectory() as tmp:
