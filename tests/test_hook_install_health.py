@@ -17,7 +17,7 @@ TEMPLATES = REPO_ROOT / "core" / "templates" / "project"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
 from lib import cmd_fleet, cmd_install  # noqa: E402  (load_script put scripts/ on the path)
 repo_gates = load_script("scripts/lib/repo_gates.py")
-from lib import health_machine, health_standards, launchd, placement  # noqa: E402
+from lib import gitfiles, health_machine, health_standards, launchd, placement  # noqa: E402
 
 
 class TestHookProblems(unittest.TestCase):
@@ -266,6 +266,19 @@ class TestRepoStandards(unittest.TestCase):
         self.assertIn("[FAIL] widgets: permission-policy", out)
         self.assertIn("[FAIL] widgets: tests", out)
         self.assertEqual(2, result[1])
+
+    def test_a_managed_file_that_only_lags_the_template_warns_and_the_repair_still_refreshes_it(self):
+        earlier = b"# an earlier template\n"  # stands for a version OliverCode's history holds, which shipped() reads
+        (self.repo / "QUALITY_BASELINE.md").write_bytes(earlier)
+        with mock.patch.object(gitfiles, "shipped", side_effect=lambda oc, source, copy: copy.read_bytes() == earlier):
+            result, out = self.check()
+            (gap,) = [g for g in health_standards.file_gaps(self.repo, REPO_ROOT) if g.requirement == "managed-files"]
+        (line,) = self.lines(out)
+        self.assertIn(f"[WARN] widgets: managed-files: behind OliverCode's template: QUALITY_BASELINE.md. Fix: olivercode bootstrap {self.repo}", line)
+        self.assertEqual((0, 0), (result[1], result[2]), out)
+        self.assertEqual(1, result[3], out)
+        self.assertTrue(gap.lag)
+        self.assertFalse(gap.warn)  # repo_repair skips warn gaps, so the lagging copy is still refreshed by the daily repair
 
     def test_a_repo_that_did_not_adopt_gets_one_information_line(self):
         self.break_all()

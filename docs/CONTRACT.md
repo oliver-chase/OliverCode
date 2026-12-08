@@ -34,7 +34,7 @@ Daily maintenance first fast-forwards a clean checkout of each adopted repo. It 
 
 Daily maintenance (`olivercode maintain --fix`) repairs three gaps in each adopted repo except OliverCode itself, and commits the repaired files alone, citing the repo's repair story:
 
-- `managed-files`: a missing file, or one equal to an earlier shipped copy. A file that matches no shipped copy stays and the report names it, since it may hold a check the repo runs
+- `managed-files`: a missing or edited file fails. A file equal to an earlier shipped copy only warns, since the template moved on and nobody edited it. A file that matches no shipped copy stays and the report names it, since it may hold a check the repo runs
 - `permission-policy`: a missing `.olivercode/policy.json` gets the default policy
 - `ignore`: the missing lines are added to `.gitignore`
 

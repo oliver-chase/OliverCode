@@ -177,6 +177,7 @@ class Gap(NamedTuple):
     paths: tuple[str, ...]  # the repo's files that miss the requirement
     needs: tuple[str, ...] = ()  # managed-files: OliverCode's source of each path. ignore: the patterns .gitignore lacks
     warn: bool = False  # a skipped check (origin unreachable): printed as WARN, passes nothing and files no repair story
+    lag: bool = False  # managed-files: copies that are only an earlier template. Printed as WARN, but the daily repair still refreshes them (#2559)
 
 
 CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts", ".tsx", ".sh", ".swift", ".go", ".rs", ".rb", ".java", ".kt")
@@ -252,13 +253,22 @@ def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
             line = shlex.quote(f"Run `{run}` before every commit.")
             gaps.append(Gap("validation", f"CLAUDE.md does not name `{run}`", f"printf '%s\\n' '' {line} >> {shlex.quote(str(claude))}", ("CLAUDE.md",)))
     manifest = json.loads((oc_root / "shared" / "project-bootstrap-manifest.json").read_text(encoding="utf-8"))
-    changed = [(entry["target"], entry["source"]) for entry in manifest["templatedFiles"]
-               if entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
-               and wanted(repo, entry)  # a file the repo cannot use is not asked for
-               and not ((repo / entry["target"]).is_file() and (repo / entry["target"]).read_bytes() == (oc_root / entry["source"]).read_bytes())]
+    changed, lagging = [], []
+    for entry in manifest["templatedFiles"]:
+        if not (entry["mode"] == "strict" and not entry["target"].startswith(".githooks/")  # the hooks requirement reads those
+                and wanted(repo, entry)):  # a file the repo cannot use is not asked for
+            continue
+        target = repo / entry["target"]
+        if target.is_file() and target.read_bytes() == (oc_root / entry["source"]).read_bytes():
+            continue
+        # A copy byte for byte an earlier template only lags it, so it warns; a missing or edited copy still fails (#2559)
+        (lagging if target.is_file() and gitfiles.shipped(oc_root, entry["source"], target) else changed).append((entry["target"], entry["source"]))
     if changed:
         targets, sources = zip(*changed)
         gaps.append(Gap("managed-files", f"missing or changed: {', '.join(targets)}", bootstrap, targets, sources))
+    if lagging:
+        targets, sources = zip(*lagging)
+        gaps.append(Gap("managed-files", f"behind OliverCode's template: {', '.join(targets)}", bootstrap, targets, sources, lag=True))
     if not (repo / policy.POLICY_FILE).is_file():
         gaps.append(Gap("permission-policy", f"no {policy.POLICY_FILE}, so no command or path is limited", f"olivercode policy init {quoted}",
                         (policy.POLICY_FILE,)))
@@ -345,7 +355,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
                 continue
             if repo_state.skipped(name, path):
                 continue
-        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
+        gaps = [] if engine else [(*gap[:3], gap.warn or gap.lag) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
             # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one. Drift is read once
             # and shared, and the public result is reused unless GitHub says the repo is private.
