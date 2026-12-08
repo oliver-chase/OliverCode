@@ -99,10 +99,7 @@ def helper_reason(data: dict) -> str:
         return ""
     state = failure_log.home() / "helpers.json"
     with failure_log.locked(state):  # starts made together are judged one at a time
-        try:
-            saved = json.loads(state.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
+        saved = failure_log.read_json(state)
         now = time.time()
         chats = {chat: kept for chat, starts in saved.items() if (kept := {c: s for c, s in starts.items() if now - s["at"] < 86400})}
         mine = chats.setdefault(session, {})

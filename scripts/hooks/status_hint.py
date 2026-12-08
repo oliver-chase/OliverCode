@@ -93,10 +93,7 @@ def spend_line(data: dict) -> str:
     if not interactive_session(data) or not from_owner(str(data.get("prompt") or "")) or (marks / shown).exists():
         return ""
     from lib import agent_loop, intake, local_config, usage_sessions
-    try:
-        state = json.loads((marks / "spend-day.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
+    state = failure_log.read_json(marks / "spend-day.json")
     state, partial = usage_sessions.day_spend(state, datetime.combine(day, datetime.min.time()).timestamp(), SPEND_SECONDS)
     if state["read"]:
         failure_log.write_private(mark_path("spend-day.json"), json.dumps(state))

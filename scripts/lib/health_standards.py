@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import claude_settings as _claude_settings
-from lib import gitfiles, repo_gates, repo_state
+from lib import failure_log, gitfiles, repo_gates, repo_state
 from lib.cmd_repo import wanted
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 
@@ -30,11 +30,7 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
     A user cannot lift the lock, so this is a WARN that names the fix. No managed file, an unreadable
     one or a lock that is off says nothing.
     """
-    try:
-        managed = json.loads(managed_path.read_text())
-    except (OSError, ValueError):
-        return 0, 0, 0
-    if not isinstance(managed, dict) or managed.get("allowManagedHooksOnly") is not True:
+    if failure_log.read_json(managed_path).get("allowManagedHooksOnly") is not True:
         return 0, 0, 0
     lacking = _claude_settings.missing(managed_path)
     print("\nManaged hooks lock:")

@@ -284,10 +284,7 @@ class Io:
         path = gh_budget.home() / "drain-owner-told.json"
         gated = sorted(i["number"] for i in issues if owner_gated(i))
         with failure_log.locked(path):  # two repos' drains share the file
-            try:
-                told = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                told = {}
+            told = failure_log.read_json(path)
             before = told.get(self.slug, [])
             if gated != before:
                 failure_log.write_private(path, json.dumps({**told, self.slug: gated}))
