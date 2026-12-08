@@ -79,6 +79,13 @@ class SweepTest(unittest.TestCase):
             ({"scripts/lib/m.py": "def run(a, b=1, *, c=2):\n    pass\n\ndef solo():\n    pass\n\ndef twice():\n    pass\n",
               "scripts/lib/n.py": "from m import run, solo, twice\n\ndef go():\n    run(1, c=3)\n    solo()\n    twice()\n    twice()\n"},
              ("unpassed-param", "one-caller"), "m.py", {"scripts/lib/m.py:1", "scripts/lib/m.py:4"}),
+            ({"scripts/olivercode": 'if cmd == "update":\n    pass\nif cmd == "sync-hooks":\n    pass\n', "scripts/lib/run.py": "x = 1\n",
+              "docs/guide.md": "Run `olivercode headsdown stop` first.\n`olivercode update` is fine.\nSee `_worktrees/foo/bar.py` and `scripts/lib/run.py`.\n"
+                               "Creates: `docs/new.md`, then `docs/new.md` again.\nPlain olivercode headsdown is prose.\n"},
+             ("stale-name",), "", {"docs/guide.md:1", "docs/guide.md:3"}),
+            ({"scripts/olivercode": 'if cmd == "update":\n    pass\n', "scripts/lib/cmd.py": '"""Runs `olivercode headsdown stop` on each repo."""\n'},
+             ("stale-name",), "", {"scripts/lib/cmd.py:1"}),
+            ({"docs/a.md": "Run `olivercode headsdown`.\nSee `scripts/gone/a.md`.\n"}, ("stale-name",), "", {"docs/a.md:2"}),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):

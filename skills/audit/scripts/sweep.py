@@ -16,6 +16,7 @@ Kinds:
     similar      (gate only) a function the commit adds or changes, five lines or more, 70% or more alike to one in another tracked .py file
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant (not gated)
     pinned-literal  a test string equal to a constant of a module the test imports (not gated)
+    stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with (not gated)
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -47,6 +48,9 @@ READS = {"docs/repo-structure-contract.md"}
 LIMIT = 400
 MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
+STALE_CMD = re.compile(r"(?:`|^[ \t]*(?:\$ )?)olivercode[ \t]+([a-z][\w-]*)", re.M)
+STALE_PATH = re.compile(r"`([\w.-]+/[\w./-]*\.\w+)`")
+DISPATCH = re.compile(r'cmd == "([\w-]+)"')
 
 
 def tracked(repo):
@@ -60,9 +64,7 @@ def _can_fail(fn):
             bad = in_except or isinstance(ch, ast.ExceptHandler)
             callee = ch.func if isinstance(ch, ast.Call) else None
             name = callee.attr if isinstance(callee, ast.Attribute) else callee.id if isinstance(callee, ast.Name) else ""
-            if not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises"):
-                return True
-            if walk(ch, bad):
+            if (not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises")) or walk(ch, bad):
                 return True
         return False
     return walk(fn, False)
@@ -153,18 +155,13 @@ def guard_rows(text, files):
     """edge and pinned-literal rows. An edge row is a cutoff in a non-test script that no test of its module names, by its value or by
     a constant's name. A module's tests are test_<name>.py or any test that imports it. A pinned-literal row is a test string equal to a
     constant of a module the test imports."""
-    trees = {}
-    for rel in files:
-        tree = _tree(text[rel]) if rel.endswith(".py") else None
-        if tree is not None:
-            trees[rel] = tree
+    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     consts = {rel: _constants(t) for rel, t in trees.items()}
     imports = {rel: _imported(t) for rel, t in trees.items()}
     tests = [rel for rel in trees if is_test(rel)]
     modules = collections.defaultdict(list)
-    for rel in trees:
-        if not is_test(rel):
-            modules[Path(rel).stem].append(rel)
+    for rel in (r for r in trees if not is_test(r)):
+        modules[Path(rel).stem].append(rel)
     rows = []
     for rel in tests:
         pinned = collections.defaultdict(list)
@@ -189,6 +186,20 @@ def guard_rows(text, files):
     return rows
 
 
+def stale_rows(repo, files, text):
+    """stale-name rows: an olivercode command in a markdown file or docstring that scripts/olivercode does not dispatch (none when the repo has no
+    dispatcher), and a backticked repo path that no tracked file ends with and no Creates line names."""
+    dispatch, paths, rows = set(DISPATCH.findall(text.get("scripts/olivercode", ""))), git_tracked(repo), []
+    for rel in (f for f in files if f.endswith((".md", ".py")) and not is_test(f)):
+        body = text[rel]
+        creates = {p for line in body.splitlines() if "Creates:" in line for p in STALE_PATH.findall(line)}
+        found = [(m.start(), f"olivercode {m.group(1)}") for m in STALE_CMD.finditer(body) if dispatch and m.group(1) not in dispatch]
+        found += [(m.start(), m.group(1)) for m in STALE_PATH.finditer(body) if m.group(1) not in creates
+                  and not any(p == m.group(1) or p.endswith("/" + m.group(1)) for p in paths)]
+        rows += [("stale-name", f"{rel}:{body.count(chr(10), 0, at) + 1}", what) for at, what in found]
+    return rows
+
+
 def _sites(node, fn="<module>"):
     """Every call under node as (called name, enclosing function, Call)."""
     for ch in ast.iter_child_nodes(node):
@@ -206,13 +217,7 @@ def _passes(call, i, param):
 
 def call_rows(files, text, words):
     """unpassed-param and one-caller rows from the calls in every tracked .py file."""
-    trees = {}
-    for rel in files:
-        if rel.endswith(".py"):
-            try:
-                trees[rel] = ast.parse(text[rel])
-            except SyntaxError:
-                pass
+    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     calls = collections.defaultdict(list)
     for rel, tree in trees.items():
         for name, fn, call in _sites(tree):
@@ -254,12 +259,9 @@ def head_rows(repo):
 
 def _source(text, name):
     """The source of the top-level function or class `name` in `text`, or None."""
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return None
-    return next((ast.get_source_segment(text, n) for n in tree.body
-                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name), None)
+    tree = _tree(text)
+    return None if tree is None else next((ast.get_source_segment(text, n) for n in tree.body
+                                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name), None)
 
 
 def moved_from(repo, rel, name):
@@ -303,7 +305,7 @@ def gate_rows(repo, files):
     keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo):
         rel = where.rsplit(":", 1)[0]
-        if kind in ("debt", "edge", "pinned-literal") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
+        if kind in ("debt", "edge", "pinned-literal", "stale-name") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
@@ -363,7 +365,7 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files)
+    return rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files) + stale_rows(repo, files, text)
 
 
 def show(kind, where, detail):
