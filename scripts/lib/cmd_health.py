@@ -58,10 +58,11 @@ class _HealthTally:
         print(f"  [FAIL] {msg}")
         self.failed += 1
 
-    def add(self, passed: int, failed: int, skipped: int = 0) -> None:
+    def add(self, passed: int, failed: int, skipped: int = 0, warned: int = 0) -> None:
         self.passed += passed
         self.failed += failed
         self.skipped += skipped
+        self.warned += warned
 
     def summary(self) -> str:
         """One line that never overstates what was checked."""

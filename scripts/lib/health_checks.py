@@ -2,7 +2,7 @@
 state and temp folders.
 
 `health_topology.py`, `health_standards.py`, `health_chat.py` and `health_machine.py` hold the other checks.
-Every check returns (passed, failed, skipped) for the launcher's tally.
+Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
 
 
-def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> tuple[int, int, int]:
+def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> tuple[int, ...]:
     """Every skill in this machine's skills folder must be symlinked into ~/.claude/skills/.
 
     A skill under `oc_skills` (OliverCode's own folder) is left to the placement drift check,
@@ -41,10 +41,10 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
 
     if not skills_root.is_dir():
         print(f"  [WARN] skills folder {skills_root} not found — skipping")
-        return 0, 0, 1
+        return 0, 0, 0, 1
     if not target_dir.is_dir():
         print("  [WARN] ~/.claude/skills/ not present — skipping")
-        return 0, 0, 1
+        return 0, 0, 0, 1
 
     non_skill_dirs = {"docs"}
     declared = []
@@ -59,7 +59,7 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
 
     if not declared:
         print(f"  [WARN] {skills_root} holds no skill with a SKILL.md — skipping")
-        return 0, 0, 1
+        return 0, 0, 0, 1
 
     passed = failed = 0
     states = link_states({d.name: d for d in declared}, target_dir)
@@ -95,14 +95,14 @@ def _older_release(oc_root: Path, name: str, copy: bytes) -> bool:
 
 
 def _copy_differs(oc_root: Path, root: Path, name: str, source: Path) -> tuple[int, int]:
-    """Report a copy that lacks the current shared text, as (failed, skipped): a warning for an older release, a failure for an edit."""
+    """Report a copy that lacks the current shared text, as (failed, warned): a warning for an older release, a failure for an edit."""
     old = _older_release(oc_root, name, (root / "docs" / name).read_bytes())
     what = "holds an older release of the shared text" if old else "changes the shared text"
     print(f"  [{'WARN' if old else 'FAIL'}] {root.name}/docs/{name} {what} — copy it from {source} and keep its own sections after it")
     return int(not old), int(old)
 
 
-def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, int, int]:
+def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, ...]:
     """A self-contained suite's docs/VOICE.md must start with this repo's docs/VOICE.md.
 
     A suite may add its own sections after the shared text. Any edit to the shared text
@@ -135,7 +135,7 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, int, int]
     if not suites:
         print("  [INFO] no installed suite ships docs/VOICE.md — not checked")
         return 0, 0, 0
-    passed = failed = skipped = 0
+    passed = failed = warned = 0
     text = canonical.read_bytes()
     for root in sorted(suites):
         if (root / "docs" / "VOICE.md").read_bytes().startswith(text):
@@ -143,7 +143,7 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, int, int]
             passed += 1
         else:
             bad, old = _copy_differs(oc_root, root, "VOICE.md", canonical)
-            failed, skipped = failed + bad, skipped + old
+            failed, warned = failed + bad, warned + old
     # A repo may follow the shipped DESIGN.md or the owner's own designFile (#995), so either one passes and a repo matching neither fails.
     sources = [c for c in (oc_root / "docs" / "DESIGN.md", design_file(oc_root)) if c.is_file()]
     if sources:
@@ -154,15 +154,15 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, int, int]
                 passed += 1
             else:
                 bad, old = _copy_differs(oc_root, root, "DESIGN.md", design_file(oc_root))
-                failed, skipped = failed + bad, skipped + old
-    return passed, failed, skipped
+                failed, warned = failed + bad, warned + old
+    return passed, failed, 0, warned
 
 
-def _check_placement_drift(oc_root: Path) -> tuple[int, int, int]:
+def _check_placement_drift(oc_root: Path) -> tuple[int, ...]:
     print("\nPlacement drift (docs/RULES.md):")
     passed = 0
     failed = 0
-    skipped = 0
+    warned = 0
 
     # (a)/(b) Every OliverCode skill must have a live, correctly-targeted symlink at
     # ~/.claude/skills/<name> -- that's the mechanism making it invocable from any repo.
@@ -172,7 +172,7 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, int, int]:
     claude_skills_dir = _claude_dir() / "skills"
     if not claude_skills_dir.is_dir():
         print("  [WARN] ~/.claude/skills/ not present — skipping")
-        skipped += 1
+        warned += 1
     else:
         skills_dir = oc_root / "skills"
         oc_skill_names = [p.name for p in skill_dirs(skills_dir)] if skills_dir.is_dir() else []
@@ -182,14 +182,14 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, int, int]:
         wrong_target = [n for n, st in states.items() if st == "elsewhere"]
         if not oc_skill_names:
             print(f"  [WARN] {skills_dir} holds no skill, so none is checked against ~/.claude/skills/")
-            skipped += 1
+            warned += 1
         elif not installed:
             # Zero symlinks resolve into THIS checkout: it isn't the machine's installed
             # OliverCode (fresh clone, fork, or scratch copy). That's a valid state, not
             # drift, because a stranger's fresh clone must report HEALTHY.
             print(f"  [WARN] this checkout is not the machine's installed OliverCode "
                   f"(no ~/.claude/skills/ symlinks point here) — to install, see docs/SETUP.md")
-            skipped += 1
+            warned += 1
         elif missing:
             print(f"  [FAIL] not symlinked at ~/.claude/skills/: {', '.join(missing)}")
             failed += 1
@@ -207,10 +207,10 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, int, int]:
         else:
             passed += 1
 
-    return passed, failed, skipped
+    return passed, failed, 0, warned
 
 
-def _check_activation_links(claude_dir: Path) -> tuple[int, int, int]:
+def _check_activation_links(claude_dir: Path) -> tuple[int, ...]:
     """Every activation link in ~/.claude must resolve: CLAUDE.md, VOICE.md and each skill link.
 
     A link that points at a moved or deleted checkout loads nothing and says nothing, so the
@@ -224,7 +224,7 @@ def _check_activation_links(claude_dir: Path) -> tuple[int, int, int]:
         links += sorted(p for p in skills.iterdir() if p.is_symlink())
     if not any(p.is_symlink() for p in links[:2]):
         print("  [WARN] no activation links in ~/.claude, so install has not run here")
-        return 0, 0, 1
+        return 0, 0, 0, 1
     for link in links:
         if not link.is_symlink():
             continue
@@ -337,7 +337,7 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
     return 1, 0, 0
 
 
-def _check_temp_folder(*bases: str) -> tuple[int, int, int]:
+def _check_temp_folder(*bases: str) -> tuple[int, ...]:
     """The entries and bytes of /tmp, which holds the run folders, and of the user temp folder, one line each with its most common name prefixes.
     Over run_scope's TEMP_ENTRIES or TEMP_BYTES a line warns. `bases` names other folders to read (#1617, #1638)."""
     print("\nTemp folders:")
@@ -353,4 +353,4 @@ def _check_temp_folder(*bases: str) -> tuple[int, int, int]:
                   "old run folders and old test leftovers, and the other entries are yours to clear")
         else:
             print(f"  [OK] {text}")
-    return len(folders) - warned, 0, warned
+    return len(folders) - warned, 0, 0, warned

@@ -1,6 +1,6 @@
 """Machine checks: the scheduled jobs, sleep settings, long Claude processes and memory pressure of this computer.
 
-`cmd_health.py`, drain and maintain import these names. Every check returns (passed, failed, skipped) for the launcher's tally.
+`cmd_health.py`, drain and maintain import these names. Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def _pmset_text() -> str:
     return subprocess.run(["pmset", "-g"], capture_output=True, text=True, timeout=15).stdout
 
 
-def _check_sleep(runner=None, system: str | None = None) -> tuple[int, int, int]:
+def _check_sleep(runner=None, system: str | None = None) -> tuple[int, ...]:
     """Warn, never fail, when a sleep setting would stop a session. Skips on a host that is not macOS.
 
     `runner` stands in for `pmset -g` in tests, so no check here reads the live machine.
@@ -100,11 +100,11 @@ def _check_sleep(runner=None, system: str | None = None) -> tuple[int, int, int]
         text = (runner or _pmset_text)()
     except (FileNotFoundError, subprocess.TimeoutExpired):
         print("  [WARN] pmset did not answer, so sleep settings were not checked")
-        return 0, 0, 1
+        return 0, 0, 0, 1
     warning = sleep_warning(text)
     if warning:
         print(f"  [WARN] {warning}")
-        return 0, 0, 1
+        return 0, 0, 0, 1
     print("  [OK] no sleep setting would stop work")
     return 1, 0, 0
 
@@ -152,7 +152,7 @@ def footprints(runner=None) -> dict[int, int] | None:
     return {int(pid): int(float(n) * UNIT_KB[unit]) for pid, n, unit in TOP_ROW.findall(text)} or None
 
 
-def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[int, int, int]:
+def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[int, ...]:
     """Warn, never fail, with one line for the Claude processes of this user that have run for a day or more: their count, their
     memory and each process id with its running time and memory. Memory is the footprint, or the resident size when that read
     fails, and the line says which (#1637). Ends no process and changes no thread (#1618).
@@ -164,7 +164,7 @@ def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[
         text = (runner or _ps_text)()
     except (OSError, subprocess.SubprocessError):
         print("  [WARN] the process list did not answer, so Claude processes were not checked")
-        return 0, 0, 1
+        return 0, 0, 0, 1
     found = long_claude_processes(text, user)
     if not found:
         print("  [OK] no Claude process of yours has run for a day")
@@ -179,7 +179,7 @@ def _check_long_claude(runner=None, user: str | None = None, top=None) -> tuple[
     rows = "\n    ".join(f"process {pid} has run {etime}, using {_memory(kb)}" for pid, etime, kb in found)
     print(f"  [WARN] {len(found)} Claude process(es) of yours have run for a day or more, using {_memory(total)} in total. {measure}. "
           f"Archive finished threads in the app to close them; OliverCode ends none of them.\n    {rows}")
-    return 0, 0, 1
+    return 0, 0, 0, 1
 
 
 PRESSURE = {1: "normal", 2: "warning", 4: "critical"}  # kern.memorystatus_vm_pressure_level
@@ -359,7 +359,7 @@ def memory_report(system: str | None = None, sysctl=None, top=None, ps=None) -> 
     return warnings, notes
 
 
-def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[int, int, int]:
+def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -> tuple[int, ...]:
     """Warn, never fail, when macOS reports memory pressure or one process holds too much (`memory_report`, #1637)."""
     print("\nComputer memory:")
     if (system or sys.platform) != "darwin":
@@ -369,6 +369,6 @@ def _check_pressure(system: str | None = None, sysctl=None, top=None, ps=None) -
     for text in warnings + notes:
         print(f"  [WARN] {text}")
     if warnings or notes:
-        return 0, 0, len(warnings) + len(notes)
+        return 0, 0, 0, len(warnings) + len(notes)
     print("  [OK] memory pressure is normal and no process holds too much")
     return 1, 0, 0

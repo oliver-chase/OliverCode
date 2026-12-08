@@ -41,23 +41,23 @@ class TestPlacementDrift(ScratchHome):
         self.skills.mkdir(parents=True, exist_ok=True)
         (self.skills / name).symlink_to(target or self.oc / "skills" / name)
 
-    def test_no_claude_skills_folder_is_a_skip(self):
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (0, 0, 1))
+    def test_no_claude_skills_folder_is_a_warning(self):
+        (passed, failed, skipped, warned), out = self.drift()
+        self.assertEqual((passed, failed, skipped, warned), (0, 0, 0, 1))
         self.assertIn("~/.claude/skills/ not present", out)
 
     def test_a_checkout_nothing_links_to_is_a_warning_and_not_drift(self):
         self.skills.mkdir(parents=True)
-        (passed, failed, skipped), out = self.drift()
+        (passed, failed, skipped, warned), out = self.drift()
         self.assertEqual(failed, 0)
-        self.assertEqual(skipped, 1)
+        self.assertEqual(warned, 1)
         self.assertIn("installed OliverCode", out)
 
     def test_every_skill_linked_passes(self):
         self.link("alpha")
         self.link("beta")
-        (passed, failed, skipped), out = self.drift()
-        self.assertEqual((passed, failed, skipped), (2, 0, 0))
+        (passed, failed, skipped, warned), out = self.drift()
+        self.assertEqual((passed, failed, skipped, warned), (2, 0, 0, 0))
         self.assertIn("all 2", out)
 
     def test_a_drifted_link_fails_once_and_is_named(self):
@@ -74,7 +74,7 @@ class TestPlacementDrift(ScratchHome):
                     old.unlink()
                 for name, target in links:
                     self.link(name, target)
-                (_, failed, _), out = self.drift()
+                (_, failed, _, _), out = self.drift()
                 self.assertEqual(1, failed)
                 self.assertEqual(1, out.count("[FAIL]"))
                 self.assertIn(named, out)
@@ -93,3 +93,6 @@ class HealthTally(unittest.TestCase):
         self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
         tally.add(0, 1, 0)
         self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 1 warning"))
+        tally.add(0, 0, 0, 1)  # a check's warned count is a warning, not a skip
+        self.assertIn("2 warnings (see WARN above)", tally.summary())
+        self.assertNotIn("3 skipped", tally.summary())

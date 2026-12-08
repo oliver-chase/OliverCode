@@ -47,10 +47,10 @@ class VaultSkillLinks(HealthBase):
     def check(self):
         return quiet(health._check_vault_skill_links, self.skills)[0]
 
-    def test_a_missing_folder_or_missing_link_dir_skips(self):
-        self.assertEqual((0, 0, 1), self.check())
+    def test_a_missing_folder_or_missing_link_dir_warns(self):
+        self.assertEqual((0, 0, 0, 1), self.check())
         self.skill("alpha")
-        self.assertEqual((0, 0, 1), self.check())
+        self.assertEqual((0, 0, 0, 1), self.check())
 
     def test_linked_skills_pass_including_one_nested_in_a_family_folder(self):
         self.linked.mkdir(parents=True)
@@ -403,7 +403,7 @@ class SleepSettings(unittest.TestCase):
 
     def test_a_sleep_that_would_stop_work_warns_with_the_fix(self):
         result, out = quiet(health_machine._check_sleep, lambda: self.UNSAFE, "darwin")
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("[WARN]", out)
         self.assertIn("caffeinate -dimsu", out)
         self.assertIn("System Settings", out)
@@ -426,7 +426,7 @@ class LongRunningClaude(unittest.TestCase):
 
     def test_processes_for_a_day_warn_with_count_memory_and_each_process(self):
         result, out = quiet(health_machine._check_long_claude, lambda: self.PS, "me")
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("[WARN] 1 Claude process(es)", out)
         self.assertIn("using 300 MB in total", out)
         self.assertIn("process 101 has run 2-03:14:55, using 300 MB", out)
@@ -441,7 +441,7 @@ class LongRunningClaude(unittest.TestCase):
             raise subprocess.TimeoutExpired("top", 30)
         for top in (broken, lambda: "no rows\n", lambda: "PID    MEM\n999    1G\n"):
             result, out = quiet(health_machine._check_long_claude, lambda: self.PS, "me", top)
-            self.assertEqual(result, (0, 0, 1))
+            self.assertEqual(result, (0, 0, 0, 1))
             self.assertIn("using 300 MB in total", out)
             self.assertIn("resident sizes, which leave out compressed and swapped memory, because the footprint read failed", out)
 
@@ -449,7 +449,7 @@ class LongRunningClaude(unittest.TestCase):
         for error in (subprocess.CalledProcessError(1, "ps"), FileNotFoundError("ps")):
             with self.subTest(error=error):
                 result, out = quiet(health_machine._check_long_claude, mock.Mock(side_effect=error), "me")
-                self.assertEqual(result, (0, 0, 1))
+                self.assertEqual(result, (0, 0, 0, 1))
                 self.assertEqual(out.count("[WARN]"), 1)
                 self.assertNotIn("[FAIL]", out)
 
@@ -504,7 +504,7 @@ class MemoryPressure(unittest.TestCase):
 
     def test_low_memory_names_the_level_the_swap_and_the_five_largest_on_one_line(self):
         result, out = self.run_check()
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("[WARN] memory is low: memory pressure warning with swap in use 2.0 GB. Largest by footprint: WindowServer (process 10) 3.0 GB, "
                       "zsh (process 20) 2.0 GB, python3 (process 30) 1.5 GB, helper (process 40) 1.2 GB, editor (process 50) 1.1 GB\n", out)
         self.assertNotIn("process 60", out)
@@ -546,7 +546,7 @@ class MemoryPressure(unittest.TestCase):
         self.machine = {1: self.MACHINE[1], 10: (1, 10, "5G", *self.MACHINE[10][3:]), 50: (1, 50, "4500M", *self.MACHINE[50][3:]),
                         70: (1, 70, "4096M", "/opt/bin/exact", "exact")}
         result, out = self.run_check()
-        self.assertEqual(result, (0, 0, 2))
+        self.assertEqual(result, (0, 0, 0, 2))
         self.assertIn("WindowServer (process 10) holds 5.0 GB by footprint, more than 4.0 GB. Fix: restart the computer, which also ends a heads down run, "
                       "since it is a system service. OliverCode ends no process", out)
         self.assertIn("editor (process 50) holds 4.4 GB by footprint, more than 4.0 GB. Fix: quit and reopen it", out)
@@ -580,12 +580,12 @@ class MemoryPressure(unittest.TestCase):
         self.assertIn("Largest by resident size, because the footprint read failed: launchd (process 1) 1 MB", out)
         self.level = 1
         result, out = self.run_check(top=_failing)
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("the footprint read failed", out)
 
     def test_unreadable_pressure_warns_with_no_suggestions_and_no_failure(self):
         result, out = quiet(health_machine._check_pressure, "darwin", _failing, self.top, self.names)
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("memory pressure could not be read", out)
         self.assertNotIn("Suggested", out)
 
@@ -744,7 +744,7 @@ class AutoCompact(Transcripts):
         self.chat("long", self.reply(249_000), self.summary(250_000), self.reply(40_000, "m2"))
         self.chat("copy", self.summary(250_000))  # a resumed chat holds the same marker
         result, out = self.check()
-        self.assertEqual((1, 0, 0), result)
+        self.assertEqual((1, 0, 0, 0), result)
         self.assertIn("[OK] 1 chat(s) summarized automatically since install set autoCompactWindow 283000", out)
         self.assertNotIn("secret", out)
 
@@ -757,7 +757,7 @@ class AutoCompact(Transcripts):
         self.chat("headless", self.reply(400_000, "h", entrypoint="sdk-cli"))
         self.chat("repo/subagents/agent", self.reply(400_000, "g"))
         result, out = self.check()
-        self.assertEqual((0, 0, 1), result)
+        self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("no chat has been summarized early", out)
         self.assertIn("[WARN] 1 chat(s) passed 300,000 tokens", out)
 
@@ -773,7 +773,7 @@ class AutoCompact(Transcripts):
         self.record.unlink()  # no record of install setting one: the warning does not need it
         self.set_window(200000)
         result, out = self.check()
-        self.assertEqual((0, 0, 1), result)
+        self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("[WARN] autoCompactWindow 200000 in ~/.claude/settings.json is below the 283000 that install sets, "
                       "so long chats are summarized more often", out)
         self.assertIn("delete the autoCompactWindow line from ~/.claude/settings.json, then run olivercode install", out)
@@ -797,7 +797,7 @@ class ChatStart(Transcripts):
         self.chat("a", self.reply(124_000, cwd="/work/repo"), self.reply(130_000, "m2"))
         self.chat("b", self.reply(120_000, "b", cwd="/work/repo"))
         result, out = self.check()
-        self.assertEqual((0, 0, 1), result)
+        self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("[WARN] the median chat starts at 122,000 tokens", out)
         self.assertIn("283,000-token auto-compact point", out)
         self.assertIn("db, github", out)
@@ -844,8 +844,8 @@ class TempFolder(HealthBase):
         with mock.patch.object(run_scope, "TEMP_ENTRIES", 2):
             over, out = quiet(health._check_temp_folder, str(self.root))
         under, shown = quiet(health._check_temp_folder, str(self.root))
-        self.assertEqual((0, 0, 1), over)
-        self.assertEqual((1, 0, 0), under)
+        self.assertEqual((0, 0, 0, 1), over)
+        self.assertEqual((1, 0, 0, 0), under)
         lines = [l for l in (out + shown).splitlines() if " entries " in l]
         self.assertEqual(2, len(lines))
         self.assertIn("[WARN]", lines[0])
@@ -856,7 +856,7 @@ class TempFolder(HealthBase):
     def test_health_warns_over_the_byte_limit(self):
         (self.root / "big").write_bytes(b"x" * 10)
         with mock.patch.object(run_scope, "TEMP_BYTES", 5):
-            self.assertEqual((0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
+            self.assertEqual((0, 0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
 
 
 class TestMemoryAndVersion(unittest.TestCase):
@@ -884,7 +884,7 @@ class TestMemoryAndVersion(unittest.TestCase):
         (root / "scripts" / "here.py").write_text("")
         result, text = quiet(health_chat._check_memory, root)
         self.assertIn("scripts/gone.py", text)
-        self.assertEqual(result[2], 1)
+        self.assertEqual(result[3], 1)
         self.assertTrue((root / ".claude-optimization" / "memory" / "MEMORY.md").exists())
 
     def test_a_checkout_behind_upstream_prints_the_count_and_the_log(self):

@@ -37,5 +37,5 @@ class TestActivationLinks(unittest.TestCase):
         (claude / "skills" / "audit").symlink_to(claude / "nowhere")
         self.assertEqual(self.run_check(claude)[0][1], 1)
 
-    def test_no_install_is_a_skip_and_not_a_failure(self):
-        self.assertEqual(self.run_check(temp_dir(self))[0], (0, 0, 1))
+    def test_no_install_is_a_warning_and_not_a_failure(self):
+        self.assertEqual(self.run_check(temp_dir(self))[0], (0, 0, 0, 1))
