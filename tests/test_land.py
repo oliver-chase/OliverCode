@@ -95,19 +95,21 @@ class TestLandResumes(Base):
     """A land resumes after an interruption, keeps retrying while main moves, and runs once per story and repo (#784)."""
 
     def test_a_land_retries_past_four_attempts_and_names_the_reason_when_the_budget_ends(self):
-        calls = []
+        clock, readings, budget = [0], [], 12  # each push ends one second after the last; the clock reads at every push
         real = cmd_land._run
         def moving(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push"):
-                calls.append(cmd)
-                self.move_main(f"m{len(calls)}.txt")
+                clock[0] += 1
+                readings.append(clock[0])
+                self.move_main(f"m{len(readings)}.txt")
                 return False
             return real(wt, log, *cmd, env=env)
-        with mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "PAUSE", 0), mock.patch.object(cmd_land, "BUDGET", 12), \
-                mock.patch.object(cmd_land.time, "monotonic", side_effect=iter(range(100)).__next__):
+        with mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "PAUSE", 0), mock.patch.object(cmd_land, "BUDGET", budget), \
+                mock.patch.object(cmd_land.time, "monotonic", lambda: clock[0]):
             code, out = self.land()
         self.assertEqual(1, code)
-        self.assertGreater(len(calls), cmd_land.TRIES)
+        self.assertGreater(len(readings), cmd_land.TRIES)
+        self.assertEqual((budget - 1, budget), tuple(readings[-2:]), "the last push is the first at or past the deadline")
         self.assertIn("RESULT main-kept-moving", out)
 
     def test_a_push_that_fails_while_main_stands_still_reports_the_push_error_at_once(self):
@@ -301,8 +303,7 @@ class TestLand(Base):
                 pushes.append((env or {}).get("ALLOW_BRANCH_PUSH"))
             return real(wt, log, *cmd, env=env)
         with mock.patch.object(cmd_land, "_run", spy):
-            code, _ = self.land()
-        self.assertEqual(0, code)
+            self.landed()
         self.assertEqual(["1"], pushes[:1])
 
     def test_a_landing_pushes_and_fast_forwards_a_clean_main_checkout(self):
@@ -473,9 +474,8 @@ class TestLandReusesAPass(Base):
         validated.record(self.wt)
         self.move_main()
         with mock.patch.object(cmd_land, "_validates", wraps=cmd_land._validates) as validates:
-            out = self.landed()
+            self.landed()
         validates.assert_called_once()
-        self.assertIn("RESULT pushed", out)
         [row] = validation_rows()
         self.assertEqual((0, False), (row["exit"], "failing_line" in row))
         self.assertIsInstance(row["seconds"], int)
@@ -553,9 +553,8 @@ class TestLandWaitsForATurn(Base):
         with self.waiting(), mock.patch.object(cmd_land, "_run", moving), mock.patch.object(cmd_land, "TRIES", 1), \
                 mock.patch.object(cmd_land, "BUDGET", 50), mock.patch.object(cmd_land, "PAUSE", 0), \
                 mock.patch.object(cmd_land.time, "monotonic", lambda: self.now):
-            code, out = self.land()
-        self.assertEqual(0, code, out)
-        self.assertIn("RESULT pushed", out)
+            self.landed()
+        self.assertEqual(1, len(pushes))  # one refused push, then the retry lands within the budget left after the wait
 
     def test_a_conflict_met_after_the_wait_ends_the_land_and_frees_the_turn(self):
         with self.waiting(lambda: self.move_main("b.txt")):
@@ -1882,7 +1881,7 @@ class TestPromote(PromoteBase):
         main, lines = self.sha("origin/main"), cmd_land.limits.line_totals(self.main)[0]
         for unread, goal, code, said in ((3, None, 1, "3 files changed since the audit read them"), (0, 0, 1, "lines, over the epic's goal of 0"),
                                          (None, None, 1, "the audit ledger could not be read"),
-                                         (0, 10**6, 0, "within the epic's goal of 1000000")):  # the last row moves main, so it runs last
+                                         (0, lines, 0, f"within the epic's goal of {lines}")):  # a goal equal to the lines passes; the last row moves main, so it runs last
             with self.subTest(unread=unread, goal=goal):
                 self.unread, self.goal, self.results = unread, goal, [True]
                 got, out = self.promote()
