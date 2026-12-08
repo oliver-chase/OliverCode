@@ -21,7 +21,7 @@ class UsageLimitStop(DrainStubs):
     def test_a_crash_after_another_session_met_the_limit_restarts_nothing_and_counts_no_failure(self):
         io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "limited": [9]}
         io.save_work = lambda wt, n: self.fail("the story did not stop for itself")
-        self.assertEqual((False, 10), drain_story.work_story(io, issue(1), st))
+        self.assertEqual((False, 10), drain_story.work_story(io, issue(1), st, mock.Mock()))
         self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
         self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
 
@@ -81,8 +81,9 @@ class EndTime(DrainStubs):
 class CloseByScript(unittest.TestCase):
     def test_a_refused_close_leaves_the_story_open_with_one_comment_naming_the_gate(self):
         io = FakeIo([issue(1)])
-        io.refuse_close = "complete_story: #1 not completed: the evidence holds no run output."
-        closed, _ = drain_story.work_story(io, issue(1), {"sessions": 0, "tokens": 0})
+        io.refuse_close, io.commit_count, build = "complete_story: #1 not completed: the evidence holds no run output.", 0, io.build
+        io.build = lambda i, wt, note: io.on_main.add(1) or build(i, wt, note)  # the build leaves its commit on main, so the post-build close runs
+        closed, _ = drain_story.work_story(io, issue(1), {"sessions": 0, "tokens": 0}, mock.Mock())
         self.assertFalse(closed)
         self.assertEqual([], io.closed)
         comments = [body for n, body in io.comments if n == 1]

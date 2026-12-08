@@ -148,9 +148,9 @@ def restart_hold(io, state: dict, say) -> str:
     return need
 
 
-def work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, int]:
+def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
-    With `queue`, the builder's slot ends at its commit: the story is handed to the landing queue, closed comes back None and the claim stays until the queue settles it."""
+    The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
     try:
         closed, used = _work_story(io, issue, state, queue)
@@ -210,7 +210,7 @@ def policy_stopped(io, n: int, worktree: Path) -> bool:
     return False
 
 
-def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, int]:
+def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     n, tokens, note = issue["number"], 0, ""
     lead = io.landed_lead(issue)
     if lead:  # the work landed under another story, so a fresh build would repeat it on main; the owner decides
@@ -229,14 +229,18 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         return False, 0
     if is_audit(issue):  # the runner starts the readers a builder cannot, and the builder writes the report from what they found
         texts, unread = io.read_waves(worktree)
-        note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]
-        note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
-        if unread:
-            io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
-            note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
+        findings = state.setdefault("findings", {})  # the first pass's note, since a retry finds no file pending and reads nothing
+        if any(texts) or unread or n not in findings:
+            note = "Reader findings from the runner's waves:\n\n" + "\n\n".join(t for t in texts if t)[:cmd_dispatch.EXCERPT_CHARS]
+            note += "\n\nThe runner marked the files read in docs/AUDITED.txt, so commit that file by path with the report."
+            if unread:
+                io.comment(n, f"Audit readers left these files unread, so they stay pending in the ledger: {', '.join(unread)}")
+                note += f"\n\nUnread, so claim no full coverage and end the report with a Deferred line naming them: {', '.join(unread)}"
+            findings[n] = note
+        note = findings[n]
     fix = state.get("fix", {}).pop(n, "")  # the drain's brief for a stopped story's one retry, which the builder's round starts from
     asked = False
-    tries, fixed, note = 0, bool(fix), fix or note  # one restart, and only after a crash or a timeout, and one fix round after a refusal
+    tries, fixed, note = 0, bool(fix), "\n\n".join(t for t in (fix, note) if t)  # one restart, and only after a crash or a timeout, and one fix round after a refusal
     while tries < 2:
         restart, tries = tries, tries + 1
         if restart and (over := "end time" if past_end(io, state) else "spending cap" if at_cap(state) else ""):  # the work stays in the worktree, where a later run's builder finds it
@@ -274,8 +278,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                    else {"done": False, "reader_failed": verdict["text"]})
         if out.get("held"):  # a second findings verdict holds the story, so the builder is not restarted
             io.comment(n, held := held_comment(worktree, out["held"], out.get("earlier", "")))
-            if queue is not None:  # the drain may build it once more with the finding
-                state.setdefault("again", {})[n] = f"{AGAIN}\n\n{held}"
+            state.setdefault("again", {})[n] = f"{AGAIN}\n\n{held}"  # the drain may build it once more with the finding
             return False, tokens
         if out.get("reader_failed"):  # no finding, so the comment never starts with HELD, and no builder restarts
             io.comment(n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}")
@@ -306,7 +309,7 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
                 io.saved.add(n)
                 io.comment(n, f"Drain blocked: the builder's report has no line starting `Run output:` after it was asked once.\n\nThe builder's report:\n{out.get('summary', '').strip()[:2000] or 'none'}")
                 return False, tokens
-            if queue is not None and io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
+            if io.commits(worktree) > 0:  # the slot ends at the commit, and the landing queue validates and lands it
                 queue(issue, worktree)
                 return None, tokens
             try:
@@ -326,10 +329,9 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
         if policy_stopped(io, n, worktree):
             return False, tokens
         if out["done"]:  # a failed landing is neither a crash nor a timeout
-            report = "" if io.commits(worktree) else f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
+            report = f"\n\nThe builder's last report:\n{out.get('summary', '').strip()[:2000] or 'none'}"  # it may say why the story is unfinished
             io.comment(n, f"Drain blocked: {note}{report}")
-            if queue is not None:  # with the queue, only a builder that committed nothing lands here, and the drain may build it once more
-                state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"
+            state.setdefault("again", {})[n] = f"{AGAIN}\n\n{note}{report}"  # only a builder that committed nothing lands here, and the drain may build it once more
             return False, tokens
         if out.get("stuck") or out.get("capped"):  # the loop's stuck check or backstop decided the story stops; the stopped row takes this comment as its reason
             io.comment(n, f"Drain stopped: {note}")

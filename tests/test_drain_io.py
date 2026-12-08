@@ -224,7 +224,7 @@ class TestRealIo(unittest.TestCase):
         self.io.landed_lead = lambda issue: None
         self.io.landed = lambda n: True
         self.assertFalse(self.io.pending(7))
-        self.assertEqual((True, 0), drain_story._work_story(self.io, issue(7), state()))
+        self.assertEqual((True, 0), drain_story._work_story(self.io, issue(7), state(), mock.Mock()))
         self.assertEqual([self.repo], closes)
         wt = cmd_drain.placement_config().worktrees / f"{self.repo.name}-7"
         git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
@@ -269,7 +269,7 @@ class TestRealIo(unittest.TestCase):
             self.io.comment = lambda n, body: comments.append(body)
             self.io.policy_stop = lambda n, wt: self.fail("a story with no builder was read for a policy stop")
             with mock.patch.object(cmd_drain.agent_loop, "run_loop") as run_loop:
-                result, out = quiet(drain_story._work_story, self.io, issue(7), state())
+                result, out = quiet(drain_story._work_story, self.io, issue(7), state(), mock.Mock())
             run_loop.assert_not_called()
             reason = f"no builder started, since the story's comments could not be read: {why}"
             self.assertEqual(((False, 0), [f"Drain blocked: {reason}"]), (result, comments))
@@ -421,7 +421,7 @@ class TestRealIo(unittest.TestCase):
         self.io.comment = lambda n, body: comments.append(body)
         self.assertTrue(self.io.commits(wt, saved=True))
         with mock.patch.object(drain_io, "placement_config", return_value=mock.Mock(root=wt.parent, worktrees=wt.parent)):
-            closed, _ = drain_story._work_story(self.io, issue(7), state())
+            closed, _ = drain_story._work_story(self.io, issue(7), state(), lambda i, w: land(w, i["number"]))
         return closed, landed, comments
 
     def test_saved_work_the_next_builder_adds_nothing_to_does_not_land_and_the_comment_quotes_its_report(self):  # #1642
@@ -432,7 +432,7 @@ class TestRealIo(unittest.TestCase):
         self.assertIn("The builder's last report:\nThe story is not finished.", comments[0])
 
     def test_saved_work_the_next_builder_commits_on_lands_under_that_commits_subject(self):  # #1642
-        self.assertEqual((True, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
+        self.assertEqual((None, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
 
     def test_saved_work_alone_is_not_queued_and_still_holds_off_the_landed_shortcut(self):  # #1642
         git(self.repo, "commit", "--allow-empty", "-qm", f"{drain_io.cmd_land.PARTIAL} (#7)")
@@ -523,16 +523,15 @@ class TestRealIo(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "{}", "")
 
         self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
-        self.io.build = lambda *a: {"done": True, "tokens": 1, "summary": "Run output: ok"}
-        self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda n: False
-        self.io.land = lambda wt, n: (False, "RESULT validate-failed")
+        self.io.build = lambda *a: {"done": False, "fatal": True, "reason": "x", "tokens": 1}
+        self.io.pending, self.io.landed = lambda n: False, lambda n: False
         with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(drain_io, "notify"), mock.patch.object(drain_io, "backlog_config", lambda repo: {}), \
                 mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
             self.io.claim(7)
             del sent[:]
-            self.assertEqual((False, 1), drain_story.work_story(self.io, issue(7), state()))
+            self.assertEqual((False, 1), drain_story.work_story(self.io, issue(7), state(), mock.Mock()))
             bodies = [a for args in sent for a in args if a.startswith("body=")]
-            self.assertTrue(any(b.startswith("body=Drain blocked: Landing failed") for b in bodies), bodies)
+            self.assertTrue(any(b.startswith("body=Drain blocked: x") for b in bodies), bodies)
             self.assertTrue(any(b.startswith("body=Claim released") for b in bodies), bodies)
             before = len(sent)
             for call in (["api", "graphql", "-f", "query={viewer{login}}"], ["project", "item-list", "1"]):

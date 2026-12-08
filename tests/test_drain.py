@@ -591,14 +591,18 @@ class DrainCase(Patched):
         audit = issue(1, "Read with the audit skill.", title="Audit the repo")
         self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
         io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
-        io.read_waves = lambda wt: (["finding"], ["b.py"])
+        io.read_waves = lambda wt: (["a.py: finding 1"], ["b.py"])
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-        self.run_drain(io)
-        self.assertIn("finding", notes[0])
+        _, _, st = self.run_drain(io)
+        self.assertIn("a.py: finding 1", notes[0])
         self.assertIn("b.py", notes[0])
         self.assertIn("docs/AUDITED.txt", notes[0])
         self.assertIn("b.py", " ".join(body for _, body in io.comments))
+        io.read_waves, io.on_main, st["fix"] = lambda wt: ([], []), set(), {1: "fix text"}  # #2478: a retry finds every file read and keeps the first pass's findings
+        io.build = lambda i, wt, note: notes.append(note) or {"done": True, "summary": "Run output: ok"}
+        drain_story.work_story(io, audit, st, mock.Mock())
+        self.assertTrue(notes[-1].startswith("fix text") and "a.py: finding 1" in notes[-1], notes[-1])
         marked, ran = [], []
 
         def tool(argv, **kw):

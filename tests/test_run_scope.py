@@ -221,7 +221,7 @@ class TestStoppedRun(Base):
         stories = [issue(1), issue(2)]
         drain_io = Building(stories)
         with ThreadPoolExecutor(len(stories)) as pool:
-            builders = [pool.submit(cmd_drain.work_story, drain_io, story, cmd_drain.new_state()) for story in stories]
+            builders = [pool.submit(cmd_drain.work_story, drain_io, story, cmd_drain.new_state(), mock.Mock()) for story in stories]
             try:
                 deadline = time.monotonic() + 30
                 while len(list(running.iterdir())) < len(stories):
