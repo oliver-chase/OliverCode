@@ -1,5 +1,6 @@
 """drain_io: the drain's IO, the runner's writes and the current base. Every effect is injected."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -13,8 +14,20 @@ from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, sc
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, maintain_state, run_lock, storage  # noqa: E402
-from _drain_case import OWN, FakeIo, issue, reads, said  # noqa: E402
-from test_drain import BROKEN, GONE_LINE, ONE_TEST, TWO_TESTS, DrainStubs, FakeMachine, Patched, queued_stories, state  # noqa: E402
+from _drain_case import BROKEN, GONE_LINE, OWN, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
+
+
+@contextlib.contextmanager
+def queued_stories(cfg=None):
+    """Patch the backlog config to `cfg` and collect the board moves the drain queues."""
+    queued = []
+    with mock.patch.object(drain_io, "backlog_config", lambda repo: cfg or {}), \
+            mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
+        yield queued
+
+
+ONE_TEST = "def test_one():\n    assert 1\n"
+TWO_TESTS = ONE_TEST + "\n\ndef test_two():\n    assert 2\n"
 
 
 class TestRealIo(unittest.TestCase):

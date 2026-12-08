@@ -129,7 +129,7 @@ class World:
         self.root = temp_dir(case, "olivercode-canary-", resolve=True)
         self.origin, self.fleet, self.home = self.root / SLUG.split("/")[0] / "throwaway.git", self.root / "fleet", self.root / "home"
         self.checkout, self.state = self.fleet / "throwaway", self.root / "gh-state.json"
-        self.worktree = self.fleet / "_worktrees" / "throwaway-1"
+        self.worktree = self.fleet / "_worktrees.noindex" / "throwaway-1"
         self.origin.mkdir(parents=True)
         git(self.origin, "init", "-q", "--bare", "-b", "main")
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.checkout)], env=git_env(), check=True, capture_output=True)

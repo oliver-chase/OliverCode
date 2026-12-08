@@ -1,15 +1,19 @@
 """The fake drain (FakeIo) and the helpers the drain tests share."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
+import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
-from _support import REPO_ROOT
+from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain  # noqa: E402
+from lib import cmd_drain, drain_io  # noqa: E402
 
 
 OWN = {"author_association": "OWNER"}
@@ -150,3 +154,60 @@ class FakeIo:
     def policy_stop(self, n, wt): return self.stops.get(n)
     def read_report(self, i, wt, report): return self.verdict
     def queue_owner(self, n, stop): self.owner.append((n, stop))
+
+
+BROKEN = "FAIL: tests/test_machine.py"
+END = "2026-11-29T18:00+00:00"
+END_AT = datetime.fromisoformat(END).timestamp()
+state = cmd_drain.new_state
+
+
+class Patched(unittest.TestCase):
+    def setUp(self):
+        self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
+        self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
+
+    def with_real_blockers(self, io, linked=()):
+        """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
+        rows = json.dumps([{"number": n, "state": "open"} for n in linked])
+        io.blockers = drain_io.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, rows, "")).blockers
+        return io
+
+
+class DrainStubs(unittest.TestCase):
+    """What each drain test case shares: a home of its own, the repo o/r, the notify it reads, and no end-time file."""
+
+    def setUp(self):
+        self.home = temp_dir(self)
+        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}).start()
+        os.environ.pop(cmd_drain.END_ENV, None)
+        mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
+        mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
+        self.notify = mock.patch.object(drain_io, "notify").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def rows(self):
+        return [json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()]
+
+
+class FakeMachine(unittest.TestCase):
+    """#1672: the builder count follows load and memory. The computer, its load, its memory pressure and the clock are faked."""
+
+    def setUp(self):
+        home = temp_dir(self)
+        self.config = home / "local.json"
+        self.config.write_text("{}")
+        self.cores, self.gb, self.load, self.level, self.clock = 8, 8, 8.0, 1, 1000.0
+        sysconf = os.sysconf
+        for patcher in (mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}),
+                        mock.patch.object(os, "cpu_count", lambda: self.cores),
+                        mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
+                        mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
+                        mock.patch("lib.health_machine._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
+                        mock.patch("lib.health_machine._top_text", lambda: ""),  # no real `top -l 1` run
+                        mock.patch.object(cmd_drain.agent_loop, "processes", lambda: []),  # no real ps run
+                        mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
+            self.enterContext(patcher)
+
+
+GONE_LINE = "Error: 'queue' is not a valid command. Guide: olivercode guide"

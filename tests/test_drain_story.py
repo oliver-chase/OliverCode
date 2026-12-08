@@ -11,8 +11,7 @@ from _support import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import drain_io, drain_story  # noqa: E402
-from _drain_case import FakeIo, issue  # noqa: E402
-from test_drain import END_AT, DrainStubs, Patched, state  # noqa: E402
+from _drain_case import END_AT, DrainStubs, FakeIo, Patched, issue, state  # noqa: E402
 
 
 class UsageLimitStop(DrainStubs):
