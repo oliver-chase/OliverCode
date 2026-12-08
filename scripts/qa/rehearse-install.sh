@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ─── Install Rehearsal ────────────────────────────────────────────────────
+# ─── Install rehearsal ────────────────────────────────────────────────────
 # Runs every documented setup case against a copy of this repo, each in a sandbox with its
 # own HOME, and runs the real `olivercode install`, `sync-hooks`, `health`, `update` and
 # `uninstall` there. It never touches the real ~/.claude: every command runs with HOME set to

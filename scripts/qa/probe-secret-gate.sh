@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ─── Secret-Gate Probe ─────────────────────────────────────────────────────
+# ─── Secret-gate probe ─────────────────────────────────────────────────────
 # Proves Gate 1 (secrets) blocks a commit. A sync-hooks "done" only confirms
 # the hook files were written, and this probe confirms git runs them. The
 # docs/SETUP.md and skills/olivercode-adoption/SKILL.md walkthroughs use this one script.

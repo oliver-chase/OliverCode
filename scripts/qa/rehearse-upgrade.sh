@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ─── Upgrade Rehearsal ────────────────────────────────────────────────────
+# ─── Upgrade rehearsal ────────────────────────────────────────────────────
 # Rehearses the update a main user runs: installs OliverCode from origin/main in a sandbox HOME with one repo in
 # the fleet registry and one adopted repo (bootstrapped from main, outside privateRepos, no remote), moves that
 # install's origin to REF (staging's head), then runs `olivercode update`, `health` and `sync-hooks` there. The update
