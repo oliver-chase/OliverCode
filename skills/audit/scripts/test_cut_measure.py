@@ -15,7 +15,9 @@ class CutMeasureTest(unittest.TestCase):
         body = ("import unittest\nfrom m import f\n\nclass T(unittest.TestCase):\n"
                 "    def test_a(self):\n" + rep * 4 +
                 "    def test_doc(self):\n        open('a.md').read()\n"
-                "    def test_text(self):\n        self.assertEqual('a', 'a')\n")
+                "    def test_text(self):\n        self.assertEqual('a', 'a')\n"
+                "    def test_landed(self):\n        self.landed()\n        self.assertIn('a', 'b')\n"
+                "    def test_loads(self):\n        mod = load_script('x.py')\n        self.assertTrue(mod)\n")
         root = git_repo({"tests/test_a.py": body, "m.py": "x = 1\n"})
         commit(root)
         for i in range(9):
@@ -31,9 +33,9 @@ class CutMeasureTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             cut_measure.main(["cut_measure.py", str(root)])
         rows = [l.split("\t") for l in out.getvalue().splitlines()]
-        self.assertEqual(["test", "tests/test_a.py", str(len(body.splitlines())), "3", "3", "2", "1", "5"], rows[0])
+        self.assertEqual(["test", "tests/test_a.py", str(len(body.splitlines())), "5", "3", "1", "1", "5"], rows[0])
         first = cut_measure.git(root, "rev-parse", "--short", "HEAD~11").strip()
-        self.assertEqual(["commit", first, "3"], rows[1])
+        self.assertEqual(["commit", first, "5"], rows[1])
         added, deleted = (cut_measure.git(root, "rev-parse", "--short", ref).strip() for ref in ("HEAD~1", "HEAD"))
         self.assertEqual([["commit", added, "2"], ["commit", deleted, "-2"]], rows[2:4])
         self.assertEqual([["burst", "m.py", "10"]], rows[4:])

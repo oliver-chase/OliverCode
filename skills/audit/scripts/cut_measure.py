@@ -10,7 +10,7 @@ Prints tab-separated rows:
     test     file, lines, tests, repeated, text_only, doc_reading, longest
     commit   hash, net new tests (for each commit that changes a test file)
     burst    file, most commits in any 14 days (non-test files with ten or more)
-repeated: lines of 25+ characters used again after their first use. text_only: tests that call nothing imported
+repeated: lines of 25+ characters used again after their first use. text_only: tests whose only calls are self.assert* checks
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
 module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
 OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
@@ -85,16 +85,15 @@ def measure(source):
         tree = ast.parse(source)
     except SyntaxError:
         return len(lines), 0, repeated, 0, 0, 0
-    imported = {(a.asname or a.name).split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
     tests = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")]
     text_only = doc = longest = 0
     for fn in tests:
         longest = max(longest, fn.end_lineno - fn.lineno + 1)
-        names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
         strings = [n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
         doc += any(".md" in s for s in strings)
-        # shortcut: any imported name counts as a call into a module, so a test using only unittest or pathlib reads as text-only; upgrade when that over-flags
-        text_only += not names & imported and bool(strings)
+        # text-only: every call in the test is a self.assert* check, so a call to a helper or module counts as running code
+        text_only += bool(strings) and all(isinstance(c.func, ast.Attribute) and c.func.attr.startswith("assert") for c in calls)
     return len(lines), len(tests), repeated, text_only, doc, longest
 
 
