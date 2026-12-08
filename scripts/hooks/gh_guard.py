@@ -13,7 +13,7 @@ import re
 import shlex
 from pathlib import Path
 
-from lib import failure_log, gh_budget, gitfiles, policy
+from lib import failure_log, gh_budget, gh_cost, gitfiles, policy
 
 
 # OliverCode scripts that call gh themselves, which the hook cannot see inside.
@@ -271,7 +271,7 @@ def refusal(command: str, session: str = "", cwd: str = "", steps: list | None =
     if not uses:
         return ""
     points = "points" in uses
-    why = gh_budget.refusal("graphql" if points else "rest") or (points and (gh_budget.points_refusal() or gh_budget.share_refusal(session))) or ""
+    why = gh_budget.refusal("graphql" if points else "rest") or (points and (gh_budget.points_refusal() or gh_cost.share_refusal(session))) or ""
     if not why and re.search(r"\bgh\s+project\s+item-edit\b", command):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
@@ -286,7 +286,7 @@ def check(data: dict) -> str:
     steps = list(_steps(command))
     why = refusal(command, data.get("session_id") or "", data.get("cwd") or "", steps)
     if not why and data.get("tool_use_id") and _uses(steps):
-        gh_budget.note_before(data["tool_use_id"])
+        gh_cost.note_before(data["tool_use_id"])
     return why
 
 

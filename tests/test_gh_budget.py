@@ -1,4 +1,4 @@
-"""Tests for the shared GitHub rate-limit budget: scripts/lib/gh_budget.py and the gh_guard and gh_watch hooks."""
+"""Tests for the shared GitHub rate-limit budget: scripts/lib/gh_budget.py, its cost ledger gh_cost.py and the gh_guard and gh_watch hooks."""
 
 import fcntl
 import json
@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_ghreplay, gh_budget  # noqa: E402
+from lib import cmd_ghreplay, gh_budget, gh_cost  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -416,10 +416,10 @@ class TestOnlyARealRefusalHolds(Isolated):
 
     def test_a_failed_call_is_costed_too(self):
         (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 4000, "reset": 0, "rest": 4900}))
-        gh_budget.note_before("f1", fetch=lambda: {"remaining": 4000, "reset": 0, "rest": 4900})
+        gh_cost.note_before("f1", fetch=lambda: {"remaining": 4000, "reset": 0, "rest": 4900})
         self.hook_env = {"OLIVERCODE_GH_PROBE": "0"}
         self.hook(WATCH, {"tool_input": {"command": "gh issue view 9"}, "tool_use_id": "f1", "error": "Exit code 1\nnot found"})
-        self.assertIn("gh issue view 9", (self.home / gh_budget.COST_LOG).read_text())
+        self.assertIn("gh issue view 9", (self.home / gh_cost.COST_LOG).read_text())
 
 
 class TestCostLog(Isolated):
@@ -441,89 +441,89 @@ class TestCostLog(Isolated):
 
     def test_the_report_says_when_github_cannot_be_read(self):
         with mock.patch.object(gh_budget, "_fetch_points", side_effect=OSError("no gh")):
-            self.assertTrue(gh_budget.report(now=110).startswith("GitHub's GraphQL points could not be read just now."))
+            self.assertTrue(gh_cost.report(now=110).startswith("GitHub's GraphQL points could not be read just now."))
 
     def test_the_report_names_the_session_and_command_that_spent_most(self):
         for n, (key, session, cmd, spent) in enumerate((("a", "s1", "gh project item-list 15", 60), ("b", "s2", "gh issue list", 5))):
-            gh_budget.note_before(key, fetch=self.points(4000), now=100 + 2 * n)
-            gh_budget.note_after(key, session, cmd, fetch=self.points(4000 - spent), now=101 + 2 * n)
-        text = gh_budget.report(now=110)
+            gh_cost.note_before(key, fetch=self.points(4000), now=100 + 2 * n)
+            gh_cost.note_after(key, session, cmd, fetch=self.points(4000 - spent), now=101 + 2 * n)
+        text = gh_cost.report(now=110)
         self.assertLess(text.index("s1"), text.index("s2"))
         self.assertIn("GraphQL: 65 of the 9,000 hourly points", text)
 
     def test_the_report_shows_rest_and_graphql_use_on_separate_lines(self):
-        gh_budget.note_before("a", fetch=self.points(4000, rest=4900), now=100)
-        gh_budget.note_after("a", "s1", "gh project item-list 15", fetch=self.points(3950, rest=4900), now=101)
-        gh_budget.note_before("b", fetch=self.points(3950, rest=4900), now=102)
-        gh_budget.note_after("b", "s2", "gh api repos/o/r/issues/5", fetch=self.points(3950, rest=4897), now=103)
-        lines = gh_budget.report(now=110).splitlines()
+        gh_cost.note_before("a", fetch=self.points(4000, rest=4900), now=100)
+        gh_cost.note_after("a", "s1", "gh project item-list 15", fetch=self.points(3950, rest=4900), now=101)
+        gh_cost.note_before("b", fetch=self.points(3950, rest=4900), now=102)
+        gh_cost.note_after("b", "s2", "gh api repos/o/r/issues/5", fetch=self.points(3950, rest=4897), now=103)
+        lines = gh_cost.report(now=110).splitlines()
         self.assertIn("GraphQL: 50 of the 9,000 hourly points", next(l for l in lines if l.startswith("GraphQL:")))
         self.assertIn("REST: 3 of the 5,000 hourly requests", next(l for l in lines if l.startswith("REST:")))
         self.assertTrue(any(l.split()[:3] == ["0", "3", "s2"] for l in lines), lines)
 
     def test_a_session_over_its_share_is_held_while_others_are_active(self):
         for n, (key, session, spent) in enumerate((("a", "busy", 3000), ("b", "quiet", 10))):
-            gh_budget.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
-            gh_budget.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
-        self.assertIn("over its share", gh_budget.share_refusal("busy", now=110, fetch=self.points(2000)))
-        self.assertEqual("", gh_budget.share_refusal("quiet", now=110, fetch=self.points(2000)))
+            gh_cost.note_before(key, fetch=self.points(5000), now=100 + 2 * n)
+            gh_cost.note_after(key, session, "gh x", fetch=self.points(5000 - spent), now=101 + 2 * n)
+        self.assertIn("over its share", gh_cost.share_refusal("busy", now=110, fetch=self.points(2000)))
+        self.assertEqual("", gh_cost.share_refusal("quiet", now=110, fetch=self.points(2000)))
 
     def test_a_session_is_not_held_for_points_a_drain_spent(self):
-        gh_budget.note_before("d", fetch=self.points(5000), now=100)
-        gh_budget.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
-        gh_budget.note_before("l", fetch=self.points(4000, rest=4900), now=102)
-        gh_budget.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
-        rows = {r["session"]: r for r in gh_budget._read_rows(104, 3600)}
+        gh_cost.note_before("d", fetch=self.points(5000), now=100)
+        gh_cost.note_after("d", "drain", "gh project item-list 15", fetch=self.points(4000), now=101)
+        gh_cost.note_before("l", fetch=self.points(4000, rest=4900), now=102)
+        gh_cost.note_after("l", "lead", "gh api repos/o/r/issues/5", fetch=self.points(1500, rest=4899), now=103)
+        rows = {r["session"]: r for r in gh_cost._read_rows(104, 3600)}
         self.assertEqual(0, rows["lead"]["points"])
         self.assertEqual(1000, rows["drain"]["points"])
-        self.assertEqual("", gh_budget.share_refusal("lead", now=110, fetch=self.points(1500)))
+        self.assertEqual("", gh_cost.share_refusal("lead", now=110, fetch=self.points(1500)))
 
     def test_readings_from_two_counters_are_neither_charged_nor_held(self):
         """A drop between readings that name different resets came from two counters, so it is not spend and holds no session."""
-        gh_budget.note_before("c", fetch=self.points(4000, reset=1000), now=100)
-        gh_budget.note_after("c", "busy", "gh x", fetch=self.points(1000, reset=2000), now=101)  # 3000 down, another counter
-        gh_budget.note_before("q", fetch=self.points(2000, reset=2000), now=102)
-        gh_budget.note_after("q", "quiet", "gh x", fetch=self.points(1990, reset=2000), now=103)  # 10 down, the same counter
-        rows = {r["session"]: r["points"] for r in gh_budget._read_rows(104, 3600)}
+        gh_cost.note_before("c", fetch=self.points(4000, reset=1000), now=100)
+        gh_cost.note_after("c", "busy", "gh x", fetch=self.points(1000, reset=2000), now=101)  # 3000 down, another counter
+        gh_cost.note_before("q", fetch=self.points(2000, reset=2000), now=102)
+        gh_cost.note_after("q", "quiet", "gh x", fetch=self.points(1990, reset=2000), now=103)  # 10 down, the same counter
+        rows = {r["session"]: r["points"] for r in gh_cost._read_rows(104, 3600)}
         self.assertEqual({"busy": 0, "quiet": 10}, rows)
-        self.assertEqual("", gh_budget.share_refusal("busy", now=110, fetch=self.points(1000, reset=2000)))
+        self.assertEqual("", gh_cost.share_refusal("busy", now=110, fetch=self.points(1000, reset=2000)))
 
     def test_spend_before_the_last_reset_does_not_count(self):
         # GitHub's hour last reset at 2000 and resets next at 5600, so the rows at 1500 are from the hour before.
         for key, session, t, left in (("old", "busy", 1500, 2000), ("q", "quiet", 2100, 4990), ("new", "busy", 2200, 4990)):
-            gh_budget.note_before(key, fetch=self.points(5000), now=t - 1)
-            gh_budget.note_after(key, session, "gh x", fetch=self.points(left), now=t)
-        self.assertEqual("", gh_budget.share_refusal("busy", now=5000, fetch=self.points(2000, reset=5600)))
+            gh_cost.note_before(key, fetch=self.points(5000), now=t - 1)
+            gh_cost.note_after(key, session, "gh x", fetch=self.points(left), now=t)
+        self.assertEqual("", gh_cost.share_refusal("busy", now=5000, fetch=self.points(2000, reset=5600)))
 
     def test_one_active_session_may_use_the_whole_budget(self):
-        gh_budget.note_before("a", fetch=self.points(5000), now=100)
-        gh_budget.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
-        self.assertEqual("", gh_budget.share_refusal("solo", now=102, fetch=self.points(400)))
+        gh_cost.note_before("a", fetch=self.points(5000), now=100)
+        gh_cost.note_after("a", "solo", "gh x", fetch=self.points(400), now=101)  # 4600 spent, over the 4500 share a lone session would have
+        self.assertEqual("", gh_cost.share_refusal("solo", now=102, fetch=self.points(400)))
 
     def test_a_line_older_than_a_day_is_dropped_when_a_new_one_is_written(self):
-        gh_budget.note_before("a", fetch=self.points(5000), now=100)
-        gh_budget.note_after("a", "s1", "gh old", fetch=self.points(4990), now=101)
-        gh_budget.note_before("b", fetch=self.points(5000), now=100 + 100000)
-        gh_budget.note_after("b", "s1", "gh new", fetch=self.points(4990), now=100 + 100001)
-        lines = (gh_budget.home() / gh_budget.COST_LOG).read_text().splitlines()
+        gh_cost.note_before("a", fetch=self.points(5000), now=100)
+        gh_cost.note_after("a", "s1", "gh old", fetch=self.points(4990), now=101)
+        gh_cost.note_before("b", fetch=self.points(5000), now=100 + 100000)
+        gh_cost.note_after("b", "s1", "gh new", fetch=self.points(4990), now=100 + 100001)
+        lines = (gh_budget.home() / gh_cost.COST_LOG).read_text().splitlines()
         self.assertEqual(1, len(lines))
         self.assertIn("gh new", lines[0])
 
     def test_old_calls_do_not_count(self):
-        gh_budget.note_before("a", fetch=self.points(5000), now=100)
-        gh_budget.note_after("a", "s1", "gh x", fetch=self.points(4000), now=101)
-        self.assertTrue(gh_budget.report(now=101 + 4000).endswith("\nNo gh calls were costed in the last hour."))
+        gh_cost.note_before("a", fetch=self.points(5000), now=100)
+        gh_cost.note_after("a", "s1", "gh x", fetch=self.points(4000), now=101)
+        self.assertTrue(gh_cost.report(now=101 + 4000).endswith("\nNo gh calls were costed in the last hour."))
 
 
 class TestPointsReading(Isolated):
     def test_a_call_costs_one_read_before_and_one_after_and_the_refusal_check_shares_the_before(self):
         with mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 4000, "reset": 0, "rest": 4900}) as fetch:
             gh_budget.points_refusal(now=200)
-            gh_budget.note_before("a", now=202)
+            gh_cost.note_before("a", now=202)
             self.assertEqual(1, fetch.call_count)
-            gh_budget.note_after("a", "s1", "gh x", now=202)
+            gh_cost.note_after("a", "s1", "gh x", now=202)
             self.assertEqual(2, fetch.call_count)
-            gh_budget.note_before("late", now=202 + gh_budget.POINTS_TTL + 1)
+            gh_cost.note_before("late", now=202 + gh_budget.POINTS_TTL + 1)
             self.assertEqual(3, fetch.call_count)
 
 
@@ -531,7 +531,7 @@ class TestGuardCheck(Isolated):
     def test_a_gh_call_that_may_run_is_costed_under_its_tool_call_id_and_other_commands_are_not(self):
         for command, tool_id, costed in (("gh issue list", "t1", True), ("gh api repos/o/r/issues/5", "t4", True),
                                          ("grep -n LIMIT_TEXT scripts/lib/gh_budget.py", "t2", False)):
-            with self.subTest(command=command), mock.patch.object(gh_budget, "note_before") as noted:
+            with self.subTest(command=command), mock.patch.object(gh_cost, "note_before") as noted:
                 self.assertEqual("", gh_guard.check({"tool_input": {"command": command}, "session_id": "s", "tool_use_id": tool_id}))
                 if costed:
                     noted.assert_called_once_with(tool_id)
@@ -540,7 +540,7 @@ class TestGuardCheck(Isolated):
 
     def test_a_held_call_is_refused_and_not_costed(self):
         gh_budget.note_limit()
-        with mock.patch.object(gh_budget, "note_before") as noted:
+        with mock.patch.object(gh_cost, "note_before") as noted:
             self.assertTrue(gh_guard.check({"tool_input": {"command": "gh issue list"}, "tool_use_id": "t3"}))
         noted.assert_not_called()
 

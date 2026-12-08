@@ -424,13 +424,13 @@ def command_policy(argv: list[str]) -> int:
 
 def command_gh_limit(argv: list[str]) -> int:
     """`olivercode gh-limit [clear|report|replay|--schedule|--unschedule|queue -- gh ...]`: the shared GitHub rate-limit hold and what each session spent."""
-    from lib import cmd_ghreplay, gh_budget
+    from lib import cmd_ghreplay, gh_budget, gh_cost
     if argv == ["clear"]:
         gh_budget.clear()
         print("GitHub hold cleared.")
         return 0
     if argv == ["report"]:
-        print(gh_budget.report())
+        print(gh_cost.report())
         return 0
     if argv[:3] == ["queue", "--", "gh"]:
         print(f"Queued. {gh_budget.enqueue(argv[2:])} gh command(s) wait for the GraphQL reset.")

@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lib import gh_budget  # noqa: E402
+from lib import gh_budget, gh_cost  # noqa: E402
 from gh_guard import count_writes, segments, uses_gh  # noqa: E402
 
 
@@ -122,7 +122,7 @@ def main() -> int:
     if refused:
         gh_budget.note_limit(who="gh_watch", resources=gh_budget.limit_resources(command, refused))
     if key and uses_gh(command):
-        gh_budget.note_after(key, session, command)
+        gh_cost.note_after(key, session, command)
     return 0
 
 
