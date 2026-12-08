@@ -53,7 +53,7 @@ class DailySpend(unittest.TestCase):
         self.assertNotIn("decision", out)
         return out.get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    def test_the_first_prompt_past_the_cap_names_chat_and_build_spend_once_a_day(self):
+    def test_the_first_prompt_past_the_cap_names_chat_and_build_spend_once_a_day_and_keeps_its_mark_private(self):
         self.reply("chat", "a", 50)
         self.reply("chat/subagents/helper", "b", 20)
         self.reply("resumed", "a", 50)  # a copy counts once

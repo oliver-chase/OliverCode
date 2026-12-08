@@ -1,4 +1,4 @@
-"""Story #762: the user's settings and audit choices live outside the tracked files and survive every update."""
+"""Story #762: the user's settings live outside the tracked files and survive every update."""
 
 import json
 import os

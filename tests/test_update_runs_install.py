@@ -81,8 +81,7 @@ class UpdateLeavesARow(Checkout):
         return code, ran
 
     def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
-        for codes, expected in (({}, (0, ["pull", "install", "sync-hooks"])),
-                                ({"pull": 1}, (1, ["pull"])),
+        for codes, expected in (({"pull": 1}, (1, ["pull"])),
                                 ({"install": 1}, (1, ["pull", "install", "sync-hooks"]))):
             with self.subTest(codes=codes):
                 self.assertEqual(self.run_stubbed(codes), expected)

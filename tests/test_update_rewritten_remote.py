@@ -1,5 +1,5 @@
-"""`olivercode update` saves the old main and realigns when origin rewrote its history, and moves a
-steady copy on the stable tag to the tag it names."""
+"""`olivercode update` leaves a checkout that is only behind alone, and moves a steady copy on the
+stable tag to the tag it names."""
 
 import re
 import subprocess
@@ -77,7 +77,7 @@ class StableCheckout(unittest.TestCase):
         subprocess.run(fix, shell=True, check=True, capture_output=True)
         self.assertEqual(git(self.clone, "status", "--porcelain", "--untracked-files=no"), "")
 
-    def test_a_branch_checkout_still_pulls(self):
+    def test_a_branch_checkout_is_not_detached_and_has_no_problem(self):
         git(self.clone, "checkout", "-q", "main")
         self.assertFalse(update_state.detached(self.clone))
         self.assertIsNone(update_state.problem(self.clone))
