@@ -1,4 +1,4 @@
-"""The size ceiling only warns: the count prints against one number and the exit code is 0 whatever the count (#879, #882)."""
+"""The size ceiling only warns: the count prints against one number and the exit code is 0 whatever the count. A usage error or a run outside a git repo exits 1 (#879, #882)."""
 
 import json
 import shutil
