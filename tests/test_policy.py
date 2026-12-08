@@ -183,7 +183,8 @@ class TestEvaluate(unittest.TestCase):
     def test_a_push_to_a_branch_besides_the_default_is_denied_with_the_three_exits(self):
         repo = self.on_branch("feat")  # no origin here, so the default branch is main on any checkout, whatever branch the suite runs from
         for command in ("git push origin feat", "git push -u origin story-x", "git push origin local:refs/heads/wip-x",
-                        "git -C /tmp/x push origin HEAD:refs/heads/wip-x", "git push origin main feat"):
+                        "git -C /tmp/x push origin HEAD:refs/heads/wip-x", "git push origin main feat",
+                        "git push --tags origin feat", "git push origin feat --tags"):
             d = policy.evaluate_bash(policy.DEFAULT, command, repo)
             self.assertEqual(("deny", "git push branch"), (d.kind, d.rule), command)
         for words in ("fix it and land it on main", "discard it", "olivercode wip", "without asking the owner", "ALLOW_BRANCH_PUSH=1"):
@@ -197,6 +198,10 @@ class TestEvaluate(unittest.TestCase):
             self.assertEqual(("deny", "git push branch"), (d.kind, d.rule), command)
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git push origin --tags", feature))
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "ALLOW_BRANCH_PUSH=1 git push", feature))
+        other = self.on_branch("trunk")  # #2493: `git -C` judges the default branch of the folder it names
+        git(other, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git(other, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, f"git -C {other} push origin trunk", feature))
 
     def test_the_guard_judges_a_command_by_the_repo_it_acts_on(self):
         """#1851: a bare push is refused from the repo's own folder, and a command aimed at the repo is checked there from any folder."""

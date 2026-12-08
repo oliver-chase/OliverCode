@@ -173,10 +173,12 @@ The rule is a pattern check with these limits:
 The policy denies these with no key:
 
 - A force push (use `--force-with-lease` and ask the owner)
-- `git push --mirror`, `--all` and `--prune`
+- `git push --no-verify`
+- `git push --mirror`, `--all`, `--branches` and `--prune`
 - A push that deletes the default branch
 - A recursive delete of the root or home folder
 - A push of a branch other than the default, which `ALLOW_BRANCH_PUSH=1` in that one command overrides
+- In a headless session, a download from another host (see Headless downloads)
 
 ## Commit-message gate
 

@@ -368,14 +368,19 @@ def command_dir(command: str) -> tuple[str, str]:
     return "", ""
 
 
-def _current_branch(repo: str, rest: list[str]) -> str:
-    """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
+def _push_dir(repo: str, rest: list[str]) -> str:
+    """The folder a push runs in, honouring `git -C dir`."""
     where = repo or "."
     before = rest[:rest.index("push")] if "push" in rest else []
     if "-C" in before and before.index("-C") + 1 < len(before):
         where = os.path.join(where, before[before.index("-C") + 1])
+    return where
+
+
+def _current_branch(repo: str, rest: list[str]) -> str:
+    """The branch checked out where the push runs, honouring `git -C dir`; empty on a detached head or outside a repo."""
     try:
-        done = subprocess.run(["git", "-C", where, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+        done = subprocess.run(["git", "-C", _push_dir(repo, rest), "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip()
@@ -403,12 +408,14 @@ def _without_push_options(rest: list[str]) -> list[str]:
 def _pushed_branches(rest: list[str], repo: str = "") -> list[str]:
     """The branch names a `git push` creates or updates on the remote: the destination of each refspec, so
     `local:refs/heads/x` names x. A push with no refspec, such as a bare `git push`, updates the checked-out branch.
-    A delete (`--delete`, `-d` or `:x`) and a tag push name none."""
+    A delete (`--delete`, `-d` or `:x`) and a tag push with no refspec name none."""
     whole, rest = rest, _without_push_options(rest[rest.index("push") + 1:] if "push" in rest else rest)
-    if any(w in ("--delete", "-d", "--tags") for w in rest):
+    if any(w in ("--delete", "-d") for w in rest):
         return []
     positional = [w for w in rest if not w.startswith("-")]
     if len(positional) < 2:
+        if "--tags" in rest:  # --tags adds every tag to the named refspecs, so alone it pushes no branch
+            return []
         current = _current_branch(repo, whole)
         return [current] if current else []
     names = []
@@ -432,9 +439,9 @@ def _other_remote(rest: list[str]) -> bool:
     return bool(words) and words[0] != "origin"
 
 
-def _default_branch(repo: str) -> str:
+def _default_branch(repo: str, rest: list[str]) -> str:
     try:
-        done = subprocess.run(["git", "-C", repo or ".", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=5)
+        done = subprocess.run(["git", "-C", _push_dir(repo, rest), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return "main"
     return done.stdout.strip().removeprefix("origin/") or "main"
@@ -615,8 +622,7 @@ def headless_download(command: str) -> Decision | None:
 
 
 def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None = None) -> Decision | None:
-    """A decision for a Bash command line: deny a command outside the policy, a headless download from another host,
-    a recursive delete of the home or root folder, a force push or a write to a denied path, ask at a trigger, else None."""
+    """A decision for a Bash command line: deny, ask or None, per the kinds docs/GATES.md lists under Permission policy."""
     commands = policy.get("commands") or {}
     allow, deny = commands.get("allow") or [], commands.get("deny") or []
     triggers = policy.get("triggers") or {}
@@ -642,8 +648,8 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
         if name == "git" and sub == "push" and _skips_hooks(rest):
             return Decision("deny", "git push --no-verify", "`git push --no-verify` skips every pre-push gate, so the policy refuses it. Run the push without the flag and fix what the gates report. See docs/GATES.md, Pre-push gates.")
         if name == "git" and sub == "push" and _pushes_every_branch(rest):
-            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
-        default = _default_branch(repo) if name == "git" and sub == "push" else ""  # one git call per push
+            return Decision("deny", "git push --mirror", "`git push --mirror`, `--all`, `--branches` and `--prune` update or delete every branch on the remote at once, so the policy denies them. Push the one branch by name. See docs/GATES.md, Permission policy.")
+        default = _default_branch(repo, rest) if name == "git" and sub == "push" else ""  # one git call per push
         if name == "git" and sub == "push":
             gone = [b for b in _deleted_branches(rest) if b in (default, "main", "master")]
             if gone:
