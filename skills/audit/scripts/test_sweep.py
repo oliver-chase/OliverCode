@@ -33,11 +33,12 @@ class SweepTest(unittest.TestCase):
             "scripts/lib/b.py": "from a import used\nused()\n" + "x = 1\n" * 401,
             "tests/test_a.py": "from a import only_tested\nonly_tested()\n",
         })
-        rows = {(k, d) for k, _, d in sweep.sweep(root)}
+        found = sweep.sweep(root)
+        rows = {(k, d) for k, _, d in found}
         self.assertIn(("unused-def", "dead"), rows)
         self.assertIn(("test-only", "only_tested"), rows)
         self.assertNotIn(("unused-def", "used"), rows)
-        self.assertTrue(any(k == "oversized" for k, _, _ in sweep.sweep(root)))
+        self.assertTrue(any(k == "oversized" for k, _, _ in found))
 
     def test_a_def_named_only_in_prose_or_async_is_still_flagged(self):
         root = git_repo({"scripts/lib/m.py": "def helper_in_docs():\n    pass\n\nasync def run_loop():\n    pass\n",
@@ -118,8 +119,18 @@ class GateTest(unittest.TestCase):
         root = git_repo({"tests/test_c.py": "import unittest\n\nclass C(unittest.TestCase):\n"
                          "    def test_x(self):\n        run()\n        try:\n            go()\n        except ValueError:\n            self.assertEqual(1, 2)\n\n"
                          "    def test_y(self):\n        self.assertRaises(ValueError, go)\n\n"
-                         "    def test_z(self):\n        assert run()\n"})
-        self.assertEqual([("no-assert", "tests/test_c.py:4", "test_x")], sweep.gate_rows(root, ["tests/test_c.py"]))
+                         "    def test_z(self):\n        assert run()\n\n"
+                         "    def test_w(self):\n        failed = run()\n"})
+        self.assertEqual([("no-assert", "tests/test_c.py:4", "test_x"), ("no-assert", "tests/test_c.py:17", "test_w")],
+                         sweep.gate_rows(root, ["tests/test_c.py"]))
+        strip = git_repo({"tests/test_s.py": "import unittest\n\nclass S(unittest.TestCase):\n    def test_s(self):\n        self.assertEqual(run(), 1)\n"})
+        commit(strip)
+        (strip / "tests/test_s.py").write_text("import unittest\n\nclass S(unittest.TestCase):\n    def test_s(self):\n        run()\n")
+        subprocess.run(["git", "-C", str(strip), "add", "-A"], check=True)
+        self.assertEqual([("no-assert", "tests/test_s.py:4", "test_s")], sweep.gate_rows(strip, ["tests/test_s.py"]))
+        kept = git_repo({"tests/test_k.py": "import unittest\n\nclass K(unittest.TestCase):\n    def test_k(self):\n        run()\n"})
+        commit(kept)
+        self.assertEqual([], sweep.gate_rows(kept, ["tests/test_k.py"]))
 
     def test_a_test_repeating_another_is_refused_only_in_the_later_file(self):
         body = "        first = make()\n        second = first.run()\n        self.assertEqual(second, 3)\n"

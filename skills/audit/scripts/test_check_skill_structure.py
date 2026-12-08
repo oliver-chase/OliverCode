@@ -1,4 +1,5 @@
-"""Tests for check_skill_structure.py: the weight pass (SKILL-WEIGHT-1) and the two findings
+"""Tests for check_skill_structure.py: the route rows, the weight pass (SKILL-WEIGHT-1) and its table, the description cap,
+the trigger phrases, the file-reference scan, the single-skill scan, the baseline checks, and the two findings
 dangling-skill-reference and dangling-file-reference.
 
 Run from this scripts/ folder: python3 -m unittest test_check_skill_structure

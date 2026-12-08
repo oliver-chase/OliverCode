@@ -1,4 +1,5 @@
-"""Tests for _fleet.py: the fleet root, the scan-root argument and the shared skill walk."""
+"""Tests for _fleet.py: the fleet root, the scan-root argument, the shared skill walk, the tracked-file listing,
+the test-file naming rules, the validation command and the description word count."""
 
 import os
 import sys

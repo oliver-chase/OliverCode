@@ -52,11 +52,12 @@ def tracked(repo):
 
 
 def _can_fail(fn):
-    """A test can fail when an assert statement, an assert*/fail* name or a raises context sits outside every except handler."""
+    """A test can fail when an assert statement, an assert*/fail* call or a raises call sits outside every except handler."""
     def walk(node, in_except):
         for ch in ast.iter_child_nodes(node):
             bad = in_except or isinstance(ch, ast.ExceptHandler)
-            name = ch.attr if isinstance(ch, ast.Attribute) else ch.id if isinstance(ch, ast.Name) else ""
+            callee = ch.func if isinstance(ch, ast.Call) else None
+            name = callee.attr if isinstance(callee, ast.Attribute) else callee.id if isinstance(callee, ast.Name) else ""
             if not bad and (isinstance(ch, ast.Assert) or name.startswith(("assert", "fail")) or name == "raises"):
                 return True
             if walk(ch, bad):
@@ -65,12 +66,12 @@ def _can_fail(fn):
     return walk(fn, False)
 
 
-def test_rows(repo, files):
+def test_rows(text, files):
     """no-assert and duplicate-test rows for the test files named, a repeat judged against every test file in the repo."""
     seen, rows = {}, []
-    for rel in sorted(f for f in tracked(repo) if f.endswith(".py") and is_test(f)):
+    for rel in sorted(f for f in text if f.endswith(".py") and is_test(f)):
         try:
-            tree = ast.parse(read(repo, rel))
+            tree = ast.parse(text[rel])
         except SyntaxError:
             continue
         for fn in ast.walk(tree):
@@ -207,9 +208,9 @@ def gate_rows(repo, files):
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
         olds = moved_from(repo, rel, name) if kind in ("unused-def", "test-only", "unpassed-param", "one-caller") else []
-        if kind in ("unused-def", "test-only", "no-assert") and (olds or re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M)):
+        if kind in ("unused-def", "test-only") and (olds or re.search(rf"^[ \t]*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", head, re.M)):
             continue
-        if kind in ("unpassed-param", "one-caller", "duplicate-test"):
+        if kind in ("unpassed-param", "one-caller", "duplicate-test", "no-assert"):
             at_head = head_rows(repo) if at_head is None else at_head
             key = detail.split(" called by ")[0]  # a moved caller renames the site, so a one-caller row is matched by its function
             if (kind, rel, detail) in at_head or any(k == kind and f in olds and d.split(" called by ")[0] == key for k, f, d in at_head):
@@ -262,7 +263,7 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows + call_rows(files, text, words) + test_rows(repo, set(files))
+    return rows + call_rows(files, text, words) + test_rows(text, set(files))
 
 
 def show(kind, where, detail):
