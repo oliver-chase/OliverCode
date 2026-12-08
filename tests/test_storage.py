@@ -99,9 +99,12 @@ class Prune(Case):
 
     def test_a_log_changed_within_14_days_stays(self):
         log = self.file(self.land / "land14.log")
-        self.later(13)
+        self.later(14 - 60 / DAY)  # a minute short of 14 days
         self.assertEqual([], self.prune())
         self.assertTrue(log.exists())
+        self.later(14 + 60 / DAY)  # a minute past
+        self.prune()
+        self.assertFalse(log.exists())
 
     def test_a_clean_base_worktree_on_an_origin_commit_is_removed_by_git_without_force(self):
         tree = self.base()
@@ -117,9 +120,12 @@ class Prune(Case):
 
     def test_a_base_worktree_younger_than_3_days_stays(self):
         tree = self.base()
-        self.later(2)
+        self.later(3 - 60 / DAY)  # a minute short of 3 days
         self.assertEqual([], self.prune())
         self.assertTrue(tree.exists())
+        self.later(3 + 60 / DAY)  # a minute past
+        self.prune()
+        self.assertFalse(tree.exists())
 
     def test_a_base_worktree_with_a_change_an_untracked_file_or_a_local_file_stays(self):
         untracked, local, changed = self.base("shop-base-aaaaaaaa"), self.base("shop-base-bbbbbbbb"), self.base("shop-base-cccccccc")
@@ -177,11 +183,11 @@ class Prune(Case):
         self.assertTrue(log.exists() and tree.exists())
 
     def test_check_only_names_the_count_and_size_and_removes_nothing(self):
-        logs = [self.file(self.land / "land14.log", "x" * 1024), self.file(self.land / "land15.log", "x" * 1024)]
+        logs = [self.file(self.land / f"land{day}.log", "x" * 1024) for day in range(14, 20)]  # six: the text names four and says and more
         tree = self.base()
         self.later(15)
         old, left = self.prune(fix=False)
-        self.assertEqual((True, False, "2 old land log(s) (2.0 KB): land14.log, land15.log"), (old.fixable, old.fixed, old.text))
+        self.assertEqual((True, False, "6 old land log(s) (6.0 KB): land14.log, land15.log, land16.log, land17.log and more"), (old.fixable, old.fixed, old.text))
         self.assertEqual(0, quiet(maintain.report, [old, left], False)[0])
         self.assertEqual([], failure_log.entries())
         self.assertRegex(left.text, r"^1 base worktree\(s\) left behind \([\d.]+ (B|KB)\): shop-base-ab_9cd0e$")
@@ -201,6 +207,8 @@ class Sizes(Case):
         super().setUp()
         self.base, self.repos = self.tmp / "tmp", self.tmp / "repos"
         self.patch(mock.patch.object(run_scope, "BASE", str(self.base)))
+        self.ages = {}  # days old, by backup folder name
+        self.patch(mock.patch.object(storage, "unchanged_since", side_effect=lambda path, cutoff: time.time() - self.ages[path.name] * DAY < cutoff))  # ctime is now, so the age is stubbed and compared to the cutoff given
 
     def test_each_folder_that_exists_is_reported_with_its_size_and_none_is_removed_counted_or_queued(self):
         support = self.user / "Library" / "Application Support" / "Claude"
@@ -226,9 +234,9 @@ class Sizes(Case):
         self.assertEqual([], cmd_owner.items())
         self.assertTrue(all(f.exists() for f in files))
 
-    def aged(self, name, days):
+    def aged(self, name, days, hub="backups"):
         """A dated backup folder with a file in it, last changed `days` ago. Its mtime orders the folders; its age is in self.ages."""
-        folder = self.home / "backups" / name
+        folder = self.home / hub / name
         inner = self.file(folder / "copy.json", "x" * 1024)
         for path in (inner, folder):
             os.utime(path, (time.time() - days * DAY,) * 2)
@@ -236,11 +244,14 @@ class Sizes(Case):
         return folder
 
     def test_dated_backups_past_the_keep_rule_are_one_question_until_the_owner_sets_the_rule_then_removed(self):
-        self.ages = {}
-        self.patch(mock.patch.object(storage, "unchanged_since", side_effect=lambda path, cutoff: self.ages[path.name] > 7))  # ctime is now, so the age is stubbed
-        new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 4)]  # the newest 3 stay, and d is under 7 days
-        old = [self.aged("e", 10), self.aged("f", 30)]
+        new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 7 - 60 / DAY)]  # the newest 3 stay, and d a minute short of 7 days stays
+        old = [self.aged("e", 7 + 60 / DAY), self.aged("f", 30)]  # e a minute past 7 days goes
+        third = [self.aged(name, days, "hub") for name, days in (("i", 1), ("j", 2), ("g", 8), ("h", 9))]  # g is the third newest and past 7 days, so it stays; h, the fourth, goes
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}):  # no rule yet
+            [third_question] = storage._retention(False, self.home / "hub")
+            self.assertIn("1 dated backup(s) in", third_question.text)
+            self.assertIn("h 1.0 KB", third_question.text)
+            self.assertTrue(all(p.exists() for p in third))
             [question] = [p for p in storage.sizes(self.repos, True) if p.step == storage.BACKUP_STEP]
             self.assertEqual((False, False), (question.fixable, question.fixed))
             self.assertIn("2 dated backup(s) in", question.text)
@@ -345,11 +356,12 @@ class ToolCaches(Case):
         self.assertEqual("npm cache: 1.0 KB before and 0 B after `npm cache clean --force`; free space 9.0 GB before and 14.0 GB after", found.text)
 
     def test_only_a_chosen_tool_over_2_gb_is_cleared(self):
-        self.cache("npm")
-        self.cache("pip", 2 * GB)
+        self.cache("npm")  # not chosen
+        self.cache("pip", 2 * GB)  # at the limit: kept
+        self.cache("brew", 2 * GB + 1)  # a byte over: cleared
         self.choose("pip", "brew")
-        self.assertEqual([], storage.clear_tool_caches(True))
-        self.assertEqual([], self.ran())
+        storage.clear_tool_caches(True)
+        self.assertEqual(["brew cleanup"], self.ran())
 
     def test_check_only_runs_no_command(self):
         self.cache("npm")
