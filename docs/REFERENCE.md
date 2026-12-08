@@ -12,7 +12,7 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 
 - `privateRepos`: private repos that get the private hook variant and a hook check
 - `skillsRoot`: the folder for personal skills, which the skill checks read
-- `repoRoot`: the one folder that holds every repo, `~/Developer/Repos` in the example. Any folder outside the synced ones works. Worktrees go in `_worktrees.noindex`, which Spotlight skips, and backups in `_archive` under it. It must sit outside every synced folder
+- `repoRoot`: the one folder that holds every repo. The example leaves it unset (`null`), and unset it is the folder that holds OliverCode. Any folder outside the synced ones works, such as `~/Developer/Repos`. Worktrees go in `_worktrees.noindex`, which Spotlight skips, and backups in `_archive` under it. It must sit outside every synced folder
 - `schedules.retiredNames`: names that a scheduled task must no longer mention, which `olivercode health` enforces
 - `schedules.labelPrefixes`: the launchd label prefixes that `olivercode health` treats as yours
 - `timeZone`: the zone times print in, such as `Europe/London`. Unset, or `local`, times show this computer's zone
@@ -32,6 +32,23 @@ Machine paths go in `olivercode.local.json` at the OliverCode root, which is git
 ## What daily maintenance changes when you turn it on
 
 What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT.md`, "What repairs itself".
+
+## What daily maintenance repairs
+
+`olivercode maintain --fix` makes these repairs. Without `--fix` it names what it would change and changes nothing.
+
+- **links**: a dangling `~/.claude` rule or skill link is re-pointed by `install`
+- **worktrees**: the record of a worktree with no folder is pruned, and an idle worktree in the older `_worktrees` folder moves to `_worktrees.noindex`
+- **branches**: a merged local branch is deleted with `git branch -d`. A branch of a closed story, parked 14 days, is snapshotted to `refs/olivercode/snapshots/` and then deleted, but only under a `maintain-branches` standing rule
+- **tidy**: a merged or landed clean worktree is removed, and an origin branch whose changes main holds is deleted. A worktree with uncommitted or unmerged commits stays for you
+- **icloud**: git files that iCloud evicted are downloaded
+- **copies**: a byte-identical numbered sync copy is deleted, and an older one moves to `_archive/stray-copies`. A newer copy stays for you
+- **gitsync**: a plain `.git` folder inside a synced `repoRoot` moves to `.git.nosync`, with `.git` linked back to it
+- **hookspath**: an absolute `core.hooksPath` is reset to `.githooks`
+- **retiredjob**: the launchd job of a removed command is unloaded and its plist deleted
+- **state**: lock files that no process holds are removed, and logs over the size limit are cut
+- **run folders**: folders a crashed run left are removed
+- **checkout**: a clean OliverCode checkout is fast-forwarded to `origin/main`
 
 ## What daily maintenance removes and reports
 
