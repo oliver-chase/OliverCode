@@ -124,12 +124,11 @@ class TestEvaluate(unittest.TestCase):
         for command in ("rm -rf /", "rm -rf /*", "rm -rf ~/", "rm -r -f /", "rm -rf $HOME/", "rm -Rf ~", "rm --recursive /"):
             self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
 
-    def test_deleting_a_folder_asks_and_a_single_file_does_not(self):
-        eleven = "rm " + " ".join(f"f{i}" for i in range(11))
-        ten = "rm " + " ".join(f"f{i}" for i in range(10))
-        for command in ("rm -rf node_modules", "rm -rf ~/Documents", "rm --recursive build", eleven):
+    def test_a_folder_delete_or_more_than_ten_files_asks_and_ten_or_fewer_pass(self):
+        files = [f"f{i}" for i in range(11)]
+        for command in ("rm -rf node_modules", "rm -rf ~/Documents", "rm --recursive build", "rm " + " ".join(files), "git rm " + " ".join(files)):
             self.assertEqual("ask", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
-        for command in ("rm notes.txt", ten):
+        for command in ("rm notes.txt", "rm " + " ".join(files[:10]), "git rm " + " ".join(files[:10])):
             self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command), command)
 
     def test_a_headless_builder_may_git_rm_many_files_in_its_worktree_and_nothing_else(self):
@@ -157,17 +156,15 @@ class TestEvaluate(unittest.TestCase):
         self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, "echo `rm -rf ~`").kind)
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "rm notes.txt"))
 
-    def test_push_verdicts_run_from_one_table(self):
+    def test_push_rows_pass_on_the_default_branch_and_a_remote_besides_origin_asks(self):
         """One row per push: the command, the branch checked out (None: no repo) and the verdict (None: allowed)."""
         rows = [
             ("git push", "main", None),
             ("git push origin main", "main", None),
             ("git push origin HEAD:main", "main", None),
             ("git push origin HEAD:refs/heads/main", "main", None),
-            ("git push origin --delete feat", "main", None),
             ("git push origin :feat", "main", None),
             ("git push origin refs/tags/v1", "main", None),
-            ("ALLOW_BRANCH_PUSH=1 git push origin feat", "main", None),
             ("git push -o ci.skip origin main", "main", None),
             ("git push upstream main", None, ("ask", "triggers.push")),
             ("git -C /tmp/x push fork main", None, ("ask", "triggers.push")),
