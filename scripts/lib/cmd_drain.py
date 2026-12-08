@@ -258,7 +258,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if status == "failed":  # the first landing that fails on the builder's work goes back to it with the reason
                 weak = f"{REFUSED} weakened-test" in note
                 stop = note.partition("\n\n")[2] if weak else note  # a weakened-test refusal's gate text follows its first line
-                if (weak or re.search(r"RESULT (validate-failed|cut-grew)\b", note)) and retry(issue, f"{WAYS_OUT if weak else AGAIN}\n\n{stop}"):
+                if (weak or re.search(r"RESULT (validate-failed|cut-grew|unplanned-file)\b", note)) and retry(issue, f"{WAYS_OUT if weak else AGAIN}\n\n{stop}"):
                     continue
             if status == "closed":
                 state["closed"].append(n)

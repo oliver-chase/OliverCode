@@ -706,7 +706,7 @@ class CurrentBase(unittest.TestCase):
         """(result word, validations run, log) of the real landing of the worktree."""
         log = temp_dir(self) / "land.log"
         with open(log, "w", encoding="utf-8") as fh, mock.patch.object(drain_io.cmd_land, "_validates", wraps=drain_io.cmd_land._validates) as runs:
-            word, _ = drain_io.cmd_land.land(self.wt, "7", fh, "Files area: story.txt")
+            word, _ = drain_io.cmd_land.land(self.wt, "7", fh, "Files area: story.txt\nCreates: story.txt, more.txt")
         return word, runs.call_count, log.read_text()
 
     def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):

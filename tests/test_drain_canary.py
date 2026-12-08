@@ -24,7 +24,7 @@ SLUG = "canary/throwaway"
 
 CONFIG = {"repoOwner": "canary", "repoName": "throwaway", "projectOwner": "canary", "projectNumber": 1, "projectId": "PVT_canary",
           "fields": {"status": {"id": "PVTSSF_canary", "options": {"Backlog": "b", "Ready": "r", "In Progress": "i", "Complete": "c"}}}}
-BODY = "As the owner, I want a.py.\n\nFiles area: a.py\nPriority: P2\nSize: XS\n"
+BODY = "As the owner, I want a.py.\n\nFiles area: a.py\nCreates: a.py\nPriority: P2\nSize: XS\n"
 
 
 # The fake `gh api`: the REST calls the drain, land and complete_story.py make, answered from one JSON file that every process locks while it works.

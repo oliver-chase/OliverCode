@@ -790,18 +790,18 @@ OR_TRUE_LINE = "make " + "|" + "| true"
 class TestLandStaysInStory(Base):
     """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
 
-    def test_a_commit_that_adds_a_test_of_another_name_lands(self):
-        self.body = "Files area: b.txt"
+    def test_a_commit_that_adds_a_file_no_creates_line_names_is_refused(self):  # #2444
+        self.body = "Files area: b.txt\nCreates: b.txt"
         (self.wt / "tests").mkdir()
         (self.wt / "tests" / "test_other.py").write_text("import unittest\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Test b (#9)")
-        self.landed()
-        self.comment.assert_not_called()
+        self.assertIn("RESULT unplanned-file", self.blocked())
+        self.assertIn("adds tests/test_other.py, which no Creates line names", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
     def test_a_commit_outside_the_files_area_lands_and_is_named_on_the_story(self):
         """A refusal made each restart repeat the same edit and burned the story's restarts, so validation and the reader judge the change and
         the story records the extra files."""
-        self.body = "Files area: a.txt"
+        self.body = "Files area: a.txt\nCreates: b.txt"
         self.landed()
         self.assertIn("b.txt", (self.root / "home" / "land" / "land-main-9.log").read_text())
         self.comment.assert_called_once()
@@ -858,6 +858,14 @@ class TestCutStoryGrowth(Base):
                     self.assertIn("grow.txt (+3)", refused)
         git(self.wt, "rm", "-q", "grow.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#2118)")
         self.assertEqual("", cmd_land.growth(self.wt, base, "Deletes: old.py"))
+
+
+class TestUnplannedFile(Base):
+    def test_a_created_module_and_its_test_land(self):  # #2444
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        self.put("scripts/lib/bug_speed.py", "x = 1\n"); self.put("tests/test_bug_speed.py", "pass\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add (#2444)")
+        self.assertEqual("", cmd_land.unplanned(self.wt, base, "Creates: scripts/lib/bug_speed.py"))
 
 
 class TestLandKeepsItsCheck(Base):
@@ -1571,7 +1579,7 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
     def setUp(self):
         super().setUp()
         self.comment.side_effect = REAL_STORY_COMMENT
-        self.body = "Files area: a.txt"  # b.txt is outside it, so the landing has a comment to post
+        self.body = "Files area: a.txt\nCreates: b.txt"  # b.txt is outside it, so the landing has a comment to post
         slug = "/".join(cmd_land.backlog_setup.origin_owner_name(self.main)).lower()
         self.read = f"repos/{slug}"
         p = mock.patch.object(cmd_land, "_gh"); self.sent = p.start(); self.addCleanup(p.stop)
