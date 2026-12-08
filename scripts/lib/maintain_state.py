@@ -1,0 +1,164 @@
+"""The state and temp sweep of `olivercode maintain`: free locks, dead job outputs, old markers and long logs in the OliverCode home,
+crashed run folders and old test leftovers in the temp folders. `clear_leftovers` runs the removals for a drain (#1712)."""
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import shutil
+import stat
+import time
+from pathlib import Path
+
+from lib import failure_log, placement, run_scope, storage
+from lib.storage import Problem, names, remove_temp, sweep, unchanged_since
+
+
+def _gone(paths: list[Path], what: str) -> str:
+    """"N what: names" for the `paths` that no longer exist, or "" when all of them do."""
+    gone = [p for p in paths if not os.path.lexists(p)]
+    return f"{len(gone)} {what}: {names(gone)}" if gone else ""
+
+
+
+STATE_STEP = "state"
+RUN_STEP = "run folders"
+TEMP_SWEEP_STEP = "temp sweep"
+OLD_SECONDS = 3 * 86400  # nothing under a temp entry changed for this long before a sweep removes it
+LEFTOVER_NAME = re.compile(r"olivercode-(?:[a-z]+-)+[a-z0-9_]{8}")  # 8 characters as tempfile draws them
+OUTPUT_SUFFIXES = (".out", ".log", ".txt")
+UNREAD_STATE = ("owner-shown-*",)  # root-level markers from before status_hint moved them to marks/, which an old install may still hold
+MARK_DAYS = 30
+PREFIX = "com.olivercode."
+LOG_QUIET_SECONDS = 3600  # a log written more recently than this may have a live writer, so it waits for a quieter run
+
+
+def _free_lock(path: Path, remove: bool) -> bool:
+    """True when no process holds the flock on this lock file, so the process that made it is gone. With remove, the free file is
+    deleted while its lock is still held. A file another process holds, or one that cannot be read, is left alone."""
+    try:
+        with path.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if remove:
+                path.unlink(missing_ok=True)
+            return True
+    except OSError:
+        return False
+
+
+def _size_mtime(path: Path) -> tuple[int, float]:
+    """The size and mtime of a log, or an empty log written now when it was deleted since the listing."""
+    try:
+        info = path.stat()
+    except OSError:
+        return 0, time.time()
+    return info.st_size, info.st_mtime
+
+
+def _cut_log(path: Path, cap: int) -> None:
+    """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
+    log's cut lines are saved in its backups folder first, and a cut that cannot save them leaves the log whole."""
+    data = path.read_bytes()
+    start = max(len(data) - cap, 0)
+    if start and data[start - 1:start] != b"\n":  # the window starts mid-line, so that line is cut too
+        newline = data.find(b"\n", start)
+        start = len(data) if newline < 0 else newline + 1
+    if path.name == "failures.log":
+        try:
+            failure_log.cut(path, data[start:], data[:start])
+        except OSError:
+            pass  # the log stays whole, so the problem check_state reports stays unfixed
+        return
+    path.write_bytes(data[start:])
+
+
+def check_state(fix: bool, home: Path | None = None, limits: dict | None = None) -> list[Problem]:
+    """The OliverCode home keeps only what is live. It reports each lock file no process holds, each output file of a removed job and
+    each log over `stateLogBytes` in docs/LIMITS.json, with its count. With --fix it removes the locks and outputs and cuts the logs. A lock a live
+    process holds is never touched. A run that passes no `home`, which is the real daily run, also sweeps the temp folders, prunes what runs
+    leave, clears the chosen tool caches and reports folder sizes."""
+    from lib.health_checks import state_limits
+    real = home is None
+    home = home or failure_log.home()
+    cap = (state_limits() if limits is None else limits)["stateLogBytes"]
+    found = []
+    locks = [p for p in sorted(home.glob("*.lock")) if _free_lock(p, remove=fix)]
+    if locks:
+        found.append(Problem(STATE_STEP, f"{len(locks)} lock file(s) that no process holds: {names(locks)}", fixable=True,
+                             fixed=fix and not any(p.exists() for p in locks), removed=_gone(locks, "lock file(s)")))
+    from lib.cmd_install import REMOVED_JOBS
+    dead = [home / name for name in sorted({label[len(PREFIX):] + s for label in REMOVED_JOBS for s in OUTPUT_SUFFIXES}) if (home / name).is_file()]  # what a removed job wrote
+    unread = sorted({q for pattern in UNREAD_STATE for q in home.glob(pattern)})
+    old = [p for p in (home / "marks").glob("*") if time.time() - p.stat().st_mtime > MARK_DAYS * 86400]  # status_hint's markers, one per chat and handed-back item
+    kinds = [  # (paths, problem text, removed text, whether a folder is removed as a tree)
+        (dead, f"{len(dead)} output file(s) of removed jobs: {names(dead)}", "output file(s) of removed jobs", False),
+        (unread, f"{len(unread)} file(s) no code reads: {', '.join(p.name for p in unread)}", "file(s) no code reads", True),
+        (old, f"{len(old)} marker(s) in marks older than {MARK_DAYS} days", "old marker(s)", False),
+    ]
+    for paths, text, what, tree in kinds:
+        if not paths:
+            continue
+        if fix:
+            for path in paths:
+                shutil.rmtree(path) if tree and path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
+        found.append(Problem(STATE_STEP, text, fixable=True, fixed=fix and not any(p.exists() for p in paths), removed=_gone(paths, what)))
+    logs = sorted(p for p in home.iterdir() if p.suffix in (".log", ".out") and p.is_file()) if home.is_dir() else []
+    quiet = [p for p in logs if time.time() - _size_mtime(p)[1] >= LOG_QUIET_SECONDS]  # a log still being written is cut by a later run
+    big = [p for p in quiet if cap and _size_mtime(p)[0] > cap and p not in dead]
+    if big:
+        if fix:
+            for path in big:
+                _cut_log(path, cap)
+        cut = [p for p in big if _size_mtime(p)[0] <= cap]
+        found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {names(big)}", fixable=True, fixed=fix and cut == big,
+                             removed=f"the oldest lines of {len(cut)} log(s): {names(cut)}" if cut else ""))
+    if real:
+        found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
+        cfg = placement.config()
+        found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last, after what was cleared
+    return found
+
+
+def check_run_folders(fix: bool, base: str | None = None) -> list[Problem]:
+    """A run folder whose runner is gone was left by a crash, and no process holds it. With --fix each is removed and counted. A folder whose
+    runner is alive is never touched, and this step removes nothing else."""
+    dead = run_scope.leftovers(base)
+    if not dead:
+        return []
+    if not fix:
+        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run: {names(dead)}", fixable=True)]
+    for path in dead:
+        run_scope.remove(path)
+    left = [p for p in dead if os.path.lexists(p)]
+    removed = _gone(dead, "run folder(s) left by a crashed run")
+    if not left:
+        return [Problem(RUN_STEP, f"{len(dead)} run folder(s) left by a crashed run removed: {names(dead)}", fixable=True, fixed=True, removed=removed)]
+    return [Problem(RUN_STEP, f"{len(left)} run folder(s) left by a crashed run could not be removed: {names(left)}", fixable=True, removed=removed)]
+
+
+def _is_old(path: Path, name: re.Pattern, folders_only: bool) -> bool:
+    """True when `path` has the whole `name` form, belongs to this user, is no link (and is a folder when `folders_only`) and is unchanged for OLD_SECONDS."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    kind = stat.S_ISDIR(info.st_mode) if folders_only else not stat.S_ISLNK(info.st_mode)
+    return bool(name.fullmatch(path.name)) and kind and info.st_uid == os.getuid() and unchanged_since(path, time.time() - OLD_SECONDS)
+
+
+def _sweep_old(fix: bool, folders: list[str], what: str, name: re.Pattern, folders_only: bool) -> list[Problem]:
+    """`sweep` for the old temp entries of one name form."""
+    return sweep(fix, folders, what, lambda path: _is_old(path, name, folders_only), remove_temp, TEMP_SWEEP_STEP)
+
+
+def sweep_test_leftovers(fix: bool, folders: list[str]) -> list[Problem]:
+    """Each file or folder in `folders` that a test of OliverCode left: this user's, named olivercode-, words and 8 random characters, unchanged
+    for 3 days and held by no process. With --fix each is removed and counted."""
+    return _sweep_old(fix, folders, "old test leftover(s)", LEFTOVER_NAME, folders_only=False)
+
+
+def clear_leftovers() -> list[Problem]:
+    """The removals daily `maintain --fix` makes of run folders, temp leftovers, land logs and base worktrees, under the same rules, for a drain
+    to run (#1712)."""
+    return [*sweep_test_leftovers(True, [run_scope.user_temp(), run_scope.BASE]),
+            *check_run_folders(True), *storage.prune(True, failure_log.home() / "land", placement.config().worktrees)]

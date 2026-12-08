@@ -13,7 +13,7 @@ from unittest import mock
 for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
-from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, run_scope, session_reap, storage  # noqa: E402
+from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, maintain_state, run_scope, session_reap, storage  # noqa: E402
 
 DAY = 86400
 GB = 1024 ** 3
@@ -407,13 +407,13 @@ class ToolCaches(Case):
 class DailyRun(Case):
     def test_only_a_run_with_no_home_folder_prunes_clears_and_measures(self):
         limits = {"stateLogBytes": 0}
-        with mock.patch.object(maintain, "sweep_test_leftovers", return_value=[]), \
+        with mock.patch.object(maintain_state, "sweep_test_leftovers", return_value=[]), \
                 mock.patch.object(storage, "prune", return_value=[]) as prune, mock.patch.object(storage, "clear_tool_caches", return_value=[]) as clear, \
                 mock.patch.object(storage, "sizes", return_value=[]) as sizes, \
-                mock.patch.object(maintain.placement, "config", return_value=mock.Mock(root=self.tmp, worktrees=self.tmp / "_worktrees")):
-            maintain.check_state(True, self.home, limits)
+                mock.patch.object(maintain_state.placement, "config", return_value=mock.Mock(root=self.tmp, worktrees=self.tmp / "_worktrees")):
+            maintain_state.check_state(True, self.home, limits)
             self.assertEqual([0, 0, 0], [prune.call_count, clear.call_count, sizes.call_count])
-            maintain.check_state(True, limits=limits)
+            maintain_state.check_state(True, limits=limits)
         prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees")
         clear.assert_called_once_with(True)
         sizes.assert_called_once_with(self.tmp, True)

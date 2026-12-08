@@ -1,8 +1,8 @@
 """What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
 `prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, bar the dated backups past the owner's keep rule (#2002), and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain.check_state calls all three, and a drain
-calls maintain.clear_leftovers, which clears no tool cache. `sweep` and `Problem` serve maintain too, which imports this module.
+`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain_state.check_state calls all three, and a drain
+calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` and `Problem` serve maintain too, which imports this module.
 """
 
 from __future__ import annotations

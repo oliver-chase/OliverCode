@@ -12,7 +12,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, maintain_state, run_lock, storage  # noqa: E402
 from _drain_case import OWN, FakeIo, issue, reads, said  # noqa: E402
 from test_drain import BROKEN, GONE_LINE, ONE_TEST, TWO_TESTS, DrainStubs, FakeMachine, Patched, queued_stories, state  # noqa: E402
 
@@ -1327,8 +1327,8 @@ class DiskAndLeftovers(DrainStubs):
             return lambda *args: calls.append((name, *args)) or [name]
 
         trees = self.home / "_worktrees"
-        with mock.patch.object(maintain, "sweep_test_leftovers", removal("tests")), \
-                mock.patch.object(maintain, "check_run_folders", removal("runs")), mock.patch.object(storage, "prune", removal("prune")), \
+        with mock.patch.object(maintain_state, "sweep_test_leftovers", removal("tests")), \
+                mock.patch.object(maintain_state, "check_run_folders", removal("runs")), mock.patch.object(storage, "prune", removal("prune")), \
                 mock.patch.object(storage.placement, "config", return_value=mock.Mock(worktrees=trees)), \
                 mock.patch.object(storage.run_scope, "user_temp", return_value="/user-temp"), mock.patch.object(storage, "clear_tool_caches") as caches:
             self.assertEqual(["tests", "runs", "prune"], drain_io.Io(Path("/nonexistent"), "o/r").clear_leftovers())
