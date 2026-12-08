@@ -252,9 +252,12 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)  # a later batch files its rows on the same ledger and crosses them again
         self.assertEqual(len(findings.load(self.path)["findings"]), 3)
 
-    def test_group_is_one_story_per_folder_and_at_most_five_files(self):
+    def test_group_is_one_story_per_folder_at_most_five_files_and_a_split_alone(self):
         two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
         self.assertEqual(len(two_folders), 2)
+        split = findings.group([dict(fnd("F1", "skills/a.md:1"), fix="split a.md into two files"), fnd("F2", "skills/b.md:2"),
+                                fnd("F3", "skills/c.md:3")])
+        self.assertEqual([[f["id"] for f in cur] for cur, _ in split], [["F1"], ["F2", "F3"]])
         six = findings.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
         self.assertEqual([len(files) for _, files in six], [5, 1])
         other_lens = findings.group([fnd("F1", "skills/a.md:1"), dict(fnd("F2", "skills/b.md:2"), lens="leftovers")])
