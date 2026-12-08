@@ -98,14 +98,26 @@ def measure(source):
     return len(lines), len(tests), repeated, text_only, doc, longest
 
 
+def functions(source):
+    """(name:line, normalised body lines) for each function in a Python file's source; [] when it does not parse."""
+    try: tree = ast.parse(source)
+    except SyntaxError: return []
+    return [(f"{n.name}:{n.lineno}", [re.sub(r"\d+", "N", re.sub(r"\"[^\"]*\"|'[^']*'", "S", l.strip())) for l in source.splitlines()[n.lineno:n.end_lineno] if l.strip()]) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def alike(x, y):
+    """(percent alike, lines that differ, lines a merge saves) of two normalised bodies when they are 70% or more alike, else None."""
+    if not x or not y or 2 * min(len(x), len(y)) < SIMILAR * (len(x) + len(y)): return None  # a length gap alone rules a pair out
+    shared = sum(k.size for k in difflib.SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
+    if 2 * shared >= SIMILAR * (len(x) + len(y)): return round(200 * shared / (len(x) + len(y))), len(x) + len(y) - 2 * shared, shared
+
+
 def similar_rows(rel, source):
     """(file, a:line, b:line, percent alike, lines that differ, lines a merge saves) for each pair of functions in a file."""
-    try: tree = ast.parse(source)
-    except SyntaxError: return
-    funcs = [(f"{n.name}:{n.lineno}", [re.sub(r"\d+", "N", re.sub(r"\"[^\"]*\"|'[^']*'", "S", l.strip())) for l in source.splitlines()[n.lineno:n.end_lineno] if l.strip()]) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    funcs = functions(source)
     for (a, x), (b, y) in itertools.combinations(funcs, 2):
-        shared = sum(k.size for k in difflib.SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
-        if x and y and 2 * shared >= SIMILAR * (len(x) + len(y)): yield (rel, a, b, round(200 * shared / (len(x) + len(y))), len(x) + len(y) - 2 * shared, shared)
+        hit = alike(x, y)
+        if hit: yield (rel, a, b, *hit)
 
 
 def commit_rows(repo):

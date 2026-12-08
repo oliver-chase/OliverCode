@@ -132,6 +132,20 @@ class GateTest(unittest.TestCase):
         root = git_repo({"a.py": "def dead():\n    pass\n", "docs/AUDIT-ACCEPTED.md": "Accepted: unused-def a.py:1 - hook entry point named in settings.json\n"})
         self.assertEqual([], sweep.gate_rows(root, ["a.py"]))
 
+    def test_a_new_function_alike_to_one_in_another_file_is_refused_unless_it_moved_or_is_short(self):
+        long = "    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n"
+        short = "    total = 0\n    for item in items:\n        total += item.size\n    return total\n"
+        for body, moved in ((long, False), (long, True), (short, False)):
+            with self.subTest(body=body[-20:], moved=moved):
+                root = git_repo({"scripts/lib/a.py": "def sum_sizes(items):\n" + body, "scripts/lib/b.py": "x = 1\n"})
+                commit(root)
+                (root / "scripts/lib/b.py").write_text("def total_size(items):\n" + body)
+                if moved:
+                    (root / "scripts/lib/a.py").write_text("x = 1\n")
+                subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+                rows = [r for r in sweep.gate_rows(root, ["scripts/lib/b.py"]) if r[0] == "similar"]
+                self.assertEqual([] if moved or body == short else [("similar", "scripts/lib/b.py:1", "total_size repeats sum_sizes in scripts/lib/a.py, 100% alike")], rows)
+
     def test_the_gate_exits_1_with_a_fix_and_seconds_when_it_refuses_and_0_with_only_seconds_when_clean(self):
         cwd = os.getcwd()
         results = []

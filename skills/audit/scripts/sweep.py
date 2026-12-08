@@ -13,6 +13,7 @@ Kinds:
     oversized    a tracked code file over 400 lines
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
+    similar      (gate only) a function the commit adds or changes, five lines or more, 70% or more alike to one in another tracked .py file
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -31,6 +32,7 @@ import time
 from pathlib import Path
 
 from _fleet import accepted, git, is_test, quoted, read, tracked as git_tracked
+from cut_measure import alike, functions
 
 CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
@@ -41,6 +43,7 @@ RUNTIME = {"main"}
 # Shipped files OliverCode reads from a set-up repo by these exact paths, so the repo never names them.
 READS = {"docs/repo-structure-contract.md"}
 LIMIT = 400
+MIN_FUNC = 5  # the shortest function a similar row compares, in body lines
 SHORTCUT = re.compile(r"(?:#|//)[ \t]*shortcut:[ \t]*([^\n]+)")
 
 
@@ -168,9 +171,34 @@ def moved_from(repo, rel, name):
     return [o for o in olds if o != rel and _source(git(repo, "show", f"HEAD:{o}"), name) == body]
 
 
+def near_copies(repo, files, keep):
+    """similar rows: a function the commit adds or changes in the files named, five body lines or more, that is 70% or more alike to a
+    function of that size in another tracked non-test .py file. A function moved unchanged is in no other file, so it finds no copy."""
+    funcs = {rel: [f for f in functions(read(repo, rel)) if len(f[1]) >= MIN_FUNC]
+             for rel in tracked(repo) if rel.endswith(".py") and not is_test(rel)}
+    rows = []
+    for rel in files:
+        if rel not in funcs:
+            continue
+        head = {(key.split(":")[0], tuple(x)) for key, x in functions(git(repo, "show", f"HEAD:{rel}"))}
+        for key, x in funcs[rel]:
+            name, line = key.split(":")
+            where = f"{rel}:{line}"
+            if (name, tuple(x)) in head or ("similar", where) in keep or ("similar", rel) in keep:
+                continue
+            for other in funcs:
+                if other == rel:
+                    continue
+                for okey, y in funcs[other]:
+                    hit = alike(x, y)
+                    if hit:
+                        rows.append(("similar", where, f"{name} repeats {okey.split(':')[0]} in {other}, {hit[0]}% alike"))
+    return rows
+
+
 def gate_rows(repo, files):
     """The rows this commit adds on the files named: not already at HEAD, not accepted. A function moved unchanged from another file
-    keeps the rows it had there."""
+    keeps the rows it had there. Plus the similar rows of near_copies."""
     keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo):
         rel = where.rsplit(":", 1)[0]
@@ -191,7 +219,7 @@ def gate_rows(repo, files):
         if kind == "oversized" and head.count("\n") > LIMIT:
             continue
         new.append((kind, where, detail))
-    return new
+    return new + near_copies(repo, files, keep)
 
 
 def sweep(repo):
