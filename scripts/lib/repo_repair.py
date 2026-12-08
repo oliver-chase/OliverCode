@@ -5,7 +5,7 @@ An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateR
 device, is skipped. With fix, a checkout on its default branch with no edits and no commits of its own is fast-forwarded; any other
 checkout is left as it is and the report says why. A checkout whose incoming hook files would drop a check, or cannot be compared,
 stays where it is too and gets no commit, and the report names the command that accepts the change (#1724). A repo with setup gaps
-(health_checks._file_gaps) gets one repair story in Backlog under its errorEpic, and none while a story of that title is open. A
+(health_standards.file_gaps) gets one repair story in Backlog under its errorEpic, and none while a story of that title is open. A
 recorded contract exception leaves its gap out of both the story and the repair.
 
 With fix, a checkout level with its remote then gets each missing managed file, each managed file equal to an earlier shipped copy, a
@@ -285,17 +285,17 @@ def _problem(text: str, fixable: bool = False, fixed: bool = False):
 def check(cfg, fix: bool) -> list:
     """The daily repair of every adopted repo: its fast-forward, its repair story, its setup files, then its hook files and runner copy.
     Each repo is reported as fixed or reported."""
-    from lib import cmd_fleet, health_checks
+    from lib import cmd_fleet, health_standards
     problems: list = []
     listed = {path.resolve() for path in local_config.private_repos().values()}
     templates = repo_gates.hook_templates(local_config.OC_ROOT)  # built once for the run, not once per repo (#1897)
     for path in adopted(cfg):
         held = _fast_forward(path, fix, problems)
-        granted = health_checks.contract_exceptions(path)  # the setup gaps without skipped checks and those with an unexpired exception
-        gaps = [gap for gap in health_checks._file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
+        granted = health_standards.contract_exceptions(path)  # the setup gaps without skipped checks and those with an unexpired exception
+        gaps = [gap for gap in health_standards.file_gaps(path, local_config.OC_ROOT) if not gap.warn and gap.requirement not in granted]
         plan = cmd_fleet.hook_plan(local_config.OC_ROOT, path, path.resolve() in listed, templates)
         if plan.due:
-            gaps.append(health_checks.Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
+            gaps.append(health_standards.Gap("hooks", "the hook files or test runner differ from OliverCode's current copies", "olivercode sync-hooks", ()))
         story = _file_repair(path, gaps, fix, problems)
         if not held:  # a commit would stop the accepting pull from fast-forwarding
             _repair(path, gaps, story, fix, problems)

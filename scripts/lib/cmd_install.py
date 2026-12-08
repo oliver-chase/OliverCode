@@ -22,8 +22,9 @@ from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state
 from lib.cli import COMMANDS, first_sentence
-from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
-                               low_window, low_window_note, role_line)
+from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
+                             low_window, low_window_note)
+from lib.health_checks import role_line
 from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -568,7 +569,7 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
     left alone. Returns the line that stopped the step before any board, or "" when it ran."""
     from lib import backlog_setup, board_api
     from lib.cmd_fleet import command_backlog_setup
-    from lib.health_checks import gh_ready
+    from lib.health_topology import gh_ready
     problem = gh_ready()
     if problem:
         print(problem)

@@ -17,7 +17,7 @@ from _support import REPO_ROOT, load_script, quiet, scratch_repo, temp_dir
 
 LAUNCHER = REPO_ROOT / "scripts" / "olivercode"
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_ghreplay, cmd_install, health_checks, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_ghreplay, cmd_install, health_machine, launchd, maintain  # noqa: E402  (load_script put scripts/ on the path)
 
 
 def _launch(*args, cwd=REPO_ROOT, env=None):
@@ -159,7 +159,7 @@ class TestRemovedJobs(HomeCase):
     def test_health_prints_one_information_line_and_no_failure_for_a_removed_job(self):
         self.enterContext(mock.patch.object(health_machine, "install_linked", return_value=True))
         self.enterContext(mock.patch.object(launchd, "loaded", side_effect=lambda label: label != maintain.LABEL))
-        result, out = quiet(health_checks._check_scheduled_jobs, self.tmp / "agents")
+        result, out = quiet(health_machine._check_scheduled_jobs, self.tmp / "agents")
         self.assertEqual(0, result[1])
         self.assertEqual(1, out.count("[INFO]"))
         self.assertNotIn("[FAIL]", out)

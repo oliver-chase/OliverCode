@@ -156,7 +156,7 @@ def job_notes() -> list[str]:
     if failure_log.headless():
         return []
     try:
-        from lib.health_checks import missing_job_lines
+        from lib.health_machine import missing_job_lines
         return [Note(f"{line}.", shown=True) for line in missing_job_lines()]
     except Exception as exc:  # noqa: BLE001 -- never blocks a session
         failed_open("session_check: scheduled job check", exc)

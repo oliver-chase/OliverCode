@@ -1,6 +1,6 @@
 """Machine checks: the scheduled jobs, sleep settings, long Claude processes and memory pressure of this computer.
 
-`health_checks.py` re-exports these names for `cmd_health.py`, drain and maintain. Every check returns (passed, failed, skipped) for the launcher's tally.
+`cmd_health.py`, drain and maintain import these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 
 from __future__ import annotations

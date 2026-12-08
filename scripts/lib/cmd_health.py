@@ -7,9 +7,15 @@ from pathlib import Path
 from lib import claude_settings as _claude_settings
 from lib import launcher as _launcher
 from lib.health_checks import (
-    _check_activation_links, _check_managed_hooks_only, _check_scheduled_jobs, _check_standards, install_linked, _check_memory, _check_commits_behind, _check_oversized_tracked, _check_remotes_resolve, _check_voice_copies,
-    _check_placement_drift, _check_vault_skill_links, _check_python, _check_launcher, _check_path_checkout, _check_gh_version, _check_gh_auth, _check_sleep, _check_worktree_hooks, _check_clean_clone_suite, _check_state_folder, _check_temp_folder,
-    _check_memory_link, role_line, _check_long_claude, _check_pressure, _check_auto_compact, _check_chat_start,
+    _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder,
+    _check_temp_folder, role_line,
+)
+from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
+from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
+from lib.health_standards import _check_managed_hooks_only, _check_standards, _check_worktree_hooks, install_linked
+from lib.health_topology import (
+    _check_commits_behind, _check_gh_auth, _check_gh_version, _check_launcher, _check_oversized_tracked, _check_path_checkout, _check_python,
+    _check_remotes_resolve,
 )
 from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 from lib.local_config import private_repos as _private_repos

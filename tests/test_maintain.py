@@ -16,7 +16,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, temp_dir, tree_bytes
-from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, health_machine, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
+from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
 def committed_repo(path):
@@ -112,7 +112,7 @@ class TestMemory(Base):
     def test_a_fixing_run_syncs_the_restart_line_from_the_memory_warning_and_a_check_only_run_does_not(self):  # #2157
         need = "A restart of the computer is required: x holds 5.0 GB"
         with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_memory",))), mock.patch.object(maintain.placement, "config"), \
-                mock.patch.object(health_checks, "memory_report", return_value=([need], [])), mock.patch.object(maintain, "sync_restart") as sync:
+                mock.patch.object(health_machine, "memory_report", return_value=([need], [])), mock.patch.object(maintain, "sync_restart") as sync:
             self.levels = [1, 1, 1]
             maintain.run(True, health=False)
             sync.assert_called_once_with(need)
@@ -136,7 +136,7 @@ class TestMemory(Base):
 
     def test_the_daily_run_with_its_health_run_calls_memory_report_once(self):
         others = {n: mock.Mock(return_value=(0, 0, 0)) for n in dir(cmd_health) if n.startswith("_check_") and n != "_check_pressure"}
-        with mock.patch.multiple(cmd_health, **others), mock.patch.object(health_checks, "memory_report", return_value=([], [])) as report:
+        with mock.patch.multiple(cmd_health, **others), mock.patch.object(health_machine, "memory_report", return_value=([], [])) as report:
             maintain.check_health()
             maintain.check_memory()
         self.assertEqual(1, report.call_count)
@@ -168,7 +168,7 @@ class TestPullRequests(Base):
         with contextlib.ExitStack() as patches:
             patches.enter_context(mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_pull_requests",))))
             for target, name, value in ((maintain.placement, "config", self.cfg), (maintain.repo_repair, "check", []),
-                                        (health_checks, "memory_pressure", None)):
+                                        (health_machine, "memory_pressure", None)):
                 patches.enter_context(mock.patch.object(target, name, return_value=value))
             problems = quiet(maintain.run, fix, None, False)[0]
             quiet(maintain.report, problems, fix)
@@ -600,11 +600,11 @@ class RepoRepairCase(Base):
 class TestRepoRepair(RepoRepairCase):
     """Daily maintenance brings each adopted repo level with its remote and files one repair story for its setup gaps (#1643)."""
 
-    GAP = [health_checks.Gap("validation", "it has no validation command", "olivercode bootstrap mine", ("scripts/validate.sh",))]
+    GAP = [health_standards.Gap("validation", "it has no validation command", "olivercode bootstrap mine", ("scripts/validate.sh",))]
 
     def setUp(self):
         super().setUp()
-        self.gaps = started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[]))
+        self.gaps = started(self, mock.patch.object(health_standards, "file_gaps", return_value=[]))
         started(self, mock.patch.object(cmd_fleet, "hook_plan", return_value=cmd_fleet.HookPlan(False, False, False, [])))  # hooks are TestHookRepair's
 
     def test_a_clean_checkout_behind_its_remote_is_named_without_fix_and_fast_forwarded_with_it(self):
@@ -623,7 +623,7 @@ class TestRepoRepair(RepoRepairCase):
         settings = temp_dir(self) / "local.json"
         with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_repos", "check_worktrees"))), \
                 mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
-                mock.patch.object(health_checks, "memory_pressure", return_value=None), \
+                mock.patch.object(health_machine, "memory_pressure", return_value=None), \
                 mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(settings)}):
             for on in (False, True):
                 with self.subTest(on=on):
@@ -779,7 +779,7 @@ class TestSetupRepair(RepoRepairCase):
         self.assertEqual("standards, newer\n", (self.mine / "QUALITY_BASELINE.md").read_text())
         self.assertEqual("print('docs')\n", (self.mine / "scripts" / "docs_check.py").read_text())
         self.assertEqual("A  notes.txt\n", git(self.mine, "status", "--porcelain").stdout)
-        self.assertEqual({"validation", "tests"}, {gap.requirement for gap in health_checks._file_gaps(self.mine, self.oc)})
+        self.assertEqual({"validation", "tests"}, {gap.requirement for gap in health_standards.file_gaps(self.mine, self.oc)})
         self.assertIn("citing #42", text)
 
     def test_a_check_only_run_names_the_repair_and_writes_nothing(self):
@@ -856,7 +856,7 @@ class TestHookRepair(RepoRepairCase):
 
     def setUp(self):
         super().setUp()
-        started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[]))
+        started(self, mock.patch.object(health_standards, "file_gaps", return_value=[]))
         self.oc = scratch_repo(temp_dir(self, resolve=True) / "oc")
         templates = self.oc / "core" / "templates" / "project"
         templates.mkdir(parents=True)
@@ -982,7 +982,7 @@ class TestHeldPull(RepoRepairCase):
 
     def setUp(self):
         super().setUp()
-        started(self, mock.patch.object(health_checks, "_file_gaps", return_value=[health_checks.Gap("ignore", "lines missing", "fix", ("x.log",))]))
+        started(self, mock.patch.object(health_standards, "file_gaps", return_value=[health_standards.Gap("ignore", "lines missing", "fix", ("x.log",))]))
 
     def hook(self, name, *checks, text=None, mode=0o755):
         """Write a hook in the work clone: one the shared source built that names CHECKS, or TEXT."""

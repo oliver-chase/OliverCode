@@ -137,9 +137,9 @@ def close_held(io, state: dict, say=print) -> None:
 def restart_hold(io, state: dict, say) -> str:
     """The warning that a restart of the computer is required, or "" when it is not. It is read only while memory pressure is at warning or worse,
     said once and kept as the one owner line until a reading is clear (#2157)."""
-    from lib import health_checks, maintain
-    low = (health_checks.memory_pressure()[0] or 0) >= health_checks.LOW
-    need = health_checks.restart_text(health_checks.memory_report()[0]) if low else ""
+    from lib import health_machine, maintain
+    low = (health_machine.memory_pressure()[0] or 0) >= health_machine.LOW
+    need = health_machine.restart_text(health_machine.memory_report()[0]) if low else ""
     if state.get("restart_on") is not bool(need):
         state["restart_on"] = bool(need)
         maintain.sync_restart(need)

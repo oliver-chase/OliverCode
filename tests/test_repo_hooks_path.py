@@ -9,7 +9,7 @@ import unittest
 from _support import REPO_ROOT, git, load_script, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, health_checks, repo_gates  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, health_standards, repo_gates  # noqa: E402  (load_script put scripts/ on the path)
 
 
 def put(repo, name, text=""):
@@ -27,14 +27,14 @@ class HooksPathTests(unittest.TestCase):
         self.assertEqual(repo_gates.own_hooks_path(repo), ".husky")
         cmd_fleet._set_hooks_path(repo)
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".husky")
-        self.assertEqual(health_checks.stopped_hook(repo, REPO_ROOT), "")
+        self.assertEqual(health_standards.stopped_hook(repo, REPO_ROOT), "")
 
     def test_a_hooks_path_folder_with_no_hook_file_is_not_the_repos_own_hooks(self):
         repo = scratch_repo(temp_dir(self))
         put(repo, "scripts/build.sh", "true\n")
         git(repo, "config", "core.hooksPath", "scripts")
         self.assertEqual(repo_gates.own_hooks_path(repo), "")
-        self.assertTrue(health_checks.stopped_hook(repo, REPO_ROOT))
+        self.assertTrue(health_standards.stopped_hook(repo, REPO_ROOT))
 
     def test_a_repo_with_no_hooks_path_gets_githooks(self):
         repo = scratch_repo(temp_dir(self))

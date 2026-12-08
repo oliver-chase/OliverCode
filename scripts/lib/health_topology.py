@@ -2,7 +2,7 @@
 the python3 and gh it runs with, and the launcher and PATH that reach it.
 
 The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
-when that context is absent and a standalone clone stays HEALTHY. `health_checks.py` re-exports them for `cmd_health.py`.
+when that context is absent and a standalone clone stays HEALTHY. `cmd_health.py` imports them.
 Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 

@@ -1,6 +1,6 @@
 """Chat-size checks: the auto-compact window, how large chats start and get, and the memory files every chat loads.
 
-`health_checks.py` re-exports these names for `cmd_health.py` and install. Every check returns (passed, failed, skipped) for the launcher's tally.
+`cmd_health.py` and install import these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 
 from __future__ import annotations

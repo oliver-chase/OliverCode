@@ -16,7 +16,7 @@ from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import cmd_headsdown, cmd_owner, local_config, maintain, policy, settle_stopped  # noqa: E402
-from lib.health_checks import stale_hook_text  # noqa: E402
+from lib.health_standards import stale_hook_text  # noqa: E402
 
 
 class TestOwnerQueue(unittest.TestCase):

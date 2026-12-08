@@ -21,6 +21,7 @@ These rows were already at HEAD in scripts/lib/cmd_drain.py and tests/test_drain
 Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and stays whole; splitting Io is a story of its own
 Accepted: unpassed-param scripts/lib/drain_story.py:151 - cmd_drain passes queue through pool.submit(work_story, io, issue, state, enqueue), which the sweep does not follow
 Accepted: one-caller scripts/lib/drain_story.py:199 - policy_stopped is a named step of _work_story with its own docstring
+Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_gap are named steps of file_gaps, each with its own docstring, kept apart so file_gaps does not grow past reading
 Accepted: no-assert tests/test_drain_io.py:807 - it asserts through left_as_it_was, which the sweep does not follow
 Accepted: no-assert tests/test_drain_io.py:821 - it asserts through left_as_it_was, which the sweep does not follow
 Accepted: no-assert tests/test_drain_io.py:828 - it asserts through conflicts, which the sweep does not follow

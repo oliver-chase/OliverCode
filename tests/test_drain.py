@@ -438,12 +438,12 @@ class DrainCase(Patched):
 
     def test_a_required_restart_stops_every_start_says_so_once_and_the_owner_line_follows_it(self):  # #2157
         need, said, state = "A restart of the computer is required: WindowServer (process 10) holds 5.0 GB", [], {}
-        with mock.patch("lib.health_checks.memory_pressure", return_value=(2, "2.8 GB", 0)), \
-                mock.patch("lib.health_checks.memory_report", return_value=([need], [])), mock.patch("lib.maintain.sync_restart") as sync:
+        with mock.patch("lib.health_machine.memory_pressure", return_value=(2, "2.8 GB", 0)), \
+                mock.patch("lib.health_machine.memory_report", return_value=([need], [])), mock.patch("lib.maintain.sync_restart") as sync:
             self.assertEqual([need, need], [drain_story.restart_hold(None, state, said.append) for _ in range(2)])
             sync.assert_called_once_with(need)
         self.assertEqual([f"No builder starts: {need}"], said)
-        with mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)), mock.patch("lib.maintain.sync_restart") as sync:
+        with mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)), mock.patch("lib.maintain.sync_restart") as sync:
             self.assertEqual("", drain_story.restart_hold(None, state, said.append))
             sync.assert_called_once_with("")
         self.assertEqual(1, len(said))
@@ -456,7 +456,7 @@ class DrainCase(Patched):
         """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
         for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (drain_io.local_config, "max_builders", 4)):
             self.enterContext(mock.patch.object(target, name, return_value=value))
-        self.enterContext(mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)))
+        self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
             self.assertEqual(1, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))
             self.assertEqual(3, drain_io.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))

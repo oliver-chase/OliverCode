@@ -10,7 +10,7 @@ from unittest import mock
 
 from _maintain_case import Base
 from _support import git, quiet, scratch_repo
-from lib import cmd_owner, failure_log, health_checks, launchd, maintain, placement, repo_repair
+from lib import cmd_owner, failure_log, health_checks, health_machine, health_standards, launchd, maintain, placement, repo_repair
 
 
 class TestReport(Base):
@@ -46,7 +46,7 @@ class TestOwnerLines(Base):
             stub.return_value = found.get(name[6:], [])
         with contextlib.ExitStack() as patches:
             patches.enter_context(mock.patch.multiple(maintain, **checks))
-            for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_checks, "memory_pressure", None),
+            for target, name, value in ((repo_repair, "check", []), (placement, "config", self.cfg), (health_machine, "memory_pressure", None),
                                         (maintain.agent_loop, "append_run_log", None)):
                 patches.enter_context(mock.patch.object(target, name, return_value=value))
             problems = quiet(maintain.run, fix, cfg, with_health)[0]
@@ -201,7 +201,7 @@ class TestOwnerLines(Base):
 
     def test_a_stale_worktree_is_reported_once_under_the_hooks_step(self):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")
-        with mock.patch.object(health_checks, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
+        with mock.patch.object(health_standards, "stale_worktree_hooks", return_value=[("/w", "hooks changed")]):
             self.daily(real=("worktree_hooks",))
         self.assertEqual(["maintain hooks: 1 worktree(s) run commit hooks older than origin/main: /w. Rebase each with `git -C \"<path>\" rebase origin/main`, "
                           "then run `olivercode worktree fix \"<path>\"` on each"], self.lines())

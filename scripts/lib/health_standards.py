@@ -1,6 +1,6 @@
 """Standards checks: the commit hooks each repo runs and the docs/CONTRACT.md requirements an adopted repo misses.
 
-`health_checks.py` re-exports these names for `cmd_health.py`. Every check returns (passed, failed, skipped) for the launcher's tally.
+`cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def _branches_gap(repo: Path) -> Gap | None:
                "olivercode clean --apply deletes the story/* and refresh-* branches whose changes are on the default branch, with no open pull request; delete the rest with git push origin --delete <branch>", ())
 
 
-def _file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
+def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:
     """One Gap for each file requirement in docs/CONTRACT.md the repo misses. It only reads."""
     from lib import agent_loop, policy
 
@@ -346,7 +346,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int,
                 continue
             if repo_state.skipped(name, path):
                 continue
-        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in _file_gaps(path, oc_root) + _github_gaps(path, github)]
+        gaps = [] if engine else [(*gap[:3], gap.warn) for gap in file_gaps(path, oc_root) + _github_gaps(path, github)]
         if linked:
             # The variant sync-hooks would deploy: GitHub is asked only when an unlisted repo fails the public one. Drift is read once
             # and shared, and the public result is reused unless GitHub says the repo is private.

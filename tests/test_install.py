@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, clean_compact_env, gh_auth_answer, git, load_script, quiet, run_hook, run_install, run_uninstall, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_checks, health_topology, maintain  # noqa: E402
+from lib import claude_settings, cmd_ghreplay, cmd_install, health_chat, health_topology, maintain  # noqa: E402
 from test_launcher_commands import HomeCase, _launch  # noqa: E402
 
 
@@ -254,11 +254,11 @@ class MemoryFromMainCheckout(unittest.TestCase):
         self.assertNotIn("state", status)
 
     def test_health_names_the_gap_and_the_command_until_install_links_it(self):
-        _, out = quiet(health_checks._check_memory_link, self.wt)
+        _, out = quiet(health_chat._check_memory_link, self.wt)
         self.assertIn("[WARN]", out)
         self.assertIn("`olivercode install`", out)
         cmd_install._inherit_memory(self.wt, self.claude)
-        result, out = quiet(health_checks._check_memory_link, self.wt)
+        result, out = quiet(health_chat._check_memory_link, self.wt)
         self.assertEqual((1, 0, 0), result)
         self.assertNotIn("[WARN]", out)
 
@@ -355,24 +355,24 @@ class AutoCompactWindow(unittest.TestCase):
         self.assertIn("[SET] autoCompactWindow 283000", out)
         self.assertIn("near 250,000 tokens", out)
         self.assertIn("To change it", out)
-        record = health_checks.auto_compact_record()
+        record = health_chat.auto_compact_record()
         self.assertEqual(283000, record["window"])
         out = self.install()
         self.assertNotIn("[SET] autoCompactWindow", out)
         self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
-        self.assertEqual(record, health_checks.auto_compact_record())
+        self.assertEqual(record, health_chat.auto_compact_record())
 
     def test_install_moves_the_window_it_set_earlier_and_records_the_new_one(self):
         self.settings.write_text(json.dumps({"model": "opus", "autoCompactWindow": 183000}))
         home = Path(os.environ["OLIVERCODE_HOME"])
         home.mkdir(parents=True, exist_ok=True)
-        (home / health_checks.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 183000, "at": 1_700_000_000}))
+        (home / health_chat.AUTO_COMPACT_RECORD).write_text(json.dumps({"window": 183000, "at": 1_700_000_000}))
         out = self.install()
         self.assertEqual(283000, self.settings_now()["autoCompactWindow"])
         self.assertEqual("opus", self.settings_now()["model"])
         self.assertIn("[SET] autoCompactWindow 283000", out)
         self.assertIn("replacing 183000", out)
-        record = health_checks.auto_compact_record()
+        record = health_chat.auto_compact_record()
         self.assertEqual(283000, record["window"])
         self.assertGreater(record["at"], 1_700_000_000)
         self.uninstall()
@@ -381,17 +381,17 @@ class AutoCompactWindow(unittest.TestCase):
 
     def test_a_window_changed_since_install_set_it_stays_and_the_record_does_not_move(self):
         self.install()
-        record = health_checks.auto_compact_record()
+        record = health_chat.auto_compact_record()
         self.settings.write_text(json.dumps({**self.settings_now(), "autoCompactWindow": 400000}))
         self.install()
         self.assertEqual(400000, self.settings_now()["autoCompactWindow"])
-        self.assertEqual(record, health_checks.auto_compact_record())
+        self.assertEqual(record, health_chat.auto_compact_record())
 
     def test_a_lower_window_install_has_no_record_of_stays_and_its_kept_line_names_the_fix(self):
         self.settings.write_text(json.dumps({"autoCompactWindow": 200000}))
         out = self.install()
         self.assertEqual(200000, self.settings_now()["autoCompactWindow"])
-        self.assertEqual({}, health_checks.auto_compact_record())
+        self.assertEqual({}, health_chat.auto_compact_record())
         self.assertIn("[KEPT] autoCompactWindow 200000", out)
         self.assertIn("delete the autoCompactWindow line", out)
 
@@ -409,7 +409,7 @@ class AutoCompactWindow(unittest.TestCase):
             after = self.settings_now()
             self.assertEqual(chosen, {k: after[k] for k in chosen})
             self.assertEqual(chosen.get("autoCompactWindow"), after.get("autoCompactWindow"))
-            self.assertEqual({}, health_checks.auto_compact_record())
+            self.assertEqual({}, health_chat.auto_compact_record())
 
     def test_the_environment_and_the_old_global_switch_count_as_choices(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}):
@@ -423,7 +423,7 @@ class AutoCompactWindow(unittest.TestCase):
         self.settings.write_text(json.dumps({"autoCompactWindow": 400000}))
         self.uninstall()
         self.assertEqual({"autoCompactWindow": 400000}, self.settings_now())
-        (Path(os.environ["OLIVERCODE_HOME"]) / health_checks.AUTO_COMPACT_RECORD).unlink()
+        (Path(os.environ["OLIVERCODE_HOME"]) / health_chat.AUTO_COMPACT_RECORD).unlink()
         self.settings.write_text(json.dumps({"autoCompactWindow": 183000}))
         self.uninstall()
         self.assertEqual({"autoCompactWindow": 183000}, self.settings_now())

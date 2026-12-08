@@ -1,8 +1,8 @@
 """Health checks, run in order by cmd_health.py: skill and activation links, voice copies, placement, the clean-clone suite and the
 state and temp folders.
 
-`health_topology.py`, `health_standards.py`, `health_chat.py` and `health_machine.py` hold the other checks, and this file re-exports
-them. `cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
+`health_topology.py`, `health_standards.py`, `health_chat.py` and `health_machine.py` hold the other checks.
+Every check returns (passed, failed, skipped) for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -20,18 +20,6 @@ from lib.local_config import OC_ROOT, design_file, setting
 
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
-from lib.health_topology import (  # noqa: E401,F401
-    _check_commits_behind, _check_gh_auth, _check_gh_version, _check_launcher, _check_oversized_tracked, _check_path_checkout,
-    _check_python, _check_remotes_resolve, gh_ready)
-from lib.health_standards import (  # noqa: E401,F401
-    Gap, _check_managed_hooks_only, _check_standards, _check_worktree_hooks, _file_gaps, contract_exceptions, hook_drift, install_linked,
-    stale_hook, stale_hook_text, stale_worktree_hooks, stopped_hook)
-from lib.health_chat import (  # noqa: E401,F401
-    AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link,
-    auto_compact_record, compaction_choices, low_window, low_window_note, user_settings)
-from lib.health_machine import (  # noqa: E401,F401
-    LOW, _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep, memory_pressure, memory_report, missing_job_lines,
-    pressure_text, restart_text)
 
 
 def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = None) -> tuple[int, int, int]:

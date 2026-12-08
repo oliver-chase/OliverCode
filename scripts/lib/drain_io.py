@@ -357,7 +357,7 @@ class Io:
         free = self.parallel or max(0, self.limit() - run_lock.building_elsewhere(self.slug))
         if not held:
             return min(free, 1)
-        from lib.health_checks import LOW, memory_pressure
+        from lib.health_machine import LOW, memory_pressure
         rest = os.getloadavg()[0] - sum(cpu for _, cpu, own in agent_loop.processes() if own) / 100
         busy = rest > (os.cpu_count() or 1)
         room = (time.monotonic() - self.last_start >= START_GAP and not busy and (memory_pressure()[0] or 0) < LOW)

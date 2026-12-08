@@ -227,7 +227,7 @@ def check_hooks_path(cfg: placement.Config, fix: bool) -> list[Problem]:
 
 def check_worktree_hooks(cfg: placement.Config) -> list[Problem]:
     """Each linked worktree whose commit hooks predate origin/main, named once. Left alone: a rebase is the owner's call."""
-    from lib.health_checks import stale_hook_text, stale_worktree_hooks
+    from lib.health_standards import stale_hook_text, stale_worktree_hooks
     try:
         stale = stale_worktree_hooks(placement.worktrees(cfg))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -500,13 +500,13 @@ def check_retired_jobs(fix: bool, agents: Path | None = None) -> list[Problem]:
 def check_memory(before: tuple | None = None, steps: list[Problem] | None = None) -> list[Problem]:
     """Health's memory warnings. With `before`, the pressure read before the fixes, at warning or worse, also what `steps` ended or removed
     and the pressure and swap before and after them."""
-    from lib import health_checks
-    after = health_checks.memory_pressure() if before else None  # read first, so it is the closest to the steps
-    found = [Problem("memory", text) for text in health_checks.memory_report()[0]]
-    if before and (before[0] or 0) >= health_checks.LOW:
+    from lib import health_machine
+    after = health_machine.memory_pressure() if before else None  # read first, so it is the closest to the steps
+    found = [Problem("memory", text) for text in health_machine.memory_report()[0]]
+    if before and (before[0] or 0) >= health_machine.LOW:
         gone = "; ".join(f"{p.step}: {p.removed}" for p in steps or [] if p.removed)
-        found.append(Problem("memory", f"before this run's steps: {health_checks.pressure_text(*before[:2])}. After them: "
-                                       f"{health_checks.pressure_text(*after[:2])}. The steps ended or removed: {gone or 'nothing'}. "
+        found.append(Problem("memory", f"before this run's steps: {health_machine.pressure_text(*before[:2])}. After them: "
+                                       f"{health_machine.pressure_text(*after[:2])}. The steps ended or removed: {gone or 'nothing'}. "
                                        "Other work changes these figures too"))
     return found
 
@@ -829,8 +829,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     fleet = None if cfg is None else []  # a caller's own config checks only its repoRoot, never this machine's private repos
     cfg = cfg or placement.config()
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
-    from lib import health_checks
-    before = health_checks.memory_pressure() if fix and fleet is None else None
+    from lib import health_machine
+    before = health_machine.memory_pressure() if fix and fleet is None else None
     always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
@@ -839,7 +839,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:
-        sync_restart(health_checks.restart_text([p.text for p in problems if p.step == "memory"]))
+        sync_restart(health_machine.restart_text([p.text for p in problems if p.step == "memory"]))
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
         problems += [p for p in check_health(daily) if p.text not in seen]
