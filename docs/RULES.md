@@ -1,6 +1,6 @@
 # Rules
 
-Every standing rule OliverCode sets for itself and for the repos it governs lives in this file. Each rule has one home here, and every other document points to it by section name. Gates that enforce a rule are listed in `docs/GATES.md`. Words follow `docs/VOICE.md`.
+Each rule has one home here, and every other document points to it by section name. Gates that enforce a rule are listed in `docs/GATES.md`. Words follow `docs/VOICE.md`.
 
 ## Framework baseline
 

@@ -31,7 +31,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 
 ### Commands
 
-This table lists every command by its job. `--help` gives the arguments. `maintain` and `gh-limit` take `--schedule` and `--unschedule` to install and remove their launchd job.
+`--help` gives the arguments. `maintain` and `gh-limit` take `--schedule` and `--unschedule` to install and remove their launchd job.
 
 | Job | Commands |
 | --- | --- |

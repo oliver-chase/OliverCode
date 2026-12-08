@@ -1,6 +1,6 @@
 # Gates
 
-This file lists every check that can block a commit or a push, what each blocks and which repos run it. A failed gate blocks the commit.
+A failed gate blocks the commit.
 
 The gates guard against honest mistakes and careless agents. A commit that rewrites the hooks in the same commit is out of scope, because git runs the hook from the working tree, and `olivercode health` catches a changed hook afterwards.
 
@@ -28,8 +28,6 @@ Hook enforcement fails open: a repo with an unset or broken `core.hooksPath` run
 `.github/workflows/framework-ci.yml` runs `validate.sh` (health checks the machine, so CI skips it) and the install rehearsal on every push to main or staging and on every pull request into main, so `olivercode promote` finds a passing check on staging's head before it fast-forwards main to it. `validate.sh` includes `tests/test_drain_canary.py` through the smoke tests, so each run drives a fake story through the drain. The local commands and this workflow both check a change.
 
 ## Commit gates
-
-Each row gives the gate's number in OliverCode's hook, in an adopted repo's hook and in the private variant, and a dash where that hook does not run it.
 
 | Gate | What it blocks | OliverCode and adopted repos | Private variant |
 |------|---------------|:---:|:---:|

@@ -1,6 +1,6 @@
 # Setup
 
-How to take a clone or fork of OliverCode and make it govern your own repos, how to restore that setup on a blank machine, what the `olivercode` commands do beyond their help line and what to do when something fails. The steps are written for the agent doing the work with a human approving.
+The steps are written for the agent doing the work with a human approving.
 
 Point existing rules at a shared home and keep them. Anything you cannot map to an OliverCode concept stays where it is.
 
@@ -274,7 +274,3 @@ Use the relative `.githooks` and never an absolute path, because an absolute one
 ### Commits from sync-hooks and backlog-setup
 
 `sync-hooks --commit --story REF` and `backlog-setup --apply --commit --story REF` each land every change in one repo as one commit through the helper in `scripts/lib/gitfiles.py`, which never pushes and never skips the repo's hooks.
-
-### `run-tests.sh` ends with an import error on a module name
-
-`scripts/run-tests.sh` runs every test module in its own process through `scripts/lib/smoke_runner.py`, as `validate.sh` does, so two modules that share a file name no longer collide. `tests/test_run_tests_snapshot.py` covers it.

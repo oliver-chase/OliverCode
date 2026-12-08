@@ -1,6 +1,6 @@
 # Reference
 
-How OliverCode's folders, daily maintenance, headless runs and story finishes work. The setup steps are in [SETUP.md](SETUP.md).
+The setup steps are in [SETUP.md](SETUP.md).
 
 ## Folder structure
 
