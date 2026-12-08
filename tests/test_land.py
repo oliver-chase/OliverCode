@@ -889,6 +889,10 @@ class TestUnprovenTest(Base):
         self.assertIn("Refused: tests/test_new.py::U::test_passes passes on the code before this commit", log)
         for name in ("moved", "pinned", "change"):
             self.assertNotIn(f"test_{name}", log)
+        base = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        self.put("tests/test_new.py", (self.wt / "tests/test_new.py").read_text() + "\n    def test_tidy(self):\n        self.assertTrue(3)\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Tidy (#2556)")
+        self.assertEqual("", cmd_land.unproven(self.wt, base, ""))
 
 
 class TestLandKeepsItsCheck(Base):

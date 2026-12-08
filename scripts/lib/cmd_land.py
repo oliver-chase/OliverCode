@@ -325,10 +325,13 @@ def _bodies(source: str) -> dict[str, str]:
 
 def unproven(wt: Path, since: str, body: str) -> str:
     """The refusal of a commit that adds a test that passes on `since`, or "". A test a `Pins behavior: file::test` line names guards behavior that
-    already worked, and one whose body a changed test file held on the base has moved, so neither runs (#2446).
+    already worked, and one whose body a changed test file held on the base has moved, so neither runs (#2446). A commit that changes only tests
+    has no code change for a test to prove, so it passes (#2556).
     shortcut: each test runs alone as `python3 -m unittest` from its folder, as smoke_runner runs it; upgrade when a repo's tests need another runner."""
     pins = {tuple(t.split("::", 1)) for t in intake.named_tests(intake.PINS, body)}
     changed = [line.split("\t", 1) for line in gitfiles.run(wt, "diff", "--no-renames", "--name-status", since, "HEAD").stdout.splitlines()]
+    if all(land_gate.COLLECTED.search(p) or "/tests/" in f"/{p}" for _, p in changed):
+        return ""
     tests = [(s, p) for s, p in changed if land_gate.COLLECTED.search(p)]
     old = {p: _bodies(gitfiles.run(wt, "show", f"{since}:{p}").stdout) for s, p in tests if s != "A"}
     was = {text for bodies in old.values() for text in bodies.values()}
