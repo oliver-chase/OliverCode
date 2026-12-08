@@ -17,7 +17,7 @@ from unittest import mock
 from _support import clean_compact_env, gh_auth_answer, git, load_script, scratch_repo, quiet, temp_dir
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
-from lib import backlog_setup, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
+from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
@@ -90,7 +90,7 @@ class RemotesResolve(HealthBase):
                 return subprocess.CompletedProcess(cmd, ls_remote_code, stdout="", stderr=ls_remote_stderr)
             return real_run(cmd, *args, **kwargs)
 
-        with mock.patch.object(health.subprocess, "run", fake_run):
+        with mock.patch.object(subprocess, "run", fake_run):
             return quiet(health_topology._check_remotes_resolve, repos)[0]
 
     def test_a_reachable_remote_passes(self):
@@ -114,7 +114,7 @@ class RemotesResolve(HealthBase):
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
             return real_run(cmd, *args, **kwargs)
 
-        with mock.patch.object(health.subprocess, "run", fake_run):
+        with mock.patch.object(subprocess, "run", fake_run):
             result = quiet(health_topology._check_remotes_resolve, [("same", first), ("same", second)])[0]
         self.assertEqual((2, 0, 0, 0), result)
         self.assertEqual(["https://example.invalid/a.git", "https://example.invalid/b.git"], sorted(seen))
@@ -211,7 +211,7 @@ class GitHubStandards(HealthBase):
                 return subprocess.CompletedProcess(cmd, 0, stdout=f"{merge}\n", stderr="")
             return real_run(cmd, *args, **kwargs)
 
-        with mock.patch.object(health.subprocess, "run", side_effect=fake_run) as run, \
+        with mock.patch.object(subprocess, "run", side_effect=fake_run) as run, \
                 mock.patch.object(backlog_setup.kanban, "read_fields_from_gh", side_effect=board_error, return_value={}) as read, \
                 mock.patch.object(backlog_setup.kanban, "check_baseline", return_value=list(problems)):
             gaps = health_standards._github_gaps(self.repo, {"why": stop})
@@ -244,6 +244,62 @@ class GitHubStandards(HealthBase):
                 self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "gh"])
                 self.assertEqual(read.call_count, 0 if name == "held" else 1)
                 self.assertEqual(note.call_count, 1 if name == "rate limit" else 0)  # a limit holds later GitHub calls too (#1886)
+
+
+class StandardsTally(HealthBase):
+    """The repo standards tally (#2481): a repo whose gaps are all excepted passes, and a held run reads a repo as public with no GitHub call."""
+
+    def setUp(self):
+        super().setUp()
+        self.oc = self.root / "oc"
+        self.oc.mkdir()
+        self.repo = self.root / "adopted"
+        scratch_repo(self.repo)
+        (self.repo / "QUALITY_BASELINE.md").write_text("")
+        (self.repo / "docs").mkdir()
+        self.gap = health_standards.Gap("ignore", "git does not ignore build", "fix it", (".gitignore",))
+
+    def check(self, stopped=None, held=False):
+        """(result, printed text, the stopped_hook mock, the repo_visibility mock) of the standards check, with GitHub on hold when `held`."""
+        with mock.patch.object(health_standards, "install_linked", return_value=True), \
+                mock.patch.object(health_standards, "file_gaps", return_value=[self.gap]), \
+                mock.patch.object(cmd_fleet, "_repos_under_root", return_value=[self.repo]), \
+                mock.patch.object(health_standards, "stopped_hook", return_value=stopped) as hook, \
+                mock.patch.object(gh_budget, "blocked_until", return_value=1e12 if held else 0.0), \
+                mock.patch.object(cmd_repo, "repo_visibility", return_value=("private", "")) as visibility:
+            result, text = quiet(health_standards._check_standards, self.oc, {})
+        return result, text, hook, visibility
+
+    def test_a_repo_whose_only_gaps_are_excepted_passes_and_an_unexcepted_one_fails(self):
+        contract = self.repo / "docs" / "repo-structure-contract.md"
+        for excepted, expected in ((True, (1, 0)), (False, (0, 1))):
+            with self.subTest(excepted=excepted):
+                contract.write_text("## Contract exceptions\n- ignore: generated build folder. Expires 2099-01-01\n" if excepted else "")
+                result, text, _, _ = self.check()
+                self.assertEqual(expected, result[:2])
+                self.assertEqual(excepted, "[EXCEPTION] adopted: ignore" in text)
+
+    def test_a_held_run_reads_the_repo_as_public_with_no_github_call(self):
+        for held in (True, False):
+            with self.subTest(held=held):
+                _, _, hook, visibility = self.check(stopped="pre-commit differs from origin/main", held=held)
+                self.assertEqual(0 if held else 1, visibility.call_count)
+                self.assertEqual([False] if held else [False, True], [call.args[2] for call in hook.call_args_list])
+
+
+class FolderBytes(HealthBase):
+    def test_a_file_that_vanishes_before_its_size_is_read_is_skipped(self):
+        (self.root / "kept.txt").write_bytes(b"x" * 7)
+        (self.root / "gone.tmp").write_bytes(b"y" * 5)
+        real = os.path.getsize
+
+        def vanished(path):
+            if path.endswith("gone.tmp"):
+                raise FileNotFoundError(path)
+            return real(path)
+
+        with mock.patch.object(os.path, "getsize", side_effect=vanished):
+            self.assertEqual(7, health.folder_bytes(self.root))
 
 
 class PythonVersion(unittest.TestCase):
@@ -590,7 +646,7 @@ class MemoryPressure(unittest.TestCase):
         self.assertNotIn("Suggested", out)
 
     def test_pressure_is_read_by_full_path_because_the_daily_job_path_has_no_usr_sbin(self):
-        with mock.patch.object(health.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=self.sysctl())) as run:
             self.assertEqual((2, "2.0 GB", 16 * 1024 ** 2), health_machine.memory_pressure())
         self.assertEqual("/usr/sbin/sysctl", run.call_args.args[0][0])
 

@@ -57,11 +57,10 @@ def stale_hook(path: Path, base: str = "origin/main") -> str:
     """Why a worktree's commit hooks predate `base`, or "" when they are current or the worktree has no gates (#902)."""
     if not repo_gates.has_gates(path):
         return ""
-    fork = subprocess.run(["git", "-C", str(path), "merge-base", "HEAD", base], capture_output=True, text=True)
+    fork = gitfiles.run(path, "merge-base", "HEAD", base, timeout=30)
     if fork.returncode or not fork.stdout.strip():
         return ""
-    changed = subprocess.run(["git", "-C", str(path), "diff", "--name-only", fork.stdout.strip(), base, "--", *GATE_SOURCES],
-                             capture_output=True, text=True)
+    changed = gitfiles.run(path, "diff", "--name-only", fork.stdout.strip(), base, "--", *GATE_SOURCES, timeout=30)
     if changed.returncode or not changed.stdout.strip():
         return ""
     return f"{changed.stdout.split()[0]} changed on {base} after this worktree branched"
@@ -86,7 +85,7 @@ def _check_worktree_hooks() -> tuple[int, ...]:
     stale = stale_worktree_hooks(placement.worktrees())
     print("\nWorktree hooks:")
     if not stale:
-        if subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "--verify", "-q", "origin/main"], capture_output=True).returncode:
+        if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", "origin/main", timeout=30).returncode:
             # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
             print("  [WARN] origin/main is not in this checkout, so commit hooks were not compared with it")
             return 0, 0, 0, 1
@@ -105,7 +104,7 @@ def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
     different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
     A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
     def git_code(*args: str) -> int:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode
+        return gitfiles.run(repo, *args, timeout=30).returncode
 
     found = []
     for name in COMMIT_HOOKS:
@@ -353,7 +352,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
             drift = hook_drift(path)
             is_private = not engine and path.resolve() in listed
             why = None if engine or is_private else stopped_hook(path, oc_root, False, templates, drift)
-            if why:
+            if why and not github["why"]:  # a held run makes no GitHub call, so the repo reads as public (#1834)
                 is_private = cmd_repo.repo_visibility(origin_owner_name(path))[0] == "private"
             if why is None or is_private:
                 why = stopped_hook(path, oc_root, is_private, templates, drift)
@@ -371,7 +370,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]
             print(f"  [{'WARN' if warn else 'FAIL'}] {name}: {requirement}: {why}. Fix: {fix}")
             warned += warn
             failed += not warn
-        passed += not gaps
+        passed += all(requirement in granted for requirement, *_ in gaps)  # a repo whose gaps are all excepted passes
     if passed and not failed:
         print(f"  [OK] {passed} repo(s) miss no standard that health checks")
     return passed, failed, 0, warned

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
 from pathlib import Path
 
@@ -88,9 +87,8 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
 
 def _older_release(oc_root: Path, name: str, copy: bytes) -> bool:
     """The copy starts with the text an earlier commit of docs/<name> held, so it is out of date and nobody edited it."""
-    def git(*args: str) -> bytes:
-        return subprocess.run(["git", "-C", str(oc_root), *args], capture_output=True).stdout
-    shared = (git("show", f"{c}:docs/{name}") for c in git("log", "--format=%H", "--", f"docs/{name}").decode().split())
+    commits = gitfiles.out(oc_root, "log", "--format=%H", "--", f"docs/{name}", timeout=30).split()
+    shared = (gitfiles.run(oc_root, "show", f"{c}:docs/{name}", text=False, timeout=30).stdout for c in commits)
     return any(text and copy.startswith(text) for text in shared)
 
 
@@ -310,8 +308,11 @@ def folder_bytes(home: Path) -> int:
             dirs[:] = [d for d in dirs if d != "backups"]
         for name in files:
             full = os.path.join(dirpath, name)
-            if not os.path.islink(full):
-                total += os.path.getsize(full)
+            try:
+                if not os.path.islink(full):
+                    total += os.path.getsize(full)
+            except OSError:  # a file replaced or removed after the listing is gone, so it is not counted
+                continue
     return total
 
 

@@ -148,7 +148,7 @@ def _check_commits_behind(oc_root: Path) -> tuple[int, ...]:
     Reads only refs already fetched, so health stays offline. A checkout with neither remote ref has nothing to compare.
     """
     for ref in ("upstream/main", "origin/main"):
-        done = subprocess.run(["git", "-C", str(oc_root), "log", "--oneline", f"HEAD..{ref}"], capture_output=True, text=True)
+        done = gitfiles.run(oc_root, "log", "--oneline", f"HEAD..{ref}", timeout=30)
         if done.returncode == 0:
             break
     else:
