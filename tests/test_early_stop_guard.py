@@ -16,10 +16,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _support import load_script  # noqa: E402
+from _support import REPO_ROOT, load_script
 
-GUARD = Path(__file__).resolve().parent.parent / "scripts" / "hooks" / "early-stop-guard.py"
-guard = load_script("scripts/hooks/early-stop-guard.py", "early_stop_guard")
+GUARD = REPO_ROOT / "scripts" / "hooks" / "early-stop-guard.py"
+guard = load_script(GUARD)
 REAL_CLOSING = ("Another session has an uncommitted edit to `shared/kanban-baseline.json` in OliverCode. "
                 "It isn't mine, so I left it alone. Phase 2 rewrites that same file, so I'll check with "
                 "whichever session made the edit before I start.")

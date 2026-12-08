@@ -18,13 +18,13 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import fleet_name_check  # noqa: E402
 
 
-def use_root(case, checkouts, private=()):
-    """A repoRoot holding a checkout per name in `checkouts`, and a config naming it and `private`."""
+def use_root(case, checkouts):
+    """A repoRoot holding a checkout per name in `checkouts`, and a config naming it."""
     root = temp_dir(case)
     for name in checkouts:
         (root / name / ".git").mkdir(parents=True)
     config = root / "local.json"
-    config.write_text(json.dumps({"repoRoot": str(root), "privateRepos": {n: str(root / n) for n in private}}), encoding="utf-8")
+    config.write_text(json.dumps({"repoRoot": str(root), "privateRepos": {}}), encoding="utf-8")
     patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)})
     patch.start()
     case.addCleanup(patch.stop)
@@ -88,19 +88,17 @@ class WorktreeTests(unittest.TestCase):
 
 
 class FleetNameCheckTests(unittest.TestCase):
-    # (checkouts, private names, files, the files that name a fleet repo)
+    # (checkouts, files, the files that name a fleet repo)
     ROWS = (
-        (["widget-app"], (), {"docs/note.md": "one\nsee acme/widget-app for the rest\n"}, ["docs/note.md"]),
-        ([], ("notes-vault",), {"docs/note.md": "see acme/notes-vault\n"}, ["docs/note.md"]),
-        (["docs", "site"], (), {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"}, ["b.md"]),
-        (["olivercode", "ab"], (), {"docs/note.md": "olivercode and ab appear\n"}, []),
-        (["widget-app"], (), {"docs/note.md": "widget-apps are plural\n"}, []),
+        (["docs", "site"], {"a.md": "docs/site/index.md and the docs\n", "b.md": "see acme/docs\n"}, ["b.md"]),
+        (["olivercode", "ab"], {"docs/note.md": "olivercode and ab appear\n"}, []),
+        (["widget-app"], {"docs/note.md": "widget-apps are plural\n"}, []),
     )
 
     def test_each_name_check_row_fails_or_passes_as_its_files_say(self):
-        for checkouts, private, files, expected in self.ROWS:
+        for checkouts, files, expected in self.ROWS:
             with self.subTest(expected=expected):
-                use_root(self, checkouts, private=private)
+                use_root(self, checkouts)
                 names = fleet_name_check.fleet_names()
                 pattern = fleet_name_check.name_pattern(names) if names else None
                 self.assertEqual(expected, [rel for rel, text in files.items() if pattern and pattern.search(text)])

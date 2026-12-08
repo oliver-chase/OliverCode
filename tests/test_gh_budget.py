@@ -32,9 +32,7 @@ class Isolated(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": self.points_floor})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home), "OLIVERCODE_GH_POINTS_FLOOR": self.points_floor}))
 
     def hook(self, script, payload):
         env = {**os.environ, "OLIVERCODE_HOME": str(self.home), **self.hook_env}
@@ -428,13 +426,9 @@ class TestCostLog(Isolated):
     def setUp(self):
         super().setUp()
         # The readings are cached for POINTS_TTL, so a zero TTL makes each call read the figures its test gives it.
-        patcher = mock.patch.object(gh_budget, "POINTS_TTL", 0)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(gh_budget, "POINTS_TTL", 0))
         # The report asks GitHub for its own count, so a test that reads the report gives GitHub a figure too.
-        patcher = mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 3950, "reset": time.time() + 600, "rest": 4900, "limit": 9000})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(gh_budget, "_fetch_points", return_value={"remaining": 3950, "reset": time.time() + 600, "rest": 4900, "limit": 9000}))
 
     def points(self, left, rest=None, reset=0):
         return lambda: {"remaining": left, "reset": reset, **({} if rest is None else {"rest": rest})}

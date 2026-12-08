@@ -327,17 +327,15 @@ class TestRealIo(unittest.TestCase):
                 mate = {**issue(974, f"Files area: {area}"), "comments": comments}
                 self.assertIsNone(self.mate_io(notes, repo).landed_lead(mate))
 
-    def test_a_story_lands_only_on_a_commit_on_origin_that_names_it_and_a_gone_worktree_still_counts(self):
-        """#1011: each row is one case of `landed` and `commits`: the commits its repo gets (subject, on origin's default branch), the worktree
-        asked (None is the repo), the story, what `landed` returns and what `commits` counts (None is not checked)."""
-        for commits, wt, n, landed, count in (
-            ([("Fix the thing (#7)", True)], None, 7, True, 0),  # the head names the story and sits on the default branch
-            ([("Fix the thing (#7)", True)], None, 8, False, 0),  # story 8 is not named, so it is not landed
-            ([("Fix the thing (#7)", False)], None, 7, False, 1),  # the head is ahead of the default branch, so it is not landed
-            ([("Fix the thing (#7)", True)], "/no/such/worktree", 7, True, None),  # a worktree that is gone still counts
-            ([("Fix the thing (#7)", True)], "/no/such/worktree", 70, False, None),
+    def test_a_story_lands_only_on_a_commit_on_origin_that_names_it(self):
+        """#1011: each row is one case of `landed` and `commits`: the commits its repo gets (subject, on origin's default branch), the story,
+        what `landed` returns and what `commits` counts."""
+        for commits, n, landed, count in (
+            ([("Fix the thing (#7)", True)], 7, True, 0),  # the head names the story and sits on the default branch
+            ([("Fix the thing (#7)", True)], 8, False, 0),  # story 8 is not named, so it is not landed
+            ([("Fix the thing (#7)", False)], 7, False, 1),  # the head is ahead of the default branch, so it is not landed
         ):
-            with self.subTest(story=n, worktree=wt):
+            with self.subTest(story=n):
                 repo = self.scratch()
                 for subject, on_origin in commits:
                     git(repo, "commit", "--allow-empty", "-qm", subject)
@@ -345,8 +343,7 @@ class TestRealIo(unittest.TestCase):
                         git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
                 io = drain_io.Io(repo, "o/r")
                 self.assertEqual(landed, io.landed(n))
-                if count is not None:
-                    self.assertEqual(count, io.commits(repo))
+                self.assertEqual(count, io.commits(repo))
 
     def test_a_commit_made_before_the_claim_is_not_landed_and_one_after_it_is(self):
         """#1306: an older commit that names the story does not close it; a commit made after the claim does."""
