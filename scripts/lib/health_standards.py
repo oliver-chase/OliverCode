@@ -1,6 +1,6 @@
 """Standards checks: the commit hooks each repo runs and the docs/CONTRACT.md requirements an adopted repo misses.
 
-`cmd_health.py` imports these names. Every check returns (passed, failed, skipped) for the launcher's tally.
+`cmd_health.py` imports these names. Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from lib.local_config import OC_ROOT, claude_dir as _claude_dir
 MANAGED_SETTINGS = Path("/Library/Application Support/ClaudeCode/managed-settings.json")
 
 
-def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[int, int, int]:
+def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[int, ...]:
     """Warn when managed settings set `allowManagedHooksOnly` and carry no OliverCode hooks.
 
     Claude Code then ignores every hook in ~/.claude/settings.json, so the gates stop with no error.
@@ -44,7 +44,7 @@ def _check_managed_hooks_only(managed_path: Path = MANAGED_SETTINGS) -> tuple[in
     print(f"  [WARN] {managed_path} sets allowManagedHooksOnly, so Claude Code ignores the OliverCode hooks in "
           f"~/.claude/settings.json ({', '.join(lacking)} missing there). Add those hooks to the managed settings, "
           "since a user cannot lift the lock")
-    return 0, 0, 1
+    return 0, 0, 0, 1
 
 
 # The sources a worktree's commit hooks are built from. A worktree builds them from its own branch, so they are older than
@@ -79,7 +79,7 @@ def stale_hook_text(path, why: str) -> str:
             "Once it is merged, `olivercode clean --apply` removes it")
 
 
-def _check_worktree_hooks() -> tuple[int, int, int]:
+def _check_worktree_hooks() -> tuple[int, ...]:
     """Warn on each linked worktree whose commit hooks predate origin/main, and name it with its fix (#902). It warns because every hook change
     leaves each older branch behind on a correct machine. A worktree with no gates says nothing."""
     from lib import placement
@@ -89,12 +89,12 @@ def _check_worktree_hooks() -> tuple[int, int, int]:
         if subprocess.run(["git", "-C", str(OC_ROOT), "rev-parse", "--verify", "-q", "origin/main"], capture_output=True).returncode:
             # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
             print("  [WARN] origin/main is not in this checkout, so commit hooks were not compared with it")
-            return 0, 0, 1
+            return 0, 0, 0, 1
         print("  [OK] every worktree's commit hooks are current with origin/main")
         return 1, 0, 0
     for path, why in stale:
         print(f"  [WARN] {stale_hook_text(path, why)}")
-    return 0, 0, len(stale)
+    return 0, 0, 0, len(stale)
 
 
 COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
@@ -313,7 +313,7 @@ def _github_gaps(repo: Path, stop: dict) -> list[Gap]:
     return [gap for gap in gaps if gap is not None]
 
 
-def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int, int]:
+def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, ...]:
     """One line for each requirement of docs/CONTRACT.md an adopted repo misses, naming the repo, the requirement and the fix (#1600).
 
     An adopted repo holds QUALITY_BASELINE.md and sits under repoRoot or in privateRepos. A repo without the file gets one
@@ -326,7 +326,7 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int,
     print("\nRepo standards (docs/CONTRACT.md):")
     linked = install_linked(oc_root)
     passed = failed = 0
-    skipped = int(not linked)
+    warned = int(not linked)
     if not linked:
         print("  [WARN] install has not linked this checkout on this machine, so commit hooks are not checked")
     github = {"why": "GitHub is on a rate-limit hold" if gh_budget.blocked_until() else ""}  # a held run makes no GitHub read (#1834)
@@ -369,9 +369,9 @@ def _check_standards(oc_root: Path, private: dict[str, Path]) -> tuple[int, int,
                 print(f"  [EXCEPTION] {name}: {requirement}: {granted[requirement]}")
                 continue
             print(f"  [{'WARN' if warn else 'FAIL'}] {name}: {requirement}: {why}. Fix: {fix}")
-            skipped += warn
+            warned += warn
             failed += not warn
         passed += not gaps
     if passed and not failed:
         print(f"  [OK] {passed} repo(s) miss no standard that health checks")
-    return passed, failed, skipped
+    return passed, failed, 0, warned

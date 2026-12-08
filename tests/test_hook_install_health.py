@@ -225,9 +225,9 @@ class TestRepoStandards(unittest.TestCase):
         result, out = self.check()
         (line,) = self.lines(out)
         self.assertIn("[WARN] widgets: branches: origin cannot be reached, so the branch check is skipped. Fix: git -C ", line)
-        self.assertEqual((1, 0, 1), result, out)  # OliverCode's own checkout passes; the widgets repo is skipped, not passed
+        self.assertEqual((1, 0, 0, 1), result, out)  # OliverCode's own checkout passes; the widgets repo is warned, not passed
         git(self.repo, "remote", "remove", "origin")
-        self.assertEqual((1, 0, 1), self.check()[0])
+        self.assertEqual((1, 0, 0, 1), self.check()[0])
 
     def test_the_printed_commands_close_the_ignore_and_validation_naming_gaps(self):
         (self.repo / ".gitignore").write_text("*.key")  # no final newline

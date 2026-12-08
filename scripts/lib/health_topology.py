@@ -3,7 +3,7 @@ the python3 and gh it runs with, and the launcher and PATH that reach it.
 
 The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
 when that context is absent and a standalone clone stays HEALTHY. `cmd_health.py` imports them.
-Every check returns (passed, failed, skipped) for the launcher's tally.
+Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ def _gh_auth_status() -> subprocess.CompletedProcess:
     return subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=30)
 
 
-def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
+def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
     """Every repo's origin must actually exist on the remote host.
 
     A deleted or renamed remote is the failure mode with no local symptom at all:
@@ -39,7 +39,7 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
         `git init` scratch repo has no remote and is not a governance failure
     """
     print("\nRemote reachability:")
-    passed = failed = skipped = 0
+    passed = failed = warned = 0
 
     def _origin(path: Path) -> str:
         return gitfiles.out(path, "remote", "get-url", "origin").strip()
@@ -63,12 +63,12 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
         url = urls[path]
         if not url:
             print(f"  [WARN] {name}: no origin remote — local only, nothing to verify")
-            skipped += 1
+            warned += 1
             continue
         r = probed.get(path)
         if r is None:
             print(f"  [WARN] {name}: remote check timed out — unverified")
-            skipped += 1
+            warned += 1
             continue
         err = (r.stderr or "").lower()
         if r.returncode == 0:
@@ -83,22 +83,22 @@ def _check_remotes_resolve(repos: list[tuple[str, Path]]) -> tuple[int, int, int
                 failed += 1
             else:  # a signed-out gh gets "not found" for a private repo too, so it is not proof (#1886)
                 print(f"  [WARN] {name}: origin not found ({url}) while gh is signed out — unverified")
-                skipped += 1
+                warned += 1
         elif "could not resolve host" in err or "network" in err or "timed out" in err:
             print(f"  [WARN] {name}: host unreachable — unverified, so only a warning")
-            skipped += 1
+            warned += 1
         else:
             print(f"  [WARN] {name}: origin unverified ({err.strip().splitlines()[0][:70] if err.strip() else 'no detail'})")
-            skipped += 1
+            warned += 1
     if passed and not failed:
         print(f"  [OK] {passed} remote(s) reachable")
-    elif not (passed or failed or skipped):
+    elif not (passed or failed or warned):
         print("  [WARN] no repo with a remote to check — skipping")
-        skipped = 1
-    return passed, failed, skipped
+        warned = 1
+    return passed, failed, 0, warned
 
 
-def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
+def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, ...]:
     """No tracked file may exceed GitHub's 100MB per-file hard limit.
 
     Over that, the push is rejected outright -- and if the file is already in
@@ -106,14 +106,14 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
     the tracked-file stage is the only cheap moment.
     """
     print("\nTracked file sizes:")
-    passed = failed = skipped = 0
+    passed = failed = warned = 0
     for name, path in repos:
         if not (path / ".git").exists():
             continue
         r = gitfiles.run(path, "-c", "core.quotepath=false", "ls-files", "-z")  # run, not tracked_files: a failed ls-files is a WARN row
         if r.returncode != 0:
             print(f"  [WARN] {name}: git ls-files failed, so file sizes were not checked")
-            skipped += 1
+            warned += 1
             continue
         over = []
         unreadable = False
@@ -130,19 +130,19 @@ def _check_oversized_tracked(repos: list[tuple[str, Path]]) -> tuple[int, int, i
             for rel, size in over[:5]:
                 print(f"  [FAIL] {name}: {rel} is {size // (1024*1024)}MB — GitHub rejects over 100MB")
             failed += 1
-        elif unreadable:  # one skip per repo, however many files it could not read
-            skipped += 1
+        elif unreadable:  # one warning per repo, however many files it could not read
+            warned += 1
         else:
             passed += 1
     if passed and not failed:
         print(f"  [OK] {passed} repo(s) under the limit")
-    elif not (passed or failed or skipped):
+    elif not (passed or failed or warned):
         print("  [WARN] no git repo to check — skipping")
-        skipped = 1
-    return passed, failed, skipped
+        warned = 1
+    return passed, failed, 0, warned
 
 
-def _check_commits_behind(oc_root: Path) -> tuple[int, int, int]:
+def _check_commits_behind(oc_root: Path) -> tuple[int, ...]:
     """Print how many commits this checkout is behind upstream/main (origin/main on a clone) and their one-line log.
 
     Reads only refs already fetched, so health stays offline. A checkout with neither remote ref has nothing to compare.
@@ -161,7 +161,7 @@ def _check_commits_behind(oc_root: Path) -> tuple[int, int, int]:
     print(f"  [WARN] {len(lines)} commit(s) behind {ref}. Run `olivercode update`. Newest first:")
     for line in lines[:15]:
         print(f"         {line}")
-    return 0, 0, 1
+    return 0, 0, 0, 1
 
 
 def _check_python() -> tuple[int, int, int]:
@@ -194,7 +194,7 @@ def _check_gh_version(problem=gh_problem) -> tuple[int, int, int]:
     return 1, 0, 0
 
 
-def _check_gh_auth(runner=None) -> tuple[int, int, int]:
+def _check_gh_auth(runner=None) -> tuple[int, ...]:
     """`gh` must be signed in, because the backlog skill and the board checks all run through it.
 
     Health must exit 0 on a clone with no local context (docs/SETUP.md), so a missing gh and a signed-out gh
@@ -203,7 +203,7 @@ def _check_gh_auth(runner=None) -> tuple[int, int, int]:
     """
     print("\nGitHub CLI:")
     state, line = _gh_verdict(runner)
-    label, counts = {"ok": ("OK", (1, 0, 0)), "short": ("FAIL", (0, 1, 0))}.get(state, ("WARN", (0, 0, 1)))
+    label, counts = {"ok": ("OK", (1, 0, 0)), "short": ("FAIL", (0, 1, 0))}.get(state, ("WARN", (0, 0, 0, 1)))
     print(f"  [{label}] {line}")
     return counts
 

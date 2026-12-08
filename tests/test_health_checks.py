@@ -101,7 +101,7 @@ class RemotesResolve(HealthBase):
         git(work, "add", "f")
         git(work, "commit", "-qm", "x")
         git(work, "push", "-q", "origin", "HEAD:main")
-        self.assertEqual((1, 0, 0), self.check([("work", work)]))
+        self.assertEqual((1, 0, 0, 0), self.check([("work", work)]))
 
     def test_two_repos_with_one_name_are_each_probed(self):
         first, second = self.repo("one", origin="https://example.invalid/a.git"), self.repo("two", origin="https://example.invalid/b.git")
@@ -116,32 +116,32 @@ class RemotesResolve(HealthBase):
 
         with mock.patch.object(health.subprocess, "run", fake_run):
             result = quiet(health_topology._check_remotes_resolve, [("same", first), ("same", second)])[0]
-        self.assertEqual((2, 0, 0), result)
+        self.assertEqual((2, 0, 0, 0), result)
         self.assertEqual(["https://example.invalid/a.git", "https://example.invalid/b.git"], sorted(seen))
 
     def test_a_denied_remote_fails(self):
         work = self.repo("work", origin="https://example.invalid/gone.git")
         # The two messages hosts actually send: GitHub over ssh, and git itself over https.
-        self.assertEqual((0, 1, 0), self.check([("work", work)], "ERROR: Repository not found.", 128))
-        self.assertEqual((0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", 128, signed_in=False))
+        self.assertEqual((0, 1, 0, 0), self.check([("work", work)], "ERROR: Repository not found.", 128))
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "ERROR: Repository not found.", 128, signed_in=False))
         self.assertEqual(
-            (0, 1, 0),
+            (0, 1, 0, 0),
             self.check([("work", work)], "fatal: repository 'https://example.invalid/gone.git/' not found", 128),
         )
 
     def test_a_network_error_and_an_unknown_error_only_warn(self):
         work = self.repo("work", origin="https://example.invalid/x.git")
-        self.assertEqual((0, 0, 1), self.check([("work", work)], "Could not resolve host: example.invalid", 128))
-        self.assertEqual((0, 0, 1), self.check([("work", work)], "fatal: something odd", 128))
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "Could not resolve host: example.invalid", 128))
+        self.assertEqual((0, 0, 0, 1), self.check([("work", work)], "fatal: something odd", 128))
 
     def test_a_local_only_repo_warns_and_a_non_repo_is_ignored(self):
         local = self.repo("local")
         plain = self.root / "plain"
         plain.mkdir()
-        self.assertEqual((0, 0, 1), self.check([("local", local), ("plain", plain)]))
+        self.assertEqual((0, 0, 0, 1), self.check([("local", local), ("plain", plain)]))
 
     def test_nothing_to_check_skips_once(self):
-        self.assertEqual((0, 0, 1), self.check([]))
+        self.assertEqual((0, 0, 0, 1), self.check([]))
 
 
 class OversizedTracked(HealthBase):
@@ -161,18 +161,18 @@ class OversizedTracked(HealthBase):
         big = self.repo("big", {"small.txt": 10, "huge.bin": 101})
         ok = self.repo("ok", {"small.txt": 100})
         (result, out) = self.check([("big", big), ("ok", ok)])
-        self.assertEqual((1, 1, 0), result)
+        self.assertEqual((1, 1, 0, 0), result)
         self.assertIn("big: huge.bin", out)
 
     def test_an_untracked_large_file_is_ignored(self):
         path = self.repo("repo", {"small.txt": 10})
         (path / "untracked.bin").write_bytes(b"x" * 500)
-        self.assertEqual((1, 0, 0), self.check([("repo", path)])[0])
+        self.assertEqual((1, 0, 0, 0), self.check([("repo", path)])[0])
 
     def test_no_git_repo_skips_once(self):
         plain = self.root / "plain"
         plain.mkdir()
-        self.assertEqual((0, 0, 1), self.check([("plain", plain)])[0])
+        self.assertEqual((0, 0, 0, 1), self.check([("plain", plain)])[0])
 
     def test_unreadable_files_skip_their_repo_once_and_each_warns(self):
         path = self.repo("repo", {"a.txt": 10, "b.txt": 10, "c.txt": 10})
@@ -185,7 +185,7 @@ class OversizedTracked(HealthBase):
 
         with mock.patch.object(Path, "stat", stat):
             (result, out) = self.check([("repo", path)])
-        self.assertEqual((0, 0, 1), result)
+        self.assertEqual((0, 0, 0, 1), result)
         for rel in ("a.txt", "b.txt", "c.txt"):
             self.assertIn(f"cannot stat {rel}", out)
 
@@ -359,14 +359,14 @@ class GhAuth(unittest.TestCase):
 
     def test_a_signed_out_gh_warns_and_names_the_fix(self):
         result, out = quiet(health_topology._check_gh_auth, self.fake(1))
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
         self.assertIn("[WARN]", out)
         self.assertIn("gh auth login", out)
 
     def test_a_missing_gh_is_a_skip(self):
         def missing():
             raise FileNotFoundError("gh")
-        self.assertEqual(quiet(health_topology._check_gh_auth, missing)[0], (0, 0, 1))
+        self.assertEqual(quiet(health_topology._check_gh_auth, missing)[0], (0, 0, 0, 1))
 
 
 class ManagedHooksOnly(HealthBase):
@@ -387,7 +387,7 @@ class ManagedHooksOnly(HealthBase):
         result, text = self.check(self.managed({"theme": "dark"}))
         self.assertEqual(((0, 0, 0), ""), (result, text))
         result, text = self.check(self.managed({"allowManagedHooksOnly": True}))
-        self.assertEqual((0, 0, 1), result)
+        self.assertEqual((0, 0, 0, 1), result)
         self.assertIn("[WARN]", text)
         self.assertIn("ignores", text)
         self.assertIn("managed settings", text)
@@ -627,7 +627,7 @@ class StaleWorktreeHook(HealthBase):
     def test_a_checkout_without_origin_main_warns_instead_of_ok(self):
         bare = scratch_repo(self.root / "bare-checkout", branch="main")
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
-            self.assertEqual((0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
+            self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
             self.assertEqual((1, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
@@ -901,7 +901,7 @@ class TestMemoryAndVersion(unittest.TestCase):
         result, text = quiet(health_topology._check_commits_behind, fork)
         self.assertIn("1 commit(s) behind upstream/main", text)
         self.assertIn("Closed #99", text)
-        self.assertEqual(result, (0, 0, 1))
+        self.assertEqual(result, (0, 0, 0, 1))
 
 
 class StateLimits(unittest.TestCase):
