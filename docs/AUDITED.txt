@@ -1,63 +1,84 @@
 # run 2026-11-20 findings 17 files 146
 # run 2026-11-23 findings 43 files 394
 # run 2026-12-07 findings 235 files 281
-# rejected d26f0d14d04e1f326a5ab9b2a1cf00c9cd94e0f4 tests/test_repo_hooks_path.py :: test necessity tests test repo hooks path py 60 63 test the deploy issue says rollback failed when the rollback fails reads the template as text and asserts two substrings it never evaluates the expression so the template can print the wrong title and the test stays green it fails only when someone rewords the line proof sed n 60 63p tests test repo hooks path py a mutation that swaps rolled back and rollback failed in the template fails the test but changing the condition to steps rollback outcome cancelled keeps it green only if the quoted substring stays so it guards wording only fix delete the test 4 lines or replace it with actionlint no refusal gate or data loss depends on it
-# rejected 243a18ee4413b8f60751f819467c1cb946ce3aaf scripts/hooks/commit_guard.py :: accuracy scripts hooks commit guard py 24 60 the commit gate does not see a commit run through bash c or eval a read only probe called commit guard reason with bash c git commit m x and with eval git commit m x and got pass for both it refused only a wrapped n the gate therefore passes the one commit form an agent uses to avoid it prove python3 c import sys sys path insert 0 scripts hooks import commit guard as c print repr c reason bash c git commit m x adjust to the module s reason signature fix split the inner string of bash c or eval and run the same reader over it
-# rejected dabc1bdd3a1b754759bb4fc281beabd8af73a376 docs/RELEASE-NOTES.md :: accuracy docs release notes md the file is 2 4 times the 400 line limit each line is a hash and a title that git log oneline already holds the history since 14d5717a is 182 commits git log 14d5717a head wc l counts log lines not commits so rerun with oneline fix keep the last release block and point older ones to git log which cuts about 800 lines
-# rejected 9cd59861ada4336628cbaff26a524f7535b478e6 scripts/lib/agent_loop.py :: one home per concept scripts lib agent loop py 339 review mode repeats the conditions of route line 352 size not xs or s a design or security label p0 or a risky path it returns full exactly when route picks a model above the smallest one if the two lists drift a story could start on haiku and still get a full review or start on sonnet and skip the review prove cd scripts python3 c over all 240 combinations of 5 sizes 4 label sets 4 file sets and 3 priorities comparing review mode full with route 0 ladder 0 gave 0 differences fix replace the body with return full if route size labels files priority 0 ladder 0 else none and keep the docstring 7 lines removed
-# rejected 0784e59aa4b7a501165a44232d7198de064ff9ae scripts/lib/cmd_dispatch.py :: over engineering and unused parts scripts lib cmd dispatch py 18 import batch project in cmd dispatch has no use in the module proof grep n batch project scripts lib cmd dispatch py matches only line 18 fix delete the line 1 cmd drain imports batch project itself at line 32
-# rejected eb3d47a95b788942e56a24ca7629cda4ead33a81 scripts/lib/cmd_drain.py :: one home per concept scripts lib cmd drain py 866 the olivercode checkout with an enginebranch test is written three times io staged bool agent loop setting enginebranch and agent loop is engine repo self repo its negation in cmd dispatch is engine cmd dispatch py 150 and agent loop default branch agent loop py 113 agent loop setting is the same function as local config setting agent loop py 25 so the code names it two ways proof grep rn include py setting enginebranch scripts grep is engine repo fix add one agent loop staged engine repo and call it from the three places this saves no lines but gives the rule one home
-# rejected aa77234b3dcb5aebf4167ad812f0669533bb27e8 scripts/lib/health_checks.py :: one home per concept scripts lib health checks py 535 the line for a job the user removed exists in two wordings install prints is off because you removed it turn it back on with olivercode x schedule and health prints is off because you removed it olivercode x schedule turns it back on proof git grep n because you removed it returns cmd install py 282 and health checks py 535 tests test launcher commands py 541 and 550 pin both wordings smallest fix make one removed job line job in health checks py call it from cmd install py 282 and from removed job lines and keep one of the two test assertions
-# rejected ba515c3d193074967cc2814a89bd02e07791f968 scripts/lib/placement.py :: one home per concept scripts lib placement py 83 scratch violation parses redirect targets and the targets of writer commands writers placement py 75 and 83 89 itself policy write targets policy py 338 357 is the shared parser that main checkout shell writes already reuses main checkout py 36 38 the copies disagree placement treats mkdir and every cp argument as targets while policy treats only the last cp word as a target and leaves mkdir out proof sed n 75 89p scripts lib placement py sed n 330 357p scripts lib policy py fix name rest policy head words targets policy write targets name rest with mkdir added to policy s writer set this removes about 7 lines and writers and the guard gains sed i dd of and install targets
-# rejected 217b312ad0d43403d805f251d94b634670642181 tests/test_limits.py :: test necessity tests test limits py 79 test the limits file holds exactly these keys reads a tracked document and runs no code so its failure would refuse no wrong commit separately the named code assertis limits test file cmd land test file asserts that an import is the same object which no mutation of behavior fails proof sed n 64 82p tests test limits py fix delete the key test 4 lines and the identity assertion 1 line the ceiling tests at test limits py 50 62 already prove the limit key is read
-# rejected 6f3033816999881edccb38283bfabeed32a7a088 scripts/lib/repo_name_guard.py :: one home per concept scripts lib repo name guard py 39 the code has two rules for what names a fleet repo means hits matches the bare name while fleet name check name pattern 1864 matches only the owner name form and treats a bare word as ordinary text a commit message that the commit msg guard refuses could therefore pass the fleet name gate and the reverse can also happen proof sed n 51 52p scripts lib fleet name check py describes the owner name only rule and sed n 39p scripts lib repo name guard py builds a bare word pattern smallest fix this is an owner decision pick one rule or add one sentence in docs gates md other repo names saying that message text deliberately uses the stricter bare name rule
-# rejected 53802ef6fe85b8fdfdb7e9146c5079b91abb0e5f scripts/lib/repo_checks.py :: over engineering and unused parts scripts lib repo checks py 105 the typescript 400 line check can fail only on another repo through validate sh check repo nothing calls that mode and olivercode itself tracks no typescript proof git ls files ts tsx wc l gives 0 git grep n check repo scripts skills docs core finds only scripts validate sh itself plus a release note smallest fix this is an owner question either keep check repo as the downstream gate or remove it validate sh 135 142 153 together with the named code here and test a typescript file over 400 lines fails unless it is a test file removal saves about 22 lines
-# rejected a4bfd9cf7cf25f42944767b4367756cdec2d0000 scripts/lib/run_scope.py :: leftovers scripts lib run scope py 8 the sweep for run folders without a process number serves the folder name used before 1617 commit 456b1dc9 every run folder made since then carries the pid and tmp holds none of the old ones proof ls d tmp oc run wc l gives 0 and git log oneline s run prefix os getpid scripts lib run scope py names 1617 as the replacement smallest fix remove sweep bare run folders bare run name its two call sites maintain py 765 and storage py 126 and the last docstring sentence here this saves about 8 lines
-# rejected cb92b5355d9d604d5a3664145e6d62a79b2c4ef7 skills/audit/scripts/findings.py :: accuracy skills audit scripts findings py 410 skills audit scripts findings py 410 the verdicts command takes a finding s location from the first backticked token in the claim text a claim whose file line is not backticked as in the mandated heading b12 r1 lens file line therefore gets a command or path from the evidence as its location or no location at all with no location add refuses the whole run with finding lacks where the named code with a wrong location audit ledger py reject the named code records nothing and group the named code files the story under the wrong folder proof the named code code re search r s text then the named code where code group 1 if code else smallest fix read the file line cell of the heading first and fall back to the first backticked token
-# rejected cb92b5355d9d604d5a3664145e6d62a79b2c4ef7 skills/audit/scripts/findings.py :: accuracy skills audit scripts findings py 218 skills audit scripts findings py 218 clean rows writes a clean row for a script lens only when the script prints nothing neither script ever prints nothing sweep py prints a debt section whenever any shortcut comment exists sweep py 218 222 and this repo has three sweep txt 575 577 cut measure py prints a test row for every test file cut measure py 168 169 so a ledger with no finding for over engineering and unused parts leftovers or test necessity gets no row for that lens check report py 110 112 then fails the full report with findings never mention the lens proof run python3 skills audit scripts sweep py wc l and python3 skills audit scripts cut measure py wc l and both counts are above zero smallest fix count only the non debt rows for sweep for cut measure count its flagged rows meaning a test row with repeated or text only tests above zero
-# rejected b86568cad0992baa07e28ed8c586a217a705b07e skills/audit/references/lenses.md :: one home per concept skills audit references lenses md 28 skills audit references lenses md 28 one rule cut a test only beside a kept test that fails on the mutation at most 10 mutations while load guard prints mutations yes appears in five places lenses md 28 in the lens 3 bullet lenses md test necessity around the named code skill md 45 the end of step 4 cut md 15 16 steps 7 and 8 system md 40 the whole target route loads all five files on every run about 46 7 kb or 11 7k tokens wc c skill md references lenses system leftovers cut md proof grep n scratch copy skills audit skill md skills audit references md smallest fix keep the rule in skill md step 4 and have the other four places point to it
-# rejected 49090f34187e28b2a123b871fee5ad891882a4e2 scripts/validate.sh :: over engineering and unused parts scripts validate sh 154 scripts validate sh 154 the rehearse mode only exec s rehearse install sh ci setup md and the adoption skill all call that script directly and only docs gates md 13 names the wrapper proof git grep n rehearse grep v scripts validate sh finds only gates md 13 smallest fix delete the named code and gates md 13
-# rejected 983e8d31713e0b54175bb3dd9cee54b676287aea skills/audit/scripts/test_check_skill_structure.py :: test necessity skills audit scripts test check skill structure py 336 skills audit scripts test check skill structure py 336 four baseline tests re prove portability s detection through a subprocess test local path and personal email 336 test outside read by parent path 341 test outside read of another skills files only outside olivercode 345 and test env example needs a setup mode 373 the baseline gets those rows from portability skill findings check skill structure py 248 and only renames the kind through skill rule names the named code each input is already a case in test portability py skillrulestest test cases the checks missed are refused home path email parent path another skill test ordinary content passes bare in prose test olivercodes own skills may read each other and test setup is needed only for what a fresh copy lacks the mutation that only these tests catch is a wrong entry in skill rule names smallest fix replace the four with one test that runs one fixture holding a home path an address a read and a env local example and asserts the three rule names saving about 14 lines and five subprocess runs
-# rejected 32bc914ece01a9de6e8e5971bbcb5cd2b695b4b0 skills/backlog/scripts/complete_story.py :: one home per concept skills backlog scripts complete story py 2 the close checks are stated three times the 16 line module docstring skill md 63 68 and references project fields md 59 66 the docstring is one run on paragraph lens 7 a 90 word sentence at the named code with two parentheticals that restates both proof sed n 2 16p skills backlog scripts complete story py compare sed n 63 68p skills backlog skill md smallest fix cut the docstring to the usage line the exit codes and a pointer to project fields md complete a story which already holds the full list
-# rejected 0d1c2212b71aa6fd8cd6044cc6ad82e3e82f457f skills/backlog/scripts/test_board_hygiene.py :: test necessity skills backlog scripts test board hygiene py 132 test the issue list and the board come from rest when it answers also asserts bh cs gh budget is sys modules lib gh budget a module identity fact unrelated to its name test story format py 176 does the same with assertis sf intake intake inside a splitting test proof read the named code fix if the one module guarantee protects the shared budget counter give it one named test otherwise delete both lines
-# rejected 70b1f46f0a8dbf3fde80ae5e8146e4cd771dd8f5 skills/backlog/scripts/test_complete_story.py :: one home per concept skills backlog scripts test complete story py 640 the named code rebuild the every maintain check returns nothing patch dict which tests maintain case py 37 base stub checks already provides the daily fix false case the named code also repeats tests test maintain py 59 which checks that a check only run closes nothing proof compare dir maintain if name startswith check and name check epics at test complete story py 642 with maintain case py 39 fix move test the daily fix run checks each repo into tests test maintain py and use base stub checks keep check epics which also takes this file s only from lib import maintain out of a skill folder
-# rejected c6ccce879922fc0570fa23290925c940eb51a69f skills/olivercode-adoption/SKILL.md :: one home per concept skills olivercode adoption skill md 48 the skill gives two ways to write olivercode local json the named code says to hand edit the key and the named code runs a python3 c save local one liner the named code also saves true on a yes which is already the default scripts lib local config py 38 and install allow only acts on false local config py 136 proof read local config py the named code fix use one method for both and save the key only on a no
-# rejected befbf928f3076849056283f673f4b533708cb197 tests/test_agent_loop.py :: test necessity tests test agent loop py 953 test the reader brief checks the builder rules and reports only a miss it can place runs no code and only pins prose inside a constant its agent loop bloat assertions always pass because review brief is built with join bloat bloat itself lists an assertion that pins prose and not behavior as a finding so this test fails the builder s own rule proof grep n join bloat scripts lib agent loop py returns the named code inside the review brief definition fix delete the test which removes 6 lines if the owner wants a guard on the brief one assertion that review sends review brief is enough and test the reader can read and search at the named code already checks the prompt
-# rejected 6271de9e86cb939adca43c9c8c5c0273dafb285b tests/test_bootstrap_output.py :: one home per concept tests test bootstrap output py 187 assertequal npm run check agent loop validation command self repo checks validation command again which tests test agent loop py 291 295 testvalidationcommand already proves the point of this test is what bootstrap writes proof grep n validation command tests test agent loop py tests test bootstrap output py fix delete the named code which removes 1 line
-# rejected b6f059f08b2ee4c8f45eec3ebdebce1752e5295f tests/test_drain.py :: test necessity tests test drain py 1365 twenty four assertions pin an exact sentence of 60 or more characters the named code for example pins the whole cmd land refusal sentence including its parenthetical rewording any message under voice md fails tests that guard no behavior most of these sentences are refusals or owner facing reasons so they stay protected but only their deciding fragment needs pinning proof this ast check lists them python3 c import ast t ast parse open tests test drain py read print sorted n lineno for n in ast walk t if isinstance n ast call and getattr n func attr in assertequal assertin for a in n args 2 for c in ast walk a if isinstance c ast constant and isinstance c value str and len c value 60 it reports the named code the named code are f strings that the full check counts smallest fix at the named code assert the key fragment the test path and removes tests the status and size named the free space figure the reset time in place of the whole sentence keep each assertion that guards a refusal
-# rejected baa3573b12bdfcdd75b0dc724d6ba818f5dcfb70 tests/test_engine_only.py :: accuracy tests test engine only py 1 the test s docstring points at the engine only check section of docs gates md which says at the named code that validation runs the same check on the whole checkout engine only py 1 6 makes the same claim but the module s only caller is its own main which passes staged true and validate sh never runs it so the staged false disk read path in read engine only py 30 33 is unused and a personal file committed with no verify a local json docs stories or queue file is not caught by validation fleet name check catches only the repo name half of the check proof grep rn personal findings engine only include py include sh include json grep v tests lists only engine only py 63 staged true and docs suite checks json 9 grep n engine only scripts validate sh prints nothing smallest fix this is an owner decision with two options one is to wire personal findings root tracked files root into validate sh beside fleet name check which adds about 3 lines the other is to delete the staged parameter and the named code of engine only py and remove the whole checkout sentence from gates md 218 and engine only py 1 6 which removes about 7 lines
-# rejected 3d8017ae2079d053462fd871a1f9bd0244dca604 tests/test_install.py :: one home per concept tests test install py 458 the same uninstall patch stack claude dir trash dir unset hooks launcher remove jobs is written out three times in this slice while install has the shared run install in tests support py proof compare tests test install py 458 461 tests test install py 497 501 and tests test install automode py 107 112 grep rn unset hooks return value tests also shows tests test olivercode on path py 23 smallest fix add run uninstall claude trash extra patches beside run install in tests support py and call it from the three sites that removes about 8 lines net
-# rejected 3c1d64568ff998779fea1b0ce91762d11cdf477e tests/test_health_checks.py :: test necessity tests test health checks py 507 several tests pin whole printed sentences so a rewording that changes no behavior fails them the decisions they protect are already pinned by shorter assertions in the same tests proof tests test health checks py 507 508 520 521 525 and 549 551 assert full sentences of the memory pressure output tests test install py 432 asserts the full kept line tests test hook install health py 222 232 and 255 assert full health lines in each case the same test also asserts the figure or the fix for example the named code row order 523 524 land processes are left running and 553 no suggestion section smallest fix cut each full sentence assertion down to the figure process name and fix it carries and keep every assertion that guards leave it running olivercode ends no process and the hunter2 redaction lines saved are about 0 and the tests become reword proof
-# rejected 087fbb6f8271a27a47771cabe4203f524244d37b tests/test_intake.py :: test necessity tests test intake py 961 several slowdown tests pin whole owner lines and reader prompts word for word so a rewording that changes no behavior fails them while the figures and decisions they protect are already pinned elsewhere in the same tests proof the named code asserts the full owner line the named code asserts the full task owner line and the named code assert long prompt fragments the same tests already assert the figures and outcomes separately for example the named code story 77 then 240 now 360 the named code the slowdown flag and the named code an open story stays out of the task prompt the two no story was filed reasons at the named code also repeat the wording that test 292 the named code pins and all three come from one function file entry at scripts lib intake py 809 817 smallest fix cut each full sentence assertion down to the figures story number and fix it carries and keep the full wording of the missing errorepic and spent cap reasons only in the test at the named code lines saved are about 0 and the tests stop failing on rewording keep every assertion that guards the secret redaction at the named code and the home path and address redaction at the named code
-# rejected cbf61a359527f6cf834aa6aac85a19894dd56ccf tests/test_land.py :: over engineering and unused parts tests test land py 1 at 1 914 lines test land py is the largest test file in the slice and more than half of it tests code other than the land command its docstring names the weakening check the named code about 930 lines is a separate feature promote has its own block 1721 1910 and two classes test cmd repo 646 673 proof wc l tests test land py gives 1914 and grep n class tests test land py lists 36 classes of those testcleanrebasesontothelandingbranch calls cmd repo command clean and testworktreeaddoutsidearepo calls cmd repo command worktree grep rln command clean command worktree tests returns only test land py fix split the file in three with no change to any test tests test land weakening py takes testlandstaysinstory through testweakenedtests with their fixtures tests test promote py takes promotebase and testpromote and tests test promote upgrade py 19 then imports promotebase from it the two cmd repo classes move to a cmd repo test file
-# rejected cbf61a359527f6cf834aa6aac85a19894dd56ccf tests/test_land.py :: test necessity tests test land py 1792 test promote fast forwards and labels checks that the ci read records no write by counting gh writes json testlandingwritesarecounted test a read records nothing 1661 1664 already proves this directly on cmd land ci refusal and 1655 1659 proves that a label write is recorded proof sed n 1655 1664p tests test land py sed n 1792p tests test land py if ci refusal is mutated to record a write the named code fails fix delete the named code which removes 1 line the kept test is testlandingwritesarecounted test a read records nothing
-# rejected b84f979536c291831d08d991703c4ad80c5efef0 tests/test_leak_scan.py :: test necessity tests test leak scan py 75 test this repo has no hit in a tracked file scans the repo s own tracked files for owner identifiers that repeats the pre commit gate owner id 1 which scans the same staged snapshot on every commit the test also needs a history parameter on leak scan scan that no production caller passes that parameter was added for this test alone 1716 commit 5b3ede1e proof git grep n history scripts tests returns only the definition scripts qa leak scan py 61 and the test s own call tests test leak scan py 79 grep n search snapshot staged content core hooks gates owner identifiers sh shows the gate reads every staged file smallest fix delete the test the named code lines the history parameter and its early return scripts qa leak scan py 61 63 71 72 about 3 lines and the now unused mock import the named code
-# rejected 217b312ad0d43403d805f251d94b634670642181 tests/test_limits.py :: test necessity tests test limits py 80 test the limits file holds exactly these keys reads docs limits json and compares its key names to a hard coded set so it tests a document code that reads the keys is covered elsewhere state limits in tests test health checks py 916 917 and check state with statelogbytes in tests test maintain py 1208 adding a key fails the test while removing a key the code needs would be caught by those code tests anyway proof sed n 77 82p tests test limits py git grep n stateentries tests test health checks py smallest fix delete the testnorepo class the named code lines
-# rejected 5c3f1f3392e1533f942e09b0914fd14ca84bbf02 tests/test_maintain.py :: accuracy tests test maintain py 1 at 1 553 lines with 112 tests this file is almost four times the 400 line ceiling it covers at least four separate subjects maintain steps repo repair the state folder and the temp sweep proof wc l tests test maintain py smallest fix split by subject move the repo repair classes reporepaircase testreporepair testsetuprepair testhookrepair testheldpull the named code about 536 lines to tests test repo repair py move teststatefolder testrunfolders and testtempsweep the named code about 380 lines to tests test maintain state py
-# rejected 4c42518e201d0bc1ea4753c6491134b649b0e213 tests/test_policy.py :: leftovers tests test policy py 253 test three gate failures do not stop a commit 1275 guards a removed behavior policy evaluate bash no longer reads the failure log at all so no mutation of the current policy code can make this test fail proof grep n failure log failure log scripts lib policy py shows only the named code which writes the log no code path in evaluate bash reads it fix delete the named code 7 lines the replacement is 1275 which removed the asking mechanism
-# rejected 17ed5a901b94715cc0adc84737a4e96a1489d555 tests/test_owner_queue.py :: one home per concept tests test owner queue py 76 testhooksownerline test one line names every differing worktree and replaces the per worktree lines and test maintain report py testownerlines test a stale worktree is reported once under the hooks step the named code cover one behavior in two files one maintain hooks line names every stale worktree and the earlier lines close with gone reason proof compare test owner queue py the named code with test maintain report py the named code both seed earlier lines run the hooks step assert a single open line containing the paths and olivercode worktree fix and assert the done reason fix keep the test owner queue version which also covers the answered and new worktree cases and delete test maintain report py the named code apart from the log count assertion at the named code move that assertion into the kept test the saving is about 8 lines
-# rejected 63315ee73f7ac1024b9925728ffc2f741c69ae20 tests/test_placement.py :: accuracy tests test placement py 1 the docstring says the module tests scripts hooks placement guard py and the place and clean commands but it calls neither cmd repo command place nor command clean and it runs the guard only through pretool guard py proof grep n command place command clean placement guard tests test placement py matches only the named code grep rln command place command clean tests gives tests test land py fix change it to tests for scripts lib placement py and its refusals through the pretool guard
-# rejected 44806ecee1260a871846b01edef22dbba18f109c tests/test_maintain_report.py :: one home per concept tests test maintain report py 283 testtidy test a closed story whose commits are on the engine branch is reclaimed calls only placement reclaim while test placement py 223 test the daily tidy keeps the engine worktree and asks nothing about it calls only maintain check tidy each test sits in the other code s module proof test maintain report py 300 calls placement reclaim self cfg and test placement py 226 calls maintain check tidy grep rn reclaim tests matches only test maintain report py fix swap the two tests between modules no lines are saved but each module then tests its own code
-# rejected eec1195d6ebb4a315096173d26c931cf837b11dc tests/test_settle_stopped.py :: test necessity tests test settle stopped py 178 the named code check that certain words appear in the prompt constants check brief and judge brief they run no code so they fail only when someone rewords a prompt and they pass whatever the code does with the reply proof sed n 178 180p tests test settle stopped py shows only assertin settle stopped check brief and assertin settle stopped judge brief the refusal is already proved by the named code which run settle with a category spending reply fix delete the named code 3 lines
-# rejected d26f0d14d04e1f326a5ab9b2a1cf00c9cd94e0f4 tests/test_repo_hooks_path.py :: test necessity tests test repo hooks path py 60 test the deploy issue says rollback failed when the rollback fails greps a workflow template for two strings and runs nothing it catches no behavior change only an edit to those two lines proof the named code are read text followed by two assertin calls on core templates deploy deploy yml tmpl running grep rn deploy yml tmpl tests finds no other test so no test runs the template fix delete the named code 4 lines and drop and the deploy rollback issue from the docstring at the named code
+# run 2026-12-08 findings 232 files 329
 # rejected b76eb3cb3cad02a1eb95b2f340802a0b158aa184 tests/test_remote_branches.py :: accuracy tests test remote branches py 1 the docstring says the tests cover clean apply but no test runs the clean command every test calls placement remote branches or placement open pr directly proof grep n command clean cmd repo clean tests test remote branches py matches only the named code fix change the named code to remote branches 657 placement remote branches deletes the merged origin branches with apply and keeps the rest
-# rejected a44adbcc29631c42437e1821cce5d9d2ea9ebc63 tests/test_user_state_survives_update.py :: one home per concept tests test user state survives update py 91 test no tracked config holds a user value reads every tracked json and jsonl file looking for users or home paths that is a test reading documents to repeat the pii gate because core templates project pre commit 305 already refuses a macos home path in every staged file and githooks pre commit links to that hook proof ls la githooks and grep n users core templates project pre commit fix delete the named code which removes 5 lines the named code still check that the example files are placeholders which backlog setup py 112 depends on
-# rejected d990ae90415cc769d352f2d0f4cba29917e66b68 tests/test_validate_gates.py :: accuracy tests test validate gates py 104 test validate sh lists each gate once and runs one by name asserts the literal source line gates precommit fleet bloat quality refs docs limits smoke reordering or adding a gate fails the test yet a gate listed twice somewhere else passes it so the name promises a check the test does not make only its second half gate nonesuch exiting with 2 runs code proof grep rn gates scripts tests fix delete the named code and rename the test to test an unknown gate name exits 2 which removes 2 lines
-# rejected 8f3eedd8fe18999b80301599101f26a45793dd01 tests/test_validated_push.py :: test necessity tests test validated push py 190 test validate sh records only at the end of a full run reads scripts validate sh as text and asserts a substring count a regex and an index order none of it runs the script a failed gate already stops the record because set euo pipefail validate sh 6 exits before the named code the snapshot before gates rule that this test orders is proved by running code in test an edit during a run leaves the stamp on the tree that started the named code proof sed n 6p 157 164p scripts validate sh fix delete the named code which removes 5 lines or replace them with one run of validate sh gate through a failing fake gate that asserts no row was written to validated jsonl
-# rejected 38ac33f716ce35577a1d5d700c1536be812e500a tests/test_update_keeps_local_learning.py :: one home per concept tests test update keeps local learning py 15 this module defines its own env identity its own git and write and three other modules import those helpers test update rewritten remote py 10 test update runs install py 9 test user state survives update py 11 that makes a second copy of support git tests support py 115 and the only difference is that it returns stdout strip tests test validated push py 21 identity is a third copy of the same author identity although scratch repo identity true support py 143 145 already sets one because env is computed once at import it also freezes os environ as it stood when the first importer loaded proof grep rn git author email t example com tests returns 3 lines in 2 files and grep rn from test update keeps local learning import tests returns 3 importers fix create the origin and seed with scratch repo make the local git a one line support git stdout strip and drop env and identity which removes about 8 lines
-# rejected 91606569bb94d6f37881476da1fccd5bb87db117 tests/test_update_runs_install.py :: test necessity tests test update runs install py 33 test a pull is followed by install hook sync in new processes asserts the exit codes for a failed pull and a failed install updateleavesarow test each later failure names its step and the first one wins the named code asserts the same codes on a real checkout the first test adds only one fact sync hooks still runs after install fails proof compare the rows on the named code with the rows on the named code fix have run stubbed record the names it stubs assert pull install sync hooks in its install row and delete the named code that removes about 17 lines including the stubs of problem and gitfiles out that only this test uses
-# rejected 49090f34187e28b2a123b871fee5ad891882a4e2 scripts/validate.sh :: cost in use scripts validate sh 1 fleet check time reported the repo validation failed after 120 6 seconds at a load of 18 3 on 8 cores with the precommit gate taking 41 seconds check whether validate fails under load from a timeout rather than a defect and whether its runtime fits the gate budget in docs gates md
+# rejected 61439087d421bb426221799d529a32bd505c263a scripts/lib/cmd_dispatch.py :: review lane rule at cmd dispatch py 76 77 copies run loop 769 one helper would serve both
+# rejected d649bef42fb7baaabb7280aefd93563ec84c447a scripts/lib/agent_loop.py :: agent loop py at 805 lines should split by moving run log i o lines 524 675 to its own module
+# rejected 10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py :: command update oc root parameter is passed by no caller
+# rejected 963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py :: stop builders has one caller and no test so it can be inlined
+# rejected 10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py :: has queue block reads validate sh up to three times per repo in one sync
+# rejected 963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py :: cmd drain py at 719 lines should split with its command line half moving to its own module
+# rejected 80ad3a74768bb5ddda4bcba4ea39c7e4511557c0 scripts/lib/cmd_headsdown.py :: cmd headsdown py at 624 lines should split with the run loop separated from start stop and follow
+# rejected 676c67cc9f9b403ae31ff2ecf1d110a81ec34a31 scripts/lib/cmd_land.py :: say flush parameter is unused and can be dropped
+# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: split cmd install py into install converge and uninstall modules under 600 lines
+# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: trash dir can be inlined
+# rejected e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py :: run log and kept lines differ and run log skips backups history
+# rejected e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py :: repo claims is a one line filter with one caller to inline
+# rejected 0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py :: record has one caller to inline
+# rejected 0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py :: largest files lines are built on the passing path and discarded
+# rejected 1992b4d7e44b24bde015f491bc10b3213cac1c3b scripts/lib/gh_budget.py :: rate limit and fetch rates are one caller wrappers to inline
+# rejected e25cc255aa83a2e9db92491cab09909c5c98c161 scripts/lib/launchd.py :: launchctl bootout and bootstrap have no timeout so a hang stalls install
+# rejected b78df2c53d928606d02bc66d1153ad8d86bc0c6f scripts/lib/repo_gates.py :: docstring says shipped hook runs in maintenance but bootstrap is its only caller
+# rejected 056c4825dd6781a39202df30f064472cc116e60d scripts/lib/repo_state.py :: leftover comment describes an old deleted cache entry
+# rejected b3b7494eb64f790dec2cb5fac1f64eeb4ee932f0 scripts/lib/policy.py :: split policy py into a download guard and a shell word reader
+# rejected af6a30d7ef6e96522519419e4ac38277b8bf0e3e scripts/hooks/gh_guard.py :: gh guard rebuilds policy normalize fd stripping inline
+# rejected 85993feb073aca88c1c2f7eadc9caa11ebcf1255 scripts/lib/session_reap.py :: session reap reaps nothing so the module name no longer fits
+# rejected 23528ebbfc8f133552ae29c788c4bb13652fb784 skills/audit/scripts/done_check.py :: per epic open story gh call repeats backlog s open issue check
+# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: drop the manual verdict file and plain report flow
+# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: split story filing out of findings py
+# rejected a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py :: join and run lines have one caller each and can be inlined
+# rejected 707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py :: status drift is left over from cmd boardsweep and has one caller inline it
+# rejected cbefe4381390c38732f4a9b1c6f7482428539f6c skills/backlog/scripts/check_kanban_baseline.py :: by name is one caller inline it
+# rejected 707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py :: closed as not planned is one caller inline it
+# rejected 75ffb9f735385a6ac6807efe9a6b91769f2ec3cd skills/backlog/scripts/check_story_format.py :: b12 s1 coverage line and fit line duplicate the text regexes rejected the swap changes which bodies pass
+# rejected e2a15dcf81162bbc707dc83e8907901a495c1f6b skills/backlog/scripts/test_board_hygiene.py :: b12 s5 importisolation subprocess tests can go rejected they guard first use in a repo without docs backlog config json
+# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 r8 stage start set with no cleanup leaks between tests rejected every testloop test uses s1 and no test reads the stale value
+# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 s2 run log row parsing copied seven times needs one helper rejected each line has its own filter and a helper saves nothing
+# rejected 9af36352e586a09d125ad981314e9a205cf09869 skills/backlog/scripts/test_log_action.py :: b13 s3 hand built runner repeats recorder and builder args repeats args rejected recorder would need two options and builder args differs on purpose
+# rejected 032d9c1aeb41f8d4c18ba89a2dca7886c9deca36 skills/backlog/scripts/test_story_format.py :: b13 s4 five fixture only tests become one table rejected they assert in four shapes
+# rejected 184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py :: b13 s5 test agent loop py should split into three files rejected a split saves no lines and no gate asks for it
+# rejected a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py :: b14 r2 project url assertion unrelated to the workflow steps test rejected the test name promises the board url
+# rejected a3b429f1322cc408b4ae23a0a4675d763e6b564f tests/test_claude_hooks.py :: b14 r5 hard coded tuning values break on retune rejected the lenses name no tuning value rule and the assert is a precondition
+# rejected 5e3ec1d2694e59cb670b42bcac33842a6895a69c tests/test_cmd_health.py :: b14 s5 exact health summary sentence rejected the test is named for that wording
+# rejected a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py :: b14 s7 split test backlog setup py and move fakegithub to a helper rejected no gate asks and the helper would have one consumer
+# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 r3 test drain docstring wrong since it tests drain io units rejected every cited block is part of a drain run test
+# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 r4 parallel 3 capacity assertion repeats test drain io rejected it runs with other repos building and catches a mutation the other cannot
+# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 s1 split test drain py into several files rejected no gate asks the runner already splits by timing and net lines are zero
+# rejected 23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py :: b15 s3 r4 and r5 remove two assertion lines rejected restates r4 and r5
+# rejected c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py :: b16 s1 full refusal wording repeats test land rejected it pins drain io s composition and a sentence test land never asserts
+# rejected 3ede4fb69aae265c184024f8c322d64b27348198 tests/test_gh_budget.py :: b16 s3 send fewer writes assert repeats another branch rejected it is the only test of the lane less hour cap
+# rejected c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py :: b16 s6 split test drain io py and test gh budget py rejected no gate asks and 2485 already re points test gh budget py
+# rejected 477842298597bd7878c1e047b81aa99305de6b38 tests/test_hook_install_health.py :: b17 s1 session note half repeats test claude hooks rejected it proves the note on a repo set up by the shipped installer
+# rejected a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py :: b17 s2 split test health checks py per health module rejected no gate asks and it collides with 2481 and 2467
+# rejected a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py :: b17 s3 patch the module under test after the split rejected framed on the rejected split and 2481 rewrites those patches
+# rejected 27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py :: b17 s4 inline hold end rejected saves one line and is a style preference
+# rejected 27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py :: b17 s5 split test headsdown py waiting classes rejected no gate asks and the rest stays over 400 lines
+# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: b18 s1 claude dir install test duplicates the claude as file test rejected it holds run log row assertions the other lacks
+# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: b18 s2 broken settings install test duplicates another rejected only it asserts the settings file stays unchanged on install
+# rejected a9d17d5753485ba09ead1743a641b18092dff566 tests/test_owner_queue.py :: the 40 word step cutoff in cmd owner is untested by mutation a 41 word case already fails 41
+# rejected 882e23ac716ab58248940cfb97f5a699c4bbfb7f tests/test_maintain_report.py :: the drift test name misstates what it asserts the text comes from main checkout drift as named
+# rejected ee08908ebb75907be049879d430f0fdefbb77445 tests/test_maintain.py :: repo repair tests should move to their own test file no gate asks for it and its home is test maintain py
+# rejected e92d09197b801536a71444d2e6d125a06775cdde tests/test_run_lock.py :: the 30 minute stall limit is untested near its edge the asserted minute count in the message pins the constant
+# rejected a1de6eae978bffa1dbbe3cfeae4caebba197afbd tests/test_policy.py :: five policy tests can merge into one verdict table the merge grows the file and loses the rule names
+# rejected 94d1692c12d2cb16aaced0d6d652c5423ab9ba15 tests/test_status.py :: the slowdown test name says doubles but the series triples the asserted behavior is what the name states
+# rejected edab9131d665a9f816bd8e36d3a9fcbfc842f128 tests/test_smoke_gate_runs_skill_tests.py :: passing duplicates the string in test validate gates py an import saves no line
+# rejected f75129d51f67b297e28a579355c112e212f56d13 tests/test_validate_gates.py :: the literal gates source line assertion can be deleted it is the only check that the parallel run lists every gate
+# rejected 9c2eb7985c1f994a7afc73c1c12f43fde9c14ed2 tests/test_wip.py :: the restore test name says time but no time is asserted the name over claims it omits nothing asserted
+# rejected c505332a9a90ce21c352033e30257c73f2a996f1 tests/test_validated_push.py :: inline the one caller oc checkout helper its docstring would return as a comment
+# rejected 0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py :: removed jobs duplicates checkout job labels and can go an upgrade from stable or another checkout path still leaves those plists
+# rejected 9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py :: automemoryoff and autocompactwindow share one setup the setups differ in environment and patches
 eb8c6845bed537c212648697dd58f92895880a55 .claude/skills/olivercode-adoption
 6d4968bec5fba8de84675a88387ceb349a7fc987 .githooks/commit-msg
 657ee545cdec74ef328f3ff7cbd94bb01bbb8fb5 .githooks/pre-commit
 a53fc1056249460973604624447acd5ff6b49e78 .githooks/pre-push
 02190adca69c9453214231e624ab92b57aa51319 .github/workflows/framework-ci.yml
-5f9fe42f2752e91d3c3cf2af246c513100f9d6d1 .gitignore
+0926098a17a9e8f95d803322abe2f1bb2a74a31b .gitignore
 d114deadf10b25e2535dabf01f4792bac8a641f5 .olivercode/policy.json
 241b6e16d22023df9bf57ca072a373dc29c1c2f5 CHANGELOG.md
 fc9e5a8348217628db60fabafec7a478c44ce6ac CLAUDE.md
 0e513eaf6c590bdaddaafe6b0d551bedd4acff47 LICENSE
-01c93729b2d6dce3edd530eee60efd1142d204da README.md
+9aad7ad67aeaf5a756a3f9b5f05da92156820fc8 README.md
 227cea215648b1af34a87c9acf5b707fe02d2072 VERSION
 076cc75a811303a2d3a2ddb857f29f2c34a367cb core/hooks/failure-log.sh
 65a193c7bac9be80f6ac23c389137357f9cfd8e0 core/hooks/gates/archive-files.sh
@@ -69,7 +90,7 @@ a742493282ae42a1d5d9593d635a22b89fc5e88d core/hooks/gates/pii.sh
 76ef9795b44d92c6ea95b5ea532d4702748c8527 core/hooks/header.sh
 33846aaf68f1c0f14eb057d7be10b2ad5446493e core/hooks/pii-rows.sh
 2737ad852e013d1c90340a9768e26c0628a500fe core/hooks/pre-push.sh
-eeb34f1cef76015534ef38080d710acbed4f39fc core/hooks/secret-patterns.sh
+6388296d25717a59b4b9d55db1c3141b8511130f core/hooks/secret-patterns.sh
 ea6c83dcbea5c8838d3d2312f3e174092eb569b5 core/templates/deploy/deploy.yml.tmpl
 56d3f3e6a66375747f5762b80e5fc83447173cce core/templates/project/.env.example
 e7ae1dbacf0691dba9569f61b8aedb614018f87a core/templates/project/.gitignore
@@ -77,168 +98,175 @@ e7ae1dbacf0691dba9569f61b8aedb614018f87a core/templates/project/.gitignore
 d6f9491a68fddc2453a6e3a7d9d5705ed027387e core/templates/project/CLAUDE.md
 76295ba4e8c2dace29eb788abc91ca1b7993c22d core/templates/project/QUALITY_BASELINE.md
 ddc8c6dd066f58002e66420e12270f74d9ae0d95 core/templates/project/docs/IDENTIFIER-GATE.json
-765871fa05299623b9561e91bee5dd0c279138fa core/templates/project/docs/repo-structure-contract.md
+d0bf64b8299e39d40b34cc51f8ba18dd8b924724 core/templates/project/docs/repo-structure-contract.md
 1bf7ed7bd36b543286bdfc67f73a216e3ea272aa core/templates/project/scripts/check-structure-contract.mjs
-ac4d860bec598a0b23547032bd12217b4f82adb0 core/templates/project/scripts/docs_check.py
+e6edad55240ffaae1f1a43b0d5ebe7903c559d51 core/templates/project/scripts/docs_check.py
 b92d9307e97b7285520c6d995a8e01a9447fbc0e core/templates/project/scripts/validate.sh
-9be8e2ba239950f6d18495d727c6701a499dd6a2 docs/AUDIT-ACCEPTED.md
-aa0e9fa9b68a025613d6a535c1ce784102d42bae docs/AUDIT-FINDINGS.json
-fbf9e95bac13cad63ed9e519c06e05c75d2cf599 docs/BACKLOG.md
-1d0bb2d5592c9df8695c539bb1b74655843420fe docs/CONTRACT.md
+a0e7cbddb96c80435236dbb572ad174030d53c22 docs/AUDIT-ACCEPTED.md
+ae099fe3204c8f0b1fe3e58474449fbf5f99acfd docs/BACKLOG.md
+04264cc8ebb7664fb302dfb50131bd6f5acaae6c docs/CONTRACT.md
 7e1cf09ff16ef52b5d041820d820e4744e571259 docs/DESIGN.md
-450245b385d5fa9c0696abefd19c4c3af57e6bde docs/GATES.md
+d97088142ccbd9fbdcc8a699e0b298f5410deca3 docs/GATES.md
 c7179e666ae3b3ccb67b62f82c39891d20f70eeb docs/IDENTIFIER-GATE.json
-b4dd4def98e0794681c18b319eada82a9182ad28 docs/LIMITS.json
-a76b4971cadeb5028e68f309cdf3c0521025233d docs/PII-GATE.json
-fe73dc8c913de729dd51949f46d4040717abeaa7 docs/REFERENCE.md
-dabc1bdd3a1b754759bb4fc281beabd8af73a376 docs/RELEASE-NOTES.md
-0db1482f85607c4a25186e051b8bc6551d1e375a docs/RULES.md
-3fda1ed5ad387a55f150ca58b2d5b00cd3f2d3cc docs/SETUP.md
+662d7838208f9a3c6d523f9e8023c430d4705241 docs/LIMITS.json
+e7f285d357a4a516079cd1b096c1d91768b37b25 docs/PII-GATE.json
+cf95f01d98efce13f550318e693534f384347cf1 docs/REFERENCE.md
+9a02b9d296670f06bbb69be43f36cd9bb365dcd6 docs/RULES.md
+d129f7f564b680752de27e841cb59caeb071bb4f docs/SETUP.md
 a27896451de2d80579d76f2846397d6bbd235a0f docs/SHARING.md
 b9d4c31d13cba78ff4b24dff1e31badbceef5dab docs/SUITE-CHECKS.json
 0bd78b4df02e0feefbeaa0f56a06d81bf4e97243 docs/SYSTEM-MAP.md
 422087802a9590756ede1eed2934bdf9d2ab81e8 docs/VERSIONING.md
 cc4692b5de012d6ed1b9551147cee9b55f720b0f docs/VOICE.md
 123c23c1fdcb44cf4b048b82074b69c23a938ffa docs/backlog-config.json
-0d644dbee061f82b7d4def12bef90b62536a6230 olivercode.local.example.json
+c11550d733a6c458758e92e97c915a8641bd574b olivercode.local.example.json
 d8b319d490930d1aef8da036fdf1b9e5069d39c5 scripts/build-hooks.py
 e6cd11e0398b82d7e5c386c4aee0f409267e8e12 scripts/first_run_check.sh
 758c17298ab6329a0c275195c5497085f66c4734 scripts/hooks/archived_guard.py
-243a18ee4413b8f60751f819467c1cb946ce3aaf scripts/hooks/commit_guard.py
-07fc9e6286eb5d5ab585ea9bf2cae2b005b4eba3 scripts/hooks/early-stop-guard.py
-fbc045307fc0fd6ed06521f3db7339f2f515c86b scripts/hooks/gh_guard.py
+4fa04499c42cdfafc685197172a6f47526753913 scripts/hooks/commit_guard.py
+faa2be715a5f877ba617de2e68ccd0aeb6167e66 scripts/hooks/early-stop-guard.py
+af6a30d7ef6e96522519419e4ac38277b8bf0e3e scripts/hooks/gh_guard.py
 5a81c89678e4ce29f36a04546274c1e54d8dc698 scripts/hooks/gh_watch.py
-7dbef3f7afe37e7299cf34b21e155f869aee6ee0 scripts/hooks/memory_guard.py
-1f60ee9597335034b3abbe86651495778c0f7a3c scripts/hooks/model_guard.py
-f059cccfc9f8b972d253b651466a3b5c2ac54240 scripts/hooks/placement_guard.py
-c1717cbb105d568aa6f6461234cd1d7888727477 scripts/hooks/policy_guard.py
-69251d803a20b99ba558ea2e14f5aafc32b7389e scripts/hooks/pretool_guard.py
-390ce54fdabda29423150936dffe2b3f035c6288 scripts/hooks/reset_guard.py
-125d27a177a2dca05bfda773757cf64bd80277d6 scripts/hooks/session_check.py
-aedafc778383d8ef0e2859e14463c17380e56d48 scripts/hooks/status_hint.py
+bd4c8df5ed611b2ae1059cb2ddddce804874cf56 scripts/hooks/memory_guard.py
+9ec4bac2ffbc58093e181a73991c8e0fde56cbe4 scripts/hooks/model_guard.py
+1ff0b3cb6810e4f274c0cf3c83921940439cae46 scripts/hooks/placement_guard.py
+d7cfd73fe41b687ae819db3dad51dca9329f9af2 scripts/hooks/policy_guard.py
+302fb963de35be8a72eba1f15c2352bdb7f67512 scripts/hooks/pretool_guard.py
+2943da0eaf861b46be6bc714d639e2b3bbaecd96 scripts/hooks/reset_guard.py
+be420891bca986ebbe726c2834d2ee8df24bead1 scripts/hooks/session_check.py
+e7619bcf858403944cdf876a61044e3b0030bd38 scripts/hooks/status_hint.py
 8008a9e01aecf5645c75f6ae1e35f7513b71a668 scripts/hooks/watch_guard.py
 033c235ee40aa47984362a4e6624795cacf03a2c scripts/hooks/wip_save.py
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 scripts/lib/__init__.py
-9cd59861ada4336628cbaff26a524f7535b478e6 scripts/lib/agent_loop.py
-cab513391ef2f4fe8ba71aa367a45ae08b728b40 scripts/lib/backlog_setup.py
+d649bef42fb7baaabb7280aefd93563ec84c447a scripts/lib/agent_loop.py
+7a995f5c6d9824c98de666481b5f84be39da439e scripts/lib/backlog_setup.py
 aa54ff5f2e7c739ce275904a4f2e623e4a4c8eed scripts/lib/board_api.py
 34ff082237793a6f4b6c142ea527ba37dba7f950 scripts/lib/board_mirror.py
-77ef058a0d6591c27403083d3d7cb5636add843c scripts/lib/claude_settings.py
-4726ec3701ba72a6576f30bf6a91332fea83eac0 scripts/lib/cli.py
+06198ba903f0c6d87f42ba786a3a846289dd3646 scripts/lib/bug_intake.py
+ce2bc6a2f92992d3ecc565cc78d3e645c31fe612 scripts/lib/bug_speed.py
+4bae35984e4049652a7553d075dfcacecea716a2 scripts/lib/claude_settings.py
+992ba7784f2634bf01b800763e2161072eea37eb scripts/lib/cli.py
 9acd95546dda5f9ceffde33b4713b72c4961ad85 scripts/lib/cmd_commit_check.py
-0784e59aa4b7a501165a44232d7198de064ff9ae scripts/lib/cmd_dispatch.py
-eb3d47a95b788942e56a24ca7629cda4ead33a81 scripts/lib/cmd_drain.py
-23b2256ffc758519fa50dbd1c0000192d3a2c277 scripts/lib/cmd_fleet.py
+61439087d421bb426221799d529a32bd505c263a scripts/lib/cmd_dispatch.py
+963a570b59f00b948c42ec7f2e2cd2ec33a5871d scripts/lib/cmd_drain.py
+10ce76242937a2db7be12cadf84541daee87e294 scripts/lib/cmd_fleet.py
 7791770f9fe6a8f187e251ea58aa3f0e1020f150 scripts/lib/cmd_ghreplay.py
-68ba8109b54b5725de63e152c815dd3c1b71c7c0 scripts/lib/cmd_guide.py
-db082c7ea8c94a1566d4ce170ea68b7868e036be scripts/lib/cmd_headsdown.py
-1297ec63e3d6ade0b618703c34333c379a1840c6 scripts/lib/cmd_health.py
-12827c6e16f1707f938d1606c7ae18725aa50360 scripts/lib/cmd_install.py
-17318c4a44df283e59aaa6782513b2cd7d00b1d9 scripts/lib/cmd_land.py
-e179f53928cf835f1300cd26ab928324067073eb scripts/lib/cmd_limits.py
-e04efba87c0307e02def0eae650d5f8ef8abb5c4 scripts/lib/cmd_owner.py
-2e13d6555a62675c35ee14e107a38d038f457300 scripts/lib/cmd_repo.py
-c893489ddf63992df2cdc8243fa10cebb42b7943 scripts/lib/cmd_status.py
-f26c91b6c7deb81bb1d9d20b66f41d89a395b253 scripts/lib/context_budget.py
+9ca1c29b73b189ad6ae6e453b5e8f2a986fd9002 scripts/lib/cmd_guide.py
+80ad3a74768bb5ddda4bcba4ea39c7e4511557c0 scripts/lib/cmd_headsdown.py
+99698f6e8aaddda9a32e3bd3655c31b1d175ca02 scripts/lib/cmd_health.py
+0665fce7ca7b420104f40e388ca0fc724e463cab scripts/lib/cmd_install.py
+676c67cc9f9b403ae31ff2ecf1d110a81ec34a31 scripts/lib/cmd_land.py
+94640d00fba69a8e503f6ad2f23c0782c4f18a00 scripts/lib/cmd_limits.py
+19fe2f36a7baef816b1545bdf56ebae9d8074a1a scripts/lib/cmd_owner.py
+83fcc3c1b13c8983af5445a9a40e87ce94656b8d scripts/lib/cmd_repo.py
+e7e3bcb97c5c55d0e392c2ae0182452a546b90c6 scripts/lib/cmd_status.py
+0c30810c39900122f97bef3c879a6be64dd6e678 scripts/lib/context_budget.py
 75707ecb3c4b7667d1920a9c69f946cae23c4e12 scripts/lib/denials.py
-ac767a8a94d871321ca6693433d8be48f97a35ad scripts/lib/engine_only.py
-210ab1f7f89d583f1c1800be665227fe2039e6d0 scripts/lib/failure_log.py
-a7907666465d2a607bdf6e51c79bb17fd3e4bbae scripts/lib/fleet_name_check.py
-5043271ccd1eb5c5dd3664a62c33d2fa84f4fd4e scripts/lib/gh_budget.py
-d513dfab20481a6edc5c2376d2df1a071547866a scripts/lib/gitfiles.py
-aa77234b3dcb5aebf4167ad812f0669533bb27e8 scripts/lib/health_checks.py
-e7a9602448a4ce72e846883dbbbb8ebc07ea69c3 scripts/lib/health_topology.py
-eceb2a469436ad9e282bd69381cf57fec08bcf31 scripts/lib/hygiene.py
-fa215770fa9f8c4cc0f711919bc1af395378e40e scripts/lib/intake.py
-a806cb11748958e16527731bc488e2fde4e4c0c1 scripts/lib/launchd.py
+84810262c5cdb0bfd3d8186fbda749293f4d25c5 scripts/lib/drain_io.py
+5d4d1b1a4ee651e3d43d2fdc4ab4939a7e079a4e scripts/lib/drain_story.py
+72d885cbf9a0283fbdbf715aafef8d94e71b8d6b scripts/lib/engine_only.py
+27285cafe26e81dcfe16cb2f92ef1aa8a2a0c794 scripts/lib/failure_log.py
+667e43a7e25f71dd5100e0f80d140bcd55bb83f8 scripts/lib/fleet_name_check.py
+1992b4d7e44b24bde015f491bc10b3213cac1c3b scripts/lib/gh_budget.py
+40bd023fb934724cf1e408e62c4ebc0b8dac3656 scripts/lib/gitfiles.py
+9ff7f4a38d7b38d4eb2487dcb8efb7173f54220c scripts/lib/health_chat.py
+e52d864be2a89b04ac7a0c58e3e347434eb35e77 scripts/lib/health_checks.py
+9b2ba9e3b1fb4e4c704442049899c5bdd578e4de scripts/lib/health_machine.py
+ead67a5a2342d92dd80ab0c4f60c1ca143c09966 scripts/lib/health_standards.py
+ff34c71b4cefb6c6b94db3b4827d1be5e838470d scripts/lib/health_topology.py
+3f1d4a62c364a6036374903b0f981f3fcd801ddd scripts/lib/hygiene.py
+2bc67b725c5d32edeb19318478452d449efe8c21 scripts/lib/intake.py
+e25cc255aa83a2e9db92491cab09909c5c98c161 scripts/lib/launchd.py
 b5cd139ca45d3df79ac6ab6372c7bab8be02331a scripts/lib/launcher.py
-3b13324296f368573b313d2a48d25b4d26b5fb30 scripts/lib/limits.py
-867fe794ece4d00e4ea37cf8455da4dab9dd07b2 scripts/lib/local_config.py
+220d6eea886e2a3be56a1ad75718e4560edb7414 scripts/lib/limits.py
+eb6bcc7ece81c585da7e9fffbad5edb1b5ad5fd6 scripts/lib/local_config.py
 984f534a90736e461bfb78b3053762dac5c13cb8 scripts/lib/main_checkout.py
-f39caadaa578157aaad2b507f686be3276e9c258 scripts/lib/maintain.py
-0b583460549877ed610b5273e7a5f2355a1ab912 scripts/lib/model.py
-d3f91d1df64d4e4c321420e31a8082f82c020fdd scripts/lib/open_issues.py
-fb8272f74ba6f563dc72917b69f7133557302035 scripts/lib/outsiders.py
-ba515c3d193074967cc2814a89bd02e07791f968 scripts/lib/placement.py
-94ec03ae909c482807ed73cdf042f8841d8cf2bd scripts/lib/policy.py
-51d91a236fe052ac4518df0c43da3c24bea2c4de scripts/lib/reference_check.py
+0356339f9ffd355b9e94094569434cee5ffc931e scripts/lib/maintain.py
+7b41a671800e2961cc7dcf9c5ccef67b58281b37 scripts/lib/model.py
+fde0ab7ad8384c779575ce048962232fb53df711 scripts/lib/open_issues.py
+da35175d8426e4a0660f446cd2015aff217eb860 scripts/lib/outsiders.py
+586cb9ae3b5ff1264ad18e94afdfc7d3d134de19 scripts/lib/placement.py
+b3b7494eb64f790dec2cb5fac1f64eeb4ee932f0 scripts/lib/policy.py
+5ba356e5eecfbb46954197e800f8e404df8d2097 scripts/lib/reference_check.py
 d9a02b9714c48ab55e150c3b5912da71d1891ff9 scripts/lib/rename_check.py
-53802ef6fe85b8fdfdb7e9146c5079b91abb0e5f scripts/lib/repo_checks.py
-87c48496f1d3f8fef133238313c93382f40071e7 scripts/lib/repo_gates.py
-6f3033816999881edccb38283bfabeed32a7a088 scripts/lib/repo_name_guard.py
-efbf30618c0e2032b1e48cb09018a635e9da8232 scripts/lib/repo_profiles.py
-bc0ab05ea3619bce9c9ce368ac6de42b52bec5e6 scripts/lib/repo_repair.py
-66af6751a30e5f41928ea34941b68c3fae4d2ac4 scripts/lib/repo_state.py
-3e8e60944f2951e2ca52f05f363894dbf0410879 scripts/lib/run_lock.py
-a4bfd9cf7cf25f42944767b4367756cdec2d0000 scripts/lib/run_scope.py
-2abd97489cb2b95bf99e36501a9e9b7c286b789b scripts/lib/schedules.py
-00ad54188f2f76741dcb15e58c73c9d8163ecd6d scripts/lib/session_reap.py
-ee80180afbb2a442eba9b15fa60e2b79c8f05c82 scripts/lib/settle_stopped.py
+379c5780139a25dd0f4c1e117e53e4c18035fed2 scripts/lib/repo_checks.py
+b78df2c53d928606d02bc66d1153ad8d86bc0c6f scripts/lib/repo_gates.py
+2732b8a7a72e7e687d2eaef15604c9351f28381a scripts/lib/repo_name_guard.py
+7f4bee6d0c2534c17d061430e0fd777249c7313b scripts/lib/repo_repair.py
+056c4825dd6781a39202df30f064472cc116e60d scripts/lib/repo_state.py
+10fe1af65b2770ab2775127597b6896da38e2c94 scripts/lib/run_lock.py
+927b4bc7023e3f6ba73736ff6161895ad3db9573 scripts/lib/run_scope.py
+ac8398ca58fe39629bd8f30507e1d38f4d78bbc0 scripts/lib/schedules.py
+85993feb073aca88c1c2f7eadc9caa11ebcf1255 scripts/lib/session_reap.py
+e638b90cef9b04a81602a61718cfbb6675734657 scripts/lib/settle_stopped.py
 9e8f0fb865e6b8085daea999b24377a28865e6c9 scripts/lib/skill_links.py
 a5508ffaf397b9edc3d38970bb4846b10e563462 scripts/lib/skills_catalog.py
-ce94df8a9fff3298146d9fc955b3f51e157b847c scripts/lib/smoke_runner.py
-4149e08e58b2affc053168d4fe66d3e9a3910104 scripts/lib/storage.py
-1503a40c22a1b709a707bbadc6a9d23b589e46f8 scripts/lib/update_state.py
-ecea5f84a60134d211a0b6879e4dcb117442a160 scripts/lib/usage_sessions.py
-7ce8ffad54e7b40bd6ecf7746fa9b856fbb81393 scripts/lib/validate_gates.py
-a07450027c23476a8166d6df8fc617cfe37c6425 scripts/lib/validated.py
-36865f97e5c8d2033574eef32558a54cc0b40d19 scripts/lib/wip.py
+6b8e01bda3f8feac9dcd371c03d62c4742de8c60 scripts/lib/slowdowns.py
+b4b035f0cd99a8bef071aa155f3c3a82ffed47fa scripts/lib/smoke_runner.py
+6ca3c7a086253d866e09c966a0b483cbcc1255b6 scripts/lib/storage.py
+35a98c10a428c4353b92e998a70287f341c98011 scripts/lib/update_state.py
+21fd4b0f7af86fbe70569af29bd2373a1f1c170e scripts/lib/usage_sessions.py
+1b9ab74efd5f0250fe1b9df29343fdb56ac61516 scripts/lib/validate_gates.py
+1bf2ce72dc466461e4d10da685fc62e9f360cf3b scripts/lib/validated.py
+643f4dab7ea696d483f7cde26f43c3ab414a4052 scripts/lib/wip.py
 11389f9e4008e0faea9db5d98261f5f9de0ee8ed scripts/olivercode
-f480057d35c938598b3ef51d5064143c42b0b7bd scripts/qa/leak_scan.py
+c09a3519cd1d0be0104363bb6b58c4c231189958 scripts/qa/leak_scan.py
 83dd840c2df04cf780fddcb800379598a0e6323d scripts/qa/probe-secret-gate.sh
-dc0920aa075008214635658601b18b7bc61ba9af scripts/qa/rehearse-install.sh
+559ce56fe291dddf611ca6bd7262f0102682a390 scripts/qa/rehearse-install.sh
 b3297040e7edbdab7e28b57aca4aed9b0ac75163 scripts/qa/rehearse-upgrade.sh
-db1ca140c44e088aac949db13c6245b098ea1136 scripts/run-tests.sh
-49090f34187e28b2a123b871fee5ad891882a4e2 scripts/validate.sh
+846dcdd7a480c29fa9f656185856beca1bbc4510 scripts/run-tests.sh
+799b412b35331baa47245c0dd84734d79887d1a0 scripts/validate.sh
 19bfb9db2d3723380622f5c8c82e8d62c13d4ebc shared/backlog-config.example.json
 cef91817a50840ab16b52c5026d521a15d374ff4 shared/kanban-baseline.json
 5536197d673df1fac7981209266271dc1549ca70 shared/project-bootstrap-manifest.json
 27a8595053c6fd75faffe273a716910167f7aa07 skills/INDEX.md
-0b2550e6764768581b970ef1cbf0d15565d269af skills/audit/SKILL.md
-5c12406ceb58cfa5c18807290da73a46765933da skills/audit/references/changes.md
-d1d55e85d682aa091cf210c299845fbd7d7b0ab2 skills/audit/references/cut.md
+777502d2af538bbe8d76498e9d9dd1d41a04b4fd skills/audit/SKILL.md
+c8ad3d5f2c09a3d12c09cc444dc7364358249c71 skills/audit/references/changes.md
+689b5811c06d8c826ec51d2997a616e5f0f323a8 skills/audit/references/cut.md
 7717c6da11d39b5be62ae9381dbf89c121ac072f skills/audit/references/docs.md
-cc6f7648b0d82615aa84eb7730bd75b3efd71c2e skills/audit/references/done.md
+8c9649182b0ec7ef93b76aa41a0c1b8695a8a851 skills/audit/references/done.md
 ecd5a8e1471bd3317f8263aefecd77eee39c91b0 skills/audit/references/frontend-ux.md
 ed3300e3f409836091d3b3f94a6d87390a2f1809 skills/audit/references/leftovers.md
-b86568cad0992baa07e28ed8c586a217a705b07e skills/audit/references/lenses.md
+ecc11b9ce256c82b0908b9067da910110222435c skills/audit/references/lenses.md
 d2ae9fdcf4fa80da99a7060be393e7762a1e93f2 skills/audit/references/plan.md
 f0d8e061779e1cdf114ce90b51110906bf9181b3 skills/audit/references/security.md
-e92e4727ad2adb662fd2a732d550f03fe78b611f skills/audit/references/skills.md
-2bd2c2e455f1e5b8f521ee06b03fac3bfe28010c skills/audit/references/system.md
-3acd0d15c01f36cc68f003f03ef39322fdc80596 skills/audit/scripts/_fleet.py
-9ad49ded10b241fcf19be208db8243a44db71d15 skills/audit/scripts/audit_ledger.py
-178d064c1c16424cc62f9e7aef4ea43b7aeab967 skills/audit/scripts/check_report.py
-e50ead7cada23661630b6b9a5690d493c225aaa2 skills/audit/scripts/check_skill_structure.py
-55fb799da5e04e3e7e14f2304a0783a697592cbf skills/audit/scripts/cut_measure.py
-31da441f0e9720ef1884a0cb8e36ba206e0295a9 skills/audit/scripts/done_check.py
-cb92b5355d9d604d5a3664145e6d62a79b2c4ef7 skills/audit/scripts/findings.py
-140c1ff244628e46a26d977cd3e6bdb77a6183a4 skills/audit/scripts/fleet_check.py
+500968c83f9526e9d22bb452c80e467f523a9b89 skills/audit/references/skills.md
+7be8fda8f538e0e408c9f16f84bec0336e84ed40 skills/audit/references/system.md
+efe88765a6065dc5012ae78d916d789078314492 skills/audit/scripts/_fleet.py
+a950df19061ec13b71b0749906d4a761b35fa1e8 skills/audit/scripts/audit_ledger.py
+2d1490f4acb6dee1a5803779ef26bff5eb77ed7b skills/audit/scripts/check_report.py
+445cdde3fb81d42067887acc9b6749fbfb195399 skills/audit/scripts/check_skill_structure.py
+7a3a6590c04aa7c85f888705f675526ba0ea4142 skills/audit/scripts/cut_measure.py
+23528ebbfc8f133552ae29c788c4bb13652fb784 skills/audit/scripts/done_check.py
+a11df12fdbd03e18040b2a8a64e204d9294d6b70 skills/audit/scripts/findings.py
+9dd70b6c1bcc0f722ba8a9e91ac947dcdf8e9a92 skills/audit/scripts/fleet_check.py
 1ec5afa9b0fca788cc71ac58a94c8b2c6efba689 skills/audit/scripts/load_guard.py
-e9c916e53dbefa70abf1f8571c810722b37e11b7 skills/audit/scripts/portability.py
+7b23c55d455a27d5a43463cdb58cc89deef80a9c skills/audit/scripts/overlap.py
+4f74fc04ca321a4dee56b5501d18ee7177119746 skills/audit/scripts/portability.py
 c5aae9e279d1f67701d0fab3da8eaf4bfec014e4 skills/audit/scripts/skill_weight.py
-de5b9eba9b8f1882a96daf2b6c6cefa60b4c925d skills/audit/scripts/sweep.py
+d586446b5ab4f00047cc3ad3a8f7ccecbcaa12be skills/audit/scripts/sweep.py
 b26d55da6555d51dd15c834c115eba73e963c6a3 skills/audit/scripts/test_audit_ledger.py
 0ca5ca80323f5f738fe9f21a5b6ea2607f2d126f skills/audit/scripts/test_check_report.py
-983e8d31713e0b54175bb3dd9cee54b676287aea skills/audit/scripts/test_check_skill_structure.py
-1c34d2a22d57514f5ab1a6525c5f6fac746e287e skills/audit/scripts/test_done_check.py
-70cc4ff8dc79151f2f15fea6d0851c0c8573bc90 skills/audit/scripts/test_findings.py
-07f5a97fbb7f41c448539689bbf4eb10ee2c204d skills/audit/scripts/test_fleet.py
-5b61a5626f6a5c698b7e9889f14e69b4121cdbcd skills/audit/scripts/test_fleet_check.py
+c5813dc2be0b228ce09f7c5abe757962c306f952 skills/audit/scripts/test_check_skill_structure.py
+4d8fc9a7af03acea4117413b986affd580b7dd33 skills/audit/scripts/test_cut_measure.py
+c68fb2ff62b2c89ab0769c559deedcb291e88346 skills/audit/scripts/test_done_check.py
+20b5d62cf21c2903867b831c4c003fec220bcaa6 skills/audit/scripts/test_findings.py
+9893743f40e95fd62c69f7d2e736b603e06ffd96 skills/audit/scripts/test_fleet.py
+43b426eac312a74b09096ddc87e3f03157067892 skills/audit/scripts/test_fleet_check.py
 4a03a85a8cba7e4dfa158bd747f7e5b2081858fd skills/audit/scripts/test_load_guard.py
-a56fe803b9ebf6aa1992fc5dfcc05fd056c323bb skills/audit/scripts/test_overlap.py
-7e3bdc860ddfa35c8fe8b2c3876aaa810913cbbe skills/audit/scripts/test_portability.py
-fd74f06d10a1f043618d232f93f96992b1398f78 skills/audit/scripts/test_sweep.py
-c5c9703e1af33cba3f45c8d2ce4414e1b7a7a210 skills/backlog/SKILL.md
-546b3fc7fb9f135b89744e5a6279d331c86fcf52 skills/backlog/references/project-fields.md
-a2615b1dfb32f5392830cddf52a535aba1d16a10 skills/backlog/references/story-template.md
+59ecde767974f26b72bfb19bf92be1efb9045a24 skills/audit/scripts/test_overlap.py
+bfa237f8c27e4edd61e1bebc1c46839deeefc169 skills/audit/scripts/test_portability.py
+4ccb6b2ce716279994de781594b9bde1d8530af9 skills/audit/scripts/test_sweep.py
+ded8d37928c728328dd996b56a0a061351d15578 skills/backlog/SKILL.md
+a80b0f1f44cf08a2c4aa7e1a5cedf758b06812b8 skills/backlog/references/project-fields.md
+095e605a2a6688613257c69057aaac5f6242c3f0 skills/backlog/references/story-template.md
 9745b7e3592364c8bd7b33cc0c9e2f35bac6424a skills/backlog/scripts/batch_project.py
 606b1b38bb6206d59b2dc86b7423d880c5f59094 skills/backlog/scripts/board_grooming.py
 42c065cd698388b2398e0e0e61923d56215b0d33 skills/backlog/scripts/board_rest.py
-5e570f117b5cc66e21e74984f04fa353418c7faf skills/backlog/scripts/check_board_hygiene.py
-268d7268befe8c3e7d40504984c288547a73ebfc skills/backlog/scripts/check_kanban_baseline.py
-1d199349b05acd2d40c0963f8a928afc59092b6c skills/backlog/scripts/check_story_format.py
-32bc914ece01a9de6e8e5971bbcb5cd2b695b4b0 skills/backlog/scripts/complete_story.py
+707da17cdc1633b9189b6e20cb008a6eefe04215 skills/backlog/scripts/check_board_hygiene.py
+cbefe4381390c38732f4a9b1c6f7482428539f6c skills/backlog/scripts/check_kanban_baseline.py
+75ffb9f735385a6ac6807efe9a6b91769f2ec3cd skills/backlog/scripts/check_story_format.py
+81216298cdca95324cf5a90dc544d69673d2cf78 skills/backlog/scripts/complete_story.py
 2e84b693e7b3c1811b1f61c5c2969664b319d054 skills/backlog/scripts/fixtures/backlog-config.json
 c9c89f16847e387de6c27850b9a44480fb4715eb skills/backlog/scripts/fixtures/board-correct.json
 13abc7122025903895a4104b4a0f11ae2b02b1fe skills/backlog/scripts/fixtures/builder-only.json
@@ -251,116 +279,121 @@ ce4b0b34ac57f984f5686deadb92665d62b3b04f skills/backlog/scripts/fixtures/story-n
 0b3bbacd70cd6f3a6a01674eb81950091b270a9f skills/backlog/scripts/fixtures/story-no-gherkin.body
 a0c30fd7a81455f60505d4200b15af029e7a6c72 skills/backlog/scripts/fixtures/story-no-sentence.body
 e502c92e61ddafe8435a57cf590e39e52135ebb0 skills/backlog/scripts/fixtures/story-scenarios.body
-72496b9b96b3715abc95ad474a8a8f536de75dd6 skills/backlog/scripts/log_action.py
-7e07c9c48bd71c84f7721d2cbc96e5d67802e07f skills/backlog/scripts/test_batch_project.py
-0d1c2212b71aa6fd8cd6044cc6ad82e3e82f457f skills/backlog/scripts/test_board_hygiene.py
+4b7ec05bb58afd92fa507e7969328c2112544f98 skills/backlog/scripts/log_action.py
+4e83c29d17f1596e1f7ac697d014b3ad6ee2abf4 skills/backlog/scripts/test_batch_project.py
+e2a15dcf81162bbc707dc83e8907901a495c1f6b skills/backlog/scripts/test_board_hygiene.py
 29527d4041a023d06b2eefd79a2989594604bcf3 skills/backlog/scripts/test_board_rest.py
-70b1f46f0a8dbf3fde80ae5e8146e4cd771dd8f5 skills/backlog/scripts/test_complete_story.py
-bf9ae904f952bdd893aa38314969eca9cd8b5a66 skills/backlog/scripts/test_kanban_baseline.py
-cde18daaee840063636c5ad704703fc9a34a905d skills/backlog/scripts/test_log_action.py
-168375a64f0763e9c913af5b8a6fa5c5655cb498 skills/backlog/scripts/test_story_format.py
+41be60eb140a51fb51a27bb0933615e2cb87237f skills/backlog/scripts/test_complete_story.py
+dbdeb8b701a295e9ccedfdc8871f6e453d09a631 skills/backlog/scripts/test_kanban_baseline.py
+9af36352e586a09d125ad981314e9a205cf09869 skills/backlog/scripts/test_log_action.py
+032d9c1aeb41f8d4c18ba89a2dca7886c9deca36 skills/backlog/scripts/test_story_format.py
 4d8c0be405707ffe05ecc0104ffb4b440335d90e skills/diagnosing-bugs/SKILL.md
 9ad0e8f81b633063cf34b54e7d50b9249458d593 skills/diagnosing-bugs/scripts/hitl_loop.sh
 6f087cc15e6c78b0c4c59a41aed485af5f28aa56 skills/diagnosing-bugs/scripts/test_hitl_loop.py
-c6ccce879922fc0570fa23290925c940eb51a69f skills/olivercode-adoption/SKILL.md
-c9e9ea2ca0b82a08a45035258598f5cfabdad7c1 skills/plan/SKILL.md
+6b7afa32fe4f2027fc26fe25271d982829c8e2fd skills/olivercode-adoption/SKILL.md
+d634a28aa482b8a3f160542abe79272ae13ab0bf skills/plan/SKILL.md
 f1d8d0d622c9a29985d15c05777ac21f6fcfc684 skills/skill-creation/SKILL.md
-164f8ccb2ac301c34de312e160dfe65faf593e81 skills/skill-creation/references/repair.md
+ec8f9408a2bd98c41f3cb59f57b123b26d397b8a skills/skill-creation/references/repair.md
+420a8c72124733f438ae22cdba9cdddc8a956da9 tests/_drain_case.py
 3a1a9b0a58bd31fbf534fdc88eced8d987e4ec4f tests/_fleet_case.py
-267deab867bdd82a9fb64e136089c10d295907e8 tests/_maintain_case.py
-34aca35693733e23a753bdd8cd3cee000e361ceb tests/_support.py
+7d78b57589ffbc5f93f3d5f990aa77fdae63b92a tests/_headsdown_case.py
+b78fa9a55d67752e9985125aac7a1780689ec0ba tests/_maintain_case.py
+a341e90b5f24d0f9e9ede578f21b2fd89f6b873d tests/_support.py
 ed4368d2c5d00e3951c4240d8fe719615a988974 tests/test_activation_links.py
-befbf928f3076849056283f673f4b533708cb197 tests/test_agent_loop.py
+184053980535afbc92b10f6b016e7dbb9fab0297 tests/test_agent_loop.py
 b361f3e457db63210cd33eae9bfd8fac7b5a9c6d tests/test_archived.py
-67812f1e4a959766d968c0d6e3275eabca45329f tests/test_backlog_setup.py
+a6026da5f966fd11db7e83d382a724f916c70697 tests/test_backlog_setup.py
 02217f2e296585d8e306b5bcaee6a7a90cb181d6 tests/test_board_mirror.py
-6271de9e86cb939adca43c9c8c5c0273dafb285b tests/test_bootstrap_output.py
-920cb613ebf865f5b6b84958887d27a208ffad92 tests/test_build_hooks.py
-b50e1bad2ab24b1e9e15a766c06d6d64785bbaf5 tests/test_claims.py
-59fd6b663a35da081595a6aaf17790327e884ba0 tests/test_claude_hooks.py
-3cafaef4e7ce4c073d2e27e5912297393dda4cad tests/test_claude_settings.py
-22c21b9d892bc5d65f9563c5342e24d9cc649de2 tests/test_clean_clone_install.py
-107717cd78948fc51ff6fb15839a0a05109f3cb7 tests/test_cmd_health.py
-ac953fcc895aa704bca931c3b214aba2520d0140 tests/test_commit_msg.py
-3f1b16689d6dbaf55d4d9044ff1ef5d478353949 tests/test_denials.py
-431608809b2d514eca07a539847da19334c21f18 tests/test_dispatch.py
-4dc3af9b010e8f5f1aa50862134641384d3e9f51 tests/test_docs_accuracy.py
-b6f059f08b2ee4c8f45eec3ebdebce1752e5295f tests/test_drain.py
-905a54dd48c86ceeee2f153937101b3cbc3dd8cc tests/test_drain_canary.py
-5d55cd828b3c6782741beb53413b2f2c74acdf0e tests/test_early_stop_guard.py
-baa3573b12bdfcdd75b0dc724d6ba818f5dcfb70 tests/test_engine_only.py
-8919d666648f753f1180872308e73a9977cd6735 tests/test_failure_log.py
-bcc75ccb02829e6b7f928b3c1895e2971cd0d71f tests/test_fleet_name_check.py
-333f1df73576804dd7cf042f52baf2318a24924b tests/test_gate_content.py
-553addc3aacfe14b0faa3ef2739cb2238b6a9c5d tests/test_gate_secrets.py
-de90655ca6b23647c24734d7c0dfa0fd00d751ca tests/test_gh_budget.py
+5b428bcff137093eb7a58d5d7c818407dae0f867 tests/test_bootstrap_output.py
+47438dd715b785260eb1d24ef8321209e1949939 tests/test_build_hooks.py
+f905fead6723c47e88c46b55f749b600ff1d2354 tests/test_claims.py
+a3b429f1322cc408b4ae23a0a4675d763e6b564f tests/test_claude_hooks.py
+928b98ad27d4f0499de945a0e8913973e8c4945c tests/test_claude_settings.py
+dba172f46cd4fc605e114bf08577451e73cf8337 tests/test_clean_clone_install.py
+5e3ec1d2694e59cb670b42bcac33842a6895a69c tests/test_cmd_health.py
+593ddd8390f0d7fe9f759e623443db631b8810bc tests/test_commit_msg.py
+4cf26cc65f2c77b2d14358655b27dedfbe59d02f tests/test_context_budget.py
+9071bc2c876dd7c841341208942ababc70b7c845 tests/test_denials.py
+dde912271acc79cf0cd1e36e8e0f8187b3ddf2fb tests/test_dispatch.py
+b07a861f07382809eade431789d34c91c7336a56 tests/test_docs_accuracy.py
+23529bb004528fd8da08b6144467c20ccfaa1096 tests/test_drain.py
+728c56ae4913d5bad31e1f3194d30e7c02b65293 tests/test_drain_canary.py
+c1de9bbfdfd6563fc4e60a62754370ce1d3b24cb tests/test_drain_io.py
+917fc2e84b998005daae9f427826f379206299a7 tests/test_drain_story.py
+fd58640ca2f6ea2caad3492a97c2717eba8e2b21 tests/test_early_stop_guard.py
+da0650fb2a863bf7882bc70dcf3af6234d977c2a tests/test_engine_only.py
+f58190b48fabeae8d0df3393ee23304f9857d32e tests/test_failure_log.py
+342d6e0917e9c0ed20260f3ace1769f080a89383 tests/test_fleet_name_check.py
+db0b81f4a6cd3d58fb0ef3a3a328a2fcb1fcdf31 tests/test_gate_content.py
+6873ce945700ff48762636b52bd57d8908cff9c8 tests/test_gate_secrets.py
+3ede4fb69aae265c184024f8c322d64b27348198 tests/test_gh_budget.py
 e4a4ee1f1e4740777fd02b1b743bd64947852b14 tests/test_gitfiles.py
-4243183dda849c146d5d3ea2c3f7fac112d32436 tests/test_guide.py
+84daeccf157031447fe85a6112385ffe69b2b132 tests/test_guide.py
 fe4895d3ae7b50afbd87282b93c27d0349da18e3 tests/test_harness_isolation.py
-a2f0ac090bea2486b9b46f2c0943ef3f1251c713 tests/test_headsdown.py
-3c1d64568ff998779fea1b0ce91762d11cdf477e tests/test_health_checks.py
-f7259aec4bdb67516846e79adb3354f18ea75acf tests/test_helper_guard.py
-092244b88190f96e64ad0dc950338d898c1ef3ae tests/test_hook_install_health.py
+27b6ea31afb4870c74b1b8bc8ce1aaf872212152 tests/test_headsdown.py
+a764679c0a4b2c0e970cd7c256ade60f135de4c6 tests/test_health_checks.py
+31728debf147556df33f991362c482083c748678 tests/test_helper_guard.py
+477842298597bd7878c1e047b81aa99305de6b38 tests/test_hook_install_health.py
 5b9ca5ac88c8b863f302924e4ac6b722492436b3 tests/test_hygiene.py
-3d8017ae2079d053462fd871a1f9bd0244dca604 tests/test_install.py
-6d6b37b232f17b27778969053607ad782149520d tests/test_install_automode.py
-087fbb6f8271a27a47771cabe4203f524244d37b tests/test_intake.py
-cbf61a359527f6cf834aa6aac85a19894dd56ccf tests/test_land.py
-4f19881507535c6207ca137fbef9a6efeb556841 tests/test_launchd_path.py
-fc07a525c60f45339dea29e955e64f70f837a46f tests/test_launcher_commands.py
-37c23a0d4185cb162b3f601c04df4b6209d0fddd tests/test_launcher_fleet_commands.py
-defa22a1a4c73336264c65668f02e76c7c40604c tests/test_launcher_sync_hooks.py
-b84f979536c291831d08d991703c4ad80c5efef0 tests/test_leak_scan.py
-217b312ad0d43403d805f251d94b634670642181 tests/test_limits.py
-825f5f3c06fb1fd15ce383a0e92e1fdf9f8d40c3 tests/test_local_config.py
-85ab2ba6e7b9a86585f035150d579a4a0d26a2ad tests/test_main_checkout.py
-5c3f1f3392e1533f942e09b0914fd14ca84bbf02 tests/test_maintain.py
-44806ecee1260a871846b01edef22dbba18f109c tests/test_maintain_report.py
+9a29e6e9e57e7d898bd47095d81ba46ec2d999b9 tests/test_install.py
+704da971ba45660e73bae550de1337ddc648fd05 tests/test_install_automode.py
+8feccc54ae4a66c2112d8d79ee68fcfd43727586 tests/test_intake.py
+a53acf8a4ef3781e7e8d64fcbb1da8372e100a5f tests/test_land.py
+2f1d50177f9f827eec811e0b2486848d8d2b81e6 tests/test_launchd_path.py
+c1edbb2a1583caff8f1b7beb10638d49d973f95d tests/test_launcher_commands.py
+63f26f1d644877efa5ad5e73858768fc1958bedd tests/test_launcher_fleet_commands.py
+3a52872cdef34faf14b365ba77b248c03e2da322 tests/test_launcher_sync_hooks.py
+51015eb0215570db7f1174a524243c5fd377aea2 tests/test_leak_scan.py
+250e48f6b1f51a93ac4439726fba376abffbb0bb tests/test_limits.py
+ae9f2c10940f26e122588a535258252c4c1ea9ac tests/test_local_config.py
+58585dc9d4b29b5075aa7285648c8d718d7d8848 tests/test_main_checkout.py
+ee08908ebb75907be049879d430f0fdefbb77445 tests/test_maintain.py
+882e23ac716ab58248940cfb97f5a699c4bbfb7f tests/test_maintain_report.py
 3c2303fccff2c5223493ae5c45e4b7124b54b0ae tests/test_maintain_synced.py
 1a30c1910828358cdc06a6c5cc26d2e13fded088 tests/test_memory_guard.py
 2cdb6b65e545a565e4de2b835e8e3a8fd6d3e532 tests/test_model.py
 8740ba34e898c083745213da64f99773d4a4ee0c tests/test_model_guard.py
 6c2a4057a89839ac066ef888024c9421e44069ab tests/test_olivercode_on_path.py
-5e761516996e2af1467cf5228fc967eb3b93c865 tests/test_open_issues.py
-7a24c57d11c8e7171951e72ee5010e6c732dac60 tests/test_outsiders.py
+62f32e76d0367fbff81e9708d3af411b18cb0fee tests/test_open_issues.py
+629256d60b0ac99dee32e62d5c60498e8d6f9dda tests/test_outsiders.py
 60d84c0509c5160efe63fa1c68aae65d769c58b3 tests/test_owner_identifiers.py
-17ed5a901b94715cc0adc84737a4e96a1489d555 tests/test_owner_queue.py
-63315ee73f7ac1024b9925728ffc2f741c69ae20 tests/test_placement.py
-4c42518e201d0bc1ea4753c6491134b649b0e213 tests/test_policy.py
+a9d17d5753485ba09ead1743a641b18092dff566 tests/test_owner_queue.py
+da196cf91f6b3c22ace2bcb4939b1024624b7d78 tests/test_placement.py
+a1de6eae978bffa1dbbe3cfeae4caebba197afbd tests/test_policy.py
 d920f223a8a1f9355ab3438520261f82631d3f18 tests/test_pre_push.py
-95fcc4ce8a0f4264789042bddba6cd6e54569ec1 tests/test_precommit_gates.py
-50c58860966d356a3c33df260d0e79ade1037c55 tests/test_pretool_guard.py
-3ec3c82c3c3d3081654b886abb25e6e495ad5c5d tests/test_private_home.py
+c8e1ad473b0e1043159758698de6ac3be5c0e3c4 tests/test_precommit_gates.py
+86930d83f6cab985cb213a7284658e01bda7bf76 tests/test_pretool_guard.py
+e8acb6caba3f06fe56340ec017f3e311a3ab3eec tests/test_private_home.py
 1d0ed51e31c55bb5d20df7ec59ea4563517db9b1 tests/test_promote_upgrade.py
-7a683ed5d2e2d9063379d8dba08cb5e772cefaa9 tests/test_reference_check.py
+428a876e2ed19600f2483c445561145b77d81d16 tests/test_reference_check.py
 b76eb3cb3cad02a1eb95b2f340802a0b158aa184 tests/test_remote_branches.py
 41010d9fd73fe6421f834b6621dd749b3a13bea7 tests/test_rename_check.py
-d26f0d14d04e1f326a5ab9b2a1cf00c9cd94e0f4 tests/test_repo_hooks_path.py
+89951988c8736079b59c9eb1170320391ae78383 tests/test_repo_hooks_path.py
 82ab3e758228d30c9e43f9998b557ebc8f991e9a tests/test_repo_name_guard.py
 558c2ef5bf81d2f69b60264e78a5aaa4b0c0b638 tests/test_reset_guard.py
-43d5f8d34d25b67b529c30e5ce18051c28b133ef tests/test_run_lock.py
-da30d027795c832b5e0cc52a09bbf20b4858aff9 tests/test_run_scope.py
+e92d09197b801536a71444d2e6d125a06775cdde tests/test_run_lock.py
+58f32eca94619603590e8ffb63ae68c213d478e8 tests/test_run_scope.py
 244c8673d80520fc392b20f6058c844a99db3721 tests/test_run_tests_snapshot.py
 258f548977f13562e8a27821c00a8aa6a4a4402f tests/test_scan_speed.py
-12bc9fd25c17ca3b880dacb07e2b5e201a1ce606 tests/test_schedules.py
+5a703deb4d4b19cdff39f275797184e4ebe333db tests/test_schedules.py
 a87793661e80678d71da4fae14e670cd0c420668 tests/test_script_paths.py
-1aa034005069990c4eeb97a30a229aa4eed992fa tests/test_session_reap.py
-eec1195d6ebb4a315096173d26c931cf837b11dc tests/test_settle_stopped.py
+ab0ba740e0c0ef06bbaf9f14ae612b2c5edb136b tests/test_session_reap.py
+f90de904ce9b84f6a09e3bd0ff0c906d91e8184a tests/test_settle_stopped.py
 3dc78882641c3775a04e62db8c49d60d89cb6676 tests/test_skill_links.py
 179e2b05860dc6b9b580a1f35b154458ffae8848 tests/test_skills_catalog.py
-3be3b3212f782fb10deda159ef97e1bd8f7034d0 tests/test_smoke_gate_runs_skill_tests.py
-0279bff57e17bb8131ddb30edd06e150d3a49026 tests/test_status.py
-1acf335faf4b796d8b31844485bd96797a06bb06 tests/test_status_hint.py
-f644e95ecab3de02bbe8c9fa6e961e18e43412d2 tests/test_storage.py
+edab9131d665a9f816bd8e36d3a9fcbfc842f128 tests/test_smoke_gate_runs_skill_tests.py
+94d1692c12d2cb16aaced0d6d652c5423ab9ba15 tests/test_status.py
+913c3b77d7c541e85f1f847b3dbf6c7348b15a50 tests/test_status_hint.py
+61051341f0465f4d17172b79fef7bf8a161adcb1 tests/test_storage.py
 e91316222bf73b0e46702e8f500f203cb984c9dd tests/test_structure_contract.py
 ac54b32fc3cbad6813ae27818e4e204a905eb621 tests/test_support_guard.py
-38ac33f716ce35577a1d5d700c1536be812e500a tests/test_update_keeps_local_learning.py
-d01a5fa7a4ebb4ead31311db1b38788fb6bdc342 tests/test_update_rewritten_remote.py
-91606569bb94d6f37881476da1fccd5bb87db117 tests/test_update_runs_install.py
+aea185364335d31b78c2682858bb0e777fd588e8 tests/test_update_keeps_local_learning.py
+040210989cb592abef54b5d9c86ad69bce16d880 tests/test_update_rewritten_remote.py
+b60ffc82577c0587e0771b6aed1d86b61da00a11 tests/test_update_runs_install.py
 7a07c10d902f92ef86a2cc5fa87f96bbc474c30f tests/test_usage_sessions.py
-a44adbcc29631c42437e1821cce5d9d2ea9ebc63 tests/test_user_state_survives_update.py
-e0960934c2b323f3469e3891b9f6787535e6d5be tests/test_validate_checks.py
-d990ae90415cc769d352f2d0f4cba29917e66b68 tests/test_validate_gates.py
-8f3eedd8fe18999b80301599101f26a45793dd01 tests/test_validated_push.py
-a6a5b6d61cdd9b796689849fff392ada8d4420a4 tests/test_voice_copies.py
-eae909aa6355ea5c76fc32f15db1115d64082103 tests/test_wip.py
+e0e986712d2cc7bf05ebfeb3092895d1f8291ff3 tests/test_user_state_survives_update.py
+1ea0185c4c896dd3bb314ff742153084e97f7c3f tests/test_validate_checks.py
+f75129d51f67b297e28a579355c112e212f56d13 tests/test_validate_gates.py
+c505332a9a90ce21c352033e30257c73f2a996f1 tests/test_validated_push.py
+891dc50d8379a911cb6464c14c24de22fd416a56 tests/test_voice_copies.py
+9c2eb7985c1f994a7afc73c1c12f43fde9c14ed2 tests/test_wip.py
