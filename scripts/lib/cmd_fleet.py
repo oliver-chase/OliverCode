@@ -1,4 +1,4 @@
-"""Launcher commands that act on OliverCode and the repos that run its hooks: backlog-setup, sync-hooks and update."""
+"""Launcher commands that act on the repos that run OliverCode's hooks: backlog-setup and sync-hooks. The update command is in update_state.py."""
 
 from __future__ import annotations
 
@@ -6,14 +6,12 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import subprocess
-import sys
 from pathlib import Path
 from typing import NamedTuple
 
 from lib import backlog_setup as _backlog_setup
-from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, update_state
+from lib import gitfiles, placement, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.cmd_repo import hand_changes, repo_visibility
@@ -228,22 +226,6 @@ def _commit_synced(name: str, repo_path: Path, before: dict, story: str, kept: t
     say(commit_changes(repo_path, changed, _message(kind, story, f"This repo now matches OliverCode's current copy of its {kind}.")))
 
 
-def _sync_one(name: str, repo_path: Path, failed: list[str], install, ok_line: str, commit: bool, story: str | None,
-              kept: tuple[str, ...] = ()) -> bool:
-    """Run one repo's install, print `ok_line` and commit the change when asked; a repo whose git config fails is reported and the rest still sync."""
-    before = _hook_snapshot(repo_path) if commit else {}
-    try:
-        install()
-        print(ok_line)
-        if commit:
-            _commit_synced(name, repo_path, before, story, kept=kept)
-        return True
-    except (OSError, subprocess.CalledProcessError) as exc:
-        print(f"  [FAIL] {name}: {exc}")
-        failed.append(name)
-        return False
-
-
 def _name_unsynced(oc_root: Path, adopted: list[Path] | None = None) -> None:
     """Name each cloned repo in an older release's fleet registry that sync-hooks does not reach, so none goes stale unseen (#1595).
 
@@ -385,25 +367,29 @@ def command_sync_hooks(oc_root: Path, commit: bool = False, story: str | None = 
             losses = [] if hooks_match else (repo_gates.hook_losses(root, templates_dir, is_private, repo_gates.HOOK_FILES)
                                              + repo_gates.stranded_hooks(root))
             losses += hand_changes(root, _incoming(oc_root, root, templates_dir, is_private))
+            if losses:
+                print("\n".join(f"  [KEPT] {name}: {loss}" for loss in losses))
+                print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
+                kept += 1
+                continue
+            line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
+            if runner == "older":
+                line += f", {RUNNER} updated"
+            if unread:
+                line += f" (public because {unread})"
+            before = _hook_snapshot(root) if commit and not read_only else {}
+            if not matches:
+                _install_hook_pair(root, templates_dir, private_repo=is_private)
+                _remove_queue_block(root)
+                _update_runner(oc_root, root)
+            print(line)
+            if commit and not read_only:
+                _commit_synced(name, root, before, story, kept=(RUNNER,) if runner == "edited" else ())
+            current += matches
+            updated += not matches
         except (OSError, subprocess.CalledProcessError) as exc:
             print(f"  [FAIL] {name}: {exc}")
             failed_repos.append(name)
-            continue
-        if losses:
-            print("\n".join(f"  [KEPT] {name}: {loss}" for loss in losses))
-            print(f"  [KEPT] {name}: nothing was written or committed in {root}. docs/GATES.md (\"Kept hooks\") says how to keep a check")
-            kept += 1
-            continue
-        line = f"  [OK] {name}: " + (f"{visibility}-variant hooks current" if hooks_match else f"{visibility}-variant hook synced, hooksPath set")
-        if runner == "older":
-            line += f", {RUNNER} updated"
-        if unread:
-            line += f" (public because {unread})"
-        install = (lambda: None) if matches else (lambda: (_install_hook_pair(root, templates_dir, private_repo=is_private),
-                                                          _remove_queue_block(root), _update_runner(oc_root, root)))
-        if _sync_one(name, root, failed_repos, install, line, commit and not read_only, story, kept=(RUNNER,) if runner == "edited" else ()):
-            current += matches
-            updated += not matches
     if repo is None:
         _name_unsynced(oc_root, adopted)
 
@@ -509,82 +495,3 @@ def repair_hooks(oc_root: Path, root: Path, plan: HookPlan, story: int, template
             _put_back(root, before, [RUNNER])
             done.append((f"{root.name}: {RUNNER} {said}, so the file is back as it was", False))
     return done
-
-
-def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
-    """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
-
-    The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
-
-    A dirty, mid-rebase or diverged checkout is refused before anything changes (update_state.py).
-
-    Install runs on every update because a pull can add a skill or a Claude Code hook,
-    and only install links those into ~/.claude; without it a second device kept the
-    files of a new skill with no link to them. Install and sync-hooks run as new
-    processes, so they use the code the pull just brought in, never the copy this
-    process loaded before it.
-
-    On a fork `origin` is the FORK, so this does not fetch upstream framework changes.
-    Pulling those is a deliberate act with real merge consequences -- a fork carries local
-    edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
-    it is documented in docs/SETUP.md ("Staying current") and not automated here.
-
-    With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
-
-    Every end writes one `update` row to the run log with the exit code, the commit before and after and, on a failure,
-    the step: checkout, pull, install or sync-hooks (#1731).
-    """
-    root = oc_root or OC_ROOT
-    before = gitfiles.out(root, "rev-parse", "HEAD").strip()
-    at = ["checkout"]  # the step in progress, or the one that failed
-    code = None  # stays None when a step raises
-    try:
-        code = _update(root, story, at)
-        return code
-    finally:
-        code = 1 if code is None else code
-        agent_loop.append_run_log({"check": "update", "code": code, **({"step": at[0]} if code else {}), "before": before,
-                                   "after": gitfiles.out(root, "rev-parse", "HEAD").strip(), "at": failure_log.stamp()})
-
-
-def _update(root: Path, story: str | None, at: list[str]) -> int:
-    """The steps of command_update. Each names itself in at[0] as it starts."""
-    stuck = update_state.problem(root)
-    detached = update_state.detached(root)  # a steady copy on the stable tag has no branch to rewrite or pull (#1611)
-    if not stuck and not detached and update_state.rewritten(root):  # origin replaced commits this checkout holds (#1032)
-        saved = update_state.realign(root)
-        if not saved:
-            print("olivercode update changed nothing: could not save the old main to a backup branch and realign.")
-            return 1
-        print(f"origin's history was rewritten. The old main is saved on branch {saved[0]}, and this checkout now matches {saved[1]}.")
-    if stuck:
-        what, fix = stuck
-        print(f"olivercode update changed nothing: {what}.")
-        print(f"Fix: {fix}")
-        return 1
-    if detached:
-        moved = update_state.move_to_stable(root)
-        if not moved:
-            print("olivercode update changed nothing: git could not check out the stable tag.")
-            print(f"Fix: git -C {shlex.quote(str(root))} checkout --detach refs/tags/stable")
-            return 1
-        old, new = moved
-        if old == new:
-            print(f"olivercode update: this checkout is already on stable {update_state.version_label(root, new)}.")
-        else:
-            print(f"olivercode update: the stable tag moved from {update_state.version_label(root, old)} "
-                  f"to {update_state.version_label(root, new)}.")
-    else:
-        at[0] = "pull"
-        pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
-        if pull_code != 0:
-            return pull_code
-    launcher = [sys.executable, str(root / "scripts" / "olivercode")]
-    at[0] = "install"
-    install_code = subprocess.run([*launcher, "install"]).returncode
-    at[0] = "sync-hooks"
-    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
-                               env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
-    if install_code:
-        at[0] = "install"  # the first failure names the row
-    return install_code or sync_code

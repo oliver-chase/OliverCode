@@ -33,7 +33,7 @@ QUEUE_BLOCK = (b"# managed:validate-queue block\n"
 VALIDATE_WITHOUT_BLOCK = VALIDATE_HEAD + VALIDATE_TAIL
 VALIDATE_WITH_BLOCK = VALIDATE_HEAD + QUEUE_BLOCK + VALIDATE_TAIL
 launcher = load_script("scripts/olivercode", "olivercode_launcher")
-from lib import cmd_fleet, local_config  # noqa: E402  (load_script put scripts/ on the path)
+from lib import cmd_fleet, local_config, update_state  # noqa: E402  (load_script put scripts/ on the path)
 
 
 class FleetCase(ScratchHome):
@@ -689,10 +689,10 @@ class TestSyncHooksAdopted(FleetCase):
     def test_update_marks_the_sync_it_starts(self):
         seen = []
         with mock.patch("lib.update_state.problem", return_value=None), mock.patch("lib.update_state.rewritten", return_value=False), \
-                mock.patch.object(cmd_fleet.agent_loop, "append_run_log"), \
-                mock.patch.object(cmd_fleet.subprocess, "run",
+                mock.patch.object(update_state.agent_loop, "append_run_log"), \
+                mock.patch.object(update_state.subprocess, "run",
                                   side_effect=lambda argv, **kw: seen.append((argv[-1], kw.get("env") or {})) or mock.Mock(returncode=0)):
-            quiet(cmd_fleet.command_update, self.oc)
+            quiet(update_state.command_update, self.oc)
         self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(cmd_fleet.FROM_UPDATE_ENV)])
 
     def test_an_update_from_an_older_release_is_known_by_its_command_line(self):

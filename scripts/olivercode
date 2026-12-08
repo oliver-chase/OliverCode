@@ -37,8 +37,9 @@ if __name__ == "__main__":
     _use_newer_python()  # before the imports below, which may not parse on an old Python
 
 from lib.cmd_fleet import (  # noqa: E402
-    command_backlog_setup, command_sync_hooks, command_update,
+    command_backlog_setup, command_sync_hooks,
 )
+from lib.update_state import command_update  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402

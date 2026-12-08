@@ -1,4 +1,4 @@
-"""The checks `olivercode update` makes before it pulls. Each refusal names the one command that fixes it.
+"""The checks `olivercode update` makes before it pulls, and the update command that runs them. Each refusal names the one command that fixes it.
 
 Only a change to a tracked file makes the checkout dirty. A per-user file the checkout keeps untracked or ignored,
 such as olivercode.local.json or docs/LESSONS.jsonl, never blocks an update unless the release adds a file at the
@@ -7,10 +7,15 @@ same path. Every fix runs without write access to origin, so a user who cannot p
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
-from lib import gitfiles
+
+from lib import agent_loop, failure_log, gitfiles
+from lib.cmd_fleet import FROM_UPDATE_ENV
+from lib.local_config import OC_ROOT
 
 LOCAL_BRANCH = "olivercode-local"
 
@@ -138,3 +143,81 @@ def problem(root: Path) -> tuple[str, str] | None:
     incoming = _lines(gitfiles.run(root, "diff", "--name-only", "HEAD", "@{u}")) if behind else set()
     return _untracked_clash(root, incoming, q)
 
+
+def command_update(oc_root: Path | None = None, story: str | None = None) -> int:
+    """Pull this checkout's tracking branch, re-run install, sync the hooks of OliverCode's private repos.
+
+    The hook sync names each adopted repo outside privateRepos whose hooks or test runner differ and writes nothing in it.
+
+    A dirty, mid-rebase or diverged checkout is refused before anything changes (`problem`).
+
+    Install runs on every update because a pull can add a skill or a Claude Code hook,
+    and only install links those into ~/.claude; without it a second device kept the
+    files of a new skill with no link to them. Install and sync-hooks run as new
+    processes, so they use the code the pull just brought in, never the copy this
+    process loaded before it.
+
+    On a fork `origin` is the FORK, so this does not fetch upstream framework changes.
+    Pulling those is a deliberate act with real merge consequences -- a fork carries local
+    edits to CLAUDE.md, contracts, and templates, which is the whole point of forking -- so
+    it is documented in docs/SETUP.md ("Staying current") and not automated here.
+
+    With `story` the hook sync commits each repo's changed hooks under that story (sync-hooks --commit).
+
+    Every end writes one `update` row to the run log with the exit code, the commit before and after and, on a failure,
+    the step: checkout, pull, install or sync-hooks (#1731).
+    """
+    root = oc_root or OC_ROOT
+    before = gitfiles.out(root, "rev-parse", "HEAD").strip()
+    at = ["checkout"]  # the step in progress, or the one that failed
+    code = None  # stays None when a step raises
+    try:
+        code = _update(root, story, at)
+        return code
+    finally:
+        code = 1 if code is None else code
+        agent_loop.append_run_log({"check": "update", "code": code, **({"step": at[0]} if code else {}), "before": before,
+                                   "after": gitfiles.out(root, "rev-parse", "HEAD").strip(), "at": failure_log.stamp()})
+
+
+def _update(root: Path, story: str | None, at: list[str]) -> int:
+    """The steps of command_update. Each names itself in at[0] as it starts."""
+    stuck = problem(root)
+    on_tag = detached(root)  # a steady copy on the stable tag has no branch to rewrite or pull (#1611)
+    if not stuck and not on_tag and rewritten(root):  # origin replaced commits this checkout holds (#1032)
+        saved = realign(root)
+        if not saved:
+            print("olivercode update changed nothing: could not save the old main to a backup branch and realign.")
+            return 1
+        print(f"origin's history was rewritten. The old main is saved on branch {saved[0]}, and this checkout now matches {saved[1]}.")
+    if stuck:
+        what, fix = stuck
+        print(f"olivercode update changed nothing: {what}.")
+        print(f"Fix: {fix}")
+        return 1
+    if on_tag:
+        moved = move_to_stable(root)
+        if not moved:
+            print("olivercode update changed nothing: git could not check out the stable tag.")
+            print(f"Fix: git -C {shlex.quote(str(root))} checkout --detach refs/tags/stable")
+            return 1
+        old, new = moved
+        if old == new:
+            print(f"olivercode update: this checkout is already on stable {version_label(root, new)}.")
+        else:
+            print(f"olivercode update: the stable tag moved from {version_label(root, old)} "
+                  f"to {version_label(root, new)}.")
+    else:
+        at[0] = "pull"
+        pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
+        if pull_code != 0:
+            return pull_code
+    launcher = [sys.executable, str(root / "scripts" / "olivercode")]
+    at[0] = "install"
+    install_code = subprocess.run([*launcher, "install"]).returncode
+    at[0] = "sync-hooks"
+    sync_code = subprocess.run([*launcher, "sync-hooks", *(["--commit", "--story", story] if story else [])],
+                               env={**os.environ, FROM_UPDATE_ENV: "1"}).returncode
+    if install_code:
+        at[0] = "install"  # the first failure names the row
+    return install_code or sync_code

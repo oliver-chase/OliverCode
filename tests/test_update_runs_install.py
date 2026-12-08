@@ -7,7 +7,7 @@ from unittest import mock
 
 from _support import quiet
 from test_update_keeps_local_learning import Checkout, git, write  # noqa: E402  (puts scripts/ on the path)
-from lib import agent_loop, cmd_fleet  # noqa: E402
+from lib import agent_loop, update_state  # noqa: E402
 
 
 class UpdateRunsInstall(unittest.TestCase):
@@ -20,9 +20,9 @@ class UpdateRunsInstall(unittest.TestCase):
     def test_install_and_sync_run_the_launcher_the_pull_updated_and_a_story_makes_the_hook_sync_commit(self):
         argvs = []
         with mock.patch("lib.update_state.problem", return_value=None), \
-                mock.patch.object(cmd_fleet.subprocess, "run",
+                mock.patch.object(update_state.subprocess, "run",
                                   side_effect=lambda argv, **kw: argvs.append(argv) or mock.Mock(returncode=0)):
-            cmd_fleet.command_update(story="848")
+            update_state.command_update(story="848")
         self.assertTrue(all(a[1].endswith("scripts/olivercode") for a in argvs[1:]), argvs)
         sync = next(a for a in argvs if "sync-hooks" in a)
         self.assertEqual(sync[-3:], ["--commit", "--story", "848"])
@@ -65,7 +65,7 @@ class UpdateLeavesARow(Checkout):
     def run_stubbed(self, codes: dict) -> tuple[int, list[str]]:
         """update with git run for real and each named command, `pull`, `install` or `sync-hooks`, ending with its code or raising it.
         Returns the exit code and the named commands run, in order."""
-        real_run, ran = cmd_fleet.subprocess.run, []
+        real_run, ran = update_state.subprocess.run, []
 
         def fake_run(argv, **kwargs):
             name = "pull" if "pull" in argv else argv[2] if argv[0] != "git" else ""
@@ -76,8 +76,8 @@ class UpdateLeavesARow(Checkout):
             if isinstance(result, BaseException):
                 raise result
             return mock.Mock(returncode=result)
-        with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-            code = quiet(cmd_fleet.command_update, self.clone)[0]
+        with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
+            code = quiet(update_state.command_update, self.clone)[0]
         return code, ran
 
     def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):

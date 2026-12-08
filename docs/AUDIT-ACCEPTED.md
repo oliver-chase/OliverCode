@@ -39,3 +39,10 @@ Accepted: one-caller skills/audit/scripts/check_skill_structure.py - the trigger
 Accepted: one-caller skills/audit/scripts/skill_weight.py - print_route_report and print_weight_table are the report printers check_skill_structure.py calls, kept beside the weight pass they print
 Accepted: one-caller skills/audit/scripts/audit_ledger.py - run_lines is the line-count step of write_ledger, kept apart so write_ledger reads as the ledger's steps
 Accepted: one-caller skills/audit/scripts/findings.py - _join and _absorb are the merge steps of cross, report_full is the report half of main, kept apart so no function grows past reading
+
+## The update move (#2469)
+
+These rows are command_update and its steps as they moved from cmd_fleet.py to update_state.py. The story keeps their signatures and bodies, and the gate reads them as new at the new file.
+Accepted: unpassed-param scripts/lib/update_state.py:147 - command_update oc_root is the root the tests pass to point at a scratch checkout; the same parameter was rejected at cmd_fleet.py (docs/AUDITED.txt, rejected 10ce762)
+Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stable-tag step of _update, kept apart so _update reads as a list of steps
+Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row

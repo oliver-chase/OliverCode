@@ -10,7 +10,7 @@ from unittest import mock
 from _support import REPO_ROOT, git as support_git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_fleet, cmd_install  # noqa: E402
+from lib import cmd_install, update_state  # noqa: E402
 
 
 def git(cwd, *args):
@@ -34,8 +34,8 @@ def run_update(clone, install=None):
         if install and argv[-1] == "install":
             install(clone)
         return mock.Mock(returncode=0)
-    with mock.patch.object(cmd_fleet.subprocess, "run", side_effect=fake_run):
-        code, out = quiet(cmd_fleet.command_update, clone)
+    with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
+        code, out = quiet(update_state.command_update, clone)
     return code, out, ran
 
 
