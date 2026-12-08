@@ -94,7 +94,8 @@ def check(root: Path, sha: str) -> int:
         print(f"{OVERRIDE}=1: pushing {sha[:12]} to main without a passing validation on record.", file=sys.stderr)
         failure_log.record("pre-push", f"unvalidated push allowed for {sha[:12]}", root.name)
         return 0
-    print(f"  BLOCKED: tree {tree[:12]} of {sha[:12]} has no passing full validation from the last 7 days.")
+    branch = gitfiles.out(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip().removeprefix("origin/") or "main"
+    print(f"  BLOCKED: tree {tree[:12]} of {sha[:12]}, pushed to the default branch {branch}, has no passing full validation from the last 7 days.")
     print("  Run `bash scripts/validate.sh` in this checkout with the commit checked out and let it finish with exit 0, then push again.")
     print(f"  To push anyway: {OVERRIDE}=1 git push ...")
     return 1

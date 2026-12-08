@@ -64,9 +64,14 @@ class ValidatedPush(unittest.TestCase):
         return result
 
     def test_a_record_for_the_tree_allows_the_push(self):
-        self.write_record(self.tree())
-        result = self.push()
-        self.assertEqual(result.returncode, 0, result.output)
+        now = datetime.now(timezone.utc)
+        for state, when in (("a record from now", now), ("a record six days old", now - timedelta(days=6))):
+            with self.subTest(state):
+                self.git("commit", "-q", "--allow-empty", "-m", state)  # gives each push a commit to send
+                (self.home / "validated.jsonl").unlink(missing_ok=True)  # the earlier row's record would pass this one
+                self.write_record(self.tree(), when)
+                result = self.push()
+                self.assertEqual(result.returncode, 0, result.output)
 
     def test_a_bad_record_refuses_with_the_how_to(self):
         tree = self.tree()
@@ -82,6 +87,7 @@ class ValidatedPush(unittest.TestCase):
                     self.write_record(**record)
                 result = self.push()
                 self.assertNotEqual(result.returncode, 0, result.output)
+                self.assertIn("has no passing full validation", result.output)
                 self.assertIn("bash scripts/validate.sh", result.output)
 
     def test_a_non_main_push_needs_no_validation_record_once_the_branch_override_is_set(self):
@@ -89,7 +95,7 @@ class ValidatedPush(unittest.TestCase):
         result = self.push("feat", ALLOW_BRANCH_PUSH="1")
         self.assertEqual(result.returncode, 0, result.output)
 
-    def test_the_override_allows_with_one_stderr_line_and_a_log_entry(self):
+    def test_the_override_warns_on_stderr_and_logs_the_push(self):
         result = self.push(OLIVERCODE_ALLOW_UNVALIDATED_PUSH="1")
         self.assertEqual(result.returncode, 0, result.output)
         self.assertIn("OLIVERCODE_ALLOW_UNVALIDATED_PUSH", result.stderr)
@@ -103,7 +109,7 @@ class ValidatedPush(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.output)
         self.assertIn("skipped", result.output)
 
-    def test_the_launcher_recorded_by_a_pass_is_found(self):
+    def test_the_gate_finds_the_launcher_a_pass_recorded(self):
         del self.env["OLIVERCODE_LAUNCHER"]
         (self.home / "launcher").write_text(str(LAUNCHER) + "\n")
         result = self.push(HOME=str(self.tmp / "emptyhome"), PATH="/usr/bin:/bin")
@@ -149,6 +155,7 @@ class ValidatedPush(unittest.TestCase):
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
         result = self.push("trunk")
         self.assertNotEqual(result.returncode, 0, result.output)
+        self.assertIn("pushed to the default branch trunk", result.output)
         self.assertIn("validate.sh", result.output)
         self.write_record(self.tree())
         self.assertEqual(self.push("trunk").returncode, 0)
