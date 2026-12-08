@@ -1,4 +1,4 @@
-"""Tests for scripts/lib/placement.py, scripts/hooks/placement_guard.py and the place and clean commands."""
+"""Tests for scripts/lib/placement.py, scripts/lib/placement_gate.py, scripts/hooks/placement_guard.py and the place and clean commands."""
 
 import json
 import os
@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, git, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_land, maintain, placement, repo_gates  # noqa: E402
+from lib import cmd_land, maintain, placement, placement_gate, repo_gates  # noqa: E402
 
 GUARD = REPO_ROOT / "scripts" / "hooks" / "pretool_guard.py"
 
@@ -251,7 +251,7 @@ class TestViolation(unittest.TestCase):
         self.cwd = self.cfg.root / "app"
 
     def check(self, line):
-        return placement.violation(shlex.split(line), self.cwd, self.cfg)
+        return placement_gate.violation(shlex.split(line), self.cwd, self.cfg)
 
     def test_a_worktree_under_the_folder_or_a_clone_into_the_root_and_other_git_pass(self):
         for command in (f"git worktree add {self.cfg.worktrees}/x -b x", f"git clone https://github.com/o/r.git {self.cfg.root}/r",
@@ -279,8 +279,8 @@ class TestViolation(unittest.TestCase):
                     (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
                     ("mv out-x.txt ~/.olivercode/work/", "", False)):
                 with self.subTest(command=command):
-                    self.assertEqual(refused, bool(placement.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
-        self.assertIn(".olivercode/work", placement.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
+                    self.assertEqual(refused, bool(placement_gate.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
+        self.assertIn(".olivercode/work", placement_gate.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))
 
 
 class TestGuardScript(unittest.TestCase):
@@ -319,9 +319,9 @@ class TestOtherDevice(unittest.TestCase):
         self.assertTrue(by_name.exists())
 
     def test_a_clone_of_another_devices_repo_is_refused(self):
-        why = placement.violation(shlex.split(f"git clone https://github.com/work-org/thing.git {self.root}/thing"), self.root, self.cfg)
+        why = placement_gate.violation(shlex.split(f"git clone https://github.com/work-org/thing.git {self.root}/thing"), self.root, self.cfg)
         self.assertIn("belongs to another device", why)
-        self.assertEqual("", placement.violation(shlex.split(f"git clone https://github.com/me/thing.git {self.root}/thing"), self.root, self.cfg))
+        self.assertEqual("", placement_gate.violation(shlex.split(f"git clone https://github.com/me/thing.git {self.root}/thing"), self.root, self.cfg))
 
     def test_a_non_github_origin_and_no_origin_both_have_no_slug(self):
         elsewhere = self.root / "elsewhere"
@@ -335,10 +335,10 @@ class TestOtherDevice(unittest.TestCase):
     def test_no_agent_creates_a_github_repo_for_a_folder_without_an_origin(self):
         bare = self.root / "bare"
         scratch_repo(bare)
-        why = placement.repo_create_violation(shlex.split("gh repo create --private --source=. --push"), bare)
+        why = placement_gate.repo_create_violation(shlex.split("gh repo create --private --source=. --push"), bare)
         self.assertIn("report the folder to the owner", why)
-        self.assertIn("report the folder", placement.repo_create_violation(shlex.split("gh repo create --source ../bare"), self.root / "x"))
+        self.assertIn("report the folder", placement_gate.repo_create_violation(shlex.split("gh repo create --source ../bare"), self.root / "x"))
         git(bare, "remote", "add", "origin", "https://github.com/me/bare.git")
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo create --source=. --push"), bare))
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo create newthing --private"), bare))
-        self.assertEqual("", placement.repo_create_violation(shlex.split("gh repo view"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo create --source=. --push"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo create newthing --private"), bare))
+        self.assertEqual("", placement_gate.repo_create_violation(shlex.split("gh repo view"), bare))

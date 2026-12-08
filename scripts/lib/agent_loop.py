@@ -52,7 +52,7 @@ VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[
 READER = "sonnet"  # the least capable model that reads a commit: no story is read by anything weaker
 RISKY_FILES = ("cmd_land.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py")  # landing, claims, gates and the loop itself
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
-RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "repo_gates", "repo_state", "gh_budget"))  # they decide what a guard allows
+RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget"))  # they decide what a guard allows
 SYSTEM = ("When you wait for a result, end your turn and never poll: every wait re-reads the whole context. Before you commit, run every test file that imports a module you changed and fix any failure. "
           "Find the test that covers a change with a `grep` of each changed function's name across the test files, and edit it to state the new behavior: add a test only when that search finds none, and name the search in your report. "
           "Run affected unittest files together, in parallel, from the repo root: "
