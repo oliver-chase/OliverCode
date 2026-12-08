@@ -318,18 +318,25 @@ def _size_pri(cur):
     return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S" if len(cur) <= 3 else "M"
 
 
-def body(epic, cur, files):
+def body(epic, cur, files, near=(), new=()):
+    """The story body. `near` holds the open stories that share a file with it, which it names and is blocked by; `new` the files it creates."""
     pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
                    f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n\n" for f in cur)
+    nums = ", ".join(f"#{n}" for n in near)
+    checked = (f"the open-story check at filing names {nums} on the same files, so this story is blocked by them" if near
+               else "the open-story check at filing finds none that covers it")
+    fit = (f"Fit: no existing file fits {', '.join(new)}, so the fix adds {'that file' if len(new) == 1 else 'those files'}." if new
+           else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
+    creates = f"Creates: {', '.join(new)}\n" if new else ""
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
-            f"Epic: #{epic}\nBlocked by: none.\nPriority: {pri}. Size: {size}. Work type: Story.\n\n"
+            f"Epic: #{epic}\nBlocked by: {nums + '.' if near else 'none.'}\nPriority: {pri}. Size: {size}. Work type: Story.\n\n"
             f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
-            f"the open-story check at filing finds none that covers it. second opinion skipped: the verifier's run is the second reading.\n\n"
-            f"Fit: extends the existing code in {', '.join(files)} and adds no file.\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
-            f"Files area: {', '.join(files)}\n")
+            f"{checked}. second opinion skipped: the verifier's run is the second reading.\n\n"
+            f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
+            f"{creates}Files area: {', '.join(files)}\n")
 
 
 def _slug(target):
@@ -349,6 +356,16 @@ def _gate(cmd, what, cwd):
     if r.returncode != 0:
         raise Refused(f"{what} refused: {(r.stdout + r.stderr).strip()}. Fix: change the story body, then run again")
     return r.stdout
+
+
+def _near(text, title, cwd):
+    """The open stories that share a file with a body, read from the format check's `MISSING Open story #N` lines, so the body
+    can name and block on them. A check that cannot run gives none here, and the gate after it reports why."""
+    try:
+        out = run([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"], cwd=cwd).stdout
+    except OSError:
+        return []
+    return sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
 
 
 def stories(path, led, session, epic, dry_run=False):
@@ -374,7 +391,11 @@ def stories(path, led, session, epic, dry_run=False):
                 title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title  # cut at a word, not mid-word
                 pri, size = _size_pri(cur)
                 text = Path(tmp) / "story.md"
-                text.write_text(body(epic, cur, files), encoding="utf-8")
+                new = [f for f in files if not (Path(led["target"]) / f).exists()]
+                text.write_text(body(epic, cur, files, new=new), encoding="utf-8")
+                near = _near(text, title, led["target"])
+                if near:
+                    text.write_text(body(epic, cur, files, near, new), encoding="utf-8")
                 _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"],
                       f"{title}: story format", led["target"])
                 _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text)], f"{title}: repo name check", led["target"])

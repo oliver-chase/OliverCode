@@ -1,6 +1,7 @@
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -9,6 +10,9 @@ from unittest import mock
 
 import check_report
 import findings
+
+sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
+import check_story_format  # noqa: E402
 
 
 def fake_run(calls, issues=()):
@@ -326,6 +330,36 @@ class Pipeline(Base):
         self.assertEqual(code, 1)
         self.assertIn("not linked to #1", out)
         self.assertNotIn("board refused", out)
+
+    def test_a_finding_on_an_open_stories_file_blocks_on_it_and_a_new_file_is_created(self):
+        (self.target / "skills").mkdir()
+        (self.target / "skills" / "a.md").write_text("# a\n")
+        self.judged("skills/a.md:1", "scripts/new.py:2")
+        open_stories = {77: {"title": "Edit a.md", "body": "Files area: skills/a.md\n"}}
+        checks, posted = [], []
+        base = fake_run([])
+
+        def run(args, cwd=None, input=None):  # the board: the real format and overlap checks on the body, and gh's open stories
+            if "check_story_format.py" in " ".join(args):
+                text = Path(args[2]).read_text(encoding="utf-8")
+                problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, title=args[4], new=True)
+                            + check_story_format.overlap_problems(text, open_stories))
+                checks.append(problems)
+                out = "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems)
+                return subprocess.CompletedProcess(args, 1 if problems else 0, out, "")
+            posted.extend(Path(a[len("body=@"):]).read_text(encoding="utf-8") for a in args if a.startswith("body=@"))
+            return base(args, cwd, input)
+
+        with mock.patch.object(findings, "run", run):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))  # the first check named the overlap
+        skill = next(b for b in posted if "Files area: skills/a.md" in b)
+        self.assertIn("Blocked by: #77.", skill)
+        self.assertIn("the open-story check at filing names #77", skill)
+        new = next(b for b in posted if "Files area: scripts/new.py" in b)
+        self.assertIn("Creates: scripts/new.py", new)
+        self.assertIn("Blocked by: none.", new)
 
     def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
