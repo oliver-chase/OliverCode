@@ -120,9 +120,13 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
     return False
 
 
-def touched_tests(wt: Path, base: str) -> list[str]:
-    """The tests/test_*.py files a diff from `base` changes, and those that import a changed .py file. Empty when the diff has no .py file.
+def validate_tests(wt: Path, base: str) -> list[str]:
+    """The test files validation runs alone for a story: the tests/test_*.py files a diff from `base` changes, and those that import a changed
+    .py file. [] so the full validation runs when the repo's validation is not scripts/validate.sh or no test is touched. A run of them
+    records no pass, so the landing still runs the full suite once.
     shortcut: an import is matched by its module name on an import line, upgrade when a test reaches code through a name it does not import."""
+    if agent_loop.validation_command(wt) != ["bash", "scripts/validate.sh"]:
+        return []
     changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", base, "HEAD").stdout.split()
     names = {Path(p).stem for p in changed if p.endswith(".py")}
     found = []
@@ -132,12 +136,6 @@ def touched_tests(wt: Path, base: str) -> list[str]:
         if rel in changed or any(re.search(rf"^\s*(?:from|import)\b.*\b{re.escape(n)}\b", text, re.M) for n in names):
             found.append(rel)
     return found
-
-
-def validate_tests(wt: Path, base: str) -> list[str]:
-    """The test files validation runs alone for a story, or [] so the full validation runs: when the repo's validation is not scripts/validate.sh,
-    or no test is touched. A run of them records no pass, so the landing still runs the full suite once."""
-    return touched_tests(wt, base) if agent_loop.validation_command(wt) == ["bash", "scripts/validate.sh"] else []
 
 
 def link_venv(main: Path, wt: Path) -> bool:
@@ -1201,9 +1199,12 @@ def command_land(argv: list[str]) -> int:
     if result != "pushed":
         print(f"No branch was pushed. The work stays in {wt}.")
         return 1
-    root, branch = _main_checkout(wt) or OC_ROOT, agent_loop.default_branch(wt)  # read before cleanup removes the worktree
+    root, branch = _main_checkout(wt), agent_loop.default_branch(wt)  # read before cleanup removes the worktree
     for line in cleanup(wt):
         print(line)
+    if root is None:
+        print("Main checkout not found, so its fast-forward is skipped.")
+        return 0
     behind, state, moved = maintain.fast_forward(root, fetch=True, branch=branch)  # the story's own repo, never OliverCode's checkout (#1012)
     if moved:
         print(f"Main checkout fast-forwarded {behind} commit(s).")

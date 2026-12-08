@@ -318,6 +318,12 @@ class TestLand(Base):
         self.assertIn("left alone: 1 commit(s) behind origin/main and edited", out)
         self.assertEqual("local edit", (self.main / "a.txt").read_text())
 
+    def test_a_landing_that_cannot_find_the_main_checkout_skips_its_fast_forward(self):
+        with mock.patch.object(cmd_land, "_main_checkout", return_value=None), mock.patch.object(cmd_land.maintain, "fast_forward") as ff:
+            out = self.landed()
+        self.assertIn("fast-forward is skipped", out)
+        ff.assert_not_called()
+
     def test_gate_progress_prints_on_the_terminal_while_the_full_output_goes_to_the_log(self):
         (self.wt / "scripts" / "validate.sh").write_text("echo \"=== validate: gate 'smoke' started ===\"\necho noisy-detail\nexit 1\n")
         git(self.wt, "commit", "-qam", "talkative validation")
@@ -484,7 +490,7 @@ class TestTouchedTests(unittest.TestCase):
         git(repo, "add", "."); git(repo, "commit", "-q", "-m", "one")
         (repo / "scripts/lib/alpha.py").write_text("x = 2\n")
         git(repo, "commit", "-qam", "two")
-        self.assertEqual(["tests/test_a.py"], cmd_land.touched_tests(repo, "HEAD~1"))
+        self.assertEqual(["tests/test_a.py"], cmd_land.validate_tests(repo, "HEAD~1"))
         self.assertEqual([], cmd_land.validate_tests(repo, "HEAD"), "a diff that touches no test falls back to the full validation")
         (repo / "scripts/validate.sh").unlink()
         self.assertEqual([], cmd_land.validate_tests(repo, "HEAD~1"), "a repo with another validation command runs it in full")
