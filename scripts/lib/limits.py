@@ -37,15 +37,10 @@ def read_limits(root: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def ceiling(root: Path) -> int | None:
-    """The number in docs/LIMITS.json, or None when the file is missing or unreadable."""
-    cap = read_limits(root).get("limit")
-    return cap if isinstance(cap, int) else None
-
-
 def check(root: Path) -> list[str]:
     """The lines to print: the count against the ceiling, with a warning when it is over, then the test line total. Nothing here fails a commit or a land."""
-    counts, cap = tracked_lines(root), ceiling(root)
+    counts, cap = tracked_lines(root), read_limits(root).get("limit")
+    cap = cap if isinstance(cap, int) else None  # the ceiling: None when the file is missing or has no number
     tests = sum(n for path, n in counts.items() if TEST_FILE.search(path))
     total, test_line = sum(counts.values()) - tests, f"Test files hold {tests} lines, which are not in that count."
     if cap is None:

@@ -349,6 +349,16 @@ class TestBranches(Base):
         self.assertEqual([p for p in maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600) if "done" in p.text], [])
         self.assertIn("done", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
+    def test_a_develop_only_repo_is_cleaned_and_a_branch_merged_into_the_engine_branch_counts(self):  # #2490
+        repo = self.make()
+        tip = git(repo, "rev-parse", "main").stdout.strip()
+        git(repo, "branch", "-M", "main", "develop")  # no main and no master: only origin/develop names the default
+        git(repo, "update-ref", "refs/remotes/origin/develop", tip)
+        self.assertIn("1 merged local branch", maintain.check_branches(self.cfg, False)[0].text)
+        git(repo, "update-ref", "refs/remotes/origin/engine", git(repo, "rev-parse", "old").stdout.strip())
+        with mock.patch.object(placement, "_default_ref", return_value="origin/engine"):
+            self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
+
 
 class TestIcloud(Base):
     def test_evicted_git_files_are_downloaded(self):

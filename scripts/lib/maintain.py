@@ -129,8 +129,8 @@ STALE_BRANCH_HOURS = 24
 
 
 def _base_ref(repo: Path) -> str | None:
-    """The ref branches are merged into: origin's main or master, else the local one."""
-    for ref in ("origin/main", "origin/master", "main", "master"):
+    """The ref branches are merged into: the repo's default branch as the drain names it, else origin's main or master, else the local one."""
+    for ref in (placement._default_ref(repo), "origin/main", "origin/master", "main", "master"):
         if gitfiles.run(repo, "rev-parse", "--verify", "--quiet", ref, timeout=60).returncode == 0:
             return ref
     return None
