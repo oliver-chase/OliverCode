@@ -99,9 +99,8 @@ def stray_copies(repo: Path, fetch=None) -> list[Copy]:
     return found
 
 
-def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> int:
-    """Delete identical copies and archive older ones. Returns how many were cleared. A newer copy stays."""
-    cleared = 0
+def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> None:
+    """Delete identical copies and archive older ones. A newer copy stays."""
     for c in copies:
         if c.verdict == "identical":
             c.path.unlink()
@@ -114,10 +113,6 @@ def clear_copies(repo: Path, archive: Path, copies: list[Copy]) -> int:
                     n += 1
                 dest = dest.with_name(f"{stem}.{n}")
             shutil.move(str(c.path), str(dest))
-        else:
-            continue
-        cleared += 1
-    return cleared
 
 
 NOSYNC = ".git.nosync"
@@ -212,8 +207,9 @@ def last_changed(repo: Path) -> dict[str, int]:
     """Commit time of each tracked path's latest change, from one `git log` pass."""
     times: dict[str, int] = {}
     stamp = 0
-    # %x00 marks each commit's header: git paths cannot hold NUL, so a path such as "@types/x.d.ts" is never read as a header
-    for line in gitfiles.out(repo, "log", "--name-only", "--format=%x00%ct", "--no-renames", timeout=60).splitlines():
+    # %x00 marks each commit's header: git paths cannot hold NUL, so a path such as "@types/x.d.ts" is never read as a header.
+    # quotepath=false lists a non-ASCII name as it is; quoted, is_file cannot open it and the check drops it (#2483)
+    for line in gitfiles.out(repo, "-c", "core.quotepath=false", "log", "--name-only", "--format=%x00%ct", "--no-renames", timeout=60).splitlines():
         if line.startswith("\0"):
             stamp = int(line[1:])
         elif line and line not in times:
@@ -265,12 +261,21 @@ def dead_weight(repo: Path, now: float) -> list[str]:
     for versions in names.values():
         for n in sorted(versions)[:-1]:
             out.append(f"{versions[n]}: replaced by {versions[max(versions)]}, recommend delete (git keeps its history) or archive")
+    old = []
     for rel in sorted(tracked):
         name = Path(rel).name
         if name.startswith(".") or name.isupper() or name.split(".")[0].isupper() or "/" not in rel:  # dotfiles, README-style names and the repo root are entry points
             continue
         if now - max(times[rel], (repo / rel).stat().st_mtime) < STALE_DAYS * 86400:
             continue
-        if not any(name.encode() in body for other, body in text.items() if other != rel):
+        old.append(rel)
+    wanted = {Path(rel).name.encode() for rel in old}
+    readers: dict[bytes, set[str]] = {}  # name -> the files whose body names it, built in one pass over the bodies
+    for other, body in text.items():
+        for name in wanted:
+            if name in body:
+                readers.setdefault(name, set()).add(other)
+    for rel in old:
+        if not readers.get(Path(rel).name.encode(), set()) - {rel}:
             out.append(f"{rel}: no reader and no edit for {STALE_DAYS} days, recommend archive")
     return out

@@ -35,6 +35,7 @@ class TestDeadWeight(Base):
         (repo / "data" / "plan_v1.md").write_text("old")
         (repo / "data" / "plan_v2.md").write_text("new")
         (repo / "data" / "orphan.txt").write_text("nobody names me")
+        (repo / "data" / "café.txt").write_text("nobody names me either")  # git quotes a non-ASCII path unless core.quotepath is off (#2483)
         (repo / "data" / "used.txt").write_text("named by main.sh")
         (repo / "data" / "csv1.py").write_text("print(1)")  # numbered modules, both named by main.sh: not versions (#2046)
         (repo / "data" / "csv2.py").write_text("print(2)")
@@ -44,7 +45,7 @@ class TestDeadWeight(Base):
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "x")
         old = time.time() - 90 * 86400
-        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "used.txt", "csv1.py", "csv2.py", "foo_v1.py", "foo_v2.py"):
+        for name in ("t.csv", "short.csv", "plan_v1.md", "plan_v2.md", "orphan.txt", "café.txt", "used.txt", "csv1.py", "csv2.py", "foo_v1.py", "foo_v2.py"):
             os.utime(repo / "data" / name, (old, old))
         return repo
 
@@ -55,6 +56,7 @@ class TestDeadWeight(Base):
         self.assertIn("data/plan_v1.md: replaced by data/plan_v2.md, recommend delete", found)
         self.assertIn("data/foo_v1.py: replaced by data/foo_v2.py, recommend delete", found)
         self.assertIn("data/orphan.txt: no reader", found)
+        self.assertIn("data/café.txt: no reader", found)
         for name in ("data/short.csv:", "data/used.txt:", "data/plan_v2.md:", "data/csv1.py:", "data/csv2.py:", "main.sh:"):
             self.assertNotIn(name, found)
         self.assertNotIn("no reader", "\n".join(hygiene.dead_weight(repo, time.time())))  # an edit under 60 days old keeps a file off the list
