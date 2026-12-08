@@ -21,9 +21,9 @@ import time
 from pathlib import Path
 
 import load_guard
-from _fleet import FLEET_ROOT, load_local, read, tracked, validation_command
+from _fleet import BACKLOG_SKILL, load_local, read, tracked, validation_command
 
-BASELINE_SCRIPT = FLEET_ROOT / "backlog" / "scripts" / "check_kanban_baseline.py"
+BASELINE_SCRIPT = BACKLOG_SKILL / "scripts" / "check_kanban_baseline.py"
 sys.path.append(str(BASELINE_SCRIPT.parent))  # the backlog checkers import each other by name, and the folder may be absent
 
 CONTRAST = re.compile(
@@ -58,8 +58,10 @@ def names_the_repo(text, repo, stripped):
     return stripped.startswith("# ") and squash(text) == squash(Path(repo).resolve().name)
 
 
-def voice_configured():
-    """True when the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
+def voice_configured(repo):
+    """True when the repo ships docs/VOICE.md, or the user has a voice file: OLIVERCODE_VOICE_FILE, `voiceFile` in olivercode.local.json, or ~/.claude/VOICE.md."""
+    if (Path(repo) / "docs" / "VOICE.md").is_file():
+        return True
     for named in (os.environ.get("OLIVERCODE_VOICE_FILE"), load_local().get("voiceFile")):
         if named and Path(named).expanduser().is_file():
             return True
@@ -150,7 +152,7 @@ def main(argv=None):
             problems += 0 if passed else 1
 
     print("== Voice")
-    configured = voice_configured()
+    configured = voice_configured(repo)
     findings = voice_findings(repo, files) if configured else []
     kinds = {}
     for rel, n, kind in findings:
