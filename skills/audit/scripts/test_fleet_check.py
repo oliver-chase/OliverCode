@@ -130,13 +130,19 @@ class Voice(unittest.TestCase):
     def test_names_the_file_and_line_of_each_violation(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp, {"docs/A.md": "# Title\n\nIt is fast, not slow, but steady.\n- ends with a period.\n- fine\n"
-                                   "\n```\nnot this, but that.\n```\n"})
+                                   "\n```\nnot this, but that.\n```\n",
+                                   "docs/T.py": "def test_reads_instead_of_writes(self):\n# reads the cache, not the disk\n"
+                                   "def test_reads_the_cache(self):\n# Reads The Cache\n"})
             code, out = run(str(repo))
             self.assertEqual(code, 1)
             self.assertIn("docs/A.md:3: contrast framing", out)
             self.assertIn("docs/A.md:4", out)
             self.assertNotIn("docs/A.md:8", out)
             self.assertNotIn("docs/A.md:5", out)
+            self.assertIn("docs/T.py:1: contrast framing", out)  # a test name with _instead_of_
+            self.assertIn("docs/T.py:2: contrast framing", out)  # a Python comment line
+            self.assertNotIn("docs/T.py:3", out)
+            self.assertNotIn("docs/T.py:4", out)  # a Python comment is not read as a Title Case heading
 
     def test_a_quoted_phrase_list_is_not_contrast_framing(self):
         # (text, lines flagged, lines not flagged): a quoted list is skipped; ", not a ...", "not X but Y" without a comma

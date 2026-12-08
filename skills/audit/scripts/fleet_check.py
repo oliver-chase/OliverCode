@@ -31,6 +31,7 @@ CONTRAST = re.compile(
     r"|,\s+not\s+(?:a|an|the|by|at|in|on|to|for|from|this|that|its|their|my|our|your)\b"
     r"|\band\s+not\s+(?:a|an|the|by|at|in|on|to|for|from|with)\b", re.I)
 QUOTED = re.compile(r'"[^"\n]*"')
+TEST_NAME = re.compile(r"^\s*def test_(?:\w*_)?(?:not|instead_of|rather_than)_")
 SMALL = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "vs", "is", "at", "by"}
 CURLY = "‘’“”"
 
@@ -69,9 +70,16 @@ def voice_configured(repo):
 
 
 def voice_findings(repo, files):
-    """(file, line, kind) for each violation in a tracked markdown file, skipping fenced code."""
+    """(file, line, kind) for each violation in a tracked markdown file, skipping fenced code, and for contrast framing
+    in a Python file's test names and comments."""
     found = []
     for rel in files:
+        if rel.endswith(".py"):
+            for n, line in enumerate(read(repo, rel).splitlines(), 1):
+                comment = line.strip().startswith("#") and CONTRAST.search(QUOTED.sub('', line))
+                if comment or TEST_NAME.search(line):
+                    found.append((rel, n, "contrast framing"))
+            continue
         if not rel.endswith(".md"):
             continue
         fenced = False
