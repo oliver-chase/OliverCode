@@ -18,24 +18,21 @@ from lib.health_standards import install_linked
 from lib.local_config import OC_ROOT
 
 
-def missing_job_lines() -> list[str]:
-    """One line per job install schedules that launchd has not loaded, with what stops without it and the command that loads it. Nothing is
-    checked off macOS, for a relocated HOME or where install has not linked this checkout, since install loads no job there (#1597)."""
+def job_lines() -> tuple[list[str], list[str]]:
+    """(missing, removed): one line per job install schedules that launchd has not loaded, with what stops without it and the command
+    that loads it (#1597), and one per job the user removed with its unschedule command, with the command that turns it back on. A
+    removed job is not a failure, so health prints that line and nothing else for it (#1609). Nothing is checked off macOS, for a
+    relocated HOME or where install has not linked this checkout, since install loads no job there."""
     from lib.cmd_install import install_jobs, real_home
+    missing, removed = [], []
     if not (real_home() and install_linked(OC_ROOT)):
-        return []
-    return [f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`"
-            for job in install_jobs() if not launchd.is_removed(job.module.LABEL) and not launchd.loaded(job.module.LABEL)]
-
-
-def removed_job_lines() -> list[str]:
-    """One line per job the user removed with its unschedule command, with the command that turns it back on. A removed job is not a
-    failure, so health prints this line and nothing else for it (#1609)."""
-    from lib.cmd_install import install_jobs, real_home
-    if not (real_home() and install_linked(OC_ROOT)):
-        return []
-    return [f"The {job.name} is off, because you removed it. `olivercode {job.command} --schedule` turns it back on"
-            for job in install_jobs() if launchd.is_removed(job.module.LABEL)]
+        return missing, removed
+    for job in install_jobs():
+        if launchd.is_removed(job.module.LABEL):
+            removed.append(f"The {job.name} is off, because you removed it. `olivercode {job.command} --schedule` turns it back on")
+        elif not launchd.loaded(job.module.LABEL):
+            missing.append(f"The {job.name} is not loaded, so {job.stops}. Load it with `olivercode {job.command} --schedule`")
+    return missing, removed
 
 
 def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
@@ -44,8 +41,7 @@ def _check_scheduled_jobs(agents: Path | None = None) -> tuple[int, int, int]:
     checked: they are the python and the script, and a later argument may be a path that never had to exist."""
     folder = agents or launchd.agents_dir()
     jobs = sorted(folder.glob("com.olivercode.*.plist"))
-    missing = missing_job_lines()
-    removed = removed_job_lines()
+    missing, removed = job_lines()
     if not jobs and not missing and not removed:
         return 0, 0, 0
     gone = []

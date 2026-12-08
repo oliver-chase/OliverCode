@@ -37,14 +37,6 @@ def auto_compact_record() -> dict:
         return {}
 
 
-def user_settings(claude_dir: Path) -> dict:
-    """The user's settings.json, or {} when it cannot be read or parsed."""
-    try:
-        return _claude_settings._read(claude_dir / "settings.json")
-    except (OSError, ValueError):
-        return {}
-
-
 def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     """Each thing that already sets Claude Code's auto-compact window or turns auto-compaction off, by name, in the user's settings,
     the managed settings and the environment. `user` is settings.json already read. Raises OSError or ValueError for user settings
@@ -177,7 +169,7 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
 
 def _compact_point(claude_dir: Path) -> int | None:
     """The auto-compact window the user's settings set, else the one install set, in tokens; None when neither is set."""
-    value = user_settings(claude_dir).get(AUTO_COMPACT_KEY)
+    value = _read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
     if isinstance(value, int) and value > 0:
         return value
     return auto_compact_record().get("window")
