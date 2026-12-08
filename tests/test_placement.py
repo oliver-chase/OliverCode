@@ -202,7 +202,7 @@ class TestClean(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")  # origin/main stays behind: the engine branch is the landing branch
         self.enterContext(mock.patch("lib.agent_loop.default_branch", return_value="staging"))
         self.assertIn(f"REMOVE {landed}", " ".join(placement.clean(self.cfg)))
-        self.assertIn(f"KEEP   {open_}", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"KEEP   {open_} (finish or discard story #91: branch story/91 has commits not on origin/staging)", placement.clean(self.cfg))
         self.assertTrue(placement.remove_landed(landed))
         self.assertFalse(landed.exists())
         self.assertFalse(placement.remove_landed(open_ / "missing"))
@@ -276,7 +276,8 @@ class TestViolation(unittest.TestCase):
                     ("echo x > out-1.txt", "", True), ("cp a.txt a-backup.txt", "", True), ("touch tmp-x", "", True), ("cat a >scratch-b", "", True),
                     (f"echo x > {home}/Documents/notes-copy", "", True), (f"echo x > {self.cfg.worktrees}/out-2", "", True),
                     ("echo x > report.md", "", False), ("echo x > out-1.txt", "save it as out-1.txt", False),
-                    (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False)):
+                    (f"echo x > {placement.work_dir()}/out-1.txt", "", False), ("cat out-1.txt", "", False),
+                    ("mv out-x.txt ~/.olivercode/work/", "", False)):
                 with self.subTest(command=command):
                     self.assertEqual(refused, bool(placement.scratch_violation(shlex.split(command), self.cwd, self.cfg, lambda: request)))
         self.assertIn(".olivercode/work", placement.scratch_violation(["touch", "tmp-x"], self.cwd, self.cfg))

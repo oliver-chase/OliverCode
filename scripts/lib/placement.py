@@ -94,7 +94,8 @@ def scratch_violation(command_words: list[str], cwd: Path, cfg: Config | None = 
             target = word.lstrip("0123456789&").lstrip(">") or (words[i + 1] if i + 1 < len(words) else "")
             targets.append(target)
     if words[:1] and Path(words[0]).name in _WRITERS:
-        targets += [w for w in words[1:] if not w.startswith("-") and not w.startswith(">")]
+        args = [w for w in words[1:] if not w.startswith("-") and not w.startswith(">")]
+        targets += args[-1:] if Path(words[0]).name in ("cp", "mv") else args  # a cp or mv source is read, not written
     guarded = [cwd.resolve(), (Path.home() / "Documents").resolve(), cfg.worktrees.resolve()]
     for target in targets:
         dest = (cwd / _p(target)).resolve()
@@ -398,7 +399,7 @@ def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
         elif wt.dirty:
             lines.append(f"KEEP   {wt.path} (uncommitted changes)")
         elif not wt.merged:
-            lines.append(f"KEEP   {wt.path} (finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on origin/main)")
+            lines.append(f"KEEP   {wt.path} (finish or discard {_story_of(wt)}: branch {wt.branch or 'detached'} has commits not on {_default_ref(wt.path)})")
         elif held := held_reason(wt):
             lines.append(f"KEEP   {wt.path} ({held})")
         elif apply:
