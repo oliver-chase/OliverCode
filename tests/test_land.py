@@ -1590,6 +1590,13 @@ class TestStoryReads(Base):
             REAL_STORY_COMMENT(self.wt, "9", "Landing refused.", set(), io.StringIO())
         self.assertEqual(["gh", "api", "repos/acme/widgets/issues/9/comments", "-f", "body=Landing refused."], run.call_args.args[0])
 
+    def test_the_size_goal_comes_from_an_epic_by_label_or_work_type(self):  # #2456
+        story = {"body": "Work type: Story.\nSize goal: at most 5 lines", "labels": []}
+        for issues, goal in (([story], None), ([story, {"body": "Work type: Epic\nSize goal: at most 66,000 lines", "labels": []}], 66000),
+                             ([{"body": "Size goal: at most 7 lines", "labels": [{"name": "epic"}]}], 7)):
+            with self.subTest(goal=goal), mock.patch.object(cmd_land.open_issues, "fetch", return_value=issues):
+                self.assertEqual(goal, cmd_land._size_goal("o/r"))
+
 
 class TestLandingCommentsOnlyInTheUsersRepo(Base):
     """A landing posts its story comment only in a repo the account can push to, and lands as before (#1744)."""

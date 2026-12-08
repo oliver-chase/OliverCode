@@ -1256,9 +1256,10 @@ def _unread(wt: Path) -> int | None:
 
 
 def _size_goal(slug: str) -> int | None:
-    """The line limit in an open epic's `Size goal: at most N lines`, else None."""
-    out = _gh(f"repos/{slug}/issues?labels=epic&state=open&per_page=100", "--jq", ".[].body // empty") if slug else None
-    m = re.search(r"Size goal:\s*at most ([\d,]+) lines", out or "")
+    """The line limit in an open epic's `Size goal: at most N lines`, else None. An epic carries the epic label or a `Work type: Epic` line (#2456)."""
+    epics = [i.get("body") or "" for i in (open_issues.fetch(slug) if slug else None) or []
+             if re.search(r"Work type:\s*Epic\b", i.get("body") or "") or any((l.get("name") if isinstance(l, dict) else l) == "epic" for l in i.get("labels") or [])]
+    m = re.search(r"Size goal:\s*at most ([\d,]+) lines", "\n".join(epics))
     return int(m.group(1).replace(",", "")) if m else None
 
 
