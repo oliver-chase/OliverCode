@@ -82,13 +82,16 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(problems(HEADED), [])
         file_form = GOOD.replace("Codified: none, every method was already in the skill.", "Codified: a lens line in skills/audit/references/lenses.md for the method")
         self.assertEqual(problems(file_form), [])
-        # The n/a line passes only for a repo whose backlog config does not name OliverCode, and the file form then fails.
+        # The n/a line passes without --repo and for a repo whose backlog config does not name OliverCode; in an OliverCode
+        # checkout the file form passes and the n/a line fails.
         na = GOOD.replace("Codified: none, every method was already in the skill.", "Codified: n/a, this repo is not an OliverCode checkout")
+        checkout = str(Path(__file__).resolve().parents[3])
         with tempfile.TemporaryDirectory() as other:
             self.assertEqual(check_report.check(na, other), [])
             self.assertTrue(any("outside this repo" in p for p in check_report.check(file_form, other)))
-        self.assertEqual(check_report.check(file_form, str(Path(__file__).resolve().parents[3])), [])
-        self.assertTrue(problems(na))
+        self.assertEqual(problems(na), [])
+        self.assertEqual(check_report.check(file_form, checkout), [])
+        self.assertTrue(check_report.check(na, checkout))
         # A finding row that quotes "nothing found" in its text is a finding, so it needs no reader batch.
         self.assertEqual(problems(GOOD.replace("| Voice | contrast framing | #28 |", "| Voice | says nothing found when it found one | #28 |")), [])
         # Each lens in references/lenses.md has its own pattern here, so a renamed or added lens fails this test.

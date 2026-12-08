@@ -271,7 +271,7 @@ def main(argv=None):
     }
     for n, tokens in file_ref_scan(skill_dirs).items():
         findings.setdefault(n, []).extend(
-            ("dangling-file-reference", f"`{x}` matches no file in this fleet") for x in sorted(tokens))
+            ("dangling-file-reference", f"`{x}` matches no file in {n}/") for x in sorted(tokens))
     scanned = {d.name for d in skill_dirs}
     for n, pairs in trigger_clash_scan(skill_dirs + extra_skill_dirs(argv, skill_dirs)).items():
         if n not in scanned:

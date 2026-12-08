@@ -239,7 +239,7 @@ class DanglingFileReferenceFinding(unittest.TestCase):
         code, out = gate_on(self.SCOPE, "Load `voice-missing.md` first.\n")
         self.assertEqual(code, 1, out)
         self.assertIn("[dangling-file-reference]", out)
-        self.assertIn("voice-missing.md", out)
+        self.assertIn("`voice-missing.md` matches no file in doc-builder/", out)
 
     def test_reference_to_shipped_file_is_clean(self):
         code, out = gate_on(self.SCOPE, "Load `voice-core.md` first.\n", refs={"references/voice-core.md": "Voice.\n"})

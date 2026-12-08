@@ -22,14 +22,21 @@ class CutMeasureTest(unittest.TestCase):
             (root / "m.py").write_text(f"x = {i + 2}\n")
             subprocess.run(["git", "-C", str(root), "add", "m.py"], check=True)
             commit(root)
+        (root / "tests/test_gone.py").write_text("def test_x():\n    pass\n\ndef test_y():\n    pass\n")
+        subprocess.run(["git", "-C", str(root), "add", "tests/test_gone.py"], check=True)
+        commit(root)
+        subprocess.run(["git", "-C", str(root), "rm", "-q", "tests/test_gone.py"], check=True)
+        commit(root)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             cut_measure.main(["cut_measure.py", str(root)])
         rows = [l.split("\t") for l in out.getvalue().splitlines()]
         self.assertEqual(["test", "tests/test_a.py", str(len(body.splitlines())), "3", "3", "2", "1", "5"], rows[0])
-        first = cut_measure.git(root, "rev-parse", "--short", "HEAD~9").strip()
+        first = cut_measure.git(root, "rev-parse", "--short", "HEAD~11").strip()
         self.assertEqual(["commit", first, "3"], rows[1])
-        self.assertEqual([["burst", "m.py", "10"]], rows[2:])
+        added, deleted = (cut_measure.git(root, "rev-parse", "--short", ref).strip() for ref in ("HEAD~1", "HEAD"))
+        self.assertEqual([["commit", added, "2"], ["commit", deleted, "-2"]], rows[2:4])
+        self.assertEqual([["burst", "m.py", "10"]], rows[4:])
 
     def test_similar_lists_only_function_pairs_70_percent_alike_with_their_difference_and_saving(self):
         self.assertEqual([("t.py", "test_a:1", "test_b:6", 100, 0, 3)], list(cut_measure.similar_rows("t.py", "def test_a():\n    assertEqual(1, f('a'))\n    assertTrue(g(2))\n    close()\n\ndef test_b():\n    assertEqual(3, f('bb'))\n    assertTrue(g(4))\n    close()\n\ndef test_c():\n    assertEqual(5, f('c'))\n    other()\n")))

@@ -127,8 +127,8 @@ def commit_rows(repo):
     for line in out.splitlines():
         if line.startswith("\0"):
             rows = net.setdefault(line[1:], [False, 0])
-        elif line.startswith("+++ "):
-            file = line[6:]
+        elif line.startswith("diff --git "):  # the b/ path, which a deleted file's +++ line (/dev/null) does not give
+            file = line.rsplit(" b/", 1)[-1]
         elif rows is not None and is_test(file) and re.match(r"[+-]\s*(async\s+)?def test", line):
             rows[0] = True
             rows[1] += 1 if line[0] == "+" else -1

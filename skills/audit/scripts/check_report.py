@@ -141,7 +141,8 @@ def check(text, repo=None):
     if found[7] and not re.search(r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b", last, re.I):
         problems.append("read and unknown says nothing about what was not checked. Fix: state it, or \"nothing unverified\" with what was run")
     # The Codified line names each method the audit used that no lens or script held, with its file, or says none was new.
-    # Another repo codifies nothing into OliverCode's skill, so its line is the n/a form and names no skill file.
+    # Another repo codifies nothing into OliverCode's skill, so its line is the n/a form and names no skill file. Without --repo
+    # the repo is unknown, so the n/a form passes.
     codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
     line = codified.group(1) if codified else ""
     try:  # the repo's own backlog config names OliverCode only in an OliverCode checkout
@@ -149,8 +150,9 @@ def check(text, repo=None):
     except (OSError, ValueError):
         own = False
     names_file = re.search(r"\S+\.(py|md)\b", line) is not None
+    na = re.match(r"n/a, this repo is not an OliverCode checkout\b", line)
     accepted = (re.match(r"none, every method was already in the skill\b", line) or (own and names_file)
-                or (not own and re.match(r"n/a, this repo is not an OliverCode checkout\b", line)))
+                or (na and (repo is None or not own)))
     if found[7] and not (codified and accepted):
         if not own and names_file:
             problems.append("read and unknown names a skill file, which is outside this repo. Fix: write \"Codified: n/a, this repo is not an OliverCode checkout\"")
