@@ -19,6 +19,16 @@ os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 
 import log_action as la  # noqa: E402
 
+
+def setUpModule():
+    """Every test here gets a temporary OLIVERCODE_HOME, so a GitHub hold in the owner's real home (gh-limit.json) cannot refuse them (#2511)."""
+    home = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(home.cleanup)
+    patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 ARGS = ["--repo", "o/r", "--story", "53", "--agent", "builder-1", "--role", "builder",
         "--commit", "abc1234", "--files", "4", "--result", "tests pass"]
 BUILDER_ARGS = ["--repo", "o/r", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234", "--files", "1", "--result", "ok"]
@@ -62,11 +72,6 @@ def checkout(folder, owner, name, origin=""):
 
 class OwnRepoOnly(unittest.TestCase):
     """A comment goes only to the repo the config's checkout comes from and the account can push to (#1744)."""
-
-    def setUp(self):
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name}))
 
     def post(self, origin, reply=None, repo=()):
         """(exit code, stderr, the calls made) of a builder entry for o/r from a checkout whose origin is ORIGIN."""
@@ -280,10 +285,9 @@ class WritesAreCounted(unittest.TestCase):
     """#1693: the shared gh runner records each write it sends, less the one the session guard counted outside the drain's lane."""
 
     def setUp(self):
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.home = Path(home.name)
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home.name, "OLIVERCODE_GH_LANE": ""}))
+        self.home = Path(os.environ["OLIVERCODE_HOME"])
+        (self.home / "gh-writes.json").unlink(missing_ok=True)  # each test counts its own writes
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_GH_LANE": ""}))
         self.enterContext(mock.patch.object(la, "_guard_write_used", False))
         self.sent = self.enterContext(mock.patch.object(la.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "u", "")))
 
