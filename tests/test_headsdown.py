@@ -41,7 +41,7 @@ class TestHeadsDown(HeadsDownCase):
         self.assertFalse(cmd_drain.past_end(io, state, say=self.fail))
 
     def test_a_drain_starts_again_after_a_landing_until_two_drains_in_a_row_land_nothing(self):  # #1952
-        # the empty drain after the first landing is not the end: its stopped stories go back to Ready once, and the landing before it restarts the count (#1783, #1952)
+        # the empty drain after the first landing counts toward the end: its stopped stories go back to Ready once, and the landing before it restarts the count (#1783, #1952)
         io = FakeDrains({"a": [(0, 0), (1, 1), (0, 3, 1), (0, 0)]}, stops={"a": [[], [], [9, 8], [7]]})
         record = self.run_it(io)
         self.assertEqual(["a", "b", "a", "b", "a", "a"], io.started())
@@ -331,7 +331,7 @@ def recovered(io):
 
 
 def told(io):
-    """A tick: the owner's stop arrives, as `headsdown stop` sends it."""
+    """A tick: the owner's stop arrives, as `olivercode drain --stop` sends it."""
     quiet(cmd_headsdown.stop, io)
     return True
 
@@ -697,7 +697,7 @@ class TestFollow(HeadsDownCase):
         io_ = Following()
         io_.gone = True
         self.assertIn("stopped without ending: its process", self.follow(io_))
-        code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted, not refused
+        code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted
         self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
 
 

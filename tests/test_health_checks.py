@@ -1,4 +1,4 @@
-"""Tests for scripts/lib/health_checks.py: the checks `olivercode health` tallies.
+"""Tests for scripts/lib/health_checks.py and the four modules it splits into (health_chat, health_machine, health_standards, health_topology): the checks `olivercode health` tallies.
 
 Every check returns (passed, failed, skipped). A check that reads outside this repo must
 degrade to a skip when that context is missing, and must fail only on a real problem.
@@ -680,7 +680,7 @@ class StaleWorktreeHook(HealthBase):
         git(self.wt, "rebase", "-q", "origin/main")
         self.assertEqual("", health_standards.stale_hook(self.wt))
 
-    def test_a_checkout_without_origin_main_warns_instead_of_ok(self):
+    def test_a_checkout_without_origin_main_warns(self):
         bare = scratch_repo(self.root / "bare-checkout", branch="main")
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", bare):
             self.assertEqual((0, 0, 0, 1), quiet(health_standards._check_worktree_hooks)[0])
@@ -885,9 +885,10 @@ class TestGhVersion(unittest.TestCase):
         from lib import cli
         run = mock.Mock(return_value=mock.Mock(stdout="gh version 2.40.1 (2024-01-01)\n"))
         problem = cli.gh_problem(run)
-        self.assertIn("2.48", problem)
+        self.assertIn(cli.MIN_GH_TEXT, problem)
         self.assertIn(cli.GH_FIX, problem)
         self.assertEqual((0, 1, 0), quiet(health_topology._check_gh_version, lambda: problem)[0])
+        self.assertIsNone(cli.gh_problem(mock.Mock(return_value=mock.Mock(stdout="gh version 2.48.0 (2024-01-01)\n"))))
 
 
 class TempFolder(HealthBase):
