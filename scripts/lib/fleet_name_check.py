@@ -39,10 +39,7 @@ def _sources(root: Path) -> tuple[Path, dict]:
 def fleet_names(root: Path = OC_ROOT) -> list[str]:
     """The lowercased names of the git checkouts directly under repoRoot and of the private repos, longest first."""
     repo_root, private = _sources(root)
-    try:
-        found = {d.name.lower() for d in repo_root.iterdir() if (d / ".git").is_dir()}  # a linked worktree's .git is a file
-    except OSError:
-        found = set()  # no repoRoot folder, so only the private repos are named, and validation must not crash
+    found = {d.name.lower() for d in placement.checkouts(repo_root) if d.parent == repo_root and (d / ".git").is_dir()}  # a linked worktree's .git is a file; no repoRoot folder yields none
     names = found | {name.lower() for name in private}
     return sorted(names - OWN_NAMES, key=lambda n: (-len(n), n))
 

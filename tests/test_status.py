@@ -12,7 +12,7 @@ from unittest import mock
 from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_drain, cmd_status  # noqa: E402
+from lib import cmd_drain, cmd_status, slowdowns  # noqa: E402
 
 
 def stage(story: str, name: str, hhmm: str, seconds: int = 0, repo: str = "r") -> dict:
@@ -165,6 +165,19 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertEqual([(2, [], "it is owner-gated"), (3, [2], "it is blocked by open #2")], [(i["number"], i["blocked_by"], i["held"]) for i in found])
         with mock.patch.object(cmd_drain.Io, "list_open", return_value=None):
             self.assertEqual((None, "the board or the issues did not answer"), cmd_status.board_open(repo))
+
+
+class TestSlowdowns(unittest.TestCase):
+    def test_a_series_that_doubles_is_a_confirmed_rise_and_a_flat_one_is_not(self):
+        """#2439: slowdowns reads a rise: newest figures far above the earlier ones are confirmed, flat ones are not."""
+        at = [1_700_000_000 + 3600 * i for i in range(40)]
+
+        def series(figures: list[int]) -> dict:
+            return {"repo": "o/r", "size": "S", "what": "tokens per story", "floor": 0, "words": lambda v: f"{v:g}", "newest": 15, "needed": 30,
+                    "points": [(t, f, f"s{i}") for i, (t, f) in enumerate(zip(at, figures))]}
+
+        self.assertIn("tokens per story rose", slowdowns.series_rise(series([100] * 25 + [300] * 15))[1])
+        self.assertIsNone(slowdowns.series_rise(series([100] * 40)))
 
 
 if __name__ == "__main__":

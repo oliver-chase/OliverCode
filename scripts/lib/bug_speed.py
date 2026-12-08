@@ -9,6 +9,7 @@ import statistics
 from pathlib import Path
 
 from lib import cmd_owner, failure_log, gitfiles, smoke_runner
+from lib import slowdowns as slow_check  # the alias: this module defines slowdowns()
 from lib.intake import landing
 from lib.local_config import OC_ROOT, backlog_config, claude_dir, local_time
 
@@ -128,9 +129,8 @@ def repo_rows(rows: list[dict], slug: str) -> list[dict]:
 
 def rise_candidates(series: list[dict], rows: tuple | list = ()) -> list[dict]:
     """A candidate for each of SERIES that is a confirmed rise, highest score first, each with the run-log ROWS its reader is given."""
-    from lib import cmd_status  # local import: cmd_status loads the modules that import this one
     return [{"sig": one["sig"], "series": one, "rows": list(rows), "branch": "", "at": max(one["points"])[0], "text": line}
-                    for line, one in cmd_status.confirmed(series)]
+                    for line, one in slow_check.confirmed(series)]
 
 
 def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
@@ -138,7 +138,7 @@ def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
     ValueError."""
     from lib import cmd_status
     rows = repo_rows(cmd_status.kept_rows(), slug)
-    series = cmd_status.figure_series(rows)
+    series = slow_check.figure_series(rows)
     for one in series:
         one["sig"] = ":".join(filter(None, ("slowdown", slug.lower(), one["size"], one["what"])))
     return series, rise_candidates(series, rows)
@@ -147,8 +147,7 @@ def slowdowns(slug: str) -> tuple[list[dict], list[dict]]:
 def task_slowdowns() -> tuple[list[dict], list[dict]]:
     """(the series, their rise_candidates) of every scheduled task's comparison. A signature names the task and the measure and no repo, so each repo's bug intake shares it.
     Records that cannot be read raise OSError or ValueError."""
-    from lib import cmd_status
-    series = cmd_status.task_series() or []
+    series = slow_check.task_series() or []
     for one in series:
         one["sig"] = f"slowdown:task:{one['task']}:{one['what']}"
     return series, rise_candidates(series)
@@ -157,13 +156,12 @@ def task_slowdowns() -> tuple[list[dict], list[dict]]:
 def close_recovered(seen: dict, series: list[dict]) -> None:
     """Close the owner line of each read rise whose newest figures are back inside the mark against the earlier figure kept at its reading, and mark it
     recovered, so a later rise is read again."""
-    from lib import cmd_status
     for one in series:
         entry = seen.get(one["sig"])
         if not entry or entry.get("recovered") or len(one["points"]) < one["newest"]:
             continue
-        now = cmd_status.middle(cmd_status.sides(one["points"], one["newest"])[1], one["floor"])
-        if not cmd_status.inside_mark(now, entry["then"], one["floor"]):
+        now = slow_check.middle(slow_check.sides(one["points"], one["newest"])[1], one["floor"])
+        if not slow_check.inside_mark(now, entry["then"], one["floor"]):
             continue
         for item in cmd_owner.open_items():
             if item.get("key") == one["sig"]:
@@ -188,13 +186,12 @@ def landed_commits(root: Path, ref: str, since: float) -> list[tuple[str, float,
 def scheduled_task(rise: dict) -> str | None:
     """What the reader of one scheduled task's rise gets: the figures, both sets of runs with their tokens and models, and the task's SKILL.md text.
     None when that file cannot be read."""
-    from lib import cmd_status
     series = rise["series"]
     try:
         instructions = (claude_dir() / "scheduled-tasks" / series["task"] / "SKILL.md").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    before, new = cmd_status.sides(series["points"], series["newest"])
+    before, new = slow_check.sides(series["points"], series["newest"])
     parts = [f"The slowdown:\n{rise['text']}"]
     for title, side in ((f"{len(before)} earlier runs", before), (f"{len(new)} recent runs", new)):
         parts.append(f"The {title}, oldest first:\n" + "\n".join(
@@ -209,7 +206,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
     runs no git command, so git is read here. None when it cannot be."""
     from lib import cmd_status
     series = rise["series"]
-    before, new = cmd_status.sides(series["points"], series["newest"])
+    before, new = slow_check.sides(series["points"], series["newest"])
     mine: dict[str, list[dict]] = {}
     for row in rise["rows"]:
         mine.setdefault(str(row.get("story", "")).removesuffix("-review"), []).append(row)
