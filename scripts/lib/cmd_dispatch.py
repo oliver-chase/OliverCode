@@ -87,6 +87,7 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
 
 EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
+MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -111,8 +112,38 @@ def _callers(repo: Path, name: str, skip: str) -> list[str]:
     return found[:CALLERS_PER_FUNCTION]
 
 
+def map_rows(body: str, repo) -> list[str]:
+    """The docs/SYSTEM-MAP.md row of each folder the Files area names or sits in, at most MAP_ROWS. [] when the repo has no map (#2450)."""
+    try:
+        text = (Path(repo) / "docs" / "SYSTEM-MAP.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    area = [p for p in intake.files_area(body) if intake.PATH_LIKE.search(p)]
+    named = intake.folders(area, repo)
+    rows = {}
+    for line in text.splitlines():
+        if line.startswith("| "):
+            rows.setdefault(line.split("|")[1].strip(), line)
+    wanted = dict.fromkeys(p.rstrip("/") if p in named else Path(p).parent.as_posix() for p in area)
+    return [rows[f] for f in wanted if f in rows][:MAP_ROWS]
+
+
+def modules(created: list[str], repo) -> list[str]:
+    """Each Python module already in the folder of a created file, as `path: first docstring line`, so the new file is weighed against them (#2450)."""
+    out = []
+    for folder in dict.fromkeys(Path(repo) / Path(c).parent for c in created):
+        for f in sorted(folder.glob("*.py")):
+            try:
+                doc = (ast.get_docstring(ast.parse(f.read_text(encoding="utf-8"))) or "").partition("\n")[0]
+            except (OSError, SyntaxError, ValueError):
+                doc = ""
+            out.append(f.relative_to(repo).as_posix() + (f": {doc}" if doc else ""))
+    return out
+
+
 def file_excerpts(body: str, repo) -> str:
-    """The functions the story names in its Files area, with their callers, bounded to EXCERPT_CHARS. '' when the story names none (#887)."""
+    """The functions the story names in its Files area, with their callers, bounded to EXCERPT_CHARS, then the docs/SYSTEM-MAP.md row of each
+    folder the Files area sits in, at most MAP_ROWS. '' when the story names neither (#887, #2450)."""
     repo, parts = Path(repo), []
     for rel in intake.files_area(body):
         if not rel.endswith(".py"):
@@ -125,7 +156,11 @@ def file_excerpts(body: str, repo) -> str:
         if len(out) + len(part) > EXCERPT_CHARS:
             break
         out += part + "\n\n"
-    return f"Code the story names:\n\n{out}" if out else ""
+    rows = map_rows(body, repo)
+    sections = [f"Code the story names:\n\n{out}"] if out else []
+    if rows:
+        sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
+    return "\n".join(sections)
 
 
 def gh(args: list[str]):

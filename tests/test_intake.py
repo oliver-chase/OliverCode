@@ -123,9 +123,17 @@ class TestFit(unittest.TestCase):
     def test_a_path_not_on_origin_main_and_not_created_is_printed_with_the_ref_read(self):
         _, _, clone = _origin_and_clone(self, ["a.py"])
         _, lines = intake.fit("Files area: a.py, b.py, c.py, word\nCreates: c.py\n", "New", {}, clone)
-        self.assertEqual(1, len(lines))
+        self.assertEqual(2, len(lines))  # the missing path, then the modules beside the Creates line, with no map in this repo (#2450)
         self.assertIn("names b.py", lines[0])
         self.assertIn("origin/main", lines[0])
+        self.assertEqual("New: module a.py", lines[1])
+
+    def test_a_files_area_folder_prints_its_system_map_row(self):  # #2450
+        _, _, clone = _origin_and_clone(self, ["scripts/lib/intake.py"])
+        (clone / "docs").mkdir()
+        (clone / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts/lib | The engine |\n", encoding="utf-8")
+        _, lines = intake.fit("Files area: scripts/lib/intake.py\n", "New", {}, clone)
+        self.assertEqual(["New: SYSTEM-MAP | scripts/lib | The engine |"], lines)
 
     def test_a_check_with_no_copy_of_the_branch_says_it_did_not_run(self):
         empty = scratch_repo(temp_dir(self, resolve=True) / "empty", branch="main")

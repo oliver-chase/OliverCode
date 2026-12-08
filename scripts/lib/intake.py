@@ -200,19 +200,19 @@ def missing(body, on_ref):
 
 
 def fit(body, title, stories, root):
-    """(the body, the lines to print) at filing. Open stories that share a Files area path get one Related line, which replaces an
-    earlier one. Each named path that is not on the landing branch and not created prints with the story's title and the ref it read,
-    and a copy that may be old says so first. Filing goes on either way."""
-    numbers = related_to(body, stories)
-    if numbers:
+    """(the body, the lines to print) at filing, with no model call. Open stories that share a Files area path get one Related line, which
+    replaces an earlier one. Each named path not on the landing branch and not created prints with the ref read, after a note when that copy
+    may be old, then the map row of each Files area folder and the modules beside each Creates file (#2450). Filing goes on either way."""
+    if numbers := related_to(body, stories):
         line = "Related: " + ", ".join(f"#{n}" for n in numbers) + " (Files area overlaps)"
         body = RELATED.sub(line, body) if RELATED.search(body) else body.rstrip("\n") + "\n" + line + "\n"
+    from lib import cmd_dispatch  # local import: cmd_dispatch loads the modules that import this one
+    seen = [f"{title}: SYSTEM-MAP {r}" for r in cmd_dispatch.map_rows(body, root)] + [f"{title}: module {m}" for m in cmd_dispatch.modules(creates(body), root)]
     branch, ref, note = landing(root)
     on_ref = tracked(root, ref) if ref else None
     if on_ref is None:
-        return body, [f"{title}: the Files area check did not run, because the checkout holds no copy of {branch} on origin or locally"]
-    lines = [f"{title}: {note}"] if note else []
-    return body, lines + [f"{title}: Files area names {p}, which is not on {ref} and no Creates line names it" for p in missing(body, on_ref)]
+        return body, [f"{title}: the Files area check did not run, because the checkout holds no copy of {branch} on origin or locally"] + seen
+    return body, [f"{title}: {note}"] * bool(note) + [f"{title}: Files area names {p}, which is not on {ref} and no Creates line names it" for p in missing(body, on_ref)] + seen
 
 
 def command_fit(argv):
