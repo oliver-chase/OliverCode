@@ -9,6 +9,7 @@ Accepted: history-secret 1-commits - the one commit is a made-up test fixture fo
 
 Owner answer, 1 December: keep all four features (usage report, heads down runs, rewrite of stopped stories, bug intake). Reason: the owner uses heads down runs and wants speed and cost comparisons, and the other two keep drains moving and turn failures into stories without the owner. No removal stories filed.
 Accepted: oversized skills/audit/scripts/findings.py:1 - kept as one ledger module; splitting it is out of scope
+Accepted: oversized skills/audit/scripts/sweep.py:1 - one sweep whose kinds share one pass over the tracked files; splitting it is a story of its own
 Accepted: one-caller skills/audit/scripts/sweep.py - _can_fail, test_rows, _sites, _passes, call_rows, head_rows, moved_from and near_copies are named steps of one sweep and its gate, kept apart so no function grows past reading
 Accepted: one-caller scripts/lib/placement_gate.py - scratch_violation sits beside violation and repo_create_violation, the library half of its guard, tested on its own
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading

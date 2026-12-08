@@ -13,7 +13,9 @@ Kinds:
     oversized    a tracked code file over 400 lines
     no-assert    a test with no assertion that can fail: no assert, self.assert*, self.fail or raises context outside an except handler
     duplicate-test  a test whose body (three statements or more) is identical to another test's body
-    similar      (gate only) a function the commit adds or changes, five lines or more, 70% or more alike to one in another tracked .py file
+    similar      a function five lines or more, 70% or more alike to one in another tracked .py file (the gate compares only the functions a commit adds or changes)
+    misplaced-test  a test class in test_<name>.py that names nothing <name>.py defines, or a test file that imports another test file (not gated)
+    unused-import  a name a .py file imports and never reads, bar __init__.py re-exports (not gated)
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant (not gated)
     pinned-literal  a test string equal to a constant of a module the test imports (not gated)
     stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with (not gated)
@@ -274,16 +276,16 @@ def moved_from(repo, rel, name):
     return [o for o in olds if o != rel and _source(git(repo, "show", f"HEAD:{o}"), name) == body]
 
 
-def near_copies(repo, files, keep):
-    """similar rows: a function the commit adds or changes in the files named, five body lines or more, that is 70% or more alike to a
-    function of that size in another tracked non-test .py file. A function moved unchanged is in no other file, so it finds no copy."""
+def near_copies(repo, files, keep, changed=True):
+    """similar rows: a function five body lines or more, 70% or more alike to a function of that size in another tracked .py file, code or
+    test. With changed, only the functions the commit adds or changes in the files named; a function moved unchanged is in no other file."""
     funcs = {rel: [f for f in functions(read(repo, rel)) if len(f[1]) >= MIN_FUNC]
-             for rel in tracked(repo) if rel.endswith(".py") and not is_test(rel)}
+             for rel in tracked(repo) if rel.endswith(".py")}
     rows = []
     for rel in files:
         if rel not in funcs:
             continue
-        head = {(key.split(":")[0], tuple(x)) for key, x in functions(git(repo, "show", f"HEAD:{rel}"))}
+        head = {(key.split(":")[0], tuple(x)) for key, x in functions(git(repo, "show", f"HEAD:{rel}"))} if changed else set()
         for key, x in funcs[rel]:
             name, line = key.split(":")
             where = f"{rel}:{line}"
@@ -299,13 +301,38 @@ def near_copies(repo, files, keep):
     return rows
 
 
+def layout_rows(text, files):
+    """misplaced-test: a test file importing a test_ file, or a TestCase class in test_<name>.py that reads no name <name>.py defines at
+    top level. unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped)."""
+    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
+    tests = {Path(rel).stem for rel in trees if is_test(rel) and Path(rel).stem.startswith("test_")}
+    defined = {Path(rel).stem: {n.name for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+               for rel, t in trees.items() if not is_test(rel)}
+    rows = []
+    for rel, tree in trees.items():
+        stem, nodes = Path(rel).stem, list(ast.walk(tree))
+        for n in nodes:
+            mods = [n.module or ""] if isinstance(n, ast.ImportFrom) else [a.name for a in n.names] if isinstance(n, ast.Import) else []
+            rows += [("misplaced-test", f"{rel}:{n.lineno}", f"imports test file {m.split('.')[-1]}") for m in mods if m.split(".")[-1] in tests - {stem}]
+        if stem.startswith("test_") and stem[5:] in defined:
+            for cls in (c for c in tree.body if isinstance(c, ast.ClassDef) and any(getattr(b, "attr", getattr(b, "id", "")) == "TestCase" for b in c.bases)):
+                read = {x.id for x in ast.walk(cls) if isinstance(x, ast.Name)} | {x.attr for x in ast.walk(cls) if isinstance(x, ast.Attribute)}
+                if not read & (defined[stem[5:]] | {stem[5:]}):
+                    rows.append(("misplaced-test", f"{rel}:{cls.lineno}", f"{cls.name} calls nothing from {stem[5:]}.py"))
+        read = {x.id for x in nodes if isinstance(x, ast.Name)}
+        bound = [(n.lineno, a.asname or a.name.split(".")[0]) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))
+                 and getattr(n, "module", "") != "__future__" for a in n.names if a.name != "*"]
+        rows += [("unused-import", f"{rel}:{line}", name) for line, name in bound if name not in read and not rel.endswith("__init__.py")]
+    return rows
+
+
 def gate_rows(repo, files):
     """The rows this commit adds on the files named: not already at HEAD, not accepted. A function moved unchanged from another file
     keeps the rows it had there. Plus the similar rows of near_copies."""
     keep, new, at_head = accepted(repo), [], None
-    for kind, where, detail in sweep(repo):
+    for kind, where, detail in sweep(repo, similar=False):
         rel = where.rsplit(":", 1)[0]
-        if kind in ("debt", "edge", "pinned-literal", "stale-name") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
+        if kind in ("debt", "edge", "pinned-literal", "stale-name", "misplaced-test", "unused-import") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
@@ -325,7 +352,7 @@ def gate_rows(repo, files):
     return new + near_copies(repo, files, keep)
 
 
-def sweep(repo):
+def sweep(repo, similar=True):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
@@ -365,7 +392,9 @@ def sweep(repo):
             for m in SHORTCUT.finditer(text[rel]):
                 line = text[rel].count("\n", 0, m.start()) + 1
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    return rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files) + stale_rows(repo, files, text)
+    copies = near_copies(repo, files, set(), changed=False) if similar else []  # all pairs: the gate runs its own on the commit's functions
+    return (rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files) + stale_rows(repo, files, text)
+            + copies + layout_rows(text, files))
 
 
 def show(kind, where, detail):

@@ -86,6 +86,16 @@ class SweepTest(unittest.TestCase):
             ({"scripts/olivercode": 'if cmd == "update":\n    pass\n', "scripts/lib/cmd.py": '"""Runs `olivercode headsdown stop` on each repo."""\n'},
              ("stale-name",), "", {"scripts/lib/cmd.py:1"}),
             ({"docs/a.md": "Run `olivercode headsdown`.\nSee `scripts/gone/a.md`.\n"}, ("stale-name",), "", {"docs/a.md:2"}),
+            ({"scripts/lib/a.py": "def sum_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n",
+              "tests/test_a.py": "def check_sizes(items):\n    total = 0\n    for item in items:\n        total += item.size\n    if total > 9:\n        log('big')\n    return total\n"},
+             ("similar",), "", {"scripts/lib/a.py:1", "tests/test_a.py:1"}),
+            ({"scripts/lib/m.py": "def run():\n    pass\n", "tests/test_m.py": "import unittest\nimport m\n\n\nclass Good(unittest.TestCase):\n"
+              "    def test_a(self):\n        m.run()\n\n\nclass Bad(unittest.TestCase):\n    def test_b(self):\n        self.assertEqual(1, 1)\n"},
+             ("misplaced-test",), "", {"tests/test_m.py:10"}),
+            ({"tests/test_a.py": "import unittest\nfrom test_b import helper\n\n\nclass A(unittest.TestCase):\n    def test_a(self):\n        helper()\n",
+              "tests/test_b.py": "def helper():\n    pass\n"},
+             ("misplaced-test",), "", {"tests/test_a.py:2"}),
+            ({"scripts/lib/u.py": "import os\nimport sys\nfrom a import b as c\nprint(sys.argv, c)\n"}, ("unused-import",), "", {"scripts/lib/u.py:1"}),
         ]
         for i, (files, kinds, only, expected) in enumerate(cases):
             with self.subTest(case=i):
