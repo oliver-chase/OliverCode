@@ -30,6 +30,7 @@ Every claim is checked against the code, and the code wins.
 - Each bug carries its failure scenario and a repro that the audit session ran
 - Each closed issue the scope cites has a commit, and the fix is in the code today. An issue closed as not planned (`gh issue list --state closed --json number,stateReason`) is a decision: read its closing comment and report the reason, and report a defect only where the board or docs still claim the feature
 - A check that can never fail, and a test that stays green with the code it guards removed, are findings. The audit session proves it in step 4 by removing the guard in a scratch copy and watching that one test, then restoring it
+- The audit session runs three probes in a scratch copy of the target, and a probe that gets through is a finding: run each gate with its runner or input missing and check it fails closed; feed each command guard a heredoc, `-C`, `--tags`, the `function` keyword and an env prefix and check it still blocks; feed each state reader two repos with one story number and check their state stays apart
 
 ## 4. One home per concept
 
