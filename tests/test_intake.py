@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
+from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 
@@ -44,7 +44,7 @@ def reply(path: Path, message: str, tokens: int, model: str = "claude-sonnet-5-5
 def _cap_spent():
     """Every story the day's filed-story cap allows, filed today."""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(intake.DAILY_CAP)}
+    return {str(i): {"verdict": "bug", "story": i, "filed_on": today} for i in range(bug_intake.DAILY_CAP)}
 
 
 class TestSizeAndPriority(unittest.TestCase):
@@ -98,9 +98,10 @@ def _maintainer_home(case):
 def _intake_patches(case, opened, cfg=None):
     """The open issues OPENED, the backlog config CFG (the usual one unless given), its check and the CI candidate one bug intake run reads, entered on CASE (#2239)."""
     case.enterContext(mock.patch.object(intake.open_issues, "fetch", return_value=opened))
-    case.enterContext(mock.patch.object(intake, "backlog_config", return_value=cfg or {"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
-    case.enterContext(mock.patch.object(intake, "has_backlog_config", return_value=True))
-    case.enterContext(mock.patch.object(intake, "ci_candidate", return_value=None))
+    for module in (intake, bug_intake, bug_speed):  # each looks backlog_config up in its own module
+        case.enterContext(mock.patch.object(module, "backlog_config", return_value=cfg or {"repoOwner": "o", "repoName": "r", "errorEpic": 5}))
+    case.enterContext(mock.patch.object(bug_intake, "has_backlog_config", return_value=True))
+    case.enterContext(mock.patch.object(bug_intake, "ci_candidate", return_value=None))
 
 
 class TestFit(unittest.TestCase):
@@ -273,8 +274,8 @@ class TestBugIntake(unittest.TestCase):
             self.prompts.append((task, k))
             return {"verdict": "findings", "text": answer}
         _intake_patches(self, opened or [], cfg)
-        with mock.patch.object(intake, "file_story", side_effect=lambda slug, root, t, b, gh, **_: self.bodies.append(b) or 77):
-            return intake.bugs(root, gh=gh or self.gh, read=read, say=say)
+        with mock.patch.object(bug_intake, "file_story", side_effect=lambda slug, root, t, b, gh, **_: self.bodies.append(b) or 77):
+            return bug_intake.bugs(root, gh=gh or self.gh, read=read, say=say)
 
     def test_a_user_install_reads_and_files_nothing_for_an_olivercode_checkout(self):  # #1596
         self.settings.write_text("{}")
@@ -303,7 +304,7 @@ class TestBugIntake(unittest.TestCase):
     def test_a_user_install_holds_a_bug_saved_for_olivercode(self):  # #1596
         self.settings.write_text("{}")
         held = {"verdict": "bug", "title": "t", "body": BODY, "repo": str(intake.OC_ROOT)}
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
         self.assertEqual(0, self.run_bugs("", root=temp_dir(self)))
         self.assertEqual([], self.bodies)
 
@@ -311,7 +312,7 @@ class TestBugIntake(unittest.TestCase):
         rows = [{"stage": "stopped", "reason": r} for r in ("Drain blocked: the worker crashed with ValueError()", "Drain blocked: the landing queue crashed with x.",
                                                             "Close refused: no commit", "Drain blocked: The model finished, but nothing checked the result.")]
         rows += [{"stage": "stopped", "reason": r} for r in ("Drain stopped: the story spent its ceiling", "Held by the fresh reader", "tests failed", "usage limit")]
-        self.assertEqual(4, len(intake.run_candidates(rows)))
+        self.assertEqual(4, len(bug_intake.run_candidates(rows)))
 
     def test_candidates_that_differ_in_hex_numbers_or_worktree_paths_share_a_signature(self):
         a = intake.signature("drain", "crash 12 at /x/_worktrees/oc-1/f.py in deadbeef01")
@@ -320,7 +321,7 @@ class TestBugIntake(unittest.TestCase):
 
     def test_a_hook_crash_row_is_a_bug_candidate(self):
         failure_log.record("hook-crash", "guard: ValueError()", "r")
-        self.assertEqual(1, len(intake.hook_candidates()))
+        self.assertEqual(1, len(bug_intake.hook_candidates()))
 
     def test_a_bug_is_filed_once_and_its_signature_is_never_read_again(self):
         self.prime()  # makes bug-seen.json, so older rows are not read
@@ -353,9 +354,9 @@ class TestBugIntake(unittest.TestCase):
         root = temp_dir(self)
         held = {"verdict": "bug", "title": "t", "body": BODY}
         seen = {"gone": {**held, "repo": str(root / "gone")}, "here": {**held, "repo": str(root)}}
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": seen}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": seen}))
         self.assertEqual(1, self.run_bugs("", root=root))
-        saved = json.loads(intake.seen_path().read_text())["seen"]
+        saved = json.loads(bug_intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["here"]["story"])
         self.assertNotIn("story", saved["gone"])
 
@@ -393,10 +394,10 @@ class TestBugIntake(unittest.TestCase):
     def test_a_bug_held_before_its_errorEpic_closed_is_filed_on_the_next_run(self):  # #1694
         root = temp_dir(self)
         held = {"verdict": "bug", "title": "t", "body": BODY + "\n\nEpic: #0\n", "repo": str(root)}
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {"held": held}}))
         closed = mock.Mock(returncode=0, stdout=json.dumps({"number": 5, "state": "closed"}), stderr="")
         self.assertEqual(1, self.run_bugs("", root=root, gh=self.epic_gh(closed)))
-        saved = json.loads(intake.seen_path().read_text())["seen"]
+        saved = json.loads(bug_intake.seen_path().read_text())["seen"]
         self.assertEqual(77, saved["held"]["story"])
         self.assertIn("\n\nEpic: #5\n", saved["held"]["body"])
 
@@ -411,7 +412,7 @@ class TestBugIntake(unittest.TestCase):
                              ("COVERED by #12: it does.", "covered #12"), ("NOT A BUG. A feature.", "not a bug"), ("Checked.\nNOT A BUG\nx", "not a bug"),
                              ("BUG—the close fails", "bug"), ("**REGRESSION**—it broke", "regression"), ("COVERED—#12", "covered #12")):
             with self.subTest(text=text):
-                self.assertEqual(answer, intake.parse(text)[0])
+                self.assertEqual(answer, bug_intake.parse(text)[0])
 
     def test_a_covered_failure_comments_on_the_open_story(self):
         self.prime()
@@ -441,10 +442,10 @@ class TestBugIntake(unittest.TestCase):
             self.stop(f"Close refused: reason {i}x")
         now = intake.datetime.datetime(2999, 1, 1, tzinfo=intake.datetime.timezone.utc)
         _intake_patches(self, [])
-        with mock.patch.object(intake, "file_story", return_value=77) as filed:
+        with mock.patch.object(bug_intake, "file_story", return_value=77) as filed:
             read = lambda *a, **k: {"verdict": "findings", "text": "BUG\n" + BODY}
-            self.assertEqual(3, intake.bugs(Path("."), gh=self.gh, read=read, now=now, say=print))
-            self.assertEqual(1, intake.bugs(Path("."), gh=self.gh, read=read, now=now.replace(day=2), say=print))
+            self.assertEqual(3, bug_intake.bugs(Path("."), gh=self.gh, read=read, now=now, say=print))
+            self.assertEqual(1, bug_intake.bugs(Path("."), gh=self.gh, read=read, now=now.replace(day=2), say=print))
         self.assertEqual(4, filed.call_count)
         self.assertEqual([], cmd_owner.open_items())
 
@@ -477,9 +478,9 @@ class TestBugIntake(unittest.TestCase):
             if path.endswith("/logs"):
                 return mock.Mock(returncode=0, stdout=log)
             return mock.Mock(returncode=0, stdout=json.dumps(replies["runs?" if "runs?" in path else "jobs"]))
-        cand = intake.ci_candidate("o/r", gh)
+        cand = bug_intake.ci_candidate("o/r", gh)
         self.assertIn("line 100", cand["text"])
-        self.assertIn(f"line {100 - intake.LOG_LINES + 1}\n", cand["text"])
+        self.assertIn(f"line {100 - bug_intake.LOG_LINES + 1}\n", cand["text"])
         self.assertNotIn("line 1\n", cand["text"])
         self.assertEqual("staging", cand["branch"])
         self.assertNotIn(str(Path.home()), cand["text"])  # #1866: a home path and an address never reach the public story
@@ -490,7 +491,7 @@ class TestBugIntake(unittest.TestCase):
         def held(title):
             return {"verdict": "bug", "at": "2999-01-01T00:00:00Z", "title": title, "body": f"{title}\n\nEpic: #0\n", "fields": {}}
         sig = [intake.signature("drain", f"Close refused: {n}") for n in ("one", "two")]
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {sig[0]: held("First"), sig[1]: held("Second")}}))
         posted = []
 
         def gh(args):
@@ -502,8 +503,8 @@ class TestBugIntake(unittest.TestCase):
             return self.gh(args)
         _intake_patches(self, [])
         with mock.patch.object(cmd_dispatch.batch_project, "with_queue"), self.assertRaises(subprocess.TimeoutExpired):
-            intake.bugs(Path("."), gh=gh, read=lambda *a, **k: {"verdict": "none", "text": ""}, say=lambda *_: None)
-        saved = json.loads(intake.seen_path().read_text())["seen"]
+            bug_intake.bugs(Path("."), gh=gh, read=lambda *a, **k: {"verdict": "none", "text": ""}, say=lambda *_: None)
+        saved = json.loads(bug_intake.seen_path().read_text())["seen"]
         self.assertEqual(51, saved[sig[0]]["story"])
         self.assertNotIn("story", saved[sig[1]])
 
@@ -520,12 +521,12 @@ class TestBugIntake(unittest.TestCase):
     def test_a_filed_story_that_is_open_counts_as_open_whoever_wrote_it(self):  # #1630
         reason = "Close refused: no commit"
         entry = {"verdict": "bug", "story": 30, "at": "2998-01-01T00:00:00Z"}
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): entry}}))
         self.stop(reason)
         self.run_bugs("", opened=[{"number": 30, "title": "t", "author_association": "NONE"}])
         self.assertEqual([], self.calls)
         reopened = {"verdict": "bug", "story": 31, "repo": str(intake.OC_ROOT), "at": "2998-01-01T00:00:00Z"}
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", reason): reopened}}))
         closed = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
         with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):  # a story filed in OliverCode's origin reopens there (#1867)
             self.run_bugs("", gh=lambda args: closed if args == ["repos/me/oc/issues/31"] else self.gh(args))
@@ -533,7 +534,7 @@ class TestBugIntake(unittest.TestCase):
         self.assertIn("repos/me/oc/issues/31/comments", [c[2] for c in self.calls if "POST" in c])
         # a closed story reopens only for a failure after its closed_at; the one from before the fix stays closed (#1888)
         later = "Close refused: later"
-        intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
         self.stop(later)  # at 2999-01-01
         for closed_stamp, reopens in (("2999-06-01T00:00:00Z", False), ("2998-06-01T00:00:00Z", True)):
             self.calls.clear()
@@ -556,14 +557,14 @@ class TestBugIntake(unittest.TestCase):
 
     def test_the_story_writer_adds_the_fit_line_and_the_second_opinion_result(self):  # #1437
         for reply in (BODY, BODY.replace("Fit: reuses scripts/lib/a.py.\n\n", "")):
-            body = intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
+            body = bug_intake.story_text(reply, {"branch": "", "sig": "s", "text": "t"}, 5)[1]
             self.assertEqual([], check_body(body, files=True, blocker=True, fit=True))
             self.assertEqual(1, body.count("Fit:"))
         for form in ("**Blocked by:** #12", "- Blocked by: #12", "Blocked by: none."):  # #2148: the drain's pattern reads the same lines
             with self.subTest(form=form):
                 self.assertEqual([], check_body(re.sub(r"^.*Blocked by:.*$", form, body, flags=re.M), files=True, blocker=True, fit=True))
-        self.assertIn("Priority: P1.", intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])  # a staging CI story is P1
-        self.assertIn("Priority: P2.", intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
+        self.assertIn("Priority: P1.", bug_intake.story_text(BODY, {"branch": "staging", "sig": "s", "text": "t"}, 5)[1])  # a staging CI story is P1
+        self.assertIn("Priority: P2.", bug_intake.story_text(BODY, {"branch": "", "sig": "s", "text": "t"}, 5)[1])
 
 
 class TestIntakeWritesAreCounted(unittest.TestCase):
@@ -607,7 +608,7 @@ class TestSlowValidation(unittest.TestCase):
         self.timings = {"tests/test_a.py": 12.34, "tests/test_b.py": 40.0}
         self.calls, self.queued = [], []
         self.replies = {"repos/o/r/issues/5": mock.Mock(returncode=0, stdout=json.dumps({"state": "open"}), stderr="")}
-        self.enterContext(mock.patch.object(intake.smoke_runner, "load_timings", side_effect=lambda root: self.timings))
+        self.enterContext(mock.patch.object(bug_speed.smoke_runner, "load_timings", side_effect=lambda root: self.timings))
 
     @staticmethod
     def drain(n, seconds, repo="r"):
@@ -620,8 +621,8 @@ class TestSlowValidation(unittest.TestCase):
         return {"story": f"story-{n}-review", "slug": slug, "round": 1}
 
     def slow(self, rows, cfg=None):
-        with mock.patch.object(intake, "backlog_config", return_value=cfg or self.cfg):
-            return intake.slow_validation(self.root, rows)
+        with mock.patch.object(bug_speed, "backlog_config", return_value=cfg or self.cfg):
+            return bug_speed.slow_validation(self.root, rows)
 
     def keep(self, *seconds):
         """The run log holds one drain validation of each of SECONDS, 400, 350 and 500 unless given."""
@@ -642,7 +643,7 @@ class TestSlowValidation(unittest.TestCase):
         _intake_patches(self, None if opened is None else list(opened), self.cfg)
         with mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err, \
                 mock.patch("lib.cmd_dispatch.batch_project.with_queue", side_effect=lambda change: self.queued.extend(change([])[1])):
-            filed = intake.bugs(self.root, gh=self.gh, read=read, say=said.append)
+            filed = bug_intake.bugs(self.root, gh=self.gh, read=read, say=said.append)
         read.assert_not_called()
         return filed, said, err.getvalue()
 
@@ -674,7 +675,7 @@ class TestSlowValidation(unittest.TestCase):
         self.assertNotIn("older", body)
         self.assertEqual([], check_body(body, files=False, blocker=True, line_numbers=True, fit=True, new=True))
         self.assertEqual(["Files area"], [part for part, _ in check_body(body, files=True, blocker=True, fit=True, new=True)])
-        record = json.loads(intake.seen_path().read_text())["seen"]["speed:o/r:300"]
+        record = json.loads(bug_intake.seen_path().read_text())["seen"]["speed:o/r:300"]
         self.assertEqual((77, True), (record["story"], bool(record["filed_on"])))
 
     def test_the_card_update_sends_against_a_config_with_or_without_work_type(self):  # over budget
@@ -684,7 +685,7 @@ class TestSlowValidation(unittest.TestCase):
         for fields, work_type in ((base, {}), ({**base, "workType": field("Story")}, {"workType": "Story"})):
             with self.subTest(work_type=work_type):
                 self.cfg, self.queued = {**self.cfg, "projectId": "P", "fields": fields}, []
-                intake.seen_path().unlink(missing_ok=True)
+                bug_intake.seen_path().unlink(missing_ok=True)
                 self.bugs()
                 queued = self.queued[0]["issues"][0]["fields"]
                 self.assertEqual({"status": "Ready", "priority": "P1", "size": "S", **work_type}, queued)
@@ -704,7 +705,7 @@ class TestSlowValidation(unittest.TestCase):
         self.assertIn("test_3.py at 3.0s.", body)
         self.assertNotIn("test_2.py", body)
         self.assertIn("scripts/smoke_runner.py is an older copy", body)
-        intake.seen_path().unlink()
+        bug_intake.seen_path().unlink()
         self.timings = {}
         self.bugs()
         self.assertIn("test runner saved: none recorded.", self.body())
@@ -730,7 +731,7 @@ class TestSlowValidation(unittest.TestCase):
         rise = "slowdown:o/r:test run"
         self.assertEqual(0, self.bugs([{"number": 9, "title": "t", "body": f"Found by bug intake ({rise}):"}])[0])  # filed on any computer
         named = {"verdict": "covered", "story": 12}
-        intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {rise: named}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {rise: named}}))
         self.assertEqual(0, self.bugs([{"number": 12, "title": "t", "body": ""}])[0])
         self.assertEqual([], self.calls)
         self.assertEqual(1, self.bugs()[0])  # once it is closed
@@ -738,7 +739,7 @@ class TestSlowValidation(unittest.TestCase):
     def test_a_slowdown_story_filed_in_olivercodes_origin_covers_it_while_open(self):  # already covered
         self.keep()
         entry = {"verdict": "regression", "story": 12, "repo": str(intake.OC_ROOT)}
-        intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {"slowdown:o/r:test run": entry}}))
+        bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {"slowdown:o/r:test run": entry}}))
         reply = lambda code, state: mock.Mock(returncode=code, stdout=json.dumps({"state": state}), stderr="")
         with mock.patch.object(intake.agent_loop, "origin_of", return_value="me/oc"):
             self.replies["repos/me/oc/issues/12"] = reply(0, "open")
@@ -760,33 +761,33 @@ class TestSlowValidation(unittest.TestCase):
                  ("GitHub did not create the issue", self.cfg, {}, {"-X": mock.Mock(returncode=1, stdout="", stderr="")}, []))
         for why, cfg, seen, replies, opened in cases:
             with self.subTest(why=why):
-                intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
+                bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
                 self.cfg, self.replies = cfg, {epic: mock.Mock(returncode=0, stdout='{"state": "open"}'), **replies}
                 filed, said, err = self.bugs(opened)
                 self.assertEqual((0, [], 1), (filed, said, len(err.splitlines())))
                 self.assertIn("No speed story was filed: ", err)
                 self.assertIn(why, err)
                 self.assertEqual(([], []), (self.calls, self.queued))
-                self.assertNotIn("speed:o/r:300", intake.seen_path().read_text())
+                self.assertNotIn("speed:o/r:300", bug_intake.seen_path().read_text())
         self.cfg, self.replies = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}, {epic: mock.Mock(returncode=0, stdout='{"state": "open"}')}
         self.assertEqual(1, self.bugs()[0])
 
     def test_the_validation_is_the_landing_rows_seconds_and_a_reader_or_another_landing_between_leaves_it_out(self):  # which times count
-        self.assertEqual([400], intake.counted_validations(self.drain(1, 400), "r", "o/r"))
+        self.assertEqual([400], bug_speed.counted_validations(self.drain(1, 400), "r", "o/r"))
         with_reader = [self.drain(1, 0)[0], self.reader(1), self.drain(1, 0)[1]]
-        self.assertEqual([], intake.counted_validations(with_reader, "r", "o/r"))
+        self.assertEqual([], bug_speed.counted_validations(with_reader, "r", "o/r"))
         other_slug = [self.drain(1, 0)[0], self.reader(1, slug="o/other"), self.drain(1, 400)[1]]
-        self.assertEqual([400], intake.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
+        self.assertEqual([400], bug_speed.counted_validations(other_slug, "r", "o/r"))  # a reader of another repo is not this one's
         crossed = [{"story": "story-1", "repo": "r", "stage": "validating"}, {"story": "story-2", "repo": "r", "stage": "validating"},
                    {"story": "story-2", "repo": "r", "stage": "landing", "seconds": 401}, {"story": "story-1", "repo": "r", "stage": "landing", "seconds": 400}]
-        self.assertEqual([401], intake.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
+        self.assertEqual([401], bug_speed.counted_validations(crossed, "r", "o/r"))  # story 2 landed between story 1's rows
         chat = [{"story": "story-3", "repo": "r", "stage": "validating", "runner": "thread"}, {"story": "story-3", "repo": "r", "stage": "landing", "seconds": 900, "runner": "thread"}]
-        self.assertEqual([], intake.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
-        self.assertEqual([], intake.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
+        self.assertEqual([], bug_speed.counted_validations(chat, "r", "o/r"))  # a chat build is not measured
+        self.assertEqual([], bug_speed.counted_validations(self.drain(1, 400, repo="other"), "r", "o/r"))  # another repo's rows
 
     def test_a_timed_count_gives_each_runs_seconds_with_its_landing_time(self):  # #1691
         rows = [{**r, "at": "2026-11-29T10:00:00Z"} for r in self.drain(1, 400)]
-        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], intake.counted_validations(rows, "r", "o/r", timed=True))
+        self.assertEqual([(400, "2026-11-29T10:00:00Z", "story-1")], bug_speed.counted_validations(rows, "r", "o/r", timed=True))
 
     def test_the_budget_is_the_config_else_the_usual_time_else_300(self):  # a set budget
         rows = self.drain(1, 100) + self.drain(2, 100) + self.drain(3, 100)
@@ -795,10 +796,10 @@ class TestSlowValidation(unittest.TestCase):
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400))["budget"])
         self.assertEqual(300, self.slow(self.drain(1, 400) + self.drain(2, 400) + self.drain(3, 400),
                                         cfg={**self.cfg, "validationBudgetSeconds": "fast"})["budget"])
-        seen = lambda usual: intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {}, "usual": {"r": usual}}))
+        seen = lambda usual: bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": {}, "usual": {"r": usual}}))
         ten = lambda *seconds: [r for n, s in enumerate(seconds) for r in self.drain(n, s)]
         slow = lambda rows, **cfg: self.slow(rows, cfg={**self.cfg, **cfg})
-        usual = lambda: json.loads(intake.seen_path().read_text())["usual"]["r"]
+        usual = lambda: json.loads(bug_intake.seen_path().read_text())["usual"]["r"]
         self.assertIsNone(self.slow([]))
         for seconds in ((400, 200, 500), (400, 400)):
             with self.subTest(seconds=seconds):
@@ -849,9 +850,9 @@ class TestOwnRepoOnly(unittest.TestCase):
             return mock.Mock(returncode=0, stdout=json.dumps({"number": 77, "state": "open"}), stderr="")
 
         read = mock.Mock()
-        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(intake, "ci_candidate", return_value=None), \
+        with mock.patch.object(intake.open_issues, "fetch", return_value=[]), mock.patch.object(bug_intake, "ci_candidate", return_value=None), \
                 mock.patch.object(sys, "stderr", new_callable=io.StringIO) as err, mock.patch("lib.cmd_dispatch.batch_project.with_queue"):
-            filed = intake.bugs(self.root, gh=gh, read=read, say=lambda *_: None)
+            filed = bug_intake.bugs(self.root, gh=gh, read=read, say=lambda *_: None)
         read.assert_not_called()
         return filed, err.getvalue(), [c for c in self.calls if "POST" in c or "PATCH" in c]
 
@@ -860,7 +861,7 @@ class TestOwnRepoOnly(unittest.TestCase):
         self.assertEqual((0, [], 1), (filed, sent, len(err.splitlines())), err)
         for part in said:
             self.assertIn(part, err)
-        self.assertFalse(intake.seen_path().exists())  # nothing is recorded as read
+        self.assertFalse(bug_intake.seen_path().exists())  # nothing is recorded as read
 
     def test_a_fork_set_as_maintainer_sends_nothing_and_names_the_config_and_the_command(self):
         self.origin("git@github.com:me/r.git")
@@ -955,10 +956,10 @@ class TestSlowdowns(unittest.TestCase):  # #1695
 
         _intake_patches(self, None if opened is None else list(opened), self.cfg)
         with mock.patch.object(cmd_dispatch.batch_project, "with_queue", side_effect=lambda change: self.queued.extend(change([])[1])):
-            return intake.bugs(self.root, gh=self.gh, read=read, say=say)
+            return bug_intake.bugs(self.root, gh=self.gh, read=read, say=say)
 
     def seen(self) -> dict:
-        return json.loads(intake.seen_path().read_text())["seen"] if intake.seen_path().exists() else {}
+        return json.loads(bug_intake.seen_path().read_text())["seen"] if bug_intake.seen_path().exists() else {}
 
     def lines(self) -> list[str]:
         return [i["step"] for i in cmd_owner.open_items()]
@@ -978,7 +979,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.bugs("NOT A BUG\nThe recent stories did more work.")
         self.assertEqual(1, len(self.prompts))
         task, brief = self.prompts[0]
-        self.assertEqual(intake.RISE_BRIEF, brief)
+        self.assertEqual(bug_intake.RISE_BRIEF, brief)
         for part in ("building minutes rose: median 6.0 minutes for the newest 15 against 4.0 minutes for the 30 before them", "30 earlier stories",
                      "15 recent stories", "- story #0, 4.0 minutes.", "- story #44, 6.0 minutes. Models: opus. Stop reasons: max_turns.",
                      "Stop reasons: Held by the fresh reader.", "OliverCode commits: feedc0de.", "Recent change (#44): 1 file changed, 1 insertion(+), 1 deletion(-)",
@@ -1007,7 +1008,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_a_test_run_rise_adds_every_commit_across_both_runs_and_the_slowest_modules(self):
         self.land(2, "A push that names no story")
         self.keep(check=155)
-        with mock.patch.object(intake.smoke_runner, "load_timings", return_value={"test_a": 3.0, "test_b": 40.0}):
+        with mock.patch.object(bug_speed.smoke_runner, "load_timings", return_value={"test_a": 3.0, "test_b": 40.0}):
             self.bugs()
         task = self.prompts[0][0]
         self.assertIn("test run rose: median 155 seconds", task)
@@ -1037,7 +1038,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
 
         def limit_spent():
             seen = _cap_spent()
-            intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
+            bug_intake.seen_path().write_text(json.dumps({"created": "2000", "seen": seen}))
 
         cases = ((missing_epic, FIX, f"add the errorEpic key, set to an epic's issue number, to {self.root / 'docs/backlog-config.local.json'}"),
                  (limit_spent, FIX, "the day's limit of 3 filed stories is spent"),
@@ -1045,7 +1046,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.keep()
         for prepare, answer, why in cases:
             with self.subTest(why=why):
-                intake.seen_path().unlink(missing_ok=True)
+                bug_intake.seen_path().unlink(missing_ok=True)
                 cmd_owner.path().unlink(missing_ok=True)
                 self.cfg = {"repoOwner": "o", "repoName": "r", "errorEpic": 5}
                 prepare()
@@ -1068,7 +1069,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_reader_words_that_hold_a_secret_are_left_out_whole_and_the_line_is_still_queued(self):
         for answer in ("REGRESSION\nProposed fix: stop reading password=hunter2 twice.\n" + BODY, "COVERED #12\nIt logs password=hunter2 twice."):
             with self.subTest(answer=answer[:10]):
-                intake.seen_path().unlink(missing_ok=True)
+                bug_intake.seen_path().unlink(missing_ok=True)
                 cmd_owner.path().unlink(missing_ok=True)
                 self.keep()
                 self.bugs(answer, opened=[{"number": 12, "title": "t"}])
@@ -1084,9 +1085,9 @@ class TestSlowdowns(unittest.TestCase):  # #1695
                 fh.write(json.dumps({"story": "story-9", "repo": self.root.name, "stage": "stopped", "reason": f"Close refused: {i}x", "at": "2999-01-01T00:00:00Z"}) + "\n")
         self.prompts.clear()
         self.bugs("NOT A BUG\nx")
-        self.assertEqual([intake.BUG_BRIEF] * 3, [b for _, b in self.prompts])
+        self.assertEqual([bug_intake.BUG_BRIEF] * 3, [b for _, b in self.prompts])
         self.bugs("NOT A BUG\nx")
-        self.assertEqual(intake.RISE_BRIEF, self.prompts[-1][1])
+        self.assertEqual(bug_intake.RISE_BRIEF, self.prompts[-1][1])
 
     def test_a_lasting_rise_is_read_once_and_reopens_no_story(self):
         self.keep()
@@ -1115,7 +1116,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_a_test_run_story_filed_in_the_same_run_leaves_no_speed_story(self):  # #1718
         self.keep(check=155)
         over = {"repo": "r", "times": [400, 400, 400], "budget": 300, "budget_from": "the default", "slowest": []}
-        with mock.patch.object(intake, "slow_validation", return_value=over):
+        with mock.patch.object(bug_intake, "slow_validation", return_value=over):
             self.assertEqual(1, self.bugs())
         self.assertEqual(1, len(self.posted("/issues")))
         self.assertNotIn("speed:o/r:300", self.seen())
@@ -1123,9 +1124,9 @@ class TestSlowdowns(unittest.TestCase):  # #1695
     def test_a_later_reading_with_no_story_keeps_the_earlier_one_on_record(self):  # #1718
         self.keep()
         self.bugs()
-        data = json.loads(intake.seen_path().read_text())
+        data = json.loads(bug_intake.seen_path().read_text())
         data["seen"][self.SIG]["recovered"] = "2000"
-        intake.seen_path().write_text(json.dumps(data))
+        bug_intake.seen_path().write_text(json.dumps(data))
         self.bugs("NOT A BUG\nThe computer was busier.")
         self.assertEqual(("not a bug", 77), (self.seen()[self.SIG]["verdict"], self.seen()[self.SIG]["story"]))
 
@@ -1164,7 +1165,7 @@ class TestSlowdowns(unittest.TestCase):  # #1695
         self.task()
         self.assertEqual(0, self.bugs(self.TASK_FIX, opened=[{"number": 12, "title": "An open story"}]))
         (task, brief), = self.prompts
-        self.assertEqual(intake.TASK_BRIEF, brief)
+        self.assertEqual(bug_intake.TASK_BRIEF, brief)
         for part in ("scheduled task nightly, tokens per run rose: median 2,000 tokens", "The 30 earlier runs, oldest first:", "The 10 recent runs, oldest first:",
                      "- 2026-11-19 19:00 EST, 1,000 tokens. Models: claude-opus-5-5.", "- 2026-11-21 10:00 EST, 2,000 tokens. Models: claude-opus-5-5.",
                      "SKILL.md:\nCount the open tickets {daily}."):

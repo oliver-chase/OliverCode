@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, maintain, model, policy, run_lock, storage, validated
+from lib import agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, maintain, model, policy, run_lock, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
@@ -731,7 +731,7 @@ class Io:
     def find_bugs(self) -> None:
         """Read the stops this run wrote, and red CI, for bugs, filed in this repo, or in OliverCode's origin for a fault in its own code.
         Its writes count in the drain's share."""
-        intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
+        bug_intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
 
     def stopped(self, n: int, reason: str) -> None:
         """Append the stopped row that says why a story left the status line."""

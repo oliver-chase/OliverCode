@@ -19,7 +19,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import agent_loop, cmd_owner, failure_log, gh_budget, local_config, intake, open_issues, run_lock, schedules, usage_sessions
+from lib import agent_loop, bug_speed, cmd_owner, failure_log, gh_budget, local_config, intake, open_issues, run_lock, schedules, usage_sessions
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -674,7 +674,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
         folders = sorted({str(r["repo"]) for heading, r in tagged if heading == repo and r.get("repo")})
         add(repo, "", "test run", RISE_TEST_SECONDS, lambda v: f"{v:g} seconds",
             [(_epoch(at), seconds, story) for folder in folders
-             for seconds, at, story in intake.counted_validations(rows, folder, slugs.get(repo, ""), timed=True)])
+             for seconds, at, story in bug_speed.counted_validations(rows, folder, slugs.get(repo, ""), timed=True)])
     return found
 
 

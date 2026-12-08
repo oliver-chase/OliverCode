@@ -12,7 +12,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, run_lock, storage  # noqa: E402
+from lib import agent_loop, bug_intake, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, maintain, run_lock, storage  # noqa: E402
 from _drain_case import OWN, FakeIo, issue, reads, said  # noqa: E402
 from test_drain import BROKEN, GONE_LINE, ONE_TEST, TWO_TESTS, DrainStubs, FakeMachine, Patched, queued_stories, state  # noqa: E402
 
@@ -640,7 +640,7 @@ class RunnerWrites(unittest.TestCase):
         def intake_run(repo, gh):
             gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
 
-        with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
+        with mock.patch.object(bug_intake, "bugs", intake_run), mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
             self.io.find_bugs()
         self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
 

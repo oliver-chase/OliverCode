@@ -14,6 +14,9 @@ Accepted: one-caller scripts/lib/placement.py - scratch_violation sits beside vi
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and similar_rows are named steps of cut_measure's main, each with its own docstring and a direct test in test_cut_measure.py, kept apart so main reads as a list of rows
+Accepted: one-caller scripts/lib/cmd_status.py:653 - figure_series is the run-log comparison that bug_speed's slowdowns reads; it had one caller, intake's slowdowns, before the split (#2432)
+Accepted: one-caller scripts/lib/cmd_status.py:709 - task_series is the scheduled-task comparison that bug_speed's task_slowdowns reads; it had one caller, intake's task_slowdowns, before the split (#2432)
+Accepted: one-caller scripts/lib/bug_speed.py:57 - validation_budget is the one budget every reader calls; it had one caller, slow_validation, before the split too, and the split changed its file (#2432)
 
 ## The cmd_drain split (#2434)
 
@@ -22,6 +25,8 @@ Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and 
 Accepted: unpassed-param scripts/lib/drain_story.py:151 - cmd_drain passes queue through pool.submit(work_story, io, issue, state, enqueue), which the sweep does not follow
 Accepted: one-caller scripts/lib/drain_story.py:199 - policy_stopped is a named step of _work_story with its own docstring
 Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_gap are named steps of file_gaps, each with its own docstring, kept apart so file_gaps does not grow past reading
-Accepted: no-assert tests/test_drain_io.py:807 - it asserts through left_as_it_was, which the sweep does not follow
-Accepted: no-assert tests/test_drain_io.py:821 - it asserts through left_as_it_was, which the sweep does not follow
-Accepted: no-assert tests/test_drain_io.py:828 - it asserts through conflicts, which the sweep does not follow
+Accepted: no-assert tests/test_drain_io.py:806 - it asserts through left_as_it_was, which the sweep does not follow
+Accepted: no-assert tests/test_drain_io.py:820 - it asserts through left_as_it_was, which the sweep does not follow
+Accepted: no-assert tests/test_drain_io.py:827 - it asserts through conflicts, which the sweep does not follow
+Accepted: one-caller scripts/lib/intake.py:353 - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
+Accepted: one-caller scripts/lib/intake.py:360 - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
