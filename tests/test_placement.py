@@ -165,21 +165,23 @@ class TestClean(unittest.TestCase):
     def test_a_fresh_worktree_and_one_whose_builder_ran_git_lately_are_kept_by_apply(self):
         fresh, active = self.add("fresh", age_hours=0), self.add("active")
         os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
+        near, past = self.add("near", age_hours=1.9), self.add("past", age_hours=2.1)  # either side of the 2-hour window
         lines = placement.clean(self.cfg, apply=True)
-        for path in (fresh, active):
+        for path in (fresh, active, near):
             self.assertTrue(path.exists())
             self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
+        self.assertFalse(past.exists())
 
     def test_a_worktree_whose_story_has_a_live_dispatch_claim_is_kept(self):
         path = self.add("story-77", branch="story/77")
-        with self.claims({"OliverCode#77": {"agent": "builder", "at": time.time()}}):
+        with self.claims({"OliverCode#77": {"agent": "builder", "at": time.time() - 1.9 * 3600}}):
             lines = placement.clean(self.cfg, apply=True)
         self.assertTrue(path.exists())
         self.assertTrue(any("dispatch claim holds story #77" in line for line in lines))
 
     def test_an_expired_dispatch_claim_does_not_keep_its_worktree(self):
         path = self.add("story-78", branch="story/78")
-        with self.claims({"OliverCode#78": {"agent": "builder", "at": time.time() - 3 * 3600}}):
+        with self.claims({"OliverCode#78": {"agent": "builder", "at": time.time() - 2.1 * 3600}}):
             placement.clean(self.cfg, apply=True)
         self.assertFalse(path.exists())
 
@@ -194,6 +196,7 @@ class TestClean(unittest.TestCase):
         exclude.write_text(".env\n")
         (path / ".env").write_text("TOKEN=local\n")
         self.assertIn(f"KEEP   {path}", " ".join(placement.clean(self.cfg)))
+        self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(self.cfg)))
 
     def test_a_landed_story_is_removed_though_its_commits_are_no_ancestor_and_unlanded_work_stays(self):
         landed, open_ = self.add("story-90", branch="story/90"), self.add("story-91", branch="story/91")
@@ -322,15 +325,6 @@ class TestOtherDevice(unittest.TestCase):
         why = placement_gate.violation(shlex.split(f"git clone https://github.com/work-org/thing.git {self.root}/thing"), self.root, self.cfg)
         self.assertIn("belongs to another device", why)
         self.assertEqual("", placement_gate.violation(shlex.split(f"git clone https://github.com/me/thing.git {self.root}/thing"), self.root, self.cfg))
-
-    def test_a_non_github_origin_and_no_origin_both_have_no_slug(self):
-        elsewhere = self.root / "elsewhere"
-        scratch_repo(elsewhere)
-        git(elsewhere, "remote", "add", "origin", "https://gitlab.com/me/elsewhere.git")
-        none = self.root / "none"
-        scratch_repo(none)
-        self.assertIsNone(placement.repo_state.origin(elsewhere, timeout=30))
-        self.assertIsNone(placement.repo_state.origin(none, timeout=30))
 
     def test_no_agent_creates_a_github_repo_for_a_folder_without_an_origin(self):
         bare = self.root / "bare"

@@ -64,7 +64,7 @@ class TestRepoState(unittest.TestCase):
     """The helper alone, with an injected runner."""
 
     def setUp(self):
-        self.tmp = temp_dir(self, "olivercode-state-", resolve=True)
+        self.tmp = self.root = temp_dir(self, "olivercode-state-", resolve=True)
         env = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp / "home"), "OLIVERCODE_ARCHIVED": "on"})
         env.start()
         self.addCleanup(env.stop)
@@ -104,6 +104,15 @@ class TestRepoState(unittest.TestCase):
         self.assertIsNone(repo_state.archived(self.tmp / "missing", runner=self.runner()))
         with mock.patch.dict(os.environ, {"OLIVERCODE_ARCHIVED": "off"}):
             self.assertIsNone(repo_state.archived(self.repo, runner=self.runner(), clock=lambda: 9e9))
+
+    def test_a_non_github_origin_and_no_origin_both_have_no_slug(self):
+        elsewhere = self.root / "elsewhere"
+        scratch_repo(elsewhere)
+        git(elsewhere, "remote", "add", "origin", "https://gitlab.com/me/elsewhere.git")
+        none = self.root / "none"
+        scratch_repo(none)
+        self.assertIsNone(placement.repo_state.origin(elsewhere, timeout=30))
+        self.assertIsNone(placement.repo_state.origin(none, timeout=30))
 
 
 class TestEveryCommandSkips(FakeGh):
