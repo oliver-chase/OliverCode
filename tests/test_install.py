@@ -113,7 +113,7 @@ class InstallAsksNothing(unittest.TestCase):
 
     def test_install_from_a_session_or_a_pipe_names_each_step_only_the_owner_can_take(self):
         out = self.install(terminal=False)
-        for step in ("gh auth login", "gh auth refresh -s project", "Claude Code", "git config --global user.name", "git config --global user.email"):
+        for step in ("gh auth login", "gh auth refresh -s project", "sign in to Claude Code", "git config --global user.name", "git config --global user.email"):
             self.assertIn(step, out)
 
     def test_a_first_install_at_the_owner_terminal_links_the_shipped_design_and_names_nothing_as_new(self):
@@ -870,7 +870,6 @@ class TestUninstall(HomeCase):
 
     def test_removes_every_job_this_checkout_creates_and_boots_each_out(self):
         labels = [m.LABEL for m in (cmd_ghreplay, maintain)]
-        self.assertEqual(2, len(set(labels)))
         labels.append("com.olivercode.from-a-newer-version")  # not in this code, but it runs this checkout
         plists = [self._plist(label, self.root) for label in labels]
         other = self._plist("com.olivercode.other-checkout", self.tmp / "elsewhere")

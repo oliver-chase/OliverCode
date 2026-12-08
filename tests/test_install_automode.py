@@ -2,12 +2,13 @@
 
 import json
 import os
+import sys
 import unittest
 from unittest import mock
 
-from _support import load_script, run_install, run_uninstall, temp_dir
+from _support import REPO_ROOT, run_install, run_uninstall, temp_dir
 
-load_script("scripts/olivercode", "olivercode_launcher")
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import claude_settings as cs  # noqa: E402
 from lib import cmd_install  # noqa: E402
 
