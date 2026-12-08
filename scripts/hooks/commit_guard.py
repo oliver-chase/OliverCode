@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a `git commit` that would skip the repo's gates.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates.
 
 Git's own pre-commit hook cannot catch the case where it never runs. This hook sits one
 level up, in Claude Code, and refuses a commit in four cases:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a `gh` command while the shared GitHub limit holds.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `gh` command while the shared GitHub limit holds.
 
 Any agent that hit the limit was recorded by gh_watch.py, so the others stop before they spend more of
 the account's budget. `gh api rate_limit` is free and always allowed. Each write a command holds is counted against
@@ -122,25 +122,27 @@ def _launcher_backlog_setup(words: list[str]) -> bool:
     return os.path.basename(words[0]) == "olivercode" and words[1:2] == ["backlog-setup"]
 
 
-def _gh_use(words: list[str]) -> str:
-    """What one command spends: "" when it makes no gh call, "rest" for `gh api` on a REST path, which costs the core
-    budget and no GraphQL points, and "points" for any other gh call or a script that makes one."""
-    head = os.path.basename(words[0])
-    if head == "gh":
-        if words[1:3] == ["api", "rate_limit"]:
-            return ""
-        return "rest" if words[1:2] == ["api"] and "graphql" not in words else "points"
-    return "points" if head.startswith(GH_SCRIPTS) or _launcher_backlog_setup(words) else ""
+def _uses(steps) -> set[str]:
+    """What the steps of one command spend: "rest" for `gh api` on a REST path, which costs the core budget and no
+    GraphQL points, "points" for any other gh call or a script that makes one, both or neither."""
+    found = set()
+    for _, words, _ in steps:
+        head = os.path.basename(words[0])
+        if head == "gh" and words[1:3] != ["api", "rate_limit"]:
+            found.add("rest" if words[1:2] == ["api"] and "graphql" not in words else "points")
+        elif head.startswith(GH_SCRIPTS) or _launcher_backlog_setup(words):
+            found.add("points")
+    return found
 
 
 def uses_gh(command: str) -> bool:
     """A command that runs gh or a script that calls gh. Naming one, as `sed` or `grep` on its file does, is not running it."""
-    return any(_gh_use(words) for words in segments(command))
+    return bool(_uses(_steps(command)))
 
 
 def spends_points(command: str) -> bool:
     """A command that spends GraphQL points: a gh call that is not a REST `gh api`, or a script that calls gh."""
-    return any(_gh_use(words) == "points" for words in segments(command))
+    return "points" in _uses(_steps(command))
 
 
 WRITE_WORDS = {("issue", "create"), ("issue", "close"), ("issue", "edit"), ("issue", "comment"), ("issue", "reopen"),
@@ -235,16 +237,16 @@ def _writes_by_untracked_script(words: list[str], command: str, cwd: Path, depth
     return gitfiles.run(real.parent, "ls-files", "--error-unmatch", "--", real.name, timeout=5).returncode in (1, 128)
 
 
-def count_writes(command: str, cwd: str = "", depth: int = 0) -> int | None:
+def count_writes(command: str, cwd: str = "", depth: int = 0, steps: list | None = None) -> int | None:
     """How many writes to GitHub a command sends, or None when the number cannot be read: a write in a loop, run by
-    xargs, or in a shell script that git does not track."""
-    here, total = Path(cwd or "."), 0
-    for raw, words, repeated in _steps(command):
+    xargs, or in a shell script that git does not track. `steps` is the command's _steps when the caller built them."""
+    here, total, plain = Path(cwd or "."), 0, strip_heredocs(command)
+    for raw, words, repeated in _steps(command) if steps is None else steps:
         if raw[0] == "cd" and raw[1:]:
             here = here / os.path.expanduser(os.path.expandvars(raw[-1]))
         if depth < 2 and _writes_by_untracked_script(raw, command, here, depth):
             return None
-        if _step_writes(words, strip_heredocs(command)):
+        if _step_writes(words, plain):
             if repeated:
                 return None
             total += 1
@@ -257,14 +259,19 @@ ONE_PER_COMMAND = ("The GitHub writes in this command cannot be counted: one run
 COMPOUND_WORDS = policy.KEYWORDS | {"for", "select", "case", "done", "fi", "esac"}
 
 
-def refusal(command: str, session: str = "", cwd: str = "") -> str:
-    """Why a `gh` command is refused, or '' when it may run. Each write of a command that passes the other checks is counted."""
-    writes = count_writes(command, cwd)
+def refusal(command: str, session: str = "", cwd: str = "", steps: list | None = None) -> str:
+    """Why a `gh` command is refused, or '' when it may run. Each write of a command that passes the other checks is counted.
+    `steps` is the command's _steps when the caller built them."""
+    steps = list(_steps(command)) if steps is None else steps
+    # Counted before the gh test: `bash w.sh` shows no gh until its script is read.
+    writes = count_writes(command, cwd, steps=steps)
     if writes is None:
         return ONE_PER_COMMAND
-    if not uses_gh(command):
+    uses = _uses(steps)
+    if not uses:
         return ""
-    why = gh_budget.refusal("graphql" if spends_points(command) else "rest") or (spends_points(command) and (gh_budget.points_refusal() or gh_budget.share_refusal(session))) or ""
+    points = "points" in uses
+    why = gh_budget.refusal("graphql" if points else "rest") or (points and (gh_budget.points_refusal() or gh_budget.share_refusal(session))) or ""
     if not why and re.search(r"\bgh\s+project\s+item-edit\b", command):  # one field of one card, about five points each
         why = ("A per-field `gh project item-edit` spends about five points a card. Put every card and field in one input "
                "file for skills/backlog/scripts/batch_project.py. See docs/RULES.md, Execution.")
@@ -276,8 +283,9 @@ def check(data: dict) -> str:
     """The refusal for one hook payload, or '' when the call may run. A gh call that may run is costed: the GraphQL points
     and REST requests left before it are noted, and gh_watch.py logs the drop afterwards."""
     command = (data.get("tool_input") or {}).get("command") or ""
-    why = refusal(command, data.get("session_id") or "", data.get("cwd") or "")
-    if not why and data.get("tool_use_id") and uses_gh(command):
+    steps = list(_steps(command))
+    why = refusal(command, data.get("session_id") or "", data.get("cwd") or "", steps)
+    if not why and data.get("tool_use_id") and _uses(steps):
         gh_budget.note_before(data["tool_use_id"])
     return why
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash): refuses a `git commit` or `git push` in a checkout GitHub has archived.
+"""Claude Code PreToolUse hook helper (Bash): refuses a `git commit` or `git push` in a checkout GitHub has archived.
 
 An archived repo accepts no push, so work committed there is stranded on this machine.
 The hook reads every git command in the line, including `git -C <path>` and `cd X && git ...`, finds the checkout each
