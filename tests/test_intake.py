@@ -566,6 +566,23 @@ class TestBugIntake(unittest.TestCase):
             stamped = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": closed_stamp}), stderr="")
             self.run_bugs("", gh=lambda args, s=stamped: s if args == ["repos/o/r/issues/32"] else self.gh(args))
             self.assertEqual(reopens, any("PATCH" in c for c in self.calls), closed_stamp)
+        # a refused reopen posts no comment and keeps the entry's at, so the next run tries the reopen again (#2464)
+        bug_intake.seen_path().write_text(json.dumps({"created": failure_log.stamp(), "seen": {intake.signature("drain", later): {"verdict": "bug", "story": 32, "at": "2998-01-01T00:00:00Z"}}}))
+        stamped = mock.Mock(returncode=0, stdout=json.dumps({"state": "closed", "closed_at": "2998-06-01T00:00:00Z"}), stderr="")
+        refused, tried = mock.Mock(returncode=1, stdout="", stderr=""), []
+
+        def gh(args):
+            if args == ["repos/o/r/issues/32"]:
+                return stamped
+            if "PATCH" in args:
+                tried.append(args)
+                return refused
+            return self.gh(args)
+        self.calls.clear()
+        self.run_bugs("", gh=gh)
+        self.assertEqual(1, len(tried))
+        self.assertEqual([], [c for c in self.calls if "POST" in c])
+        self.assertEqual("2998-01-01T00:00:00Z", json.loads(bug_intake.seen_path().read_text())["seen"][intake.signature("drain", later)]["at"])
 
     def test_a_pull_request_run_is_skipped_and_the_older_runs_are_judged(self):  # #1630
         def failed(rows, runs):

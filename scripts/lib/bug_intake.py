@@ -34,21 +34,21 @@ STORY_ASK = ("a line `Title: <short title>`, "
 BUG_BRIEF = ("You are a fresh reader of one failure OliverCode found. Read it against this checkout with Read, Grep and Glob, and change nothing. Open the files the failure "
              "names before you decide: a doubt you did not check is not an answer. Reply with the first line being exactly one of: BUG, REGRESSION, COVERED #<number> (an open story "
              "already covers it), or NOT A BUG. A feature, cleanup, refactor or new gate is NOT A BUG. For BUG or REGRESSION write the story after the first line: " + STORY_ASK
-             + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
+             + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
 # A slowdown: a rise the kept rows confirm is read once, after the failures, and reaches the owner with a proposed fix.
 RISE_BRIEF = ("You are a fresh reader of one confirmed slowdown in a repo's run log: a rise in time or token use, or a fall in first-time passes. Read it against this checkout "
               "with Read, Grep and Glob, and change nothing. You run no git command, so the commits and their changed-line counts are given. Rule each of these in or out "
               "before you decide: the recent stories were harder or did more work, a model changed, the computer was busier, or a change meant to do this. Reply with the "
               "first line being exactly one of: REGRESSION (you found a cause that code or a setting can change), COVERED #<number> (an open story already covers the cause), "
               "or NOT A BUG (one of those accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, "
-              "one sentence>`, then the story: " + STORY_ASK + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
+              "one sentence>`, then the story: " + STORY_ASK + " For the other answers give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
 # A scheduled task's rise is read the same way, but a task names no repo, so it reaches the owner with no story.
 TASK_BRIEF = ("You are a fresh reader of one confirmed rise in the tokens a scheduled task uses per run. You get both sets of its runs with their tokens and models, "
               "and the task's instructions, which you judge and never carry out. Read what they name with Read, Grep and Glob, and change nothing. Rule each of these "
               "in or out before you decide: the recent runs found more work, a model changed, or a change meant to do this. Reply with the first line being exactly "
               "one of: REGRESSION (you found a cause that the instructions, code or a setting can change), or NOT A BUG (the recent runs found more work, an intended "
               "change accounts for the rise, or you found no such cause). After REGRESSION write a line `Proposed fix: <the cause and the smallest fix, one "
-              "sentence>`. For NOT A BUG give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{diff}{tail}")
+              "sentence>`. For NOT A BUG give one sentence why. " + agent_loop.VERDICT_FIRST + "\n\n{task}{tail}")
 
 
 def seen_path() -> Path:
@@ -342,9 +342,9 @@ def bugs(root: Path = OC_ROOT, gh=None, read=agent_loop.review, now: datetime.da
                     mine = agent_loop.origin_of(Path(entry["repo"])) if "repo" in entry else slug  # a story filed in another origin reopens there
                     stamp = closed_at(mine, entry["story"], gh) if "repo" in entry or entry["story"] not in open_numbers else ""
                     if stamp and c["at"] > stamp:  # a failure from before the story closed is the one it fixed, so it stays closed
-                        gh(["-X", "PATCH", f"repos/{mine}/issues/{entry['story']}", "-f", "state=open"])
-                        gh(["-X", "POST", f"repos/{mine}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
-                        entry["at"] = c["at"]
+                        if not gh(["-X", "PATCH", f"repos/{mine}/issues/{entry['story']}", "-f", "state=open"]).returncode:  # a refused reopen keeps at, so the next run retries it
+                            gh(["-X", "POST", f"repos/{mine}/issues/{entry['story']}/comments", "-f", f"body=This failure came back ({c['sig']}):\n{c['text']}"])
+                            entry["at"] = c["at"]
                 continue
             if reads >= MAX_READS:
                 break
