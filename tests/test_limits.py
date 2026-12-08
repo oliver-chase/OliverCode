@@ -1,4 +1,4 @@
-"""The size ceiling only warns: the count prints against one number and the exit code is always 0 (#879, #882)."""
+"""The size ceiling only warns: the count prints against one number and the exit code is 0 whatever the count (#879, #882)."""
 
 import json
 import shutil
@@ -10,7 +10,7 @@ from pathlib import Path
 from _support import REPO_ROOT, commit_paths, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_limits, limits  # noqa: E402
+from lib import limits  # noqa: E402
 
 
 def write(root, rel, lines):
@@ -37,7 +37,7 @@ class Repo(unittest.TestCase):
         shutil.copytree(self._template, self.root, symlinks=True)
 
     def run_cmd(self, *argv):
-        return quiet(cmd_limits.command_limits, list(argv) + ["--root", str(self.root)])
+        return quiet(limits.command_limits,list(argv) + ["--root", str(self.root)])
 
 
 class TestWarning(Repo):

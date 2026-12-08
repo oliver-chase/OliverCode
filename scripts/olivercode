@@ -42,7 +42,7 @@ from lib.cmd_fleet import (  # noqa: E402
 from lib.cmd_drain import command_drain  # noqa: E402
 from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
-from lib.cmd_limits import command_limits  # noqa: E402
+from lib.limits import command_limits  # noqa: E402
 from lib.cmd_owner import command_owner  # noqa: E402
 from lib.maintain import command_maintain  # noqa: E402
 from lib.validated import command as command_validated  # noqa: E402

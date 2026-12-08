@@ -1,4 +1,4 @@
-"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json and exits 0 always.
+"""The size ceiling (#879, #882): `olivercode limits check` prints the tracked line count against the ceiling in docs/LIMITS.json. It exits 0 whatever the count, and 1 on bad usage or outside a git repository.
 
 The ceiling is one number, the measured size the owner last accepted, and it warns and never blocks. Raising it is a hand edit of that number.
 Test files, the ceiling file and the generated changelog are free.
@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from lib import gitfiles
 
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
+USAGE = "Usage: olivercode limits check [--root DIR]"
 
 
 def tracked_lines(root: Path) -> dict[str, int]:
@@ -52,3 +54,15 @@ def check(root: Path) -> list[str]:
     if total > cap:
         line += f" It is {total - cap} over. This is a warning and blocks nothing: raise the number in {LIMITS_FILE} once the growth is accepted."
     return [line, test_line]
+
+
+def command_limits(argv: list[str]) -> int:
+    if argv[:1] != ["check"] or len(argv) not in (1, 3) or (len(argv) == 3 and argv[1] != "--root"):
+        print(USAGE)
+        return 1
+    top = subprocess.run(["git", "-C", argv[2] if len(argv) == 3 else ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode != 0:
+        print("limits runs inside a git repository.")
+        return 1
+    print("\n".join(check(Path(top.stdout.strip()))))
+    return 0
