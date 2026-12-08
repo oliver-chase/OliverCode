@@ -20,19 +20,10 @@ os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", 
 import complete_story as cs  # noqa: E402
 from lib import gh_budget  # noqa: E402
 import log_action  # noqa: E402
-from test_log_action import access  # noqa: E402
+from test_log_action import GIT_ENV, access, repo  # noqa: E402
 
 FIX = Path(__file__).parent / "fixtures"
 BODY = str(FIX / "story-scenarios.body")
-GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t.test",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t.test"}
-
-
-def repo(path, bare=False, branch="main"):
-    """A git repo at PATH on BRANCH, bare when BARE, with the test identity."""
-    subprocess.run(["git", "init", "-q", *(["--bare"] if bare else []), "-b", branch, str(path)], check=True, env=GIT_ENV)
-    return path
-
 
 def writes(calls):
     """The calls that change something."""
@@ -45,15 +36,6 @@ REAL_ORIGIN = log_action.backlog_setup.origin_owner_name
 def own_origin(case, origin=("o", "r")):
     """Every config's checkout reads as having ORIGIN, the repo the test configs name."""
     case.enterContext(unittest.mock.patch.object(log_action.backlog_setup, "origin_owner_name", return_value=origin))
-
-
-def remote_and_work(tmp, branch):
-    """A bare remote whose default branch is BRANCH and a clone of it; returns the clone's path and a git runner."""
-    def git(*a, cwd=tmp):
-        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, env=GIT_ENV, check=True).stdout.strip()
-    remote, work = repo(os.path.join(tmp, "remote"), bare=True, branch=branch), os.path.join(tmp, "work")
-    subprocess.run(["git", "clone", "-q", remote, work], check=True, capture_output=True, env=GIT_ENV)
-    return work, git
 
 
 class CompleteStory(unittest.TestCase):
@@ -258,47 +240,6 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not on origin/main", text)
         self.assertEqual([], writes(calls))
-
-    def test_commit_pushed_reads_the_remote_branches_that_contain_the_commit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, git = remote_and_work(tmp, "main")
-            git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
-            git("push", "-q", "origin", "HEAD:main", cwd=work)
-            pushed = git("rev-parse", "HEAD", cwd=work)
-            git("commit", "-q", "--allow-empty", "-m", "two", cwd=work)
-            local = git("rev-parse", "HEAD", cwd=work)
-            git("fetch", "-q", "origin", cwd=work)
-            self.assertIsNone(cs.commit_pushed(pushed, work))
-            self.assertIn("push it first", cs.commit_pushed(local, work))
-            self.assertIn("not in this checkout", cs.commit_pushed("0" * 40, work))
-
-    def test_a_commit_on_a_master_default_branch_counts_as_pushed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, git = remote_and_work(tmp, "master")
-            git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
-            git("push", "-q", "origin", "HEAD:master", cwd=work)
-            git("fetch", "-q", "origin", cwd=work)
-            git("remote", "set-head", "origin", "master", cwd=work)
-            self.assertIsNone(cs.commit_pushed(git("rev-parse", "HEAD", cwd=work), work))
-
-    def test_a_commit_on_the_engine_branch_counts_as_pushed_only_for_an_engine_checkout(self):
-        """#1330: a story closes on staging; a commit on no remote branch is still refused."""
-        with tempfile.TemporaryDirectory() as tmp:
-            work, git = remote_and_work(tmp, "main")
-            git("commit", "-q", "--allow-empty", "-m", "one", cwd=work)
-            git("push", "-q", "origin", "HEAD:main", cwd=work)
-            git("commit", "-q", "--allow-empty", "-m", "two", cwd=work)
-            git("push", "-q", "origin", "HEAD:staging", cwd=work)
-            staged = git("rev-parse", "HEAD", cwd=work)
-            git("commit", "-q", "--allow-empty", "-m", "three", cwd=work)
-            local = git("rev-parse", "HEAD", cwd=work)
-            git("fetch", "-q", "origin", cwd=work)
-            loop = log_action.agent_loop
-            with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=True):
-                self.assertIsNone(cs.commit_pushed(staged, work))
-                self.assertIn("push it first", cs.commit_pushed(local, work))
-            with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=False):
-                self.assertIn("push it first", cs.commit_pushed(staged, work))
 
     def test_a_board_whose_finished_lane_is_named_done_closes_to_done(self):
         code, _, calls = self.run_it("builder-only.json", extra={"fields": {"status": {"id": "F1", "options": {"Done": "OPT_FINISHED"}}}})
