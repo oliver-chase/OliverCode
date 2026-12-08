@@ -626,11 +626,12 @@ class TestRunLogHistory(unittest.TestCase):
         self.assertEqual(self.full("first"), self.backup.read_text())
         self.assertEqual("third", json.loads(self.log.read_text().splitlines()[-1])["story"])
 
-    def test_a_log_rolled_with_no_keep_folder_replaces_its_backup_as_before(self):
+    def test_a_log_rolled_with_no_keep_folder_replaces_its_backup(self):
         log = self.home / "drain-x.log"
         log.write_text("n" * (agent_loop.LOG_CAP + 1))
         log.with_name("drain-x.log.1").write_text("old")
         agent_loop.roll(log)
+        self.assertEqual("n" * (agent_loop.LOG_CAP + 1), log.with_name("drain-x.log.1").read_text())
         self.assertFalse(log.exists())
         self.assertFalse((self.home / "backups").exists())
 
@@ -886,7 +887,7 @@ class TestLoop(unittest.TestCase):
 
     def test_an_m_story_gets_one_fresh_reader_that_sees_the_story_the_diff_and_the_test_output(self):
         run = Scripted(reply("built"), reply("PASS"))
-        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF"), mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
+        with mock.patch.object(agent_loop, "branch_diff", return_value="THE-DIFF"), mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}):
             out = self.loop(run, [(True, "all green")])
         self.assertTrue(out["done"])
         self.assertEqual(2, len(run.prompts))
@@ -1272,9 +1273,8 @@ class TestLoop(unittest.TestCase):
             briefs.append(prompt)
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
-        home = temp_dir(self)
-        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}), mock.patch.object(agent_loop, "validation_command", return_value=["true"]):
             for task in ("A routine story", f"A trim story\nRemoves tests: {NAMED}\n"):
-                agent_loop.run_loop(task, home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
+                agent_loop.run_loop(task, self.home, "s1", run=run, check=lambda cwd: (True, ""), say=lambda *_: None, review_mode="none")
         self.assertEqual(3, len(briefs), "one build for the routine story, a build and a read for the other")
         self.assertIn(NAMED, briefs[2])
