@@ -25,11 +25,7 @@ BUDGET_S = 2.0
 def _due(session: str, now: float) -> bool:
     """True when this session has not saved in the last INTERVAL_S, and records this save."""
     path = failure_log.home() / "wip-last.json"
-    try:
-        marks = json.loads(path.read_text())
-        marks = marks if isinstance(marks, dict) else {}
-    except (OSError, ValueError):
-        marks = {}
+    marks = failure_log.read_json(path)
     if now - float(marks.get(session, 0) or 0) < INTERVAL_S:
         return False
     marks = {k: v for k, v in marks.items() if isinstance(v, (int, float)) and now - v < 7 * 86400}

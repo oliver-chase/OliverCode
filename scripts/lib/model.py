@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from lib import claude_settings, run_scope
-from lib.failure_log import HEADLESS_ENV
+from lib.failure_log import HEADLESS_ENV, read_json
 from lib.local_config import claude_dir
 
 TIMEOUT = 900
@@ -51,10 +51,7 @@ def project_settings() -> str:
     Where this checkout keeps the memory, it also turns auto memory off unless the owner set it on (#1686).
     Raises ModelError when that file gives none, because a run without them would commit with no gate."""
     path = user_settings()
-    try:
-        settings = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        settings = {}
+    settings = read_json(path)
     hooks = claude_settings.managed_hooks(settings)
     if not hooks:
         raise ModelError(f"A project-only run needs OliverCode's hooks in {path}, and that file has none. Run `scripts/olivercode install`.")

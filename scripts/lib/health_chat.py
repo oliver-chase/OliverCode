@@ -30,10 +30,10 @@ EARLY_CALLS = 20  # a summary by this many calls in is an early one (#1756)
 
 def auto_compact_record() -> dict:
     """{"window": tokens, "at": epoch seconds} when install set the auto-compact window, else {}."""
+    data = failure_log.read_json(failure_log.home_path() / AUTO_COMPACT_RECORD)
     try:
-        data = json.loads((failure_log.home_path() / AUTO_COMPACT_RECORD).read_text())
         return {"window": int(data["window"]), "at": float(data["at"])}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return {}
 
 

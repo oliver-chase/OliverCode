@@ -33,14 +33,6 @@ def _exclusive(slug: str):
         yield target
 
 
-def _read(target: Path) -> dict:
-    try:
-        rec = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return rec if isinstance(rec, dict) else {}
-
-
 def _write(target: Path, rec: dict) -> None:
     failure_log.write_private(target, json.dumps(rec))
 
@@ -71,7 +63,7 @@ def dead_reason(rec: dict, now: float, alive=None) -> str:
 
 def active(slug: str, now: float | None = None, alive=None) -> dict:
     """The live run's record for a repo, or {} when none holds it. It reads and changes nothing."""
-    rec = _read(path(slug))
+    rec = failure_log.read_json(path(slug))
     return {} if dead_reason(rec, now if now is not None else time.time(), alive) else rec
 
 
@@ -81,7 +73,7 @@ def building_elsewhere(slug: str, now: float | None = None, alive=None) -> int:
     own = path(slug).name
     total = 0
     for record in path(slug).parent.glob("*.json"):
-        rec = _read(record)
+        rec = failure_log.read_json(record)
         if record.name != own and not dead_reason(rec, now, alive):
             total += len(rec.get("building") or [])
     return total
@@ -92,7 +84,7 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
     and nothing is taken. `taken` and `why` describe a dead holder this call replaced, else ({}, '')."""
     pid = pid or os.getpid()
     with _exclusive(slug) as target:
-        rec = _read(target)
+        rec = failure_log.read_json(target)
         why = dead_reason(rec, now, alive)
         if rec and not why and rec.get("pid") != pid:
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
@@ -105,7 +97,7 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
 def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> None:
     """Report that the holder is alive, and what it is building when `building` is given. A record another run took over is left alone."""
     with _exclusive(slug) as target:
-        rec = _read(target)
+        rec = failure_log.read_json(target)
         if rec.get("pid") != pid:
             return
         rec["beat"] = now
@@ -117,7 +109,7 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
 def release(slug: str, pid: int) -> list[int]:
     """Drop the lock when this process holds it. Returns the stories other runs appended since the last call, which the caller works before it leaves; the lock stays until a call finds the queue empty."""
     with _exclusive(slug) as target:
-        rec = _read(target)
+        rec = failure_log.read_json(target)
         if rec.get("pid") != pid:
             return []
         queued = list(rec.get("queue") or [])

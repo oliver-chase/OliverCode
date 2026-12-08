@@ -47,11 +47,7 @@ def origin(repo_path: Path | str, *, timeout: float = 1.5, any_host: bool = Fals
 
 
 def _cache() -> dict:
-    try:
-        data = json.loads((gh_budget.home() / FILE).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(gh_budget.home() / FILE)
 
 
 def _remember(slug: str, state: str, now: float) -> None:
