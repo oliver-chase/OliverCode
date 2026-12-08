@@ -20,7 +20,7 @@ def put(repo, name, text=""):
 
 
 class HooksPathTests(unittest.TestCase):
-    def test_a_repo_with_its_own_husky_hooks_keeps_core_hooks_path(self):
+    def test_a_repo_with_its_own_husky_hooks_keeps_core_hooks_path_and_has_no_stopped_hook(self):
         repo = scratch_repo(temp_dir(self))
         put(repo, ".husky/pre-commit", "true\n")
         git(repo, "config", "core.hooksPath", ".husky")
@@ -29,7 +29,7 @@ class HooksPathTests(unittest.TestCase):
         self.assertEqual(git(repo, "config", "core.hooksPath").stdout.strip(), ".husky")
         self.assertEqual(health_standards.stopped_hook(repo, REPO_ROOT), "")
 
-    def test_a_hooks_path_folder_with_no_hook_file_is_not_the_repos_own_hooks(self):
+    def test_a_hooks_path_folder_with_no_hook_file_is_not_the_repos_own_hooks_and_health_reports_it_stopped(self):
         repo = scratch_repo(temp_dir(self))
         put(repo, "scripts/build.sh", "true\n")
         git(repo, "config", "core.hooksPath", "scripts")
@@ -43,7 +43,7 @@ class HooksPathTests(unittest.TestCase):
 
 
 class ValidateTemplateTests(unittest.TestCase):
-    def test_a_package_json_test_script_with_no_npm_fails_instead_of_passing(self):
+    def test_a_package_json_test_script_with_no_npm_fails_saying_npm_is_missing_instead_of_passing(self):
         repo = scratch_repo(temp_dir(self))
         put(repo, "package.json", json.dumps({"scripts": {"test": "echo RAN-TEST"}}))
         put(repo, "scripts/validate.sh", (REPO_ROOT / "core/templates/project/scripts/validate.sh").read_text())

@@ -27,7 +27,7 @@ class PrivateHome(unittest.TestCase):
             self.assertEqual(self.home, failure_log.home())
         self.assertEqual(0o700, mode(self.home))
 
-    def test_an_existing_open_home_and_its_files_are_tightened(self):
+    def test_an_existing_open_home_land_folder_and_their_files_are_tightened(self):
         (self.home / "land").mkdir(parents=True)
         for path in (self.home / "failures.log", self.home / "land" / "land1.log"):
             path.write_text("words\n")
@@ -48,7 +48,7 @@ class PrivateHome(unittest.TestCase):
 
 
 class RepoNamesStayLocal(unittest.TestCase):
-    def test_the_checkout_ignores_scratch_and_audits(self):
+    def test_the_checkout_and_project_template_ignore_scratch_audits_and_local_config(self):
         for gitignore in (REPO_ROOT / ".gitignore", REPO_ROOT / "core" / "templates" / "project" / ".gitignore"):
             text = gitignore.read_text().split()
             for entry in (".claude-optimization/audits/", ".claude-optimization/scratch/", "olivercode.local.json", "scratch/"):

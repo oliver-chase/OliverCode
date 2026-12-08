@@ -359,8 +359,10 @@ class TestPrivateRepoLocalGate(GateHarness):
 
     HOOK_FILE = "core/templates/project/pre-commit-private"
 
-    def test_the_local_gate_decides_the_verdict(self):
-        self.each_verdict([({".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 0\n"}, {}, NOTES, 0, ["All gates passed"])])
+    def test_a_passing_local_gate_lets_the_commit_through_with_all_gates_passed(self):
+        self.write(".githooks/pre-commit.local", "#!/usr/bin/env bash\nexit 0\n").chmod(0o755)
+        self.stage("notes.txt", NOTES["notes.txt"])
+        self.assertIn("All gates passed", self.assertAllowed().stdout)
 
 
 SKILL = {"s/SKILL.md": "---\nname: s\ndescription: x\n---\n"}

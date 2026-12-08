@@ -1,4 +1,4 @@
-"""Scheduled tasks and launchd jobs must name real tracked paths, and health warns on three interrupted runs.
+"""Scheduled tasks and launchd jobs must name real tracked paths, and health warns on three interrupted or failed runs in a row.
 
 Every test builds its own tasks folder, LaunchAgents folder and repo under a temporary folder, so the real ones are never read.
 """
@@ -107,7 +107,7 @@ class Schedules(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.assertEqual(len(self.check(prefixes=("co.mine.",))), 1)
 
-    def test_three_interrupted_runs_warn_and_two_do_not(self):
+    def test_three_interrupted_or_failed_runs_in_a_row_warn_but_two_or_an_ok_run_do_not(self):
         three = {"t": [schedules.Run(1, "interrupted"), schedules.Run(2, "interrupted"), schedules.Run(3, "failed")]}
         self.assertEqual([(f.level, f.task) for f in self.check(runs=three)], [("WARN", "t")])
         self.assertEqual(self.check(runs={"t": three["t"][1:]}), [])
