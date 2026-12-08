@@ -28,7 +28,6 @@ CLEAN_STOPS = ("", "end_turn", "completed")  # the stop reasons that end a round
 PRICE_NOTE = "API-price equivalent, not billed"  # the label on every dollar figure a build produces: builds run on the subscription, so nothing is billed
 STAGES = ("building", "validating", "landing")  # the stages whose time a landed story reports
 LINE_KEYS = ("test_added", "test_removed", "other_added", "other_removed")  # the changed lines a drain's landed row holds
-SIZES = ("XS", "S", "M", "L", "XL")
 STOP_KINDS = (  # (pattern in a stopped row's reason, the reason the heads down report counts it under); the first match wins
     (r"(?:Landing refused|waits in Backlog): ([a-z][a-z-]+)", r"landing refused: \1"),
     (r"^Close refused", "close refused"),
@@ -390,11 +389,6 @@ def command_watch(argv: list[str], sleep=time.sleep, out=print, alive=None) -> i
     return 0
 
 
-def idle_text() -> str:
-    """The idle runner's line."""
-    return "Runner idle: no story is building. Start it with `olivercode drain REPO`."
-
-
 def own_log(log: list[dict], slug: str) -> list[dict]:
     """The log rows of SLUG's repo, whatever their story, since two repos reuse a number. A row's repo is its slug. A row with
     none belongs to the slug a queue or run-end row links to its folder, else to the repo of the folder's name."""
@@ -440,7 +434,7 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
         elif not mine.get("release") and [r["stage"] for r in rows if r.get("stage")][-1:] not in (["landed"], ["closed"]):
             warnings.append(stall_line(n, mine, int((now - progress) // 60), holders.get(repo)))
     if not lines:
-        lines.append("The runner is running and no story is building." if alive else idle_text())
+        lines.append("The runner is running and no story is building." if alive else "Runner idle: no story is building. Start it with `olivercode drain REPO`.")
     if log and log[-1].get("kind") != "overhead" and log[-1].get("stop", "") not in CLEAN_STOPS:  # no drain resumes an overhead call
         story = str(log[-1].get("story", ""))
         resume = "" if holders.get(slug) else " Resume it with `olivercode drain REPO`."
@@ -451,16 +445,13 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
 def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str | None, holders: dict | None = None,
              slug: str = "") -> list[str]:
     """The building lines, then the last three landings from the run log's landed rows, the last run of SLUG's repo and the next Ready line, then the
-    warnings. It reads only what it is given."""
-    lines, warnings = building_block(now, claims, log, alive, holders, slug)
-    done = landings(log)[:3]
+    warnings. It reads only what it is given, and with a SLUG only that repo's rows, so another repo's stop or landing never shows."""
+    mine = own_log(log, slug) if slug else log
+    lines, warnings = building_block(now, claims, mine, alive, holders, slug)
+    done = landings(mine)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
-    lines += last_run(log, slug)
+    lines += last_run(mine, slug)
     return lines + [next_line(ready, slug)] + warnings
-
-
-def _size_rank(size: str) -> int:
-    return SIZES.index(size) if size in SIZES else len(SIZES)
 
 
 def run_log() -> list[dict]:

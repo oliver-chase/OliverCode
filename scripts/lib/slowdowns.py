@@ -13,6 +13,11 @@ RISE_NEW, RISE_BEFORE, RISE_NEEDED = 15, 30, 30  # the newest figures, the most 
 RISE_RATIO, RISE_SCORE, RISE_POINTS = 1.25, 2, 15  # a rise's least ratio of medians and rank score, and a first-time fall's least points
 RISE_STAGE_SECONDS, RISE_TEST_SECONDS = 60, 30  # the least a stage's and a test run's median must grow
 RUN_NEW, RUN_NEEDED = 10, 20  # a scheduled task's newest runs, compared with up to RISE_BEFORE before them, and the fewest with recorded tokens
+SIZES = ("XS", "S", "M", "L", "XL")
+
+
+def _size_rank(size: str) -> int:
+    return SIZES.index(size) if size in SIZES else len(SIZES)
 
 
 def rank_score(new: list[float], before: list[float]) -> float:
@@ -83,7 +88,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
     def add(repo: str, size: str, what: str, floor: float | None, words, points: list) -> None:
         found.append({"repo": repo, "size": size, "what": what, "floor": floor, "words": words, "points": points, "newest": RISE_NEW, "needed": RISE_NEEDED})
 
-    for repo, size in sorted({(s["repo"], s["size"]) for s in stories if s["size"]}, key=lambda k: (k[0], cmd_status._size_rank(k[1]))):
+    for repo, size in sorted({(s["repo"], s["size"]) for s in stories if s["size"]}, key=lambda k: (k[0], _size_rank(k[1]))):
         mine = [s for s in stories if s["repo"] == repo and s["size"] == size]
         for stage in cmd_status.STAGES:
             add(repo, size, f"{stage} minutes", RISE_STAGE_SECONDS, _minute_words,

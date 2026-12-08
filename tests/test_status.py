@@ -109,6 +109,20 @@ class TestWatchUntilExit(unittest.TestCase):
         self.assertNotIn("nothing is left to build", text)
 
 
+class TestWatchActivity(unittest.TestCase):
+    def test_watch_shows_only_the_named_repos_stop_and_landings(self):  # #2477
+        log = [queue(["x"], slug="o/a", hhmm="08:00"), queue(["y"], slug="o/b", hhmm="08:00"), stage("story-5", "landed", "09:00", repo="a"),
+               stage("story-7", "landed", "09:10", repo="b"), stage("story-8", "landed", "09:20", repo="b"), stage("story-9", "landed", "09:30", repo="b"),
+               {**stage("story-7", "stopped", "09:40", repo="b"), "stop": "usage limit"}]
+        now = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc).timestamp()
+        for slug, landed, warned in (("o/a", ["#5 in a"], False), ("o/b", ["#9 in b", "#8 in b", "#7 in b"], True)):
+            with self.subTest(slug=slug):
+                text = "\n".join(cmd_status.activity(now, {}, log, False, None, {}, slug))
+                self.assertEqual(landed, [line.split(" at ")[0].split(": ")[-1] for line in text.split("\n") if "landed" in line.lower()])
+                self.assertEqual(warned, "the last run on story-7 stopped with usage limit" in text)
+                self.assertNotRegex(text, r"#\d+ in %s\b" % ("b" if slug == "o/a" else "a"))
+
+
 class TestRunReport(unittest.TestCase):  # #1662
     START = datetime(2026, 11, 22, 10, tzinfo=timezone.utc).timestamp()
 
