@@ -581,6 +581,20 @@ class TestRealIo(unittest.TestCase):
                 self.assertEqual("", claim("o/r", n, time.time()))
                 run_lock.release("o/r", os.getpid())
 
+    def test_a_judgement_comment_that_quotes_refusal_words_is_no_landed_lead(self):
+        quoted = (f"{drain_io.JUDGED}, after a stop.\n\n> Reason: it shares a.py in its Files area, "
+                  f"{drain_io.REFUSED} no commit for (#7) on main.")
+        io = drain_io.Io(Path("/repo"), "o/r", runner=reads(said(quoted)))
+        landed = subprocess.CompletedProcess([], 0, "COMMIT\tabc\tOther work (#8)\n\nscripts/story_7.py\n", "")
+        with mock.patch.object(io, "branch", return_value="main"), mock.patch.object(drain_io.subprocess, "run", return_value=landed):
+            self.assertIsNone(io.landed_lead({**issue(7), "comments": 1}))
+
+    def test_a_comment_says_whether_it_was_posted_or_queued(self):
+        for code, stderr, posted in ((0, "", True), (1, "HTTP 422", False), (1, "API rate limit exceeded", True)):
+            io = drain_io.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, code, "", stderr))
+            with mock.patch.object(drain_io.gh_budget, "enqueue"):
+                self.assertEqual(posted, io.comment(1, "x"), stderr)
+
 
 class RunnerWrites(unittest.TestCase):
     """#1692: the runner's comments and edits count in the drain's share and are never refused, and the processes it starts are told the lane."""
