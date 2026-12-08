@@ -14,3 +14,13 @@ Accepted: one-caller scripts/lib/placement.py - scratch_violation sits beside vi
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and similar_rows are named steps of cut_measure's main, each with its own docstring and a direct test in test_cut_measure.py, kept apart so main reads as a list of rows
+
+## The cmd_drain split (#2434)
+
+These rows were already at HEAD in scripts/lib/cmd_drain.py and tests/test_drain.py. The split moved them to new files, so the gate reads them as new.
+Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and stays whole; splitting Io is a story of its own
+Accepted: unpassed-param scripts/lib/drain_story.py:151 - cmd_drain passes queue through pool.submit(work_story, io, issue, state, enqueue), which the sweep does not follow
+Accepted: one-caller scripts/lib/drain_story.py:199 - policy_stopped is a named step of _work_story with its own docstring
+Accepted: no-assert tests/test_drain_io.py:807 - it asserts through left_as_it_was, which the sweep does not follow
+Accepted: no-assert tests/test_drain_io.py:821 - it asserts through left_as_it_was, which the sweep does not follow
+Accepted: no-assert tests/test_drain_io.py:828 - it asserts through conflicts, which the sweep does not follow

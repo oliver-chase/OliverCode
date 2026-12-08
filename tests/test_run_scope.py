@@ -48,7 +48,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 sys.path[:0] = [{str(REPO_ROOT / 'scripts')!r}, {str(REPO_ROOT / 'tests')!r}]
-from lib import cmd_drain, run_scope
+from lib import cmd_drain, drain_io, run_scope
 from _drain_case import FakeIo, issue
 
 class Building(FakeIo):
@@ -57,7 +57,7 @@ class Building(FakeIo):
 
 with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path.cwd()), mock.patch.object(cmd_drain, "backlog_config", return_value={{"repoOwner": "o", "repoName": "r"}}), \\
         mock.patch.object(cmd_drain.cmd_dispatch, "origin_slug", return_value="o/r"), \\
-        mock.patch.object(cmd_drain, "notify"):
+        mock.patch.object(drain_io, "notify"):
     sys.exit(cmd_drain.command_drain(["r", "--foreground"], lambda repo, slug, parallel=None: Building([issue(1)])))
 """
 

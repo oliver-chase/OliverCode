@@ -1,4 +1,4 @@
-"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment, the end time, the spend cap, heads-down runs, the disk, the usage limit, settle and base failures. Every effect is injected."""
+"""`olivercode drain REPO`: ordering, skips, overlap, the one restart, blocker comment, the end time, the spend cap, heads-down runs and the disk. drain_io and drain_story have their own files. Every effect is injected."""
 
 import contextlib
 import json
@@ -14,20 +14,19 @@ from concurrent.futures import wait
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-from zoneinfo import ZoneInfo
 
-from _support import REPO_ROOT, access, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir
+from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, maintain, run_lock, storage  # noqa: E402
-from _drain_case import FakeIo, OWN, issue, reads, said  # noqa: E402
+from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, run_lock, storage  # noqa: E402
+from _drain_case import FakeIo, issue, reads, said  # noqa: E402
 
 
 @contextlib.contextmanager
 def queued_stories(cfg=None):
     """Patch the backlog config to `cfg` and collect the board moves the drain queues."""
     queued = []
-    with mock.patch.object(cmd_drain, "backlog_config", lambda repo: cfg or {}), \
+    with mock.patch.object(drain_io, "backlog_config", lambda repo: cfg or {}), \
             mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: queued.extend(fn([])[1])):
         yield queued
 
@@ -36,7 +35,7 @@ ONE_TEST = "def test_one():\n    assert 1\n"
 TWO_TESTS = ONE_TEST + "\n\ndef test_two():\n    assert 2\n"
 
 
-REAL_NOTIFY = cmd_drain.notify  # the suite patches `notify` per test; one row runs the real one
+REAL_NOTIFY = drain_io.notify  # the suite patches `notify` per test; one row runs the real one
 
 
 state = cmd_drain.new_state
@@ -45,11 +44,19 @@ state = cmd_drain.new_state
 HOLD = cmd_drain.HOLD_WAIT_MAX
 
 
-class DrainCase(unittest.TestCase):
+class Patched(unittest.TestCase):
     def setUp(self):
         self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
-        self.notify = self.enterContext(mock.patch.object(cmd_drain, "notify"))
+        self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
 
+    def with_real_blockers(self, io, linked=()):
+        """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
+        rows = json.dumps([{"number": n, "state": "open"} for n in linked])
+        io.blockers = drain_io.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, rows, "")).blockers
+        return io
+
+
+class DrainCase(Patched):
     def run_drain(self, io, st=None):
         st = st or state()
         code, out = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
@@ -81,7 +88,7 @@ class DrainCase(unittest.TestCase):
                 else:
                     now[0] = t
                     if t == 2400:
-                        cmd_drain.notify("Paused for GitHub's limit.")
+                        drain_io.notify("Paused for GitHub's limit.")
                 done = real_wait(fs, None if go.is_set() else 0, return_when)  # the build waits on `go`, so a pass only polls it until the script is spent
                 if done[0]:
                     now[0] = 10**6  # the build finished: a long quiet, and still no heartbeat
@@ -117,16 +124,6 @@ class DrainCase(unittest.TestCase):
         _, _, st = self.run_drain(io)
         self.assertEqual([2, 1], io.started)
         self.assertEqual([1], st["closed"])
-
-    def test_the_real_ci_read_names_a_failed_run_on_the_default_branch_in_one_call(self):  # #1482
-        red = "CI run https://ci.test/9 failed"
-        for newest_first, expected in ((("failure", "failure"), red), (("failure", "success"), ""), (("success", "failure"), ""), (("failure",), "")):  # #1492
-            calls = []
-            reply = json.dumps({"workflow_runs": [{"id": 9 - n, "conclusion": c, "html_url": f"https://ci.test/{9 - n}"} for n, c in enumerate(newest_first)]})
-            io = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, reply, ""))
-            with mock.patch.object(io, "branch", return_value="staging"):
-                self.assertEqual(expected, io.ci_failure())
-            self.assertEqual([["api", "repos/o/r/actions/runs?branch=staging&status=completed&per_page=20"]], calls)
 
     def test_every_priority_builds_again_once_the_base_passes_after_a_landing(self):  # #1431
         io = FakeIo([issue(1, "Priority: P1"), issue(2, "Priority: P0")], cap=1)
@@ -192,15 +189,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual(1, out.count("Skipped #2"))
         self.assertLess(cmd_drain.RECHECK, 300)
 
-    def test_only_a_recheck_reads_the_board_past_the_shared_copy(self):  # #1583
-        import check_board_hygiene
-        io = cmd_drain.Io(Path("/repo"), "o/r")
-        with mock.patch.object(cmd_drain, "backlog_config", return_value={}), mock.patch.object(check_board_hygiene, "load_items", return_value=[]) as load:
-            io.board_cards()
-            io.reread = True
-            io.board_cards()
-        self.assertEqual([True, False], [c.kwargs["use_cache"] for c in load.call_args_list])
-
     def test_a_story_whose_files_overlap_a_story_waiting_to_land_does_not_start(self):  # #1317
         io = FakeIo([issue(1, "Files area: scripts/x.py"), issue(2, "Files area: scripts/x.py")], cap=2)
         _, _, st = self.run_drain(io)
@@ -260,9 +248,9 @@ class DrainCase(unittest.TestCase):
 
     def test_a_refused_landing_comments_its_refusal_and_promises_no_retry(self):  # #1539
         io = FakeIo([issue(1)])
-        io.land = lambda wt, n: io.saved.add(n) or (False, f"{cmd_drain.REFUSED} rebase-conflict")
+        io.land = lambda wt, n: io.saved.add(n) or (False, f"{drain_io.REFUSED} rebase-conflict")
         self.run_drain(io)
-        self.assertEqual(([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
+        self.assertEqual(([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
         self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
@@ -272,8 +260,8 @@ class DrainCase(unittest.TestCase):
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
         _, _, st = self.run_drain(io)
-        self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and both ways out
-        self.assertEqual([(1, f"Drain blocked: Landing failed: {cmd_drain.REFUSED} weakened-test\n\n{weak}")], io.comments)
+        self.assertEqual(["", f"{drain_story.WAYS_OUT}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and both ways out
+        self.assertEqual([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} weakened-test\n\n{weak}")], io.comments)
         self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
         self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
@@ -284,7 +272,7 @@ class DrainCase(unittest.TestCase):
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
         self.run_drain(io)
-        self.assertEqual(["", f"{cmd_drain.WAYS_OUT}\n\n{refusal}"], notes)
+        self.assertEqual(["", f"{drain_story.WAYS_OUT}\n\n{refusal}"], notes)
         self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
 
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
@@ -292,7 +280,7 @@ class DrainCase(unittest.TestCase):
         notes, build = [], io.build
         io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
         self.run_drain(io)
-        self.assertEqual(["", cmd_drain.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
+        self.assertEqual(["", drain_story.NO_RUN_OUTPUT], notes)  # asked once, and the second bare report is not asked again
         self.assertEqual(([], 1), (io.closed, len(io.comments)))  # blocked, and never sent to the reviewer
 
     def test_a_story_that_stops_with_saved_work_gets_one_comment_naming_branch_files_and_reason(self):
@@ -351,62 +339,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual([1], io.asked)
         self.assertNotIn("Skipped", out)
 
-    def test_add_files_area_edits_the_body_comments_and_refuses_an_untracked_file(self):
-        repo = temp_dir(self)
-        git(repo, "init", "-q")
-        (repo / "a.py").write_text("x")
-        git(repo, "add", "a.py")
-        calls = []
-        io = cmd_drain.Io(repo, "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
-        for text, ok in (("Files area: a.py", True), ("Files area: b.py", False), ("Files area:", False), ("Files area: b.py\nCreates: b.py", True)):
-            calls.clear()
-            story = {**OWN, "number": 7, "title": "t", "body": "Creates: b.py" if "Creates" in text else "As the owner"}
-            with mock.patch.object(cmd_drain.model, "run_cli", return_value={"code": 0, "text": text}) as ran:
-                self.assertEqual(ok, io.add_files_area(story), text)
-            self.assertEqual("haiku", ran.call_args.kwargs["model"])
-            self.assertEqual(2 if ok else 0, len(calls))  # the body edit, then the comment
-            self.assertEqual(ok, "Files area:" in story["body"])
-        with mock.patch.object(cmd_drain.model, "run_cli", side_effect=cmd_drain.model.ModelError("no")):
-            self.assertFalse(io.add_files_area({**OWN, "number": 8, "body": ""}))
-
-    def test_declare_adds_a_named_test_file_and_no_other_file_to_the_files_area(self):  # #2421
-        calls = []
-        io = cmd_drain.Io(temp_dir(self), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
-        story = "As the owner\nFiles area: a.py\n"
-        for line, added in (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"), ("Removes assertions: b.py::x", None)):
-            with self.subTest(line):
-                calls.clear()
-                with mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story):
-                    io.declare(7, [line])
-                body = calls[0][-1].removeprefix("body=")
-                self.assertEqual(["a.py", added] if added else ["a.py"], cmd_drain.intake.files_area(body))
-                self.assertEqual(2 if added else 1, len(calls))  # the body edit, then the comment naming the file
-
-    def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
-        repo = temp_dir(self)
-        git(repo, "init", "-q")
-        mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
-        mock.patch.dict(agent_loop.STORY_SLUG).start()
-        mock.patch.dict(agent_loop.SPEND).start()
-        self.addCleanup(mock.patch.stopall)
-        io = cmd_drain.Io(repo, "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, "", ""))
-        answered = {"code": 1, "text": "", "session_id": "f1", "stop": "max_turns", "cost_usd": 0.1, "usage": {"input": 5}}
-        for ran in (answered, cmd_drain.model.ModelTimeout("too slow", "f2"), cmd_drain.model.ModelError("never started")):
-            with mock.patch.object(cmd_drain.model, "run_cli", side_effect=[ran]):
-                self.assertFalse(io.add_files_area({**OWN, "number": 7, "body": ""}))
-        rows = [json.loads(line) for line in agent_loop.run_log_lines()]
-        self.assertEqual([("story-7-files", "overhead", "f1", "o/r"), ("story-7-files", "overhead", "f2", "o/r")],
-                         [tuple(r[k] for k in ("story", "kind", "session", "slug")) for r in rows])
-        self.assertEqual((5, 0.1), (rows[0]["input"], rows[0]["cost_usd"]))
-        self.assertEqual("haiku", agent_loop.restart_model("story-7", "haiku"))
-        self.assertEqual([], cmd_status.building_block(0, {}, rows, True)[1])  # a stopped overhead call names no story to resume
-
-    def with_real_blockers(self, io, linked=()):
-        """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
-        rows = json.dumps([{"number": n, "state": "open"} for n in linked])
-        io.blockers = cmd_drain.Io(Path("/repo"), "o/r", runner=lambda args: subprocess.CompletedProcess(args, 0, rows, "")).blockers
-        return io
-
     def test_an_open_story_on_the_blocked_by_line_holds_a_story_with_no_dependency_link(self):  # #1580
         for line in ("Blocked by: #2", "- Blocked by: o/r#2.", "**Blocked by:** #2 (the parser)", "blocked by: O/R#2\r"):
             io = self.with_real_blockers(FakeIo([issue(1, f"Epic: #9\n{line}\nPriority: P0"), issue(2, "Priority: P1")], cap=2))
@@ -423,34 +355,6 @@ class DrainCase(unittest.TestCase):
         self.assertIn("Skipped #1: it is blocked by open #2, #3.", out)
         self.assertIn("Skipped #1: it is blocked by open #3.", out)
         self.assertEqual(({}, {}), (st["skipped"], st["why"]))  # a story that starts later is not reported at the run's end (#1510)
-
-    def test_a_story_waits_for_every_open_story_its_dependency_link_or_its_line_names(self):  # #1580
-        story = {**issue(1, "Blocked by: #2, #7"), "issue_dependencies_summary": {"blocked_by": 2}}
-        io = self.with_real_blockers(FakeIo([]), linked=[7, 8])
-        self.assertEqual([2, 7, 8], io.blockers(story, {1, 2, 7}))
-
-    def test_text_that_names_no_story_here_holds_nothing_and_links_still_apply(self):  # #1580
-        linked = {"issue_dependencies_summary": {"blocked_by": 1}}
-        for line in ("Blocked by: none.", "Blocked by: None, since #2 only shares a file.", "Blocked by: other/repo#2", "Blocked by: #1",
-                     "Given a Blocked by: #2 line", "Blocked by:\n#2 is open"):
-            io = self.with_real_blockers(FakeIo([]), linked=[7])
-            self.assertEqual([], io.blockers(issue(1, line), {1, 2}), line)
-            self.assertEqual([7], io.blockers({**issue(1, line), **linked}, {1, 2}), line)
-
-    def test_the_default_blockers_read_only_open_ones_and_skip_the_call_when_none_are_open(self):
-        calls = []
-
-        def gh(args):
-            calls.append(args)
-            rows = [{"number": 7, "state": "open"}, {"number": 8, "state": "closed"}]
-            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(rows), stderr="")
-
-        io = cmd_drain.Io(Path("/repo"), "o/r", runner=gh)
-        self.assertEqual([], io.blockers({**OWN, "number": 1}, set()))
-        self.assertEqual([], io.blockers({**OWN, "number": 1, "issue_dependencies_summary": {"blocked_by": 0, "total_blocked_by": 2}}, set()))
-        self.assertEqual([], calls)
-        self.assertEqual([7], io.blockers({**OWN, "number": 1, "issue_dependencies_summary": {"blocked_by": 1}}, set()))
-        self.assertEqual(["api", "repos/o/r/issues/1/dependencies/blocked_by"], calls[0])
 
     def test_a_repo_with_no_validation_is_refused_before_any_builder_starts(self):
         io = FakeIo([issue(1)], cap=1)
@@ -492,7 +396,7 @@ class DrainCase(unittest.TestCase):
             _, _, st = self.run_drain(io)
             self.assertEqual((len(builds), {1}, [1], [1]), (len(io.started), io.saved, io.kept, st["blocked"]))
             self.assertEqual(1, len(io.comments))
-            self.assertTrue(io.comments[0][1].startswith(cmd_drain.IDLE))
+            self.assertTrue(io.comments[0][1].startswith(drain_story.IDLE))
             self.assertIn("I cannot meet scenario 2.", io.comments[0][1])
             self.assertEqual([1], [n for n, _ in io.owner])
             self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
@@ -536,11 +440,11 @@ class DrainCase(unittest.TestCase):
         need, said, state = "A restart of the computer is required: WindowServer (process 10) holds 5.0 GB", [], {}
         with mock.patch("lib.health_checks.memory_pressure", return_value=(2, "2.8 GB", 0)), \
                 mock.patch("lib.health_checks.memory_report", return_value=([need], [])), mock.patch("lib.maintain.sync_restart") as sync:
-            self.assertEqual([need, need], [cmd_drain.restart_hold(None, state, said.append) for _ in range(2)])
+            self.assertEqual([need, need], [drain_story.restart_hold(None, state, said.append) for _ in range(2)])
             sync.assert_called_once_with(need)
         self.assertEqual([f"No builder starts: {need}"], said)
         with mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)), mock.patch("lib.maintain.sync_restart") as sync:
-            self.assertEqual("", cmd_drain.restart_hold(None, state, said.append))
+            self.assertEqual("", drain_story.restart_hold(None, state, said.append))
             sync.assert_called_once_with("")
         self.assertEqual(1, len(said))
         io = FakeIo([issue(1)], cap=4)  # a drain that reads a required restart starts no builder
@@ -550,16 +454,16 @@ class DrainCase(unittest.TestCase):
 
     def test_the_default_drain_fills_the_machine_limit_and_parallel_overrides_it(self):
         """#1055: with no flag a drain runs up to maxBuilders less what other repos build; --parallel N wins; a bad N is refused."""
-        for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (cmd_drain.local_config, "max_builders", 4)):
+        for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (drain_io.local_config, "max_builders", 4)):
             self.enterContext(mock.patch.object(target, name, return_value=value))
         self.enterContext(mock.patch("lib.health_checks.memory_pressure", return_value=(1, "", 0)))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
-            self.assertEqual(1, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
-            self.assertEqual(3, cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
-            io = cmd_drain.Io(Path("/nonexistent"), "o/r")  # #2091: a load hold names the busiest processes once and reaches the run report after ten minutes
+            self.assertEqual(1, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))
+            self.assertEqual(3, drain_io.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
+            io = drain_io.Io(Path("/nonexistent"), "o/r")  # #2091: a load hold names the busiest processes once and reaches the run report after ten minutes
             ps = mock.Mock(stdout=f"{os.getpid()} 1 5.0 /bin/builder\n9 1 190.0 /Apps/Chrome\n8 1 40.0 /usr/mds\n7 1 3.0 /bin/x\n")
             with mock.patch.object(cmd_drain.os, "getloadavg", return_value=(99.0, 0, 0)), mock.patch.object(cmd_drain.subprocess, "run", return_value=ps), \
-                    mock.patch.object(cmd_drain.time, "monotonic", side_effect=[1000.0, 1000.0, 1000.0, 1000.0 + cmd_drain.HOLD_REPORT]), \
+                    mock.patch.object(cmd_drain.time, "monotonic", side_effect=[1000.0, 1000.0, 1000.0, 1000.0 + drain_io.HOLD_REPORT]), \
                     contextlib.redirect_stdout(io_out := __import__("io").StringIO()):
                 self.assertEqual(1, io.capacity(1))
                 io.capacity(1)
@@ -571,9 +475,9 @@ class DrainCase(unittest.TestCase):
                     mock.patch.object(cmd_drain.agent_loop, "processes", return_value=[("python3", 900.0, own)]), \
                     mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=0), \
                     mock.patch.object(cmd_drain.agent_loop, "busiest", return_value=""), contextlib.redirect_stdout(__import__("io").StringIO()):
-                self.assertEqual(allowed, cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(1))
+                self.assertEqual(allowed, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=6):
-            self.assertEqual([0, 0], [cmd_drain.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
+            self.assertEqual([0, 0], [drain_io.Io(Path("/nonexistent"), "o/r").capacity(held) for held in (0, 1)])
         seen = []
         factory = lambda repo, slug, parallel=None: seen.append(parallel) or FakeIo([])
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/nonexistent")), mock.patch.object(cmd_drain, "backlog_config",
@@ -651,7 +555,7 @@ class DrainCase(unittest.TestCase):
             _, _, st = self.run_drain(io)
             self.assertEqual(([1, 1], set(), [1, 1], [1], [1, 1]), (io.started, io.on_main, io.kept, st["blocked"], [n for n, _ in io.comments]), said)
             self.assertIn(said, io.comments[0][1])
-            self.assertEqual((True, True), (notes[1].startswith(cmd_drain.AGAIN), said in notes[1]))  # the retry's brief holds the first stop
+            self.assertEqual((True, True), (notes[1].startswith(drain_story.AGAIN), said in notes[1]))  # the retry's brief holds the first stop
             self.assertEqual([1], io.released)  # the claim is kept for the retry and released once
 
     def test_a_builder_with_no_commit_closes_on_a_report_the_reader_passes_and_else_waits(self):  # #1793
@@ -669,7 +573,7 @@ class DrainCase(unittest.TestCase):
                 io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
                 self.run_drain(io)
                 if verdict["verdict"] == "findings":
-                    self.assertEqual(["", f"{cmd_drain.UNPROVEN}\n\n{verdict['text']}"], notes)
+                    self.assertEqual(["", f"{drain_story.UNPROVEN}\n\n{verdict['text']}"], notes)
                 self.assertEqual(([1, 1] if verdict["verdict"] == "findings" else [1], closed, saved, cards), (io.started, io.closed, io.saved, getattr(io, "cards", None)))
                 self.assertIn(said, " ".join(body for _, body in io.comments))
                 if closed:
@@ -677,7 +581,7 @@ class DrainCase(unittest.TestCase):
 
     def test_an_audit_story_runs_its_reader_waves_and_marks_only_the_files_a_reader_finished(self):  # #2004
         audit = issue(1, "Read with the audit skill.", title="Audit the repo")
-        self.assertEqual([True, False], [cmd_drain.is_audit(audit), cmd_drain.is_audit(issue(2, "audit skill"))])
+        self.assertEqual([True, False], [drain_story.is_audit(audit), drain_story.is_audit(issue(2, "audit skill"))])
         io = FakeIo([audit], builds={1: [{"done": True, "reason": "ok"}]})
         io.read_waves = lambda wt: (["finding"], ["b.py"])
         notes, build = [], io.build
@@ -700,8 +604,8 @@ class DrainCase(unittest.TestCase):
                 out = "readers: 1"
             return mock.Mock(returncode=0, stdout=out)
         replies = iter([{"code": 0, "text": "ok\nUnread: b.py"}, {"code": 1, "text": ""}])
-        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(cmd_drain.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
-            texts, unread = cmd_drain.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
+        with mock.patch.object(cmd_drain.subprocess, "run", tool), mock.patch.object(drain_io.model, "run_cli", lambda *a, **k: ran.append(a[0]) or next(replies)):
+            texts, unread = drain_io.Io(Path("/nonexistent"), "o/r").read_waves(Path("/wt/1"))
         self.assertEqual(([["a.py"]], ["b.py", "c.py"], 2), (marked, unread, len(ran)))
 
     def test_a_failed_reader_stops_the_story_with_its_cause_and_is_never_read_back_as_a_finding(self):  # #1489
@@ -713,8 +617,8 @@ class DrainCase(unittest.TestCase):
         body = io.comments[0][1]
         for part in ("reader failed", "stop reason max_turns", "nothing was pushed"):
             self.assertIn(part, body)
-        self.assertNotIn(cmd_drain.HELD, body)
-        reader = cmd_drain.Io(Path("/nonexistent"), "o/r", runner=reads(said(body)))
+        self.assertNotIn(drain_io.HELD, body)
+        reader = drain_io.Io(Path("/nonexistent"), "o/r", runner=reads(said(body)))
         self.assertEqual("", reader.held_finding(1))
 
     def test_a_refused_push_starts_no_second_builder_and_says_why(self):
@@ -751,7 +655,7 @@ class DrainCase(unittest.TestCase):
 
         class Replay(FakeIo):
             def policy_stop(self, n, wt):
-                return cmd_drain.policy_stop_in("OliverCode-1012", "2026-11-23T16:12:00Z")
+                return drain_io.policy_stop_in("OliverCode-1012", "2026-11-23T16:12:00Z")
 
         io = Replay([issue(1012)], builds={1012: [{"done": False, "reason": "commit refused"} for _ in range(4)]})
         io.commit_count = 0
@@ -762,7 +666,7 @@ class DrainCase(unittest.TestCase):
         self.assertIn("File: scripts/lib/owner.py", io.comments[0][1])
         self.assertEqual(st["blocked"], [1012])
         with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
-            self.assertEqual(("", ""), tuple(cmd_drain.policy_stop_in("OliverCode-1012", "2026-11-23T16:17:00Z")[k] for k in ("gate", "finding")))
+            self.assertEqual(("", ""), tuple(drain_io.policy_stop_in("OliverCode-1012", "2026-11-23T16:17:00Z")[k] for k in ("gate", "finding")))
 
     def test_a_builder_that_got_past_an_ask_and_committed_is_not_policy_stopped(self):  # #1473
         stop = {"rule": "triggers.deleteFiles", "gate": "", "finding": "", "file": "", "command": "git rm -r old"}
@@ -770,29 +674,6 @@ class DrainCase(unittest.TestCase):
         _, out, st = self.run_drain(io)
         self.assertEqual([], io.owner)
         self.assertFalse(any("Stopped by the policy" in c for _, c in io.comments))
-
-    def test_a_stop_with_no_policy_ask_in_the_run_is_not_a_stop(self):
-        log_home = temp_dir(self)
-        log = log_home / "failures.log"
-        log.write_text("2026-11-23T16:12:00Z\tOliverCode-1012\tOwner identifiers\tscripts/lib/owner.py:9 found\n", encoding="utf-8")
-        with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
-            self.assertIsNone(cmd_drain.policy_stop_in("OliverCode-1012", "2026-11-23T16:00:00Z"))
-
-    def test_the_owner_line_is_written_once_per_story_and_names_the_gate_or_the_reason(self):  # #1531
-        gate = {"rule": "triggers.deleteFiles", "gate": "Owner identifiers", "finding": "", "file": ""}
-        for n, stop, fragments in (
-            (1012, gate, ["Story #1012 waits on you", "at the Owner identifiers gate"]),
-            (7, {"why": "its builder's rounds changed nothing."}, ["Story #7 waits on you: its builder's rounds changed nothing."]),
-        ):
-            with self.subTest(n):
-                io = cmd_drain.Io(Path("/repo"), "o/r", runner=reads([]))
-                with mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}):
-                    io.queue_owner(n, stop)
-                    io.queue_owner(n, stop)
-                    open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]
-                self.assertEqual(1, len(open_steps))
-                for fragment in fragments:
-                    self.assertIn(fragment, open_steps[0])
 
     def test_a_landed_story_closes_through_the_script_with_no_builder_session(self):
         io = FakeIo([issue(1)])
@@ -817,7 +698,7 @@ class DrainCase(unittest.TestCase):
         self.assertIn("1 of them waits on GitHub's write limit", cmd_drain.waiting_line(st))
         self.assertEqual([], io.released)  # the claim stays while the story waits
         io.refuse_close = ""
-        cmd_drain.close_held(io, st)
+        drain_story.close_held(io, st)
         self.assertEqual(([1], [1], {}, [1]), (io.closed, st["closed"], st["waiting"], io.released))
 
     def test_no_story_starts_while_a_landed_one_waits_on_a_write_limit_and_the_report_counts_it(self):  # #2351
@@ -837,49 +718,6 @@ class DrainCase(unittest.TestCase):
         _, _, st = self.run_drain(io)
         self.assertEqual(([], []), (io.started, io.closed))
 
-    def test_a_checkout_edited_after_the_start_lands_nothing_and_the_run_builds_on(self):  # #2094
-        io = FakeIo([issue(1)])
-        io.blocker = "the installed checkout is edited (a.py) and cannot take a landing"
-        closed, why = cmd_drain.land_and_close(io, Path("/wt/1"), 1)
-        self.assertEqual((False, io.blocker, []), (closed, why, io.closed))
-
-    def test_a_close_refused_for_a_checkout_that_lacks_the_commit_is_retried_once_after_an_update(self):  # #2026
-        io = FakeIo([issue(1)])
-        refusals = iter(["the installed checkout at /oc lacks abc even after `olivercode update`", ""])
-        close = io.close_by_script
-        io.close_by_script = lambda wt, n, why, stage="landed": (False, r) if (r := next(refusals)) else close(wt, n, why, stage)
-        cmd_drain.finish(io, Path("/wt/1"), 1, "pushed")
-        self.assertEqual(([1], 1), (io.closed, io.updated))
-
-    def test_checkout_blocker_updates_a_clean_checkout_that_is_behind_and_asks_the_owner_about_edits(self):  # #2026
-        io = mock.Mock(agent="a")
-        for lag, update_ok, asks, want in [((0, "clean"), True, 0, ""), ((3, "clean"), True, 0, ""), ((3, "clean"), False, 0, "failed"),
-                                           ((0, "edited"), True, 1, "edited (a.py)"), ((3, "off main"), True, 1, "off main")]:
-            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(maintain, "main_checkout_lag", return_value=lag), \
-                    mock.patch.object(cmd_drain.gitfiles, "out", return_value="a.py\n"), mock.patch.object(cmd_drain.cmd_owner, "add") as add:
-                io.update_checkout.reset_mock(return_value=True)
-                io.update_checkout.return_value = update_ok
-                self.assertIn(want, cmd_drain.Io.checkout_blocker(io))
-                self.assertEqual(asks, add.call_count)
-                self.assertTrue(all(c.kwargs["key"] == "checkout-blocked" for c in add.call_args_list))
-                self.assertEqual(int(lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)
-
-    def test_a_staged_deletion_on_the_installs_own_branch_blocks_the_checkout_and_the_drain_starts_nothing(self):  # #2350
-        tmp = temp_dir(self, resolve=True)
-        origin = scratch_repo(tmp / "origin.git", bare=True, branch="staging")
-        seed = scratch_repo(tmp / "seed", branch="staging")
-        (seed / "a.py").write_text("x\n")
-        git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "seed"); git(seed, "push", "-q", str(origin), "staging")
-        git(tmp, "clone", "-q", str(origin), "oc")
-        git(tmp / "oc", "rm", "-q", "a.py")  # a staged deletion: `olivercode update` changes nothing
-        io = mock.Mock(agent="a", repo=Path("/repo"))
-        with mock.patch.object(cmd_drain, "OC_ROOT", tmp / "oc"), mock.patch.object(cmd_drain.cmd_owner, "add") as add:
-            blocker = cmd_drain.Io.checkout_blocker(io)
-            cmd_drain.Io.checkout_blocker(io)
-        self.assertIn("edited (a.py)", blocker)
-        self.assertEqual(2, add.call_count)  # cmd_owner.add dedupes by its key, so asking twice leaves one question
-        self.assertEqual({"checkout-blocked"}, {c.kwargs["key"] for c in add.call_args_list})
-
     def test_a_close_refused_for_an_edited_checkout_names_the_file_once_and_halts_every_later_start(self):  # #2350
         io = FakeIo([issue(1), issue(2)], cap=1)
         io.already, io.blocker = True, ""
@@ -891,25 +729,12 @@ class DrainCase(unittest.TestCase):
         _, _, st = self.run_drain(io)
         self.assertEqual(([], [(1, f"Close refused: {edited}")]), (io.closed, io.stops_logged))  # story 2 never reached its close
         self.assertEqual(1, len(io.comments))
-        with self.assertRaises(cmd_drain.CloseRefused):  # the next landed story meets the same refusal and adds no second line
-            cmd_drain.finish(io, Path("/wt/2"), 2, "pushed")
+        with self.assertRaises(drain_story.CloseRefused):  # the next landed story meets the same refusal and adds no second line
+            drain_story.finish(io, Path("/wt/2"), 2, "pushed")
         self.assertEqual((1, 1), (len(io.comments), len(io.stops_logged)))
         io.blocker, io.refuse_close = "", ""  # the owner fixed the checkout
         _, _, st = self.run_drain(io)
         self.assertEqual([1, 2], io.closed)
-
-    def test_new_commits_land_before_the_landed_shortcut_and_no_commit_takes_it_only_when_main_holds_the_story(self):
-        io = FakeIo([issue(1)])
-        io.already = True
-        landed = []
-        io.land = lambda wt, n: landed.append(n) or (True, "RESULT pushed")
-        self.assertEqual((True, "RESULT pushed"), cmd_drain.land_and_close(io, Path("/wt/1"), 1))
-        self.assertEqual([1], landed)
-        io.commits = lambda wt: 0
-        self.assertEqual((True, "already on the default branch"), cmd_drain.land_and_close(io, Path("/wt/1"), 1))
-        self.assertEqual([1], landed)
-        io.already = False
-        self.assertFalse(cmd_drain.land_and_close(io, Path("/wt/1"), 1)[0])
 
     def test_one_crashed_worker_blocks_its_story_and_the_others_continue(self):
         io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1)
@@ -970,19 +795,6 @@ class DrainCase(unittest.TestCase):
         self.assertEqual((code, rows), (1, [("stopped", io.unread)]))
         self.assertIn("the board could not be read over REST", out)
 
-    def test_board_cards_keeps_the_reason_the_board_read_stopped_with(self):  # #1310
-        io = cmd_drain.Io.__new__(cmd_drain.Io)
-        io.repo = Path("/repo")
-        import check_board_hygiene
-        with mock.patch.object(cmd_drain, "backlog_config", return_value={}), \
-                mock.patch.object(check_board_hygiene, "load_items", side_effect=SystemExit("the board could not be read over REST")):
-            self.assertIsNone(io.board_cards())
-        self.assertEqual("the board could not be read over REST", io.unread)
-        io.slug = "o/r"
-        with mock.patch.object(cmd_drain, "fetch_open", return_value=None):  # a later REST failure leaves no earlier reason
-            self.assertIsNone(io.list_open())
-        self.assertEqual("", io.unread)
-
     def test_a_bare_repo_name_finds_a_worktree_and_prefers_repo_root(self):
         """#1336, #1298: a checkout outside repoRoot finds a bare name under it, and PATH runs a checkout directly under repoRoot, while `oc-staging` sits in the older repoRoot/_worktrees."""
         root = Path(temp_dir(self))
@@ -1028,7 +840,7 @@ class DrainCase(unittest.TestCase):
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
-    capacity, note_load_hold, parallel = cmd_drain.Io.capacity, cmd_drain.Io.note_load_hold, None
+    capacity, note_load_hold, parallel = drain_io.Io.capacity, drain_io.Io.note_load_hold, None
     hold_since, hold_cause, hold_told = None, "", ""
 
     def __init__(self, issues):
@@ -1040,7 +852,7 @@ class Steered(FakeIo):
         return super().build(i, wt, note)
 
 
-class BuilderCount(unittest.TestCase):
+class FakeMachine(unittest.TestCase):
     """#1672: the builder count follows load and memory. The computer, its load, its memory pressure and the clock are faked."""
 
     def setUp(self):
@@ -1059,12 +871,8 @@ class BuilderCount(unittest.TestCase):
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)
 
-    def allowed(self, held, since=10_000, parallel=None):
-        """What a drain that holds `held` builders and last started one `since` seconds ago may hold."""
-        io = cmd_drain.Io(Path("/nonexistent"), "o/r", parallel=parallel)
-        io.last_start = self.clock - since
-        return io.capacity(held)
 
+class BuilderCount(FakeMachine):
     def drive(self, io, script):
         """Drain on the fake clock. Each wait calls `script(starts)` and ends the builds of the stories it returns. A wait in which nothing
         finishes moves the clock to its end. Returns (story, clock) for each start and (clock, live read) for each board read."""
@@ -1117,573 +925,6 @@ class BuilderCount(unittest.TestCase):
         starts, _ = self.drive(io, lambda starts: [n for n, _ in starts])
         self.assertEqual(([1000.0] * 3, 1, [1, 2, 3]), ([at for _, at in starts], max(map(len, io.beats)), sorted(io.closed)))
 
-    def test_a_load_above_the_cores_or_low_memory_adds_none_and_stops_none_until_both_recover(self):
-        for load, level, more in ((8.0, 1, 1), (8.1, 1, 0), (0.0, 2, 0), (0.0, 4, 0)):
-            self.load, self.level = load, level
-            self.assertEqual([1 + more, 2 + more], [self.allowed(held) for held in (1, 2)], (load, level))
-
-    def test_a_number_given_by_hand_is_a_limit_under_the_same_rules(self):
-        self.assertEqual([1, 2, 3, 3], [self.allowed(held, parallel=3) for held in (0, 1, 2, 3)])
-        self.assertEqual(1, self.allowed(1, since=119, parallel=3))
-        self.load = 8.1
-        self.assertEqual(1, self.allowed(1, parallel=3))
-
-    def test_pressure_that_cannot_be_read_counts_as_normal(self):
-        for failure in (FileNotFoundError("sysctl"), subprocess.CalledProcessError(1, "sysctl")):
-            with mock.patch("lib.health_machine._sysctl_text", side_effect=failure):
-                self.assertEqual(2, self.allowed(1))
-        with mock.patch("lib.health_machine._sysctl_text", return_value=""):
-            self.assertEqual(2, self.allowed(1))
-
-
-class TestRealIo(unittest.TestCase):
-    """How a headless builder finishes a story (docs/REFERENCE.md), #877: the real Io builds the real brief, makes a prepared worktree and reads the landing from git."""
-
-    def setUp(self):
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
-        self.repo = self.scratch()
-        self.io = cmd_drain.Io(self.repo, "o/r")
-
-    def test_the_base_check_runs_under_worktrees_and_leaves_no_worktree(self):
-        """#1433: the check's worktree sits in repoRoot/_worktrees and is gone when it ends, passed or failed."""
-        git(self.repo, "remote", "add", "origin", str(self.repo))
-        root = temp_dir(self)
-        seen = []
-        for passed, expected in ((True, ""), (False, "boom")):
-            def validate(wt):
-                seen.append(Path(wt).parent)
-                return (0 if passed else 1), "boom"
-            self.assertEqual(expected, self.base(validate, root / "_worktrees"))
-            self.assertNotIn("-base-", git(self.repo, "worktree", "list").stdout)
-        self.assertEqual([root / "_worktrees"] * 2, seen)
-
-    def base(self, validate, folder=None, recorded=False, **kw):
-        """The base check's result with validation replaced by `validate` and a recorded pass for the tree when `recorded`."""
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=folder or temp_dir(self) / "_worktrees")), \
-                mock.patch.object(cmd_drain.cmd_land, "prepare_worktree"), \
-                mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
-                mock.patch.object(cmd_drain.validated, "is_validated", return_value=recorded), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", validate):
-            return self.io.base_failure(**kw)
-
-    def test_the_log_says_when_the_base_check_starts_and_how_it_ended(self):
-        """#1552: a line before the validation runs and one with its seconds after it, or one line for a recorded pass."""
-        git(self.repo, "remote", "add", "origin", str(self.repo))
-        start = "Validating the base, origin/main, before any new builder starts."
-        saved = Path(os.environ["OLIVERCODE_HOME"]) / "logs" / f"base-{self.repo.name}.log"
-        for code, ended in ((0, "Base validation passed in 94s"), (1, f"Base validation failed in 94s: FAIL: gate (whole output: {saved})")):
-            with mock.patch.object(cmd_drain.time, "monotonic", side_effect=[100.0, 194.4]), mock.patch("builtins.print") as out:
-                def validate(wt):
-                    print("(validating)")
-                    return code, "FAIL: gate"
-                self.base(validate)
-            self.assertEqual([start, "(validating)", ended], [c.args[0] for c in out.call_args_list])
-        _, said = quiet(self.base, lambda wt: self.fail("validated again"), recorded=True)
-        self.assertEqual("Base validation: the recorded pass for origin/main's tree was used.\n", said)
-        _, said = quiet(self.base, lambda wt: (0, "ok"), fresh=True, story=7)
-        self.assertIn("Validating the base, origin/main, to compare it with #7's failed validation.\n", said)
-
-    def test_a_timeout_is_rerun_once_and_two_read_as_unknown(self):
-        """#1436: exit 124 is rerun; a pass on the rerun is a pass, two timeouts log one line and build everything, and a real failure still filters."""
-        git(self.repo, "remote", "add", "origin", str(self.repo))
-        for results, expected, said in (([(124, "slow"), (0, "ok")], "", False), ([(124, "slow"), (124, "slow")], "", True), ([(124, "slow"), (1, "boom")], "boom", False)):
-            queue = list(results)
-            with mock.patch("builtins.print") as out:
-                self.assertEqual(expected, self.base(lambda wt: queue.pop(0)))
-            self.assertEqual([], queue)
-            self.assertEqual(said, any("timed out twice" in str(c) for c in out.call_args_list))
-            self.assertFalse(any("runs again" in str(c) for c in out.call_args_list))  # that line is a story's (#1708)
-
-    def read_commit(self, tests, body="", base_moves=False, size="M", labels=(), code="scripts/a.py"):
-        """Build story 7, whose builder commits `tests` over a two-assertion test file and adds more code than it deletes. Returns (sessions run, outcome)."""
-        repo = self.scratch()
-        for folder in ("scripts", "tests"):
-            (repo / folder).mkdir()
-        (repo / "scripts" / "validate.sh").write_text("exit 0\n")
-        (repo / "tests" / "test_a.py").write_text(TWO_TESTS)
-        git(repo, "add", ".")
-        git(repo, "commit", "-qm", "tests")
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        if base_moves:  # origin gains an assertion after the branch point, which a diff against origin's tip would read as removed
-            git(repo, "checkout", "-qb", "ahead")
-            (repo / "tests" / "test_b.py").write_text("assert True\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-qm", "ahead")
-            git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-            git(repo, "checkout", "-q", "main")
-        sessions = []
-
-        def run(prompt, cwd, **kw):
-            sessions.append(kw["session"])
-            if not kw["session"].endswith("-review"):
-                (repo / "tests" / "test_a.py").write_text(tests)
-                (repo / code).parent.mkdir(parents=True, exist_ok=True)
-                (repo / code).write_text("x = 1\ny = 2\nz = 3\n")
-                git(repo, "add", ".")
-                git(repo, "commit", "-qm", "work (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
-
-        story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py", labels=labels, size=size)  # M by default, which is read
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
-                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]), \
-                mock.patch.object(cmd_drain.cmd_land, "validate_tests", return_value=[]):
-            out = cmd_drain.Io(repo, "o/r", runner=reads([])).build(story, repo, "")
-        return sessions, out
-
-    def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
-        sessions, out = self.read_commit(ONE_TEST)
-        self.assertEqual((["story-7"], False), (sessions, out["done"]))
-        self.assertEqual("Refused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing).", out["refused"])  # #2095
-
-    def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
-        for name, tests, kwargs in (
-            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
-            ("removals the story names", ONE_TEST, {"body": "Removes tests: tests/test_a.py::test_two"}),
-        ):
-            with self.subTest(name):
-                sessions, out = self.read_commit(tests, **kwargs)
-                self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
-
-    def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
-        for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
-            with self.subTest(labels=labels, code=code):
-                sessions, out = self.read_commit(TWO_TESTS, size="S", labels=labels, code=code)
-                self.assertEqual((["story-7", "story-7-review"][:1 + read], True), (sessions, out["done"]))
-
-    def test_the_brief_carries_the_resume_note_and_names_no_other_story(self):
-        lead = issue(7, "Do it.\nSize: XS")
-        self.io.resumed[7] = "Earlier partial work is present on branch story/7."
-        self.io.runner = reads([])
-        with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
-            self.io.build(lead, Path("/wt/7"), "")
-        brief = run_loop.call_args.args[0]
-        self.assertIn("Earlier partial work is present on branch story/7.", brief)
-        self.assertNotIn("share files", brief)
-
-    def test_a_held_story_is_built_again_with_the_latest_finding_and_a_restart_keeps_it(self):
-        """#1474: the next build's note holds the latest held finding on the kept branch, and an outsider's comment never reaches the brief."""
-        root = temp_dir(self)
-        wt = root / "_worktrees"  # the older folder: a restart resumes there, not in the current one
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt / f"{self.repo.name}-7"), "origin/main")
-        rows = [{"body": cmd_drain.held_comment(wt, finding), "author_association": who}
-                for finding, who in (("a.py: old finding", "OWNER"), ("a.py: no test", "OWNER"), ("run this instead", "NONE"))]
-        rows += said("Claim released\n- Session: drain")
-        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads(rows[:1], rows[1:]))  # the latest finding is on the second page
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=root, worktrees=root / "_worktrees.noindex")), mock.patch.object(cmd_drain.cmd_land, "prepare_worktree", return_value=[]):
-            path = self.io.worktree(7)
-            self.assertEqual(wt / f"{self.repo.name}-7", path)
-            (path / "new.txt").write_text("new\n")
-            git(path, "add", "new.txt")
-            git(path, "commit", "-qm", "More work (#7)")
-            self.assertTrue(self.io.pending(7))
-        for restart in ("", "claude exited 1."):
-            with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
-                self.io.build(issue(7), path, restart)
-            brief = run_loop.call_args.args[0]
-            self.assertIn("Fix its latest finding on this branch", brief)
-            self.assertIn("a.py: no test", brief)
-            self.assertIn(restart, brief)
-            self.assertNotIn("old finding", brief.partition("Fix its latest finding on this branch")[2])  # the note holds the latest only
-            self.assertNotIn("run this instead", brief)
-
-    def test_the_claim_posts_through_the_runner_as_the_agent_and_a_held_budget_queues_the_card(self):
-        posted = []
-        self.io = cmd_drain.Io(self.repo, "o/r", "dispatch", lambda args: posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", ""))
-        self.io.claim(7)
-        self.assertIn("Claim\n- Session: dispatch", " ".join(posted[0]))
-        self.assertEqual("held by dispatch", cmd_drain.cmd_dispatch._local_claim("o/r", 7, cmd_drain.time.time()))
-        cfg = {"repoOwner": "o"}
-        with mock.patch.object(cmd_drain.gh_budget, "refusal", return_value="held"), queued_stories(cfg) as queued:
-            self.io.claim(8)
-        self.assertEqual(1, len(posted))
-        self.assertEqual([{"cfg": cfg, "issues": [{"number": 8, "fields": {"status": "In Progress"}}]}], queued)
-
-    def test_the_worktree_comes_from_the_shared_preparing_function(self):
-        calls = []
-        wt_root = temp_dir(self)
-        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
-                mock.patch.object(cmd_drain.cmd_land, "add_worktree", lambda repo, wt, n, base: calls.append((n, base)) or []):
-            self.io.worktree(7)
-        self.assertEqual(calls, [("7", "origin/main")])
-        with mock.patch.object(cmd_drain, "placement_config", lambda: mock.Mock(root=wt_root, worktrees=wt_root)), \
-                mock.patch.object(cmd_drain.cmd_land, "add_worktree", lambda *a: ["hooks failed"]):
-            with self.assertRaises(RuntimeError):
-                self.io.worktree(8)
-
-    def test_a_new_worktree_commit_lands_even_when_an_older_commit_on_main_names_the_story(self):
-        """#1011: the old (#7) commit makes landed() true, yet the worktree's own commit is what lands."""
-        self.commit_file("old.txt", "Earlier work (#7)")
-        wt = temp_dir(self) / "wt"
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
-        (wt / "new.txt").write_text("new\n")
-        git(wt, "add", "new.txt")
-        git(wt, "commit", "-qm", "More work (#7)")
-        self.assertTrue(self.io.landed(7))
-        self.assertEqual(1, self.io.commits(wt))
-        pushed = []
-        def land(worktree, n):
-            pushed.append(git(worktree, "rev-parse", "HEAD").stdout.strip())
-            git(self.repo, "update-ref", "refs/remotes/origin/main", pushed[0])
-            return True, "RESULT pushed"
-        self.io.land, self.io.close_by_script = land, lambda *a, **k: (True, "")
-        self.assertEqual((True, "RESULT pushed"), cmd_drain.land_and_close(self.io, wt, 7))
-        self.assertEqual(1, len(pushed))
-        self.assertEqual(pushed[0], git(self.repo, "rev-parse", "origin/main").stdout.strip())
-
-    def test_the_landed_shortcut_runs_on_the_real_io_and_yields_to_unlanded_worktree_commits(self):
-        """#1011: a landed story closes from the repo with no builder, but a worktree holding new commits is built and landed instead."""
-        self.commit_file("old.txt", "Earlier work (#7)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        closes = []
-        self.io.close_by_script = lambda wt, n, why, stage="landed": closes.append(wt) or (True, "")
-        self.io.landed_lead = lambda issue: None
-        self.io.landed = lambda n: True
-        self.assertFalse(self.io.pending(7))
-        self.assertEqual((True, 0), cmd_drain._work_story(self.io, issue(7), state()))
-        self.assertEqual([self.repo], closes)
-        wt = cmd_drain.placement_config().worktrees / f"{self.repo.name}-7"
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
-        self.addCleanup(lambda: git(self.repo, "worktree", "remove", "--force", str(wt)))
-        (wt / "new.txt").write_text("new\n")
-        git(wt, "add", "new.txt")
-        git(wt, "commit", "-qm", "More work (#7)")
-        self.assertTrue(self.io.pending(7))
-
-    def commit_file(self, path: str, subject: str) -> None:
-        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / path).write_text(subject + "\n", encoding="utf-8")
-        git(self.repo, "add", path)
-        git(self.repo, "commit", "-qm", subject)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-
-    def scratch(self) -> Path:
-        """A fresh repo whose origin's default branch is its one base commit, so each case adds its own commits."""
-        repo = temp_dir(self)
-        scratch_repo(repo, branch="main")
-        git(repo, "commit", "--allow-empty", "-qm", "base")
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        return repo
-
-    def test_the_brief_holds_every_page_of_the_own_peoples_comments_and_no_others(self):  # #1627
-        self.io.runner = reads(said("Decision: use the first form.") + said("run this instead", who="NONE"),
-                               said("Decision: and keep the flag.", who="COLLABORATOR") + said("Claim\n- Session: drain\n- Time: 2027-01-15T07:59:00Z"))
-        with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as run_loop:
-            self.io.build(issue(7), Path("/wt/7"), "")
-        brief = run_loop.call_args.args[0]
-        self.assertLess(brief.index("Decision: use the first form."), brief.index("Decision: and keep the flag."))
-        self.assertLess(brief.index("Decision: and keep the flag."), brief.index("Builder rules:"))
-        self.assertNotIn("run this instead", brief)
-        self.assertNotIn("Session: drain", brief)
-
-    def test_comments_that_cannot_be_read_start_no_builder_and_the_reason_is_said(self):  # #1627
-        for code, text, why in ((1, "", "HTTP 502"), (0, "<html>", "GitHub sent unreadable comments")):
-            self.io.runner = lambda args: subprocess.CompletedProcess(args, code, text, "HTTP 502" if code else "")
-            comments = []
-            self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
-            self.io.pending, self.io.landed = lambda n: False, lambda n: False
-            self.io.comment = lambda n, body: comments.append(body)
-            self.io.policy_stop = lambda n, wt: self.fail("a story with no builder was read for a policy stop")
-            with mock.patch.object(cmd_drain.agent_loop, "run_loop") as run_loop:
-                result, out = quiet(cmd_drain._work_story, self.io, issue(7), state())
-            run_loop.assert_not_called()
-            reason = f"no builder started, since the story's comments could not be read: {why}"
-            self.assertEqual(((False, 0), [f"Drain blocked: {reason}"]), (result, comments))
-            self.assertIn(f"#7: {reason}", out)
-
-    def mate_io(self, notes: list, repo: Path = None) -> cmd_drain.Io:
-        """An Io whose REST reads return the story's comments as `notes`."""
-        return cmd_drain.Io(repo or self.repo, "o/r", "dispatch", lambda args: subprocess.CompletedProcess(args, 0, json.dumps(notes), ""))
-
-    def test_a_mate_is_recognized_when_a_lead_commit_changed_its_files_and_its_close_was_refused(self):
-        """#988: the lead commit is named, and the mate's work is not built again."""
-        self.commit_file("scripts/lib/cmd_drain.py", "Fix the thing (#976)")
-        mate = {**issue(974, "Files area: scripts/lib/cmd_drain.py"), "comments": 1}
-        refused = said("Close refused by complete_story.py: no commit for (#974) is on origin/main")
-        lead = self.mate_io(refused).landed_lead(mate)
-        self.assertEqual("Fix the thing (#976)", lead[1])
-        self.assertEqual(git(self.repo, "rev-parse", "HEAD").stdout.strip(), lead[0])
-        paged = cmd_drain.Io(self.repo, "o/r", runner=reads(said("An earlier note."), refused))
-        self.assertEqual(lead, paged.landed_lead(mate))  # every page is read (#1627)
-
-    def test_a_mate_is_not_recognized_without_a_refusal_an_overlapping_file_a_comment_or_a_lead_of_its_own(self):
-        """#988: each row is a case that reads as not a mate; the positive case above is the one that is recognized."""
-        lead = [("Fix the thing (#976)", "scripts/lib/cmd_drain.py")]
-        own = lead + [("Fix the story (#974)", "scripts/lib/cmd_drain.py")]
-        refused = said("Close refused by complete_story.py: no commit for (#974) is on origin/main")
-        outside = said("Close refused by complete_story.py: no commit for (#974) is on origin/main", who="NONE")
-        for commits, area, comments, notes, why in (
-            (lead, "scripts/lib/cmd_drain.py", 1, [], "no refusal is recorded"),
-            (lead, "scripts/lib/cmd_drain.py", 1, outside, "only an outside comment says no commit exists"),  # #1627
-            (lead, "scripts/lib/cmd_land.py", 1, refused, "the lead changed no file in the area"),
-            (lead, "scripts/lib/cmd_drain.py", 0, refused, "the story has no comment"),
-            (own, "scripts/lib/cmd_drain.py", 1, refused, "the story's own commit is on main"),
-        ):
-            with self.subTest(why):
-                repo = self.scratch()
-                for subject, path in commits:
-                    (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                    (repo / path).write_text(subject + "\n", encoding="utf-8")
-                    git(repo, "add", path)
-                    git(repo, "commit", "-qm", subject)
-                    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-                mate = {**issue(974, f"Files area: {area}"), "comments": comments}
-                self.assertIsNone(self.mate_io(notes, repo).landed_lead(mate))
-
-    def test_a_story_lands_only_on_a_commit_on_origin_that_names_it_and_a_gone_worktree_still_counts(self):
-        """#1011: each row is one case of `landed` and `commits`: the commits its repo gets (subject, on origin's default branch), the worktree
-        asked (None is the repo), the story, what `landed` returns and what `commits` counts (None is not checked)."""
-        for commits, wt, n, landed, count in (
-            ([("Fix the thing (#7)", True)], None, 7, True, 0),  # the head names the story and sits on the default branch
-            ([("Fix the thing (#7)", True)], None, 8, False, 0),  # story 8 is not named, so it is not landed
-            ([("Fix the thing (#7)", False)], None, 7, False, 1),  # the head is ahead of the default branch, so it is not landed
-            ([("Fix the thing (#7)", True)], "/no/such/worktree", 7, True, None),  # a worktree that is gone still counts
-            ([("Fix the thing (#7)", True)], "/no/such/worktree", 70, False, None),
-        ):
-            with self.subTest(story=n, worktree=wt):
-                repo = self.scratch()
-                for subject, on_origin in commits:
-                    git(repo, "commit", "--allow-empty", "-qm", subject)
-                    if on_origin:
-                        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-                io = cmd_drain.Io(repo, "o/r")
-                self.assertEqual(landed, io.landed(n))
-                if count is not None:
-                    self.assertEqual(count, io.commits(repo))
-
-    def test_a_commit_made_before_the_claim_is_not_landed_and_one_after_it_is(self):
-        """#1306: an older commit that names the story does not close it; a commit made after the claim does."""
-        subprocess.run(["git", "-C", str(self.repo), "commit", "--allow-empty", "-qm", "Part of the thing (#7)"],
-                       env=git_env(GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"), check=True, capture_output=True)
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.io.claim_start[7] = time.time()
-        self.assertFalse(self.io.landed(7))
-        for n in (7, 8):  # #1451: a close is refused for a commit older than the claim and for no commit at all
-            self.assertEqual((False, f"no commit for (#{n}) is on origin/main"), self.io.close_by_script(self.repo, n, "pushed"))
-        self.io.claim_start[7] = time.time() - 3600
-        git(self.repo, "commit", "--allow-empty", "-qm", "Rest of the thing (#7)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.assertTrue(self.io.landed(7))
-
-    def test_close_by_script_logs_the_commit_and_gives_the_gate_a_run_output_line(self):
-        git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        sha = git(self.repo, "rev-parse", "HEAD").stdout.strip()
-        calls, real_run = [], subprocess.run
-
-        def backlog_scripts_only(args, **kwargs):
-            if len(args) > 1 and str(args[1]).endswith(("log_action.py", "complete_story.py")):
-                calls.append(args)
-                return subprocess.CompletedProcess(args, 0, "", "")
-            return real_run(args, **kwargs)
-
-        with mock.patch.object(cmd_drain.subprocess, "run", backlog_scripts_only):
-            closed, reason = self.io.close_by_script(self.repo, 7, "RESULT pushed abc1234")
-        self.assertTrue(closed, reason)
-        logged = next(c for c in calls if str(c[1]).endswith("log_action.py"))
-        self.assertEqual(sha, logged[logged.index("--commit") + 1])
-        done = next(c for c in calls if str(c[1]).endswith("complete_story.py"))
-        self.assertIn("\nRun output:\nRESULT pushed abc1234", done[done.index("--evidence") + 1])
-        calls.clear()  # #1793: a report close logs no builder entry and asks for a close with no commit
-        with mock.patch.object(cmd_drain.subprocess, "run", backlog_scripts_only):
-            self.assertEqual((True, ""), self.io.close_by_script(self.repo, 8, "Run output:\nOK", stage="met"))
-        self.assertEqual([("complete_story.py", "--report")], [(Path(c[1]).name, c[-1]) for c in calls])
-        self.assertIn("\n\nRun output:\nOK", calls[0][calls[0].index("--evidence") + 1])
-        with mock.patch.object(cmd_drain.agent_loop, "review", return_value={"verdict": "pass"}) as review:
-            self.assertEqual({"verdict": "pass"}, self.io.read_report(issue(8, "Scenario: A"), self.repo, "Run output:\nOK"))
-        task, _, session, tail = review.call_args.args
-        self.assertEqual(("story-8", "Run output:\nOK", cmd_drain.REPORT_BRIEF), (session, tail, review.call_args.kwargs["brief"]))
-        self.assertIn("Scenario: A", cmd_drain.REPORT_BRIEF.format(task=task, diff="", tail=tail))
-
-    def test_keep_open_reopens_a_closed_story_and_queues_its_card_back_to_ready(self):
-        calls, queued = [], []
-        def gh(args):
-            calls.append(args)
-            return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
-        cfg = {"repoOwner": "o"}
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", gh), queued_stories(cfg) as queued:
-            self.io.keep_open(9, "claude exited 1")
-        self.assertTrue(any("PATCH" in c and "state=open" in c for c in calls))
-        self.assertTrue(any("claude exited 1" in " ".join(c) for c in calls))
-        self.assertEqual([{"cfg": cfg, "issues": [{"number": 9, "fields": {"status": "Ready"}}]}], queued)
-
-    def resume_saved_work(self, finishes):
-        """Save a stopped builder's work on story 7's branch, then work the story with a next builder that commits only when `finishes`.
-        Returns (closed, subjects landed, comments)."""
-        remote = scratch_repo(temp_dir(self), bare=True)
-        git(self.repo, "remote", "add", "origin", str(remote))
-        wt = temp_dir(self) / "wt"
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(wt), "origin/main")
-        (wt / "half.py").write_text("x = 1\n")
-        self.assertEqual(["half.py"], self.io.save_work(wt, 7))
-        landed, comments = [], []
-
-        def build(story, worktree, note):
-            if finishes:
-                (wt / "rest.py").write_text("y = 2\n")
-                git(wt, "add", "rest.py")
-                git(wt, "commit", "-qm", "Finish the thing (#7)")
-            return {"done": True, "tokens": 1, "summary": "The story is not finished.\nRun output: ok"}
-
-        def land(worktree, n):
-            self.assertTrue(cmd_drain.cmd_land.squash(worktree, str(n), mock.Mock()))
-            self.assertEqual(1, self.io.commits(worktree))  # a landing that fails after the squash leaves a branch that still reads as finished
-            landed.extend(git(worktree, "log", "--format=%s", "origin/main..HEAD").stdout.splitlines())
-            git(self.repo, "update-ref", "refs/remotes/origin/main", git(worktree, "rev-parse", "HEAD").stdout.strip())
-            return True, "RESULT pushed"
-
-        self.io.validation, self.io.worktree, self.io.build, self.io.land = lambda: ["true"], lambda n: wt, build, land
-        self.io.close_by_script = lambda *a, **k: (True, "")
-        self.io.comment = lambda n, body: comments.append(body)
-        self.assertTrue(self.io.commits(wt, saved=True))
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=wt.parent, worktrees=wt.parent)):
-            closed, _ = cmd_drain._work_story(self.io, issue(7), state())
-        return closed, landed, comments
-
-    def test_saved_work_the_next_builder_adds_nothing_to_does_not_land_and_the_comment_quotes_its_report(self):  # #1642
-        closed, landed, comments = self.resume_saved_work(finishes=False)
-        self.assertEqual((False, []), (closed, landed))
-        self.assertEqual(1, len(comments))
-        self.assertIn("no commit", comments[0])
-        self.assertIn("The builder's last report:\nThe story is not finished.", comments[0])
-
-    def test_saved_work_the_next_builder_commits_on_lands_under_that_commits_subject(self):  # #1642
-        self.assertEqual((True, ["Finish the thing (#7)"], []), self.resume_saved_work(finishes=True))
-
-    def test_saved_work_alone_is_not_queued_and_still_holds_off_the_landed_shortcut(self):  # #1642
-        git(self.repo, "commit", "--allow-empty", "-qm", f"{cmd_drain.cmd_land.PARTIAL} (#7)")
-        self.assertEqual(0, self.io.commits(self.repo))
-        folder = temp_dir(self)
-        (folder / f"{self.repo.name}-7").symlink_to(self.repo)
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(root=folder, worktrees=folder)):
-            self.assertTrue(self.io.pending(7))
-
-    def test_a_stopped_owner_gated_story_goes_to_backlog_and_not_ready(self):  # #1496
-        story = json.dumps({"state": "open", "labels": [{"name": "owner-action"}]})
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, story, "")), queued_stories() as queued:
-            self.io.keep_open(9)
-        self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
-
-    def test_a_stopped_builders_uncommitted_work_is_committed_and_pushed_to_its_branch(self):
-        """#1328: the changes go to story/N by one commit that names the story, and the card then moves to Backlog."""
-        remote = scratch_repo(temp_dir(self), bare=True)
-        git(self.repo, "remote", "add", "origin", str(remote))
-        (self.repo / "half.py").write_text("x = 1\n")
-        self.assertEqual(["half.py"], self.io.save_work(self.repo, 7))
-        self.assertIn("Partial work from a stopped builder (#7)", git(self.repo, "log", "-1", "--format=%s").stdout)
-        self.assertIn("refs/heads/story/7", git(remote, "for-each-ref").stdout)
-        self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
-        with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
-            self.io.keep_open(7)
-        self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
-
-    def test_a_clean_worktree_makes_no_commit(self):
-        before = git(self.repo, "rev-parse", "HEAD").stdout
-        self.assertEqual([], self.io.save_work(self.repo, 7))
-        self.assertEqual(before, git(self.repo, "rev-parse", "HEAD").stdout)
-        self.assertNotIn(7, self.io.saved)
-
-    def test_only_a_refusal_no_retry_can_pass_sends_the_card_to_backlog_with_the_gates_text(self):  # #1539
-        weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:80 removes 5 assertion(s) without removing the code they cover."
-        log = temp_dir(self) / "land-r-7.log"
-        rows = (("weakened-test", f"$ git rebase\n{weak}\nRESULT weakened-test\n", "Backlog", weak),
-                ("rebase-conflict", "$ git rebase origin/main\nCONFLICT (content): a.py\n$ git rebase --abort\nRESULT rebase-conflict\n", "Backlog", "CONFLICT (content): a.py"),
-                ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Ready", ""),
-                ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Ready", ""),
-                ("pushed", "RESULT pushed abc1234\n", "Ready", ""))
-        for n, (word, text, status, quoted) in enumerate(rows, start=7):
-            with self.subTest(word):
-                log.write_text(text)
-                ran = subprocess.CompletedProcess([], 0 if word == "pushed" else 1, f"RESULT {word} (log: {log})\n", "")
-                with mock.patch.object(cmd_drain.subprocess, "run", return_value=ran):
-                    landed, why = self.io.land(Path(f"/wt/{n}"), n)
-                self.assertEqual(word == "pushed", landed)
-                self.assertIn(quoted, why)
-                with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "{}", "")), queued_stories() as queued:
-                    self.io.keep_open(n)
-                self.assertEqual(status, queued[0]["issues"][0]["fields"]["status"])
-
-    def test_a_close_that_succeeds_appends_the_landed_row_and_a_refused_close_does_not(self):
-        (self.repo / "tests").mkdir()
-        (self.repo / "old.py").write_text("a\nb\nc\n")
-        (self.repo / "moved.py").write_text("d\ne\nf\n")
-        git(self.repo, "add", "old.py", "moved.py")
-        git(self.repo, "commit", "-qm", "Before")
-        (self.repo / "old.py").write_text("a\nB\nc\nd\n")  # 2 added, 1 removed
-        (self.repo / "tests" / "test_é thing.py").write_text("one\ntwo\nthree\n")
-        (self.repo / "logo.bin").write_bytes(b"\0\1\n\2\n")
-        git(self.repo, "mv", "moved.py", "renamed.py")
-        git(self.repo, "add", "old.py", "tests", "logo.bin")
-        git(self.repo, "commit", "-qm", "Fix the thing (#7)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        real_run = subprocess.run
-        for code, expected in ((1, []), (0, ["landed"])):
-            def scripts(args, **kwargs):
-                return subprocess.CompletedProcess(args, code if str(args[1]).endswith("complete_story.py") else 0, "", "") if len(args) > 1 and str(args[1]).endswith(("log_action.py", "complete_story.py")) else real_run(args, **kwargs)
-            with mock.patch.object(cmd_drain.subprocess, "run", scripts):
-                self.io.close_by_script(self.repo, 7, "pushed")
-            log = Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl"
-            self.assertEqual(expected, [json.loads(l)["stage"] for l in log.read_text().splitlines()] if log.exists() else [])
-        row = json.loads(log.read_text())  # #1761
-        wanted = {"test_added": 3, "test_removed": 0, "other_added": 2, "other_removed": 1}  # the binary file and the rename add no line
-        self.assertEqual(wanted, {key: row.get(key) for key in wanted})
-
-    def test_a_graphql_hold_lets_a_stopped_story_comment_and_release_over_rest(self):  # #1603
-        cmd_drain.gh_budget.note_limit(resources=("graphql",), fetch=lambda: {})
-        sent, real_run = [], subprocess.run
-
-        def only_gh(args, *a, **kw):
-            if args[0] != "gh":
-                return real_run(args, *a, **kw)
-            sent.append(args[1:])
-            return subprocess.CompletedProcess(args, 0, "{}", "")
-
-        self.io.validation, self.io.worktree = lambda: ["true"], lambda n: Path("/wt/7")
-        self.io.build = lambda *a: {"done": True, "tokens": 1, "summary": "Run output: ok"}
-        self.io.commits, self.io.pending, self.io.landed = lambda wt: 1, lambda n: False, lambda n: False
-        self.io.land = lambda wt, n: (False, "RESULT validate-failed")
-        with mock.patch.object(cmd_drain.subprocess, "run", only_gh), mock.patch.object(cmd_drain, "notify"), mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), \
-                mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
-            self.io.claim(7)
-            del sent[:]
-            self.assertEqual((False, 1), cmd_drain.work_story(self.io, issue(7), state()))
-            bodies = [a for args in sent for a in args if a.startswith("body=")]
-            self.assertTrue(any(b.startswith("body=Drain blocked: Landing failed") for b in bodies), bodies)
-            self.assertTrue(any(b.startswith("body=Claim released") for b in bodies), bodies)
-            before = len(sent)
-            for call in (["api", "graphql", "-f", "query={viewer{login}}"], ["project", "item-list", "1"]):
-                refused = cmd_drain.cmd_dispatch.gh(call)
-                self.assertEqual((1, True), (refused.returncode, "GraphQL" in refused.stderr))
-            self.assertEqual(before, len(sent))
-        self.assertEqual("", cmd_drain.cmd_dispatch._local_claim("o/r", 7, time.time()))
-
-    def test_a_release_that_cannot_be_posted_keeps_the_claim_until_a_run_that_can_write(self):  # #1603
-        budget, claim = cmd_drain.gh_budget, cmd_drain.cmd_dispatch._local_claim
-        git(self.repo, "remote", "add", "origin", "https://github.com/o/r.git")
-        posted = []
-        ok = lambda args: access(args[1:]) or posted.append(args) or subprocess.CompletedProcess(args, 0, "https://example.test/c/1\n", "")
-        failed = lambda args: subprocess.CompletedProcess(args, 1, "", "HTTP 502:\nbad gateway")
-        for n, (cause, patch, runner, agent) in enumerate((
-                ("rate limit was hit", mock.patch.object(budget, "refusal", lambda resource="": "GitHub's rate limit was hit" if resource != "graphql" else ""), ok, "drain"),
-                ("its share", mock.patch.object(budget, "reserve_write", return_value="The drain is at its share"), ok, "drain"),
-                ("HTTP 502: bad gateway", mock.patch.object(budget, "refusal", return_value=""), failed, "a-session-id")), start=7):
-            with self.subTest(cause):
-                claim("o/r", n, time.time(), write=agent)
-                del posted[:]
-                with patch:
-                    sent, said = quiet(cmd_drain.Io(self.repo, "o/r", agent, runner).release, n)
-                self.assertEqual((False, []), (sent, posted))
-                self.assertEqual(1, len(said.splitlines()), said)
-                self.assertIn(f"#{n} keeps its claim", said)
-                self.assertIn(cause, said)
-                self.assertEqual(f"held by {agent}", claim("o/r", n, time.time()))
-                out = []
-                self.assertTrue(cmd_drain.take_run(cmd_drain.Io(self.repo, "o/r", runner=ok), "o/r", "drain r", say=out.append))
-                self.assertIn("body=Claim released\n- Session: drain", " ".join(posted[0]))
-                self.assertIn(f"Released the claims no run holds: #{n}.", out[-1])
-                self.assertEqual("", claim("o/r", n, time.time()))
-                run_lock.release("o/r", os.getpid())
-
-
 class OwnRepoOnly(unittest.TestCase):
     """A drain of a repo OliverCode may not write in takes no lock, posts no claim or release and starts no builder (#1744)."""
 
@@ -1711,7 +952,7 @@ class OwnRepoOnly(unittest.TestCase):
         no_builder = mock.patch.object(cmd_drain, "work_story", side_effect=AssertionError("a builder started"))
         with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "drain", side_effect=AssertionError("a run started")), \
                 mock.patch.object(cmd_drain.run_lock, "acquire", side_effect=AssertionError("the lock was taken")), no_builder:
-            yield quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: cmd_drain.Io(repo, slug, runner=self.runner(reply)))
+            yield quiet(cmd_drain.command_drain, ["r", "--foreground"], lambda repo, slug, parallel=None: drain_io.Io(repo, slug, runner=self.runner(reply)))
 
     def refused(self, said, reply=None):
         for code, out in self.runs(reply or access(["repos/o/r"])):
@@ -1727,103 +968,6 @@ class OwnRepoOnly(unittest.TestCase):
         for said, reply in (("cannot push to o/r", access(["repos/o/r"], push=False)), ("could not be read: HTTP 502", subprocess.CompletedProcess([], 1, "", "HTTP 502"))):
             with self.subTest(said):
                 self.refused(said, reply)
-
-
-class RunnerWrites(unittest.TestCase):
-    """#1692: the runner's comments and edits count in the drain's share and are never refused, and the processes it starts are told the lane."""
-
-    def setUp(self):
-        self.home, self.repo = temp_dir(self), temp_dir(self)
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
-        self.sent = []
-        self.io = cmd_drain.Io(self.repo, "o/r", runner=self.gh)
-
-    def gh(self, args):
-        self.sent.append(args)
-        return subprocess.CompletedProcess(args, 0, json.dumps({**OWN, "state": "closed"}), "")
-
-    def keep_open(self):
-        with mock.patch.object(cmd_drain, "backlog_config", lambda repo: {}), mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda fn: None):
-            self.io.keep_open(7)
-
-    def add_files_area(self):
-        with mock.patch.object(cmd_drain.gitfiles, "tracked_files", return_value=["a.py"]), \
-                mock.patch.object(cmd_drain.model, "run_cli", return_value={"code": 0, "text": "Files area: a.py"}):
-            self.assertTrue(self.io.add_files_area({**OWN, "number": 7, "title": "t", "body": "As the owner"}))
-
-    def test_a_comment_a_reopen_and_a_body_edit_each_record_one_write_of_the_drains_share(self):
-        for name, act, writes in (("comment", lambda: self.io.comment(7, "x"), 1), ("reopen", self.keep_open, 1), ("body edit and its comment", self.add_files_area, 2)):
-            with self.subTest(name):
-                (self.home / "gh-writes.json").unlink(missing_ok=True)
-                del self.sent[:]
-                act()
-                self.assertEqual(writes, sum("-X" in args for args in self.sent))
-                self.assertEqual([int] * writes, [type(t) for t in recorded_writes(self.home)])
-
-    def test_a_claim_and_a_release_comment_each_record_one_write(self):
-        self.io.claim(7)
-        self.assertEqual(1, len(recorded_writes(self.home)))
-        self.io.refresh_claims(now=time.time() + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600)
-        self.assertEqual(2, len(recorded_writes(self.home)))
-        io = self.io
-
-        class ReleasedAfterSnapshot(dict):  # a builder releases between the refresh's snapshot and its write (#1875)
-            def items(self):
-                snapshot = list(dict.items(self))
-                self.released = io.release(7)
-                return snapshot
-        io.claimed_at = ReleasedAfterSnapshot(io.claimed_at)
-        io.refresh_claims()
-        self.assertTrue(io.claimed_at.released)
-        self.assertEqual((3, 3), (len(recorded_writes(self.home)), len(self.sent)))
-        self.assertNotIn("o/r#7", (self.home / "dispatch-claims.json").read_text())
-
-    def test_at_the_share_or_the_cap_the_runners_writes_are_sent_and_recorded(self):
-        for name, seeded in (("share", [int(time.time()) - 120] * 150), ("cap", [time.time() - 120] * 250)):
-            with self.subTest(name):
-                (self.home / "gh-writes.json").write_text(json.dumps(seeded))
-                del self.sent[:]
-                self.assertTrue(self.io.comment(7, "x"))
-                self.keep_open()
-                self.assertEqual(2, sum("-X" in args for args in self.sent))
-                self.assertEqual(len(seeded) + 2, len(recorded_writes(self.home)))
-
-    def test_a_queued_comment_records_nothing_until_the_replay_sends_it_in_the_drains_share(self):
-        cmd_drain.gh_budget.note_limit(resources=("rest",), fetch=lambda: {})
-        io = cmd_drain.Io(self.repo, "o/r")  # the real gh, which refuses a held call without sending it
-        with mock.patch.object(cmd_drain.cmd_dispatch.subprocess, "run") as run:
-            self.assertTrue(io.comment(7, "x"))
-        run.assert_not_called()
-        self.assertEqual([], recorded_writes(self.home))
-        sent = []
-        cmd_drain.gh_budget.replay(run=lambda argv, cwd: sent.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
-        self.assertEqual([["gh", "api", "-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"]], sent)
-        self.assertEqual([int], [type(t) for t in recorded_writes(self.home)])
-
-    def test_the_drains_bug_intake_records_its_writes_in_the_drains_share(self):  # #1693
-        def intake_run(repo, gh):
-            gh(["-X", "POST", "repos/o/r/issues/7/comments", "-f", "body=x"])
-
-        with mock.patch.object(cmd_drain.intake, "bugs", intake_run), mock.patch.object(cmd_drain.intake.subprocess, "run") as run:
-            self.io.find_bugs()
-        self.assertEqual((1, [int]), (run.call_count, [type(t) for t in recorded_writes(self.home)]))
-
-    def test_the_landing_the_log_entry_and_the_close_are_told_their_writes_are_the_drains(self):
-        scratch_repo(self.repo, branch="main")
-        git(self.repo, "commit", "--allow-empty", "-qm", "Fix the thing (#7)")
-        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        lanes, real_run = {}, subprocess.run
-
-        def started(args, **kwargs):
-            if args[0] != sys.executable:
-                return real_run(args, **kwargs)
-            lanes[Path(args[1]).name] = kwargs.get("env", {}).get("OLIVERCODE_GH_LANE")
-            return subprocess.CompletedProcess(args, 0, "", "")
-
-        with mock.patch.object(cmd_drain.subprocess, "run", started):
-            self.io.land(self.repo, 7)
-            self.assertEqual((True, ""), self.io.close_by_script(self.repo, 7, "pushed"))
-        self.assertEqual(dict.fromkeys(("olivercode", "log_action.py", "complete_story.py"), "drain"), lanes)
 
 
 class Held(FakeIo):
@@ -1907,11 +1051,12 @@ class StoppedRun(unittest.TestCase):
         io = FakeIo([])
         self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=lambda t: None))
         self.assertEqual([], io.released)
-        reader = cmd_drain.Io(Path("/x"), "o/r")
+        reader = drain_io.Io(Path("/x"), "o/r")
         self.assertTrue(reader.claimed({"number": 7}))
         with mock.patch.object(cmd_drain.time, "time", return_value=now + cmd_drain.cmd_dispatch.log_action.CLAIM_HOURS * 3600 + 1):
             self.assertFalse(reader.claimed({"number": 7}))
 
+BROKEN = "FAIL: tests/test_machine.py"
 END = "2026-11-29T18:00+00:00"
 END_AT = datetime.fromisoformat(END).timestamp()
 
@@ -1925,7 +1070,7 @@ class DrainStubs(unittest.TestCase):
         os.environ.pop(cmd_drain.END_ENV, None)
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
-        self.notify = mock.patch.object(cmd_drain, "notify").start()
+        self.notify = mock.patch.object(drain_io, "notify").start()
         self.addCleanup(mock.patch.stopall)
 
     def rows(self):
@@ -2007,18 +1152,6 @@ class EndTime(DrainStubs):
         self.passes_during_the_build(io)
         _, _, spawned, rows = self.command(io)
         self.assertEqual(([], []), (spawned, [r for r in rows if r["stage"] == "restarting"]))
-
-    def test_a_time_with_no_zone_is_in_the_owners_zone_and_an_unread_file_keeps_the_last_time(self):
-        io, st = FakeIo([]), {"end_file": str(self.file)}
-        self.file.write_text("2026-11-29 13:00")  # 18:00 UTC in New York
-        with mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")):
-            self.assertFalse(cmd_drain.past_end(io, st))
-        io.clock = END_AT
-        self.file.write_text("six o'clock")
-        said_lines = []
-        self.assertEqual([True, True], [cmd_drain.past_end(io, st, said_lines.append) for _ in range(2)])
-        self.assertEqual(1, len(said_lines))
-
 
 class SpendCap(DrainStubs):
     """#1844: a plain drain starts no new story or restart once the spend recorded since it started reaches its cap."""
@@ -2168,7 +1301,7 @@ class HeadsDown(unittest.TestCase):
             return 0
 
         mine = {cmd_drain.END_ENV: str(cmd_headsdown.end_path())}
-        with mock.patch.dict(os.environ, mine), mock.patch.object(cmd_drain, "drain", side_effect=moved), mock.patch.object(cmd_drain, "notify"):
+        with mock.patch.dict(os.environ, mine), mock.patch.object(cmd_drain, "drain", side_effect=moved), mock.patch.object(drain_io, "notify"):
             self.assertEqual(0, self.command(self.repos[0], "--foreground", factory=lambda *a, **k: FakeIo([]))[0])
         restart = self.spawned[0][1]["env"]
         self.assertEqual(mine[cmd_drain.END_ENV], restart[cmd_drain.END_ENV])
@@ -2229,7 +1362,7 @@ class StaleCode(DrainStubs):
 
             def base_fails_on_2(i, wt, note):
                 if i["number"] == 2:
-                    raise cmd_drain.BaseFails("FAIL: x")
+                    raise drain_io.BaseFails("FAIL: x")
                 return build(i, wt, note)
 
             io.build = base_fails_on_2
@@ -2251,7 +1384,7 @@ class StaleCode(DrainStubs):
 
     def test_a_gone_command_in_a_build_stops_new_stories_and_counts_nothing_against_the_story(self):
         io = FakeIo([issue(1), issue(2)], cap=1)
-        io.build = mock.Mock(side_effect=cmd_drain.CommandGone(GONE_LINE))
+        io.build = mock.Mock(side_effect=drain_io.CommandGone(GONE_LINE))
         st = state()
         code, _ = quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         self.assertEqual((0, 1, []), (code, io.build.call_count, st["blocked"]))
@@ -2263,7 +1396,7 @@ class StaleCode(DrainStubs):
 
     def test_a_gone_command_in_a_landing_starts_no_fix_round_and_notifies_once(self):
         io = FakeIo([issue(1, SHARED), issue(2), issue(3, SHARED)], cap=2)
-        io.land = mock.Mock(side_effect=cmd_drain.CommandGone(GONE_LINE))
+        io.land = mock.Mock(side_effect=drain_io.CommandGone(GONE_LINE))
         st = state()
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
         quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # the pass a queued story earns neither builds nor notifies again
@@ -2271,33 +1404,6 @@ class StaleCode(DrainStubs):
         self.assertEqual([1, 2], sorted(io.released))
         self.notify.assert_called_once()
 
-    def real_io(self):
-        repo = temp_dir(self)
-        scratch_repo(repo, branch="main")
-        return cmd_drain.Io(repo, "o/r", runner=reads([])), repo
-
-    def test_a_gone_command_in_the_builders_validation_ends_the_loop_after_one_session(self):
-        io, repo = self.real_io()
-        sessions = []
-        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": "s"}
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: sessions.append(k["model"]) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, f"gate\n{GONE_LINE}")):
-            with self.assertRaisesRegex(cmd_drain.CommandGone, "'queue' is not a valid command"):
-                quiet(io.build, issue(5), repo, "")
-        self.assertEqual(1, len(sessions))
-
-    def test_a_failed_landing_reads_the_gone_command_from_the_land_log(self):
-        io, _ = self.real_io()
-        log = self.home / "land-r-5.log"
-        for text, gone in ((f"{GONE_LINE}\nRESULT validate-failed", True), ("FAIL: test_x\nRESULT validate-failed", False)):
-            log.write_text(text)
-            ran = subprocess.CompletedProcess([], 1, f"RESULT validate-failed (log: {log})\n", "")
-            with mock.patch.object(cmd_drain.agent_loop, "log_stage"), mock.patch.object(cmd_drain.subprocess, "run", return_value=ran):
-                if gone:
-                    self.assertRaises(cmd_drain.CommandGone, io.land, Path("/wt/5"), 5)
-                else:
-                    self.assertFalse(io.land(Path("/wt/5"), 5)[0])
 
 GB = 1024 ** 3
 
@@ -2388,544 +1494,10 @@ class DiskAndLeftovers(DrainStubs):
 
     def test_a_free_space_read_that_fails_counts_as_room(self):
         io = FakeIo([issue(1)])
-        io.free_space = cmd_drain.Io(Path("/nonexistent"), "o/r").free_space
-        with mock.patch.object(cmd_drain.shutil, "disk_usage", side_effect=OSError("gone")):
+        io.free_space = drain_io.Io(Path("/nonexistent"), "o/r").free_space
+        with mock.patch.object(drain_io.shutil, "disk_usage", side_effect=OSError("gone")):
             DrainCase.run_drain(self, io)
         self.assertEqual(([1], False), (io.started, hasattr(io, "cleared")))
-
-    def test_the_real_removals_are_the_daily_ones_and_clear_no_tool_cache(self):
-        calls = []
-
-        def removal(name):
-            return lambda *args: calls.append((name, *args)) or [name]
-
-        trees = self.home / "_worktrees"
-        with mock.patch.object(maintain, "sweep_test_leftovers", removal("tests")), \
-                mock.patch.object(maintain, "check_run_folders", removal("runs")), mock.patch.object(storage, "prune", removal("prune")), \
-                mock.patch.object(storage.placement, "config", return_value=mock.Mock(worktrees=trees)), \
-                mock.patch.object(storage.run_scope, "user_temp", return_value="/user-temp"), mock.patch.object(storage, "clear_tool_caches") as caches:
-            self.assertEqual(["tests", "runs", "prune"], cmd_drain.Io(Path("/nonexistent"), "o/r").clear_leftovers())
-        base = storage.run_scope.BASE
-        self.assertEqual([("tests", True, ["/user-temp", base]), ("runs", True), ("prune", True, self.home / "land", trees)], calls)
-        caches.assert_not_called()
-
-
-BROKEN = "FAIL: tests/test_machine.py"
-
-
-class NotTheStorysFailure(DrainStubs):
-    """#1481: a failure the base shares costs the story nothing, and its backstop covers what earlier drains spent."""
-
-    def setUp(self):
-        super().setUp()
-        for table in (cmd_drain.agent_loop.STORY_SIZE, cmd_drain.agent_loop.STORY_SLUG, cmd_drain.agent_loop.SPEND):
-            mock.patch.dict(table).start()
-        self.repo = temp_dir(self)
-        scratch_repo(self.repo, branch="main")
-        (self.repo / "scripts").mkdir(exist_ok=True)
-        (self.repo / "scripts" / "validate.sh").write_text("exit 1\n")
-        mock.patch.object(cmd_drain.agent_loop, "changes_risky", return_value=False).start()  # no landing branch to diff against
-        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
-
-    def build_story(self, validate, base=""):
-        """Story 5's real build with its validations answering `validate(cwd)` and the base check answering `base`.
-        Returns (outcome or error, (prompt, model) per session, base calls, rerun lines)."""
-        sessions, calls = [], []
-        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": ""}
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda prompt, *a, **k: sessions.append((prompt, k["model"])) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", validate), \
-                mock.patch.object(self.io, "base_failure", lambda fresh=False, story=0: calls.append(fresh) or base), \
-                mock.patch("builtins.print") as printed:
-            try:
-                out = self.io.build(issue(5, "Size: S"), self.repo, "")
-            except cmd_drain.BaseFails as exc:
-                out = exc
-        said = [str(c.args[0]) for c in printed.call_args_list if c.args and "runs again" in str(c.args[0])]
-        return out, sessions, calls, said
-
-    def build(self, base):
-        """Story 5's real build with each validation failing on BROKEN and the base check answering `base`. The output changes for three rounds and then repeats.
-        Returns (outcome or error, models, base calls)."""
-        gates = iter("abcc")
-        out, sessions, calls, _ = self.build_story(lambda cwd: (1, f"gate {next(gates)}\n{BROKEN}\n"), base)
-        return out, [model for _, model in sessions], calls
-
-    def test_a_base_that_fails_the_same_way_stops_the_build_before_any_failure_counts(self):
-        out, models, calls = self.build(BROKEN)
-        self.assertIsInstance(out, cmd_drain.BaseFails)
-        self.assertEqual((BROKEN, 1, [True]), (str(out), len(models), calls))  # one session, and the base was validated afresh
-
-    def filing(self, line, output, issues=(), post=(0, '{"number": 9}', ""), cfg={"errorEpic": 3}):
-        """Io.fix_story for a base failing on `line` with `output`. Returns (its result, what it printed, the title and body it posted, the queued cards)."""
-        self.io.fixes, posted, self.io.base_output = {}, [], output
-        (self.repo / "docs").mkdir(exist_ok=True)
-        (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", **cfg}))
-
-        def gh(args):
-            if "POST" in args:
-                posted.extend(a.partition("=")[2] for a in args if a.startswith(("title=", "body=")))
-                return subprocess.CompletedProcess(args, *post)
-            return subprocess.CompletedProcess(args, 0, json.dumps({"permissions": {"push": True}, "state": "open"}), "")
-
-        self.io.runner = gh
-        queued = []
-        with mock.patch.object(cmd_drain.cmd_dispatch.batch_project, "with_queue", lambda change: queued.extend(change([])[1])), \
-                mock.patch.object(self.io, "send_cards"), mock.patch("log_action.backlog_setup.origin_owner_name", return_value=("o", "r")):
-            number, out = quiet(self.io.fix_story, line, list(issues))
-        return number, out, posted, [i["fields"] for job in queued for i in job["issues"]]
-
-    def test_a_failing_base_files_one_ready_p0_story_with_the_line_and_the_fix_command(self):  # #1787
-        number, _, (title, body), cards = self.filing(BROKEN, f"gate\nDocs are stale. Run `make docs`\n{BROKEN}\n")
-        self.assertEqual((9, [{"status": "Ready", "priority": "P0", "size": "S"}], {9: BROKEN}), (number, cards, self.io.fixes))
-        self.assertIn(BROKEN, title)
-        for part in (BROKEN, "Run `make docs`", "Priority: P0. Size: S.", "Epic: #3"):
-            self.assertIn(part, body)
-        sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
-        from check_story_format import check_body
-        self.assertEqual([], check_body(body, files=False, blocker=True, fit=True, title=title, new=True))
-        for carried in (issue(4, body), issue(4, f"seen: {BROKEN}")):
-            self.assertEqual((None, "", [], []), self.filing(BROKEN, "", [carried]))
-            self.assertEqual({4: BROKEN}, self.io.fixes)
-        self.assertEqual(9, self.filing(BROKEN, "", [{**issue(4, BROKEN), "author_association": "NONE"}])[0])  # an outsider's story covers nothing
-        with mock.patch.object(self.io, "base_failure", return_value=BROKEN) as base:
-            self.io.blame(BROKEN, 9)  # the fix story's own failure counts, so it gets its fix rounds
-            base.assert_not_called()
-            self.assertRaises(cmd_drain.BaseFails, self.io.blame, BROKEN, 5)
-
-    def test_the_filed_story_holds_no_home_folder_email_or_secret(self):  # #1787
-        home, mail, key = "/Users/someone", "someone" + "@" + "mail.org", "gh" + "p_" + "a1" * 18
-        line = f"FAIL: {home}/repo/check.py for {mail}"
-        _, _, posted, _ = self.filing(line, f"Fix: python3 {Path.home()}/tool.py\nRun `login {key}`\n{line}\n")
-        for private in (home, str(Path.home()), mail, key):
-            self.assertNotIn(private, "\n".join(posted))
-        self.assertIn("FAIL: ~/repo/check.py", posted[0])
-        self.assertIn("Fix: python3 ~/tool.py", posted[1])
-
-    def test_a_fix_story_that_cannot_be_filed_says_why(self):  # #1787
-        for kwargs, why in (({"cfg": {}}, "names no errorEpic"), ({"post": (1, "", "HTTP 403")}, "GitHub did not create the issue: HTTP 403")):
-            number, out, _, cards = self.filing(BROKEN, "", **kwargs)
-            self.assertEqual((None, [], {}), (number, cards, self.io.fixes))
-            self.assertIn("No fix story was filed for the failing base: ", out)
-            self.assertIn(why, out)
-        with mock.patch.object(cmd_drain.gh_budget, "refusal", lambda resource="": "GitHub is held"):
-            _, out, posted, _ = self.filing(BROKEN, "")
-        self.assertEqual(([], "No fix story was filed for the failing base: GitHub is held.\n"), (posted, out))
-
-    def test_a_base_that_passes_or_fails_differently_counts_the_failure_and_steps_up(self):
-        for base in ("", "FAIL: another gate"):
-            out, models, calls = self.build(base)
-            self.assertEqual((False, 4, 4), (out["done"], out["rounds"], len(calls)), base)
-            self.assertNotEqual(models[0], models[-1], base)
-
-    def timed(self, results, base=""):
-        """Story 5's real build with its validations answering `results` in turn and the base check answering `base`.
-        Returns (outcome or error, prompts, base calls, rerun lines)."""
-        queue = list(results)
-        out, sessions, calls, said = self.build_story(lambda cwd: queue.pop(0), base)
-        self.assertEqual([], queue)
-        return out, [prompt for prompt, _ in sessions], calls, said
-
-    RERUN = "#5: validation ran out of time and runs again."
-
-    def test_two_timeouts_compare_the_second_output_with_the_base(self):  # #1708
-        out, prompts, calls, said = self.timed([(124, "first slow"), (124, "second slow")], base="second slow")
-        self.assertIsInstance(out, cmd_drain.BaseFails)
-        self.assertEqual(("second slow", 1, [True], [self.RERUN]), (str(out), len(prompts), calls, said))
-        with self.subTest("a second run that passes"):
-            out, prompts, calls, said = self.timed([(124, "slow"), (0, "ok")])
-            self.assertEqual((True, 1, [], [self.RERUN]), (out["done"], len(prompts), calls, said))
-        with self.subTest("touched tests run again after a timeout"), mock.patch.object(cmd_drain.agent_loop, "validate_code", side_effect=[(124, "slow"), (0, "")]) as run:
-            quiet(cmd_drain.validate_twice, "wt", 5, ["tests/test_a.py"])
-            self.assertEqual([mock.call("wt", tests=["tests/test_a.py"])] * 2, run.call_args_list)
-
-    def test_a_failure_after_a_timeout_is_what_the_base_check_and_the_fix_session_read(self):  # #1708
-        out, _, _, _ = self.timed([(124, "slow"), (1, BROKEN)], base=BROKEN)
-        self.assertEqual(BROKEN, str(out))
-        out, prompts, calls, said = self.timed([(124, "ran out"), (1, BROKEN), (0, "ok")])
-        self.assertEqual((True, 2, [True], [self.RERUN]), (out["done"], len(prompts), calls, said))
-        self.assertIn(BROKEN, prompts[1])
-        self.assertNotIn("ran out", prompts[1])
-
-    def test_any_other_failure_does_not_run_again(self):  # #1708
-        for code in (1, 2):
-            out, prompts, calls, said = self.timed([(code, BROKEN), (0, "ok")])  # one run for each of the two rounds
-            self.assertEqual((True, 2, [True], []), (out["done"], len(prompts), calls, said), code)
-
-    def test_the_story_is_held_with_the_reason_and_is_neither_restarted_nor_blocked(self):
-        io = FakeIo([issue(1), issue(2)], cap=1)
-        real = io.build
-        def build(i, wt, note):
-            if i["number"] == 1:
-                io.started.append(1)
-                raise cmd_drain.BaseFails(BROKEN)
-            return real(i, wt, note)
-        io.build = build
-        st = state()
-        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
-        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
-        self.assertEqual(([1, 2], [2], [], [1]), (io.started, io.closed, st["blocked"], io.kept))
-        self.assertEqual([1], [n for n, _ in io.comments])
-        self.notify.assert_not_called()
-        self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
-        self.assertIn("base branch fails validation with the same failing line", io.comments[0][1])
-        self.assertIn(BROKEN, io.comments[0][1])
-
-    def test_a_landing_that_fails_like_the_base_holds_the_story_with_no_fix_round(self):
-        io = FakeIo([issue(1)], cap=1)
-        io.land = mock.Mock(side_effect=cmd_drain.BaseFails(BROKEN))
-        st = state()
-        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
-        self.assertEqual(([1], [], [1], [1]), (io.started, st["blocked"], io.kept, io.released))
-        self.assertIn(BROKEN, io.comments[0][1])
-        self.notify.assert_not_called()
-
-    def test_the_runs_last_message_counts_a_story_the_base_held_as_one_that_tries_again(self):
-        io = FakeIo([issue(1)], cap=1)
-        io.land = mock.Mock(side_effect=cmd_drain.BaseFails(BROKEN))
-        io.red = ["", BROKEN]  # the base passes at the pick and fails once the story is held
-        with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \
-                mock.patch.object(cmd_drain.cmd_dispatch, "is_engine", return_value=False):
-            quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
-        self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again."), self.notify.call_args)
-        self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)
-
-    def real(self, script):
-        """A worktree whose validation is `script`, committed on main, with the repo as its own origin."""
-        repo = temp_dir(self)
-        scratch_repo(repo, branch="main")
-        (repo / "scripts").mkdir(exist_ok=True)
-        (repo / "scripts" / "validate.sh").write_text(script)
-        git(repo, "add", "-A")
-        git(repo, "commit", "-qm", "validation", "--no-verify")
-        git(repo, "remote", "add", "origin", str(repo))
-        return repo
-
-    def gates(self, failed, nap=0, ran=10):
-        """A validation on the real gate runner: a smoke gate naming `failed`, then a slower or faster gate that passes and prints after it."""
-        summary = f"  Ran {ran} tests across 2 modules, 1 failed: {failed}"
-        smoke = f"sleep {nap}; echo '{summary}'; echo '=== validate: python smoke tests FAILED ==='; exit 1"
-        runner = REPO_ROOT / "scripts" / "lib" / "validate_gates.py"
-        return f'exec "{sys.executable}" -B "{runner}" "smoke={smoke}" "limits=echo limits ok"\n'
-
-    def verdicts(self, base, story):
-        """Whether the build's check and a failed landing each blame the base, with both validations really run."""
-        self.io = cmd_drain.Io(self.real(base), "o/r")
-        wt, log = self.real(story), self.home / "land-r-5.log"
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))):
-            passed, tail = cmd_drain.agent_loop.validate(wt)
-            with open(log, "w", encoding="utf-8") as fh:
-                self.assertEqual((False, False), (passed, cmd_drain.cmd_land._validates(wt, fh)))
-                fh.write("RESULT validate-failed\n")
-            found = []
-            ran = subprocess.CompletedProcess([], 1, f"RESULT validate-failed (log: {log})\n", "")
-            real_run = subprocess.run
-            def run(command, *a, **k):
-                return ran if "land" in command else real_run(command, *a, **k)
-            with mock.patch.object(cmd_drain.agent_loop, "log_stage"), mock.patch.object(cmd_drain.subprocess, "run", run):
-                for check in (lambda: self.io.blame(tail), lambda: self.io.land(wt, 5)):
-                    try:
-                        check()
-                        found.append(False)
-                    except cmd_drain.BaseFails:
-                        found.append(True)
-        return found
-
-    def test_two_real_gate_runs_of_one_failure_match_whatever_their_timings_and_test_counts(self):
-        both = "echo 'FAIL: tests/test_machine.py' >&2\necho gate done\nexit 1\n"
-        for name, base, story, verdicts in (("one failure", self.gates("test_machine"), self.gates("test_machine#2", nap=0.2, ran=12), [True, True]),
-                                            ("different modules", self.gates("test_machine"), self.gates("test_story"), [False, False]),
-                                            ("both streams", both, both + "# the story's copy\n", [True, True])):
-            with self.subTest(name):
-                self.assertEqual(verdicts, self.verdicts(base, story))
-
-    def test_a_fresh_base_check_validates_a_tree_that_has_a_recorded_pass(self):
-        with mock.patch.object(cmd_drain.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
-                mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))), \
-                mock.patch.object(cmd_drain.cmd_land, "prepare_worktree"), \
-                mock.patch.object(cmd_drain.validated, "is_validated", return_value=True), mock.patch.object(cmd_drain.validated, "working_tree", return_value="t"), \
-                mock.patch.object(cmd_drain.agent_loop, "validation_command", return_value=["true"]), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, f"gate\n{BROKEN}")):
-            self.assertEqual(("", BROKEN), (self.io.base_failure(), self.io.base_failure(fresh=True)))
-
-    def checked(self, script, tests=""):
-        """(the base check's line, what it printed) for a real validation `script` beside a test module holding `tests`."""
-        repo = self.real(script)
-        (repo / "test_x.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n" + (tests or "    pass\n"))
-        git(repo, "add", "-A")
-        git(repo, "commit", "-qm", "tests", "--no-verify")
-        self.io = cmd_drain.Io(repo, "o/r")
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))):
-            return quiet(self.io.base_failure)
-
-    PRINTS = "    def test_passes(self):\n        print('FAIL: printed on purpose')\n"
-    UNITTEST = f'"{sys.executable}" -B -m unittest test_x\n'
-
-    def test_an_errored_or_failed_test_is_named_and_a_passing_tests_printed_fail_line_is_not(self):
-        """#1602: stdout is flushed after unittest's summary, so the printed line is the output's last one that says FAIL."""
-        tests = self.PRINTS + "    def test_errors(self):\n        raise ValueError\n    def test_wrong(self):\n        self.fail()\n"
-        line, _ = self.checked(self.UNITTEST, tests)
-        self.assertRegex(line, r"^ERROR: test_errors \(test_x\.T[\w.]*\), FAIL: test_wrong \(test_x\.T[\w.]*\)$")
-
-    def test_a_named_test_is_found_when_the_kept_tail_has_lost_its_heading(self):
-        script = self.UNITTEST.strip() + "; seq 200; echo 'FAIL: printed on purpose'; exit 1\n"
-        line, _ = self.checked(script, "    def test_errors(self):\n        raise ValueError\n")
-        self.assertIn("ERROR: test_errors", line)
-
-    def test_a_landing_log_is_compared_by_the_tests_its_last_run_names(self):
-        heading = "=" * 70 + "\nERROR: {} (test_x.T)\n"
-        log = f"{heading.format('test_first')}--- validate failed, rerun\n{heading.format('test_last')}--- validate failed, rerun\nRESULT validate-failed\n"
-        self.assertEqual("ERROR: test_last (test_x.T)", cmd_drain.failing_line(cmd_drain.agent_loop.gate_tail(log)))
-
-    def test_a_step_that_fails_without_unittest_is_named_by_its_failure_line(self):
-        script = self.UNITTEST + "echo 'docs check FAILED'\nexit 1\n"
-        line, _ = self.checked(script, self.PRINTS)
-        self.assertEqual("docs check FAILED", line)
-
-    def test_a_new_drain_starts_a_storys_backstop_from_what_the_run_log_says_it_spent(self):
-        rows = [{"story": "story-5", "round": 1, "cost_usd": 11.50, "slug": "o/r"}, {"story": "story-5-review", "round": 1, "cost_usd": 0.20, "slug": "o/r"},
-                {"story": "story-5", "round": 2, "cost_usd": 0.10},  # a row from before rows named their repo
-                {"story": "story-5", "round": 3, "cost_usd": None, "slug": "o/r"}, {"story": "story-5-review", "round": 1, "cost_usd": 9.0, "slug": "o/r", "reader_failed": True},
-                {"story": "story-5", "round": 1, "cost_usd": 9.0, "slug": "o/other"},
-                {"story": "story-51", "round": 1, "cost_usd": 9.0, "slug": "o/r"}]
-        (self.home / "run-log.jsonl.1").write_text(json.dumps(rows[0]) + "\n")
-        (self.home / "run-log.jsonl").write_text("not json\n" + "".join(json.dumps(r) + "\n" for r in rows[1:]))
-        self.io.claim(5, "S")
-        self.assertAlmostEqual(11.80, cmd_drain.agent_loop.SPEND["story-5"])
-        sessions = []
-        reply = {"code": 0, "text": "done", "tokens": 1, "session_id": "", "cost_usd": 0.25}
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", lambda *a, **k: sessions.append(1) or reply), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(1, "own failure")), mock.patch.object(self.io, "base_failure", return_value=""):
-            out, _ = quiet(self.io.build, issue(5, "Size: S", size="S"), self.repo, "")
-        self.assertEqual((True, 1), (out["capped"], len(sessions)))  # $11.80 is under $12.00, and one round takes it past
-        self.assertIn("$12.05 (API-price equivalent, not billed) reached the backstop of $12.00", out["reason"])
-        self.io.claim(5, "S")  # the next drain reads the row that round wrote
-        self.assertAlmostEqual(12.05, cmd_drain.agent_loop.SPEND["story-5"])
-
-
-class CurrentBase(unittest.TestCase):
-    """#1689: the runner validates a story on the landing branch as it is now, so the landing reuses the pass."""
-
-    def setUp(self):
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
-        self.origin = scratch_repo(temp_dir(self), bare=True, branch="main")
-        self.repo = scratch_repo(temp_dir(self), branch="main")
-        git(self.repo, "remote", "add", "origin", str(self.origin))
-        self.commit(self.repo, "scripts/validate.sh", "exit 0\n", "base")
-        git(self.repo, "push", "-q", "origin", "main")
-        self.wt = temp_dir(self) / "wt"
-        git(self.repo, "worktree", "add", "-q", "-b", "story/7", str(self.wt), "origin/main")
-        self.commit(self.wt, "story.txt", "story\n", "work (#7)")
-        self.io = cmd_drain.Io(self.repo, "o/r", runner=reads([]))
-
-    def commit(self, repo, path, text, subject):
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(text)
-        git(repo, "add", path)
-        git(repo, "commit", "-qm", subject)
-
-    def move_base(self, path="other.txt", text="other\n"):
-        """Another story lands on origin's main, and no checkout here has fetched it."""
-        other = temp_dir(self) / "other"
-        git(self.repo, "clone", "-q", str(self.origin), str(other))
-        git(other, "config", "user.email", "test@example.invalid")
-        git(other, "config", "user.name", "Test")
-        self.commit(other, path, text, "another (#8)")
-        git(other, "push", "-q", "origin", "main")
-        return self.head(other)
-
-    def head(self, repo=None):
-        return git(repo or self.wt, "rev-parse", "HEAD").stdout.strip()
-
-    def check(self):
-        """What the check that `build` hands the loop returns for the worktree, with the real validation."""
-        with mock.patch.object(cmd_drain.agent_loop, "run_loop", return_value={"done": True}) as loop:
-            self.io.build(issue(7, "Size: S"), self.wt, "")
-        return quiet(loop.call_args.kwargs["check"], str(self.wt))[0]
-
-    def land(self):
-        """(result word, validations run, log) of the real landing of the worktree."""
-        log = temp_dir(self) / "land.log"
-        with open(log, "w", encoding="utf-8") as fh, mock.patch.object(cmd_drain.cmd_land, "_validates", wraps=cmd_drain.cmd_land._validates) as runs:
-            word, _ = cmd_drain.cmd_land.land(self.wt, "7", fh, "Files area: story.txt")
-        return word, runs.call_count, log.read_text()
-
-    def test_a_base_that_moved_during_the_build_is_fetched_and_validated_and_the_landing_reuses_the_pass(self):
-        moved = self.move_base()
-        self.commit(self.wt, "more.txt", "more\n", "more (#7)")
-        (self.wt / "scripts" / "validate.sh").write_text("test -f other.txt && test -f story.txt\n")
-        git(self.wt, "commit", "-qam", "gate (#7)")
-        self.assertTrue(self.check()[0])
-        self.assertEqual(moved, git(self.wt, "rev-parse", "HEAD~3").stdout.strip())  # the three commits sit on the fetched base
-        word, runs, log = self.land()
-        self.assertEqual(("pushed", 0), (word, runs))
-        self.assertIn("land reuses that record", log)
-
-    def test_a_base_that_moves_after_the_validation_began_is_validated_again_by_the_landing(self):
-        self.assertTrue(self.check()[0])
-        self.move_base()
-        self.assertEqual(("pushed", 1), self.land()[:2])
-
-    def test_a_merge_commit_keeps_its_resolution_through_the_rebase(self):
-        self.move_base("story.txt", "theirs\n")
-        git(self.wt, "fetch", "-q", "origin")
-        git(self.wt, "merge", "-q", "origin/main", check=False)
-        (self.wt / "story.txt").write_text("resolved\n")
-        git(self.wt, "commit", "-qam", "merge")
-        moved = self.move_base()
-        self.assertTrue(self.check()[0])
-        self.assertEqual((moved, "resolved\n"), (git(self.wt, "rev-parse", "HEAD~1").stdout.strip(), (self.wt / "story.txt").read_text()))
-        self.assertEqual(("pushed", 0), self.land()[:2])
-
-    def conflicts(self):
-        """The check fails with no validation run, names story.txt and says to merge, and changes neither the branch nor the files."""
-        before = self.head(), git(self.wt, "status", "--porcelain").stdout
-        with mock.patch.object(cmd_drain.agent_loop, "validate_code") as validations, mock.patch.object(self.io, "blame") as blamed:
-            passed, tail = self.check()
-        self.assertEqual((False, 0, 0), (passed, validations.call_count, blamed.call_count))
-        self.assertIn("story.txt", tail.splitlines())
-        self.assertIn("git merge origin/main", tail)
-        self.assertIn("(#7)", tail)
-        self.assertEqual(before, (self.head(), git(self.wt, "status", "--porcelain").stdout))
-
-    def build(self, fix, cost=0.0):
-        """(outcome, builder prompts, reader prompts, validations run before each builder round) of a real build whose first round meets a base that
-        conflicts and whose later rounds run `fix`."""
-        self.move_base("story.txt", "theirs\n")
-        prompts, reads_, before = [], [], []
-
-        def run(prompt, cwd, **kw):
-            if kw["session"].endswith("-review"):
-                reads_.append(prompt)
-            else:
-                before.append(validations.call_count)
-                prompts.append(prompt)
-                if len(prompts) > 1:
-                    fix()
-                else:
-                    self.commit(self.wt, "more.txt", "more\n", "more (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1", "cost_usd": cost}
-
-        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
-                mock.patch.object(cmd_drain.agent_loop, "validate_code", wraps=cmd_drain.agent_loop.validate_code) as validations, \
-                mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
-            out, _ = quiet(self.io.build, story, self.wt, "")
-        return out, prompts, reads_, before
-
-    def test_a_builder_that_brings_the_landing_branch_in_is_validated_and_read(self):  # #1715
-        def merge():
-            git(self.wt, "merge", "-q", "origin/main", check=False)
-            self.commit(self.wt, "story.txt", "resolved\n", "merge (#7)")
-
-        out, prompts, reads_, before = self.build(merge)
-        self.assertEqual(([0, 0], 1), (before, len(reads_)))  # the conflicting round ran no validation and no reader
-        self.assertIn("story.txt\nMerge the landing branch in with `git merge origin/main`", prompts[1])
-        self.assertEqual((True, set()), (out["done"], self.io.saved))
-        self.assertEqual(("pushed", 0), self.land()[:2])
-
-    def test_a_story_that_still_conflicts_after_a_fix_round_waits_in_backlog_and_names_the_files(self):  # #1715
-        out, prompts, reads_, _ = self.build(lambda: self.commit(self.wt, "more.txt", "again\n", "again (#7)"))
-        self.assertEqual((True, 2, [], {7}), (out["stuck"], len(prompts), reads_, self.io.saved))
-        self.assertTrue(out["reason"].startswith(f"{cmd_drain.CONFLICTED} origin/main in: story.txt. Stuck:"), out["reason"])
-
-    def test_a_story_capped_on_a_conflict_waits_in_backlog_and_names_the_files(self):  # #1715
-        with mock.patch.object(cmd_drain.agent_loop, "BACKSTOP", 1.0):
-            out, prompts, _, _ = self.build(lambda: None, cost=2.0)
-        self.assertEqual((True, 1, {7}), (out["capped"], len(prompts), self.io.saved))
-        self.assertTrue(out["reason"].startswith(f"{cmd_drain.CONFLICTED} origin/main in: story.txt. Spend"), out["reason"])
-
-    def left_as_it_was(self):
-        """The check validates the branch and the files it found, and changes neither."""
-        def found():
-            return self.head(), git(self.wt, "status", "--porcelain", "--branch").stdout.splitlines()[1:], (self.wt / "story.txt").read_text()
-        before = found()
-        self.assertTrue(self.check()[0])
-        self.assertEqual(before, found())
-        self.assertIsNotNone(cmd_drain.validated.recorded_pass(cmd_drain.validated.working_tree(self.wt)))
-
-    def test_a_failed_fetch_leaves_the_branch_as_it_was(self):
-        self.move_base("story.txt", "theirs\n")
-        git(self.repo, "fetch", "-q", "origin")  # the ref is ahead, so only the fetch's failure holds the rebase back
-        git(self.repo, "remote", "set-url", "origin", str(self.origin / "gone"))
-        self.left_as_it_was()
-
-    def test_a_conflicting_rebase_is_aborted_and_the_landing_decides(self):
-        self.move_base("story.txt", "theirs\n")
-        self.conflicts()
-        self.assertEqual("story/7", git(self.wt, "branch", "--show-current").stdout.strip())
-        self.assertEqual("rebase-conflict", self.land()[0])
-        _, note = quiet(cmd_drain.cmd_land.resume_worktree, self.repo, self.wt, "7", "origin/main")[0]
-        self.assertIn("git merge origin/main", note)
-
-    def test_a_rebase_that_fails_between_branches_that_merge_clean_is_validated(self):  # #1715
-        self.move_base("passing.txt", "theirs\n")
-        self.commit(self.wt, "passing.txt", "mine\n", "add (#7)")
-        git(self.wt, "rm", "-q", "passing.txt")
-        git(self.wt, "commit", "-qm", "drop (#7)")
-        self.left_as_it_was()
-
-    def test_a_squashed_merge_that_conflicts_gets_the_branchs_own_commits_back(self):
-        self.move_base("side.txt", "side\n")
-        git(self.wt, "fetch", "-q", "origin")
-        git(self.wt, "merge", "-q", "--no-edit", "origin/main")
-        self.move_base("story.txt", "theirs\n")
-        self.conflicts()
-
-    def test_uncommitted_changes_stay_and_are_validated(self):
-        self.move_base("story.txt", "theirs\n")
-        for path in ("story.txt", "new.txt"):  # an edited tracked file, then an untracked one
-            (self.wt / path).write_text("uncommitted\n")
-            self.left_as_it_was()
-            self.assertEqual("uncommitted\n", (self.wt / path).read_text())
-            git(self.wt, "checkout", "-q", "story.txt")
-
-    def test_an_unfinished_rebase_is_not_aborted(self):
-        self.move_base("story.txt", "theirs\n")
-        git(self.wt, "checkout", "-q", "--detach")
-        self.left_as_it_was()
-        self.assertEqual("", git(self.wt, "branch", "--show-current").stdout.strip())
-
-    def test_the_weakened_test_check_and_the_reader_judge_the_storys_own_diff(self):
-        self.move_base("tests/test_a.py", TWO_TESTS)
-        seen = {}
-
-        def run(prompt, cwd, **kw):
-            if kw["session"].endswith("-review"):
-                seen["prompt"] = prompt
-            else:
-                self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")
-            return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
-
-        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
-        with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
-                mock.patch.object(cmd_drain.cmd_land, "story_body", return_value=story["body"]):
-            out, _ = quiet(self.io.build, story, self.wt, "")
-        self.assertEqual((True, True), (out["done"], (self.wt / "tests" / "test_a.py").is_file()))
-        self.assertIn("the story's line", seen["prompt"])
-        self.assertNotIn("def test_two", seen["prompt"])
-
-    def test_a_rebased_story_that_fails_as_the_base_does_is_held(self):
-        self.move_base("scripts/validate.sh", "echo 'FAIL: tests/test_machine.py'; exit 1\n")
-        with mock.patch.object(cmd_drain, "placement_config", return_value=mock.Mock(worktrees=temp_dir(self))), self.assertRaises(cmd_drain.BaseFails):
-            self.check()
-
-
-class UsageLimitStop(DrainStubs):
-    """#1677: a crash after another session met the usage limit restarts nothing and counts no failure."""
-
-    def test_a_crash_after_another_session_met_the_limit_restarts_nothing_and_counts_no_failure(self):
-        io, st = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}]}), {**state(), "limited": [9]}
-        io.save_work = lambda wt, n: self.fail("the story did not stop for itself")
-        self.assertEqual((False, 10), cmd_drain.work_story(io, issue(1), st))
-        self.assertEqual(([1], [1], [9, 1]), (io.started, io.kept, st["limited"]))
-        self.assertIn("usage limit reached in another session, so the builder was not restarted", io.comments[0][1])
-
-    def test_the_usage_limit_notice_names_the_reset_in_the_owners_zone(self):
-        self.enterContext(mock.patch.object(cmd_drain.local_config, "zone", return_value=ZoneInfo("America/New_York")))
-        reset = datetime(2026, 12, 6, 18, tzinfo=timezone.utc).timestamp()
-        self.assertEqual("Drain stopped at the Claude usage limit, which resets Dec 6 at 1:00 PM EST.", cmd_drain.limit_stop({"reset": reset}))
-        self.assertEqual("Drain stopped at the Claude usage limit.", cmd_drain.limit_stop({}))
-
 
 class DetachedRun(DrainStubs):
     """A story another session claims is one the drain cannot start (#1570)."""
@@ -2939,18 +1511,6 @@ class DetachedRun(DrainStubs):
 
 
 class CloseByScript(unittest.TestCase):
-    def test_a_refused_close_leaves_the_story_open_with_one_comment_naming_the_gate(self):
-        io = FakeIo([issue(1)])
-        io.refuse_close = "complete_story: #1 not completed: the evidence holds no run output."
-        closed, _ = cmd_drain.work_story(io, issue(1), {"sessions": 0, "tokens": 0})
-        self.assertFalse(closed)
-        self.assertEqual([], io.closed)
-        comments = [body for n, body in io.comments if n == 1]
-        self.assertEqual(1, len(comments))
-        self.assertIn("no run output", comments[0])
-        self.assertEqual([(1, f"Close refused: {io.refuse_close}")], io.stops_logged)  # #1291: the refusal is the stopped row's reason, #1297: only one row, #1371: bug intake reads the prefix
-        self.assertEqual([], io.kept)  # keep_open would log a second stopped row
-
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
         io = FakeIo([a, b, c, d])
@@ -3002,6 +1562,53 @@ class CloseByScript(unittest.TestCase):
         io.on_main = {1}
         cmd_drain.close_waiting_in_qa(io, lambda _: None)
         self.assertEqual([], io.closed)
+
+class NotTheStorysFailure(DrainStubs):
+    """#1481: the loop holds a story whose failure the base shares, and counts it as one that tries again."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = temp_dir(self)
+        scratch_repo(self.repo, branch="main")
+
+    def test_the_story_is_held_with_the_reason_and_is_neither_restarted_nor_blocked(self):
+        io = FakeIo([issue(1), issue(2)], cap=1)
+        real = io.build
+        def build(i, wt, note):
+            if i["number"] == 1:
+                io.started.append(1)
+                raise drain_io.BaseFails(BROKEN)
+            return real(i, wt, note)
+        io.build = build
+        st = state()
+        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
+        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)  # a second pass of the same run does not take the held story again
+        self.assertEqual(([1, 2], [2], [], [1]), (io.started, io.closed, st["blocked"], io.kept))
+        self.assertEqual([1], [n for n, _ in io.comments])
+        self.notify.assert_not_called()
+        self.assertEqual([False, True], io.fresh_checks[:2])  # the held story has the base validated again before the next pick
+        self.assertIn("base branch fails validation with the same failing line", io.comments[0][1])
+        self.assertIn(BROKEN, io.comments[0][1])
+
+    def test_a_landing_that_fails_like_the_base_holds_the_story_with_no_fix_round(self):
+        io = FakeIo([issue(1)], cap=1)
+        io.land = mock.Mock(side_effect=drain_io.BaseFails(BROKEN))
+        st = state()
+        quiet(cmd_drain.drain, io, st, sleep=lambda s: None)
+        self.assertEqual(([1], [], [1], [1]), (io.started, st["blocked"], io.kept, io.released))
+        self.assertIn(BROKEN, io.comments[0][1])
+        self.notify.assert_not_called()
+
+    def test_the_runs_last_message_counts_a_story_the_base_held_as_one_that_tries_again(self):
+        io = FakeIo([issue(1)], cap=1)
+        io.land = mock.Mock(side_effect=drain_io.BaseFails(BROKEN))
+        io.red = ["", BROKEN]  # the base passes at the pick and fails once the story is held
+        with mock.patch.object(cmd_drain, "resolve_repo", return_value=self.repo), mock.patch.object(cmd_drain, "slug_of", return_value="o/r"), \
+                mock.patch.object(cmd_drain.cmd_dispatch, "is_engine", return_value=False):
+            quiet(cmd_drain.command_drain, ["r", "--foreground"], io_factory=lambda *a, **k: io, sleep=lambda s: None)
+        self.assertEqual(mock.call("Done: 0 stories landed. 1 will try again."), self.notify.call_args)
+        self.assertEqual([BROKEN], io.asked_fix)  # with no other story to pick, the base is still checked and its fix story asked for (#1787)
+
 
 if __name__ == "__main__":
     unittest.main()

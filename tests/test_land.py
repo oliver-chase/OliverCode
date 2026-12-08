@@ -18,7 +18,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_drain, cmd_land, cmd_owner, cmd_status, intake, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake, usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -885,8 +885,8 @@ class TestAfterLandingStep(Base):
                 code, out = quiet(cmd_land.command_land, args[3:])
                 return subprocess.CompletedProcess(args, code, out, "")
             return REAL_RUN(args, *rest, **kwargs)
-        io = cmd_drain.Io(self.main, "o/r")
-        with mock.patch.object(cmd_drain.subprocess, "run", run), mock.patch.object(cmd_drain, "notify") as notify:
+        io = drain_io.Io(self.main, "o/r")
+        with mock.patch.object(drain_io.subprocess, "run", run), mock.patch.object(drain_io, "notify") as notify:
             (landed, _), out = quiet(io.land, self.wt, 9)
         self.assertTrue(landed)
         [item] = self.lines()

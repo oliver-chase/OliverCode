@@ -50,7 +50,7 @@ FAILED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): (\w+ \([\w.]+\).*)|FAILED (\S+::\
 VARYING = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?"
                      r"|\b\d+(?:\.\d+)? ?(?:ms|s|seconds?)\b|\b0x[0-9a-fA-F]+|(?:/private)?/(?:var/folders|tmp)/[^\s'\":]+")
 READER = "sonnet"  # the least capable model that reads a commit: no story is read by anything weaker
-RISKY_FILES = ("cmd_land.py", "cmd_drain.py", "agent_loop.py", "log_action.py", "complete_story.py")  # landing, claims, gates and the loop itself
+RISKY_FILES = ("cmd_land.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py")  # landing, claims, gates and the loop itself
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "repo_gates", "repo_state", "gh_budget"))  # they decide what a guard allows
 SYSTEM = ("When you wait for a result, end your turn and never poll: every wait re-reads the whole context. Before you commit, run every test file that imports a module you changed and fix any failure. "
@@ -230,7 +230,7 @@ def _story_of(cwd: str | Path) -> str:
 def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str) -> None:
     """Append the run-log row of one validation. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
-    from lib import cmd_drain  # imported here because cmd_drain imports this module
+    from lib import drain_io  # imported here because drain_io imports this module
     row = {"check": "validation", "at": failure_log.stamp(), "waited": int(waited), "seconds": int(seconds), "exit": code}
     if story := _story_of(cwd):
         row["story"] = story
@@ -244,7 +244,7 @@ def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, ta
         own = re.split(r"^--- .+ ---$", output[first.start():], maxsplit=1, flags=re.M)[0]  # a failed module's replayed output may quote the line
         row.update(processes=int(first[1]), processes_most=max(int(n) for n, _ in PROCESSES.findall(own)), processes_set_by=first[2])
     if code:
-        row["failing_line"] = cmd_drain.failing_line(tail)[:300]
+        row["failing_line"] = drain_io.failing_line(tail)[:300]
     append_run_log(row)
 
 

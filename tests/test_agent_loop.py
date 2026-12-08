@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_status, intake, model, placement, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_status, drain_io, drain_story, intake, model, placement, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -866,7 +866,7 @@ class TestLoop(unittest.TestCase):
         self.assertEqual("none", agent_loop.review_mode("S", files=["skills/x/policy.py"], priority="P2"))
 
     def test_a_named_risky_path_is_risky_and_a_look_alike_is_not(self):
-        for path in ("scripts/lib/cmd_land.py", "scripts/lib/cmd_drain.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py",
+        for path in ("scripts/lib/cmd_land.py", "scripts/lib/cmd_drain.py", "scripts/lib/drain_io.py", "scripts/lib/drain_story.py", "scripts/lib/agent_loop.py", "scripts/lib/log_action.py", "skills/backlog/scripts/complete_story.py",
                      "core/hooks/guard.py", "scripts/hooks/gh_guard.py", "scripts/lib/policy.py", "scripts/lib/main_checkout.py", "scripts/lib/placement.py",
                      "scripts/lib/repo_gates.py", "scripts/lib/repo_state.py", "scripts/lib/gh_budget.py"):
             with self.subTest(path=path):
@@ -915,9 +915,9 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual((False, True, 2, 4), (out["done"], out["stuck"], out["rounds"], len(run.prompts)))  # no third fix session
                 self.assertEqual((second, "scripts/a.py: no test"), (out["held"], out["earlier"]))
                 self.assertIn("a second time, so nothing is pushed", out["reason"])
-                comment = cmd_drain.held_comment(self.repo, out["held"], out["earlier"])
+                comment = drain_story.held_comment(self.repo, out["held"], out["earlier"])
                 self.assertIn("Earlier finding:\nscripts/a.py: no test", comment)
-                self.assertEqual(second, comment.partition(cmd_drain.FINDING)[2])  # the next build reads back only the latest
+                self.assertEqual(second, comment.partition(drain_io.FINDING)[2])  # the next build reads back only the latest
 
     def test_a_second_findings_verdict_holds_the_story_after_a_failed_validation_between_them(self):  # #1548
         run = Scripted(reply("built"), reply("scripts/a.py: no test"), reply("fixed"), reply("fixed again"), reply("scripts/b.py: wrong"))

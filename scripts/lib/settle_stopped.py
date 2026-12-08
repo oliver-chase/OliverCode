@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, gitfiles, intake, local_config, repo_name_guard
+from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, failure_log, gh_budget, gitfiles, intake, local_config, repo_name_guard
 from lib.fleet_name_check import fleet_names
 from lib.open_issues import owner_gated, priority
 
@@ -215,10 +215,10 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
         return "a policy ask stopped it"
     if any(i["status"] == "open" and str(i.get("key", "")).endswith(f":{slug}#{n}") for i in cmd_owner.items()):
         return "a question for the owner is open"
-    bodies = [body for body in (c.get("body") or "" for c in comments) if not body.startswith(cmd_drain.JUDGED)]
-    if any(cmd_drain.SAVED in body for body in bodies):
+    bodies = [body for body in (c.get("body") or "" for c in comments) if not body.startswith(drain_io.JUDGED)]
+    if any(drain_story.SAVED in body for body in bodies):
         return "partial work is saved on its branch"
-    if any(f"{cmd_drain.REFUSED} weakened-test" in body for body in bodies):
+    if any(f"{drain_io.REFUSED} weakened-test" in body for body in bodies):
         return "its landing was refused for a weakened test"
     return ""
 
@@ -271,7 +271,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         return "no verdict", False
     if why := unsafe(reply["text"], repo):
         return f"not posted, since {why}", False
-    policy = not answer and any(str(row.get("reason", "")).startswith(cmd_drain.POLICY) for row in rows)
+    policy = not answer and any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
     rewrite = found["verdict"] == "rewrite"
     check = check_rewrite(repo, io, story, found, never_lifted(io.slug, n, policy, comments), second) if rewrite else {}
     issues = read_open(io)  # the reviews took minutes, so the body, the claim, the labels and the card are read again before writing
@@ -288,7 +288,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     ask = policy or found["verdict"] == "owner" or bool(check.get("category"))
     changed = found.get("changed", "")
     retry = found["verdict"] == "retry" and not NO_CHANGE.match(changed) and not lifted
-    lines = [f"{cmd_drain.JUDGED}, after a heads down run stopped this story. Verdict: {found['verdict']}.", "",
+    lines = [f"{drain_io.JUDGED}, after a heads down run stopped this story. Verdict: {found['verdict']}.", "",
              f"> Recommended: {found['recommended']}", f"> Reason: {found['reason']}"]
     if answer and not unsafe(answer, repo):
         lines.append(f"> The owner answered: {answer}")
@@ -321,7 +321,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
               recommend=found["recommended"], waits=", ".join(f"#{i}" for i in [n, *held]))
     if applied:
         if not write_body(io, n, f"{found['body']}\n"):
-            io.comment(n, f"{cmd_drain.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
+            io.comment(n, f"{drain_io.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
             return "not rewritten, since GitHub refused the new body", True
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
     if retry or applied:
@@ -412,7 +412,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         comments, unread = io.own_comments(n)
         if unread:
             continue
-        if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(cmd_drain.JUDGED) for c in comments)):
+        if not question and (judgements.get(key, {}).get("posted") or any((c.get("body") or "").startswith(drain_io.JUDGED) for c in comments)):
             queue(io, "settle-again", n, f"Story #{n} was judged by a second reviewer and has stopped again, so its next step is yours.")
             seen[key] = at
             continue
