@@ -1195,20 +1195,23 @@ class TestStateFolder(Base):
 
     def test_old_markers_and_dead_files_are_named_by_a_check_and_removed_and_counted_by_fix(self):  # #1726
         old = self.home / "owner-shown-400"  # a root-level marker that an old install may hold
+        digest = self.home / "status-digest.md"  # the digest a release before the retirement left in the home
         old.write_text("x")
+        digest.write_text("x")
         (self.home / "marks").mkdir()
         retired = [self.home / name for name in ("hook-fires", "long-thread-s1", "validate-runs.jsonl", "validate-timings.json")]  # no code writes these now
         kept = [*retired, self.home / "validate-timings-shop-1a2b3c4d.json", self.home / "marks" / "long-thread-s2", self.home / "marks" / "owner-shown-401"]
         for path in kept:
             path.write_text("x")
         found = maintain_state.check_state(False, self.home, self.LIMITS)
-        self.assertEqual(["1 file(s) no code reads: owner-shown-400"], [p.text for p in found])
+        self.assertEqual(["2 file(s) no code reads: owner-shown-400, status-digest.md"], [p.text for p in found])
         self.assertFalse(found[0].fixed)
-        self.assertTrue(old.exists())
+        self.assertTrue(old.exists() and digest.exists())
         found = maintain_state.check_state(True, self.home, self.LIMITS)
         self.assertTrue(found[0].fixed)
-        self.assertEqual("1 file(s) no code reads: owner-shown-400", found[0].removed)
+        self.assertEqual("2 file(s) no code reads: owner-shown-400, status-digest.md", found[0].removed)
         self.assertFalse(old.exists())
+        self.assertFalse(digest.exists())
         self.assertTrue(all(p.exists() for p in kept))
         aged = self.home / "marks" / "spend-shown-2020-01-01"
         aged.write_text("x")
