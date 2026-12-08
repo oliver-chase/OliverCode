@@ -62,11 +62,14 @@ class CheckRepo(ScratchCheck):
                 self.assertIn(named, result.stdout)
 
     def test_a_typescript_file_over_400_lines_fails_unless_it_is_a_test_file(self):
+        self.add("edge.ts", "x\n" * 400)
         self.add("big.ts", "x\n" * 401)
         self.add("big.test.ts", "x\n" * 900)
-        out = self.run_check().stdout
-        self.assertIn("big.ts has 401 lines (limit 400)", out)
-        self.assertNotIn("big.test.ts", out)
+        done = self.run_check()
+        self.assertEqual(1, done.returncode)
+        self.assertIn("big.ts has 401 lines (limit 400)", done.stdout)
+        self.assertNotIn("edge.ts", done.stdout)
+        self.assertNotIn("big.test.ts", done.stdout)
 
     def test_a_lib_module_a_test_mentions_passes(self):
         for mention in ("import covered\n", "SOURCE = 'covered.py'\n"):  # an import or the file name (#2388)

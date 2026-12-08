@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, access, commit_paths, git, git_env, quiet, recorded_writes, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake  # noqa: E402
+from lib import backlog_setup, bug_intake, bug_speed, cmd_dispatch, cmd_owner, failure_log, intake, slowdowns  # noqa: E402
 from check_story_format import check_body  # noqa: E402
 
 

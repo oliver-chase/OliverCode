@@ -1,4 +1,4 @@
-"""Validation throughput (#757): the parallel gate runner, the per-run timeout and retry, and the smoke runner (scripts/lib/validate_gates.py, smoke_runner.py)."""
+"""Validation throughput (#757): the parallel gate runner, the per-run timeout with no retry, and the smoke runner (scripts/lib/validate_gates.py, smoke_runner.py)."""
 
 import io
 import json
@@ -68,6 +68,8 @@ class ParallelGates(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
             self.assertEqual(123, validate_gates.default_timeout())
         self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
+        with mock.patch("os.getloadavg", return_value=(12.0, 0, 0)), mock.patch.object(smoke_runner, "bounded", return_value=False):  # load 12 on 8 cores, not bounded
+            self.assertEqual(validate_gates.BASE_BUDGET * 1.5, validate_gates.default_timeout())
         with mock.patch("os.getloadavg", return_value=(40.0, 0, 0)):
             self.assertEqual(validate_gates.BASE_BUDGET * validate_gates.MAX_SCALE, validate_gates.default_timeout())
 
@@ -104,7 +106,7 @@ class ParallelGates(unittest.TestCase):
             with self.subTest(env=env), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env}), mock.patch("os.cpu_count", return_value=8):
                 self.assertEqual(want, validate_gates.default_max_gates())
 
-    def test_validate_sh_lists_each_gate_once_and_runs_one_by_name(self):
+    def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
         text = (REPO_ROOT / "scripts" / "validate.sh").read_text(encoding="utf-8")
         self.assertIn("GATES=(precommit bloat quality refs docs limits smoke)", text)
         done = subprocess.run(["bash", str(REPO_ROOT / "scripts" / "validate.sh"), "--gate", "nonesuch"], capture_output=True, text=True)
