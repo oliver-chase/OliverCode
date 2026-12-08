@@ -1,12 +1,13 @@
 """What OliverCode's runs leave on the disk, for the daily `maintain --fix` (#1671) and a drain (#1712).
 
 `prune` removes old land logs and base worktrees a drain left behind, `sizes` reports the other large folders and removes none of them, bar the dated backups past the owner's keep rule (#2002), and
-`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain.check_state calls all three. A drain
-calls `clear_leftovers`, which clears no tool cache.
+`clear_tool_caches` runs a tool's own cleanup for each tool the user named in `clearToolCaches`, over CACHE_BYTES or under DISK_FLOOR (#2153). maintain.check_state calls all three, and a drain
+calls maintain.clear_leftovers, which clears no tool cache. `sweep` and `Problem` serve maintain too, which imports this module.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -14,10 +15,13 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, maintain, placement, run_scope, session_reap
+from lib import failure_log, gitfiles, local_config, placement, run_scope, session_reap
 
+STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
 LEFT_STEP = "run leftovers"
 CACHE_STEP = "tool cache"
 BACKUP_STEP = "backups"  # the owner question about dated backups past the keep rule; its kind is maintain-backups (#2002)
@@ -32,6 +36,83 @@ CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
 CLEAN_SECONDS = 900
 CLEANUPS = {"npm": ["npm", "cache", "clean", "--force"], "pip": ["python3", "-m", "pip", "cache", "purge"], "brew": ["brew", "cleanup"]}
+
+
+@dataclass
+class Problem:
+    step: str
+    text: str
+    fixable: bool = False
+    fixed: bool = False
+    removed: str = ""  # what the step ended or removed, also when that fixed only part of the problem
+    unread: bool = False  # the step could not read what it judges, so no owner line of it is closed
+
+
+def names(paths: list[Path]) -> str:
+    return ", ".join(p.name for p in paths[:4]) + (" and more" if len(paths) > 4 else "")
+
+
+def unchanged_since(path: Path, cutoff: float) -> bool:
+    """True when `path` and everything under it last changed before `cutoff`. No link is followed, and a part that cannot be read counts as changed."""
+    parts = [str(path)]
+    try:
+        while parts:
+            part = parts.pop()
+            info = os.lstat(part)
+            if max(info.st_mtime, info.st_ctime) > cutoff:  # ctime too: a copy or an unpack keeps an old mtime on a new file
+                return False
+            if stat.S_ISDIR(info.st_mode):
+                with os.scandir(part) as entries:
+                    parts += [entry.path for entry in entries]
+    except OSError:
+        return False
+    return True
+
+
+def sweep(fix: bool, folders: list, what: str, ours: Callable[[Path], bool], remove: Callable[[Path], None], step: str,
+          size: Callable[[list[Path]], str] = lambda paths: "") -> list[Problem]:
+    """The entries in `folders` that `ours` accepts and no process holds. With `fix` each is judged again just before `remove` takes it. When the holder
+    check fails, nothing more is removed and the problem says why. `size` adds the entries' size to the line that names them without `fix`."""
+    found: set[Path] = set()
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            found.update(Path(os.path.realpath(folder)).iterdir())
+    old = sorted(p for p in found if ours(p))
+    if not old:
+        return []
+    tried: list[Path] = []
+    why = ""
+    try:
+        busy = run_scope.held(old)
+        old = [p for p in old if p not in busy]
+        for path in old if fix else []:
+            if run_scope.held([path]) or not ours(path):
+                continue
+            tried.append(path)
+            with contextlib.suppress(OSError):  # an entry that stays is named below
+                remove(path)
+    except OSError as exc:
+        why = f"{len(old) - len(tried)} {what} kept, because the check for processes that hold an entry failed: {exc}"
+    if not fix:
+        text = why or (f"{len(old)} {what}{size(old)}: {names(old)}" if old else "")
+        return [Problem(step, text, fixable=True)] if text else []
+    left = [p for p in tried if os.path.lexists(p)]
+    gone = [p for p in tried if p not in left]
+    removed = f"{len(gone)} {what}: {names(gone)}" if gone else ""
+    problems = [Problem(step, f"{len(gone)} {what} removed: {names(gone)}", fixable=True, fixed=True, removed=removed)] if gone else []
+    if left:
+        problems.append(Problem(step, f"{len(left)} {what} could not be removed: {names(left)}", fixable=True))
+    if why:
+        problems.append(Problem(step, why, fixable=True))
+    return problems
+
+
+def remove_temp(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        run_scope.remove(path)
+    else:
+        path.unlink()
+
 
 
 def _size(paths: list[Path]) -> int | None:
@@ -81,7 +162,7 @@ def _old_land_log(path: Path) -> bool:
         regular = stat.S_ISREG(path.lstat().st_mode)
     except OSError:
         return False
-    return regular and bool(LAND_LOG.fullmatch(path.name)) and maintain.unchanged_since(path, time.time() - LOG_SECONDS)
+    return regular and bool(LAND_LOG.fullmatch(path.name)) and unchanged_since(path, time.time() - LOG_SECONDS)
 
 
 def _old_base_worktree(path: Path) -> bool:
@@ -99,7 +180,7 @@ def _old_base_worktree(path: Path) -> bool:
     holds = gitfiles.run(path, "for-each-ref", "--contains", "HEAD", "refs/remotes/origin", timeout=60)
     if holds.returncode or not holds.stdout.strip():
         return False
-    return maintain.unchanged_since(path, time.time() - BASE_SECONDS)  # the age is read last, closest to the removal
+    return unchanged_since(path, time.time() - BASE_SECONDS)  # the age is read last, closest to the removal
 
 
 def _remove_worktree(path: Path) -> None:
@@ -108,7 +189,7 @@ def _remove_worktree(path: Path) -> None:
         gitfiles.run(owner, "worktree", "remove", str(path), timeout=120)  # no --force, so git keeps one that changed since it was judged
 
 
-def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
+def prune(fix: bool, land: Path, worktrees: Path) -> list[Problem]:
     """The old land logs in `land` and the base worktrees left in `worktrees` that no process holds. With `fix` each is removed and counted, and
     without it they are named with their size, on a line that counts as no failure."""
     def size(paths: list[Path]) -> str:
@@ -117,14 +198,7 @@ def prune(fix: bool, land: Path, worktrees: Path) -> list[maintain.Problem]:
     kinds = ((land, "old land log(s)", _old_land_log, Path.unlink),
              (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
     return [problem for folder, what, ours, remove in kinds
-            for problem in maintain.sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else maintain.STORAGE_STEP, size)]
-
-
-def clear_leftovers() -> list[maintain.Problem]:
-    """The removals daily `maintain --fix` makes of run folders, temp leftovers, land logs and base worktrees, under the same rules, for a drain
-    to run (#1712)."""
-    return [*maintain.sweep_test_leftovers(True, [run_scope.user_temp(), run_scope.BASE]), 
-            *maintain.check_run_folders(True), *prune(True, failure_log.home() / "land", placement.config().worktrees)]
+            for problem in sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else STORAGE_STEP, size)]
 
 
 def tool_cache(tool: str) -> Path:
@@ -134,11 +208,11 @@ def tool_cache(tool: str) -> Path:
     return {"npm": Path.home() / ".npm" / "_cacache", "pip": base / "pip", "brew": base / "Homebrew"}[tool]
 
 
-def _report(text: str) -> maintain.Problem:
-    return maintain.Problem(maintain.STORAGE_STEP, text)
+def _report(text: str) -> Problem:
+    return Problem(STORAGE_STEP, text)
 
 
-def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
+def _retention(fix: bool, hub: Path) -> list[Problem]:
     """The dated backups in `hub` past the keep rule: all but the newest KEEP_NEWEST, and unchanged for KEEP_SECONDS. With the owner's standing rule
     for maintain-backups they are removed as old logs are, and without one they are one owner question naming each with its size (#2002)."""
     if not os.path.lexists(hub):
@@ -147,21 +221,21 @@ def _retention(fix: bool, hub: Path) -> list[maintain.Problem]:
         entries = sorted(hub.iterdir(), key=lambda p: os.lstat(p).st_mtime, reverse=True)
     except OSError as exc:
         return [_report(f"dated backups: {hub} cannot be listed: {exc}")]
-    old = [p for p in entries[KEEP_NEWEST:] if maintain.unchanged_since(p, time.time() - KEEP_SECONDS)]
+    old = [p for p in entries[KEEP_NEWEST:] if unchanged_since(p, time.time() - KEEP_SECONDS)]
     if not old:
         return []
     rule = local_config.standing("maintain-backups")
     if rule and rule["action"] == BACKUP_ACTION:
-        names = {p.name for p in old}
-        return maintain.sweep(fix, [hub], "old backup(s)", lambda p: p.name in names, maintain.remove_temp, BACKUP_STEP,
+        chosen = {p.name for p in old}
+        return sweep(fix, [hub], "old backup(s)", lambda p: p.name in chosen, remove_temp, BACKUP_STEP,
                               lambda paths: f" ({readable(_size(paths))})")
     listing = ", ".join(f"{p.name} {readable(measure(p))}" for p in old)
-    return [maintain.Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than {KEEP_SECONDS // 86400} days, "
+    return [Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than {KEEP_SECONDS // 86400} days, "
                              f"{readable(_size(old))} in all: {listing}. Recommended: `olivercode owner done maintain-backups --always {BACKUP_ACTION}`, "
                              f"which keeps the newest {KEEP_NEWEST} and any under {KEEP_SECONDS // 86400} days and removes the rest")]
 
 
-def sizes(repo_root: Path, fix: bool = False) -> list[maintain.Problem]:
+def sizes(repo_root: Path, fix: bool = False) -> list[Problem]:
     """One reported line with the size of each large folder that exists. It removes nothing, except the dated backups the owner's standing rule
     names with `fix` (#2002). Under DISK_FLOOR after the cleanups, one more line says builders cannot start and names the three largest (#2153)."""
     home, support = Path.home(), Path.home() / "Library" / "Application Support" / "Claude"
@@ -211,7 +285,7 @@ def _running_work() -> str:
     return ""
 
 
-def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
+def clear_tool_caches(fix: bool) -> list[Problem]:
     """With `fix`, run the cleanup command of each tool named in clearToolCaches whose cache is over CACHE_BYTES, or of any size while the free
     space is under DISK_FLOOR (#2153), while no OliverCode or test run is in progress. OliverCode deletes no file of a cache itself."""
     chosen = local_config.setting("clearToolCaches")
@@ -240,7 +314,7 @@ def clear_tool_caches(fix: bool) -> list[maintain.Problem]:
         text = f"{tool} cache: {readable(before)} before and {readable(measure(folder))} after `{shown}`"
         if low:
             text += f"; free space {readable(free)} before and {readable(free_bytes())} after"
-        found.append(maintain.Problem(maintain.STORAGE_STEP, text, fixable=not failed, fixed=not failed, removed="" if failed else text))
+        found.append(Problem(STORAGE_STEP, text, fixable=not failed, fixed=not failed, removed="" if failed else text))
         if failed:
-            found.append(maintain.Problem(CACHE_STEP, f"`{shown}` failed: {failed}", fixable=True))
+            found.append(Problem(CACHE_STEP, f"`{shown}` failed: {failed}", fixable=True))
     return found

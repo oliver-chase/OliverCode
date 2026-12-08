@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, model, policy, run_lock, storage, validated
+from lib import agent_loop, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, local_config, maintain, model, policy, run_lock, storage, validated
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
@@ -380,7 +380,7 @@ class Io:
 
     def clear_leftovers(self) -> list:
         """Remove what runs leave on the disk, and return storage's problem lines."""
-        return storage.clear_leftovers()
+        return maintain.clear_leftovers()
 
     def beat(self, building: list[int]) -> None:
         """Tell the repo's run lock which stories are building now."""

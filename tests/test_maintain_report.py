@@ -85,7 +85,7 @@ class TestOwnerLines(Base):
         failed = OSError("disk full")
         reads = (("gaps", "failure_gaps", mock.patch.object(maintain.intake, "repeated_blockers", side_effect=failed)),
                  ("queues", "queues", mock.patch("lib.denials.close_resolved", side_effect=failed)),
-                 ("outsiders", "outsiders", mock.patch("lib.cmd_sweep.boards", side_effect=failed)))
+                 ("outsiders", "outsiders", mock.patch("lib.outsiders.warn", side_effect=failed)))
         for step, check, patch in reads:
             cmd_owner.add("maintain", f"maintain {step}: an earlier line")
             with patch:
@@ -95,7 +95,7 @@ class TestOwnerLines(Base):
                 self.assertIn("maintain gaps: the failing checks could not be read: disk full", self.lines())
         for text in ("the outside check did not run for o/r: GitHub is held or a read failed",
                      "the comment limit of o/r was not checked: GitHub is held or the read failed"):
-            with mock.patch("lib.cmd_sweep.boards", return_value=[]), \
+            with mock.patch("lib.local_config.backlog_config", return_value={}), \
                     mock.patch("lib.outsiders.warn", return_value=[text]):
                 self.daily(real=("outsiders",))
             self.assertIn("maintain outsiders: an earlier line", self.lines(), text)

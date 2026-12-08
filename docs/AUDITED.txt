@@ -139,7 +139,6 @@ e179f53928cf835f1300cd26ab928324067073eb scripts/lib/cmd_limits.py
 e04efba87c0307e02def0eae650d5f8ef8abb5c4 scripts/lib/cmd_owner.py
 2e13d6555a62675c35ee14e107a38d038f457300 scripts/lib/cmd_repo.py
 c893489ddf63992df2cdc8243fa10cebb42b7943 scripts/lib/cmd_status.py
-ae3b9a3fb4c8f2719178685fe6ea1fc96dd2f6d5 scripts/lib/cmd_sweep.py
 f26c91b6c7deb81bb1d9d20b66f41d89a395b253 scripts/lib/context_budget.py
 75707ecb3c4b7667d1920a9c69f946cae23c4e12 scripts/lib/denials.py
 ac767a8a94d871321ca6693433d8be48f97a35ad scripts/lib/engine_only.py

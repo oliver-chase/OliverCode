@@ -237,7 +237,7 @@ class Sizes(Case):
 
     def test_dated_backups_past_the_keep_rule_are_one_question_until_the_owner_sets_the_rule_then_removed(self):
         self.ages = {}
-        self.patch(mock.patch.object(maintain, "unchanged_since", side_effect=lambda path, cutoff: self.ages[path.name] > 7))  # ctime is now, so the age is stubbed
+        self.patch(mock.patch.object(storage, "unchanged_since", side_effect=lambda path, cutoff: self.ages[path.name] > 7))  # ctime is now, so the age is stubbed
         new = [self.aged("a", 1), self.aged("b", 2), self.aged("c", 3), self.aged("d", 4)]  # the newest 3 stay, and d is under 7 days
         old = [self.aged("e", 10), self.aged("f", 30)]
         with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}):  # no rule yet

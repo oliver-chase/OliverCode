@@ -23,6 +23,7 @@ from lib import rename_check  # noqa: E402
 from lib import claude_settings  # noqa: E402
 from lib import main_checkout  # noqa: E402
 from lib import cmd_dispatch  # noqa: E402
+from lib import launchd  # noqa: E402
 import log_action  # noqa: E402
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
 
@@ -150,16 +151,12 @@ def run_update(oc):
     return subprocess.run([sys.executable, str(Path(oc) / "scripts" / "olivercode"), "update"], capture_output=True, text=True).returncode == 0
 
 
-def job_loaded(label):
-    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True).returncode == 0
-
-
 def job_scheduled(label):
     """True when the owner turned the job on: its plist is in ~/Library/LaunchAgents."""
-    return (Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").is_file()
+    return (launchd.agents_dir() / f"{label}.plist").is_file()
 
 
-def live_check(commits, oc, update=run_update, loaded=job_loaded, settings=None, scheduled=job_scheduled):
+def live_check(commits, oc, update=run_update, loaded=launchd.loaded, settings=None, scheduled=job_scheduled):
     """(reason, proof): reason is None when the installed checkout `oc` holds `commits` and what they change is loaded.
 
     An installed checkout that is behind is updated once with `olivercode update`, then checked again. Proof names the

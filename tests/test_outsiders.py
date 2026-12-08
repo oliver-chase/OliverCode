@@ -1,6 +1,7 @@
 """olivercode maintain warns of outside activity (#1634): an issue, pull request or comment by an author who is not the repo's own people."""
 
 import json
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -75,9 +76,9 @@ class TestOutsideWarnings(Base):
 
     def test_the_daily_check_reports_the_warning_and_queues_no_owner_line(self):
         self.comments = [comment(7, "stranger")]
-        config = self.root / "backlog-config.json"
-        config.write_text(json.dumps({"repoOwner": "o", "repoName": "r"}))
-        with mock.patch("lib.cmd_sweep.boards", return_value=[("r", config)]):
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectOwner": "o", "projectNumber": 1}))
+        with mock.patch.object(maintain, "OC_ROOT", self.root), mock.patch.dict(sys.modules, check_board_hygiene=mock.Mock()):
             found = maintain.check_outsiders(True)
             _, out = quiet(maintain.report, found, True)
         self.assertEqual([("outsiders", True, False)], [(p.step, p.fixable, p.fixed) for p in found])
@@ -85,7 +86,7 @@ class TestOutsideWarnings(Base):
         self.assertEqual([], cmd_owner.items())
 
     def test_the_outsider_check_names_a_failure_and_does_not_raise(self):
-        with mock.patch("lib.cmd_sweep.boards", side_effect=OSError("no boards")):
+        with mock.patch("lib.outsiders.warn", side_effect=OSError("no boards")):
             found = maintain.check_outsiders(True)
         self.assertEqual(["outsiders"], [p.step for p in found])
         self.assertIn("no boards", found[0].text)
