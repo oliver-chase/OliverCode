@@ -51,6 +51,5 @@ What we're trying to accomplish.
 
 ## After approval
 
-1. Write plan → present to user
-2. An approved plan's steps are filed through the `backlog` skill as stories, and `olivercode drain REPO` builds them
-6. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main
+1. An approved plan's steps are filed through the `backlog` skill as stories, and `olivercode drain REPO` builds them
+2. A structural change that touches more than a few files first states the target in five lines (where each fact lives once, how a skill reaches it, what ships as one unit, what is verified and what is guessed), gets a yes, then runs as one scripted, re-runnable migration on a clean main
