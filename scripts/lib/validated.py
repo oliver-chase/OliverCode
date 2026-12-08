@@ -35,7 +35,7 @@ def working_tree(root: Path) -> str:
 
 
 def record(root: Path, tree: str | None = None) -> None:
-    """Append one pass for `tree` (the working tree of `root` when none is given), and keep the newest 200 lines."""
+    """Append one pass for `tree` (the working tree of `root` when none is given), keep the newest 200 lines, and write this checkout's launcher path to $OLIVERCODE_HOME/launcher, which core/hooks/pre-push.sh reads."""
     line = json.dumps({"tree": tree or working_tree(root), "time": datetime.now(timezone.utc).strftime(STAMP), "exit": 0})
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -56,9 +56,9 @@ def has_writer(root: Path) -> bool:
         return False
 
 
-def recorded_pass(tree: str, now: datetime | None = None) -> dict | None:
+def recorded_pass(tree: str) -> dict | None:
     """The newest recent passing record for `tree` (its time and tree), or None when there is none."""
-    now = now or datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
     try:
         lines = path().read_text(encoding="utf-8").splitlines()
     except OSError:
