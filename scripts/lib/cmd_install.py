@@ -27,7 +27,7 @@ from lib.health_checks import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPA
 from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
-from lib.skill_links import broken_links as _broken_links
+from lib.skill_links import broken_links as _broken_links, link_state
 
 
 BACKUP_SUFFIX = ".pre-olivercode"
@@ -213,7 +213,7 @@ def _dangling_from_install(claude_dir: Path, oc_root: Path) -> set[str]:
     if record is None:
         return set()
     managed = _managed_links(oc_root)
-    return {k for k in managed if (claude_dir / k).is_symlink() and not (claude_dir / k).exists()
+    return {k for k, rel in managed.items() if link_state(claude_dir / k, oc_root / rel) == "broken"
             and os.readlink(claude_dir / k) == record.get(k)}
 
 
@@ -703,7 +703,7 @@ def _install(oc_root: Path, at: list[str], failed: list[str]) -> int:
             linked += 1
     print(f"  [OK] skills: {linked} linked, {already} already correct")
     # A skill this checkout or the override folder removed leaves a dangling link that install wrote.
-    retired = sorted(p.name for p in skills_dir.iterdir() if p.is_symlink() and not p.exists()
+    retired = sorted(p.name for p in skills_dir.iterdir() if link_state(p, oc_root / "skills" / p.name) == "broken"
                      and (Path(os.readlink(p)) == oc_root / "skills" / p.name
                           or Path(os.readlink(p)).parent == override_dir()))
     for name in retired:

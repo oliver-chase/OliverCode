@@ -34,8 +34,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # for `from lib import ...`
 from lib import failure_log, gh_budget, gitfiles, repo_gates  # noqa: E402
 
-RULE_LINKS = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
-
 
 class Note(str):
     """A note that says whether the owner sees it too, and not only the session."""
@@ -49,9 +47,11 @@ class Note(str):
 def notes(cwd: Path, claude_dir: Path) -> list[str]:
     out = []
     try:
-        for name in RULE_LINKS:
-            link = claude_dir / name
-            if link.is_symlink() and not link.exists():
+        from lib.cmd_install import RULE_LINKS
+        from lib.local_config import OC_ROOT
+        from lib.skill_links import link_state
+        for name, rel in RULE_LINKS.items():
+            if link_state(claude_dir / name, OC_ROOT / rel) == "broken":
                 out.append(f"~/.claude/{name} is a broken link, so OliverCode's rules did not load. "
                            "Run `scripts/olivercode install` from the OliverCode folder.")
     except Exception as exc:  # noqa: BLE001 -- never blocks a session

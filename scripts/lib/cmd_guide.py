@@ -12,6 +12,7 @@ from pathlib import Path
 
 from lib import local_config
 from lib.cli import COMMANDS, first_sentence
+from lib.skills_catalog import skill_dirs
 
 # How work runs, printed first (#972). cmd_install's introduction quotes THREAD_LINE.
 HOW_WORK_RUNS = (
@@ -106,7 +107,7 @@ MODE_LINES = {
 def skill_triggers(oc_root: Path) -> list[tuple[str, str]]:
     """Each (skill, what it does and the phrases that load it) pair from the skills' own descriptions, sorted by name."""
     rows = []
-    for md in sorted((oc_root / "skills").glob("*/SKILL.md")):
+    for md in (d / "SKILL.md" for d in skill_dirs(oc_root / "skills")):
         m = re.search(r"^description:\s*(.*?)(?=^\w[\w-]*:|^---)", md.read_text(encoding="utf-8"), re.S | re.M)
         if m:
             text = " ".join(m.group(1).strip().lstrip(">|-").strip().strip("\"'").split())

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from lib import failure_log
 from lib.local_config import claude_dir
+from lib.skills_catalog import skill_dirs
 
 
 def loaded_files() -> list[Path]:
@@ -37,8 +38,9 @@ def skill_description(path: Path) -> str:
 
 def skill_files() -> list[Path]:
     seen, out = set(), []
-    for f in sorted((claude_dir() / "skills").glob("*/SKILL.md")):
-        if f.is_file() and f.resolve() not in seen:
+    skills = claude_dir() / "skills"
+    for f in (d / "SKILL.md" for d in (skill_dirs(skills) if skills.is_dir() else [])):
+        if f.resolve() not in seen:
             seen.add(f.resolve())
             out.append(f)
     return out

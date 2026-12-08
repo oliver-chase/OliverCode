@@ -79,8 +79,13 @@ def dataless_files(repo: Path) -> list[Path]:
 
 def check_links(fix: bool, install=None) -> list[Problem]:
     """A dangling CLAUDE.md, VOICE.md or skill link loads no rules. `install` re-points them."""
-    names = ("CLAUDE.md", "VOICE.md", "DESIGN.md")
-    broken = [p for p in [*(claude_dir() / n for n in names), *sorted((claude_dir() / "skills").glob("*"))] if p.is_symlink() and not p.exists()]
+    from lib.cmd_install import RULE_LINKS
+    from lib.skill_links import broken_links, link_state
+    skills = claude_dir() / "skills"
+    links = {claude_dir() / n: OC_ROOT / rel for n, rel in RULE_LINKS.items()}
+    links |= {skills / n: OC_ROOT / "skills" / n for n in (broken_links(skills) if skills.is_dir() else [])}
+    dangling = lambda: [p for p, want in links.items() if link_state(p, want) == "broken"]  # noqa: E731
+    broken = dangling()
     if not broken:
         return []
     problem = Problem("links", f"{len(broken)} dangling link(s) in ~/.claude: " + ", ".join(p.name for p in broken[:5]), fixable=True)
@@ -90,7 +95,7 @@ def check_links(fix: bool, install=None) -> list[Problem]:
             install = lambda: command_install(OC_ROOT)  # noqa: E731
         with contextlib.redirect_stdout(io.StringIO()):
             install()
-        problem.fixed = not any(p.is_symlink() and not p.exists() for p in broken)
+        problem.fixed = not dangling()
         problem.removed = _gone(broken, "dangling link(s)")
     return [problem]
 
