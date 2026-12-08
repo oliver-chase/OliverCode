@@ -116,16 +116,12 @@ def skipped_summary(skipped: dict, repo: str) -> str:
     return f" Not started: {', '.join(counts)}. `olivercode watch {repo} --until-exit` says why." if counts else ""
 
 
-def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
-    """On an engine repo, close each open story whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
+def close_waiting_in_qa(io, issues: list, say=print, closed: list | None = None) -> None:
+    """On an engine repo, close each of the open `issues` whose card waits in QA or Ready and whose commit is on the engine branch, through the same close
     a fresh landing gets, and add each to `closed`. A QA story with no commit there stays open and is named. While the installed checkout is
-    blocked nothing closes, since the close would be refused. Returns False when the board read returned nothing, so the drain tries again on its next read."""
+    blocked nothing closes, since the close would be refused."""
     if not io.staged():
-        return True
-    issues = io.list_open()
-    if issues is None:
-        say("Put off closing the stories waiting in QA: the open stories were not read.")
-        return False
+        return
     for issue in issues:
         n = issue["number"]
         if issue.get("status") not in ("QA", "Ready"):
@@ -136,7 +132,7 @@ def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
             continue
         if blocker := io.checkout_blocker():  # asks the owner once; the next board read tries again
             say(f"Put off closing #{n}: {blocker}.")
-            return True
+            return
         try:
             finish(io, io.repo, n, "already on the engine branch", stage="closed")
         except CloseRefused as exc:  # finish has commented and logged the refusal
@@ -144,7 +140,6 @@ def close_waiting_in_qa(io, say=print, closed: list | None = None) -> bool:
         else:
             if closed is not None:
                 closed.append(n)
-    return True
 
 
 def stop_builders(io, running: dict, reasons: dict) -> None:
@@ -349,7 +344,6 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                 continue
             hold_waited = False
             close_held(io, state, say)
-            close_waiting_in_qa(io, say, state["closed"])  # every read, so a close the checkout refused is retried
             issues = io.list_open()
             if issues is None:
                 if running or landing:  # builders and the batch in flight settle first, so no committed story is left claimed
@@ -361,6 +355,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     return 1
                 say("Drain stopped: the open stories were not read.")
                 return 1
+            close_waiting_in_qa(io, issues, say, state["closed"])  # every read, so a close the checkout refused is retried
+            issues = [i for i in issues if i["number"] not in state["closed"]]
             titles = {i["number"]: i["title"] for i in issues}
             open_now = len(issues)
             for n in io.newly_gated([i for i in issues if not is_epic(i)]):  # every open story, so a label added to a story this run holds is told too
@@ -388,7 +384,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
                     continue
                 if intake.SIZE_LINE.search(issue.get("body") or "") and (text_size := intake.size_of(issue)) != str(issue["size"]).strip().upper() and issue["number"] not in mismatched:
                     mismatched.add(issue["number"])
-                    say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size} (#1342, #1348).")
+                    say(f"#{issue['number']}: its card says Size {issue['size']} but its text says {text_size}; the card is set to {text_size}.")
                     io.set_card(issue["number"], {"size": text_size})
                 if held := io.blockers(issue, still_open):  # a story waits until every blocker is closed, and the skip names the blocker
                     skipped[issue["number"]] = "blocker"

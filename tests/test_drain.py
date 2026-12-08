@@ -1526,32 +1526,27 @@ class CloseByScript(unittest.TestCase):
         io.on_main = {1, 4}
         io.blocker = "the installed checkout is edited (a.py)"  # #2094: a blocked checkout closes nothing and the next read closes once it is clear
         lines, counted = [], []
-        cmd_drain.close_waiting_in_qa(io, lines.append, counted)
+        cmd_drain.close_waiting_in_qa(io, io.list_open(), lines.append, counted)
         self.assertEqual(([], []), (io.closed, counted))
         io.blocker = ""
         lines.clear()
-        cmd_drain.close_waiting_in_qa(io, lines.append, counted)
+        cmd_drain.close_waiting_in_qa(io, io.list_open(), lines.append, counted)
         self.assertEqual(([1, 4], [1, 4]), (io.closed, counted))  # the Ready story counts as landed
         self.assertEqual(1, len(lines))
         self.assertIn("#2", lines[0])
 
-    def test_a_failed_board_read_puts_the_qa_close_off_and_the_next_read_closes_before_a_claim(self):  # #1345
+    def test_a_pass_reads_the_board_once_and_closes_qa_before_a_claim(self):  # #1345, #2468
         qa, new = dict(issue(1), status="QA"), issue(2)
         io = FakeIo([qa, new])
         io.staged = lambda: True
         io.on_main = {1}
         real, reads = io.list_open, []
-        def flaky():
-            reads.append(1)
-            return None if len(reads) == 1 else real()
-        io.list_open = flaky
-        lines = []
-        cmd_drain.close_waiting_in_qa(io, lines.append)
-        self.assertEqual(([], 1), (io.closed, len(lines)))
-        self.assertIn("Put off", lines[0])
-        cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
+        io.list_open = lambda: reads.append(1) or real()
+        with mock.patch.object(cmd_drain, "close_waiting_in_qa", wraps=cmd_drain.close_waiting_in_qa) as passes:
+            cmd_drain.drain(io, state(), sleep=lambda s: None, say=lambda t: None)
         self.assertEqual(1, io.closed[0])  # the QA story closes before the new story is built
         self.assertEqual([2], io.started)
+        self.assertEqual(passes.call_count, len(reads))  # one board read a pass
 
     def test_the_drain_runs_the_qa_close_after_the_hold_wait(self):  # #1345
         io = FakeIo([dict(issue(1), status="QA")])
@@ -1568,7 +1563,7 @@ class CloseByScript(unittest.TestCase):
     def test_drain_start_leaves_qa_stories_alone_in_a_repo_with_no_engine_branch(self):
         io = FakeIo([dict(issue(1), status="QA")])
         io.on_main = {1}
-        cmd_drain.close_waiting_in_qa(io, lambda _: None)
+        cmd_drain.close_waiting_in_qa(io, io.list_open(), lambda _: None)
         self.assertEqual([], io.closed)
 
 class NotTheStorysFailure(DrainStubs):
