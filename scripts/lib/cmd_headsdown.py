@@ -10,7 +10,7 @@ that only if it landed a story. The run waits for no reset after its end. A repo
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
 a rewrite before it replaces a body. Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
-backlog (settle_stopped.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+backlog (settle_groom.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
 reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready, and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path, with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_stopped
+from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_groom, settle_stopped
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
@@ -149,7 +149,7 @@ class Io:
     def groom(self, repo: dict, may_review) -> bool:
         """Groom the repo's backlog before the run's first drain and again once it grows by a quarter. A fault in it never ends the run."""
         try:
-            return settle_stopped.groom(repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
+            return settle_groom.groom(repo, cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown"), may_review)
         except Exception as exc:  # noqa: BLE001 -- the drains go on, and the log says why
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
             return False

@@ -1,4 +1,4 @@
-"""The settle pass of a stopped story (scripts/lib/settle_stopped.py): a judged rewrite, a split, the goal check and the backlog groom."""
+"""The settle pass of a stopped story (scripts/lib/settle_stopped.py): a judged rewrite, a split and the goal check; and the backlog groom (scripts/lib/settle_groom.py)."""
 
 import functools
 import json
@@ -19,7 +19,7 @@ from test_agent_loop import Scripted, reply  # noqa: E402  the scripted Claude C
 from _headsdown_case import answer  # noqa: E402  the owner's answer, as the heads down run records it
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_owner, drain_io, drain_story, settle_stopped  # noqa: E402
+from lib import agent_loop, cmd_owner, drain_io, drain_story, settle_groom, settle_stopped  # noqa: E402
 
 
 class SettleIo(FakeIo):
@@ -483,7 +483,7 @@ class TestGroom(unittest.TestCase):
         return {"verdict": "none", "text": "usage limit", "usage_limit": True} if text is None else {"verdict": "findings", "text": text}
 
     def groom(self, io, may=True, findings=()):
-        return settle_stopped.groom(self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
+        return settle_groom.groom(self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
 
     def queued(self, n):
         return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
@@ -615,16 +615,16 @@ class TestGroom(unittest.TestCase):
                 self.assertEqual(([], []), (io.writes, io.cards))
 
     def test_a_sweep_that_fails_is_none_and_one_with_findings_lists_them(self):
-        with mock.patch.object(settle_stopped.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "gh failed")):
-            self.assertIsNone(settle_stopped.sweep_findings(self.repo))
+        with mock.patch.object(settle_groom.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "gh failed")):
+            self.assertIsNone(settle_groom.sweep_findings(self.repo))
         out = "dims: clean.\n\n1 finding(s) (advisory):\n  - [fields] #1 has no Size\n"
-        with mock.patch.object(settle_stopped.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, out, "")):
-            self.assertEqual(["[fields] #1 has no Size"], settle_stopped.sweep_findings(self.repo))
+        with mock.patch.object(settle_groom.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, out, "")):
+            self.assertEqual(["[fields] #1 has no Size"], settle_groom.sweep_findings(self.repo))
 
     def test_the_reply_is_parsed_line_by_line_and_a_verdict_is_required(self):
-        self.assertIsNone(settle_stopped.groom_ops("MOVE: #1 to P1 | x"))
-        self.assertEqual([], settle_stopped.groom_ops("VERDICT: nothing"))
-        ops = settle_stopped.groom_ops("VERDICT: groom\nMOVE: #1 to P1 | a\nMOVE: nonsense\nASK: #2 | Keep it? | Keep")
+        self.assertIsNone(settle_groom.groom_ops("MOVE: #1 to P1 | x"))
+        self.assertEqual([], settle_groom.groom_ops("VERDICT: nothing"))
+        ops = settle_groom.groom_ops("VERDICT: groom\nMOVE: #1 to P1 | a\nMOVE: nonsense\nASK: #2 | Keep it? | Keep")
         self.assertEqual([("MOVE", [1, "P1"]), ("ASK", [2])], [(o["op"], o["args"]) for o in ops])
 
 
