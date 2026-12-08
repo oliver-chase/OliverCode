@@ -6,12 +6,11 @@ Test files, the ceiling file and the generated changelog are free.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from pathlib import Path
 
-from lib import gitfiles
+from lib import failure_log, gitfiles
 
 LIMITS_FILE = "docs/LIMITS.json"
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$")  # the landing check reads it too
@@ -32,11 +31,7 @@ def line_totals(root: Path) -> tuple[int, int]:
 
 def read_limits(root: Path) -> dict:
     """The JSON object in docs/LIMITS.json, or {} when the file is missing, unreadable or not an object."""
-    try:
-        data = json.loads((root / LIMITS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return failure_log.read_json(root / LIMITS_FILE)
 
 
 def check(root: Path) -> list[str]:

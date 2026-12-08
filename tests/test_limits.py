@@ -51,7 +51,8 @@ class TestWarning(Repo):
 
     def test_a_missing_or_broken_ceiling_file_still_exits_0(self):
         write(self.root, "tests/test_big.py", 30)
-        for name, spoil in (("broken", lambda path: path.write_text("not json", encoding="utf-8")), ("missing", Path.unlink)):
+        for name, spoil in (("broken", lambda path: path.write_text("not json", encoding="utf-8")),
+                            ("a list", lambda path: path.write_text("[120]", encoding="utf-8")), ("missing", Path.unlink)):
             with self.subTest(name):
                 spoil(self.root / limits.LIMITS_FILE)
                 commit_paths(self.root, "Spoil the file (#2)")

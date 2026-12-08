@@ -372,10 +372,7 @@ AUTO_MEMORY_RECORD = "auto-memory.json"  # in the OliverCode home: what install 
 
 def _install_record() -> dict:
     """What install set in ~/.claude/settings.json: `added` True when it set autoMemoryEnabled false, `allow` the ALLOW rules it added."""
-    try:
-        return json.loads((failure_log.home_path() / AUTO_MEMORY_RECORD).read_text())
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(failure_log.home_path() / AUTO_MEMORY_RECORD)
 
 
 def _record_install(memory: bool, allow: list[str]) -> None:

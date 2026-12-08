@@ -77,10 +77,7 @@ def stop_path() -> Path:
 
 def read() -> dict:
     """The newest run's record, or {} when none can be read."""
-    try:
-        return json.loads(record_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(record_path())
 
 
 def write(record: dict) -> None:

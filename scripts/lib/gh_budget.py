@@ -66,10 +66,7 @@ LIMIT_TEXT = re.compile(r"rate limit (already )?exceeded|secondary rate limit|ab
 
 def read_claims() -> dict:
     """The dispatch claims kept in the home folder, by key 'owner/repo#N', or {} when the file cannot be read."""
-    try:
-        return json.loads((home() / "dispatch-claims.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(home() / "dispatch-claims.json")
 
 
 def _state() -> dict:

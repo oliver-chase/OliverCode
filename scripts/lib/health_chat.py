@@ -42,7 +42,7 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     the managed settings and the environment. `user` is settings.json already read. Raises OSError or ValueError for user settings
     that cannot be read."""
     user = _claude_settings._read(claude_dir / "settings.json") if user is None else user
-    both = (user, _read_json(MANAGED_SETTINGS))
+    both = (user, failure_log.read_json(MANAGED_SETTINGS))
     found = []
     for settings in both:
         if AUTO_COMPACT_KEY in settings:
@@ -57,7 +57,7 @@ def compaction_choices(claude_dir: Path, user: dict | None = None) -> list[str]:
     found += [name for name in ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")
               if any(str(e.get(name, "")).lower() not in ("", "0", "false", "no", "off") for e in envs)]
     # Claude Code still reads the switch from ~/.claude.json when the settings do not name it.
-    legacy = {} if "autoCompactEnabled" in user else _read_json(claude_dir.parent / ".claude.json")
+    legacy = {} if "autoCompactEnabled" in user else failure_log.read_json(claude_dir.parent / ".claude.json")
     if any(s.get("autoCompactEnabled") is False for s in (*both, legacy)):
         found.append("autoCompactEnabled false")
     return found
@@ -81,15 +81,6 @@ def low_window_note(window: int) -> str:
     """The note health warns with and install keeps a lower window under: both numbers, and the fix (#1816)."""
     return (f"{AUTO_COMPACT_KEY} {window} in ~/.claude/settings.json is below the {AUTO_COMPACT_WINDOW} that install sets, so long chats "
             f"are summarized more often. To fix it, delete the {AUTO_COMPACT_KEY} line from ~/.claude/settings.json, then run olivercode install")
-
-
-def _read_json(path: Path) -> dict:
-    """The JSON object in `path`, or {} when it is absent, unreadable or not an object."""
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _chat_calls(projects: Path, since: float, cap: int | None = None):
@@ -169,7 +160,7 @@ def _chat_starts(projects: Path, since: float) -> tuple[list[tuple[int, str | No
 
 def _compact_point(claude_dir: Path) -> int | None:
     """The auto-compact window the user's settings set, else the one install set, in tokens; None when neither is set."""
-    value = _read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
+    value = failure_log.read_json(claude_dir / "settings.json").get(AUTO_COMPACT_KEY)
     if isinstance(value, int) and value > 0:
         return value
     return auto_compact_record().get("window")
@@ -182,12 +173,12 @@ def _tool_servers(claude_dir: Path, cwds: set[str]) -> list[str]:
         found = data.get("mcpServers") if isinstance(data, dict) else None
         return found if isinstance(found, dict) else {}
 
-    config = _read_json(claude_dir.parent / ".claude.json")
+    config = failure_log.read_json(claude_dir.parent / ".claude.json")
     projects = config.get("projects") if isinstance(config.get("projects"), dict) else {}
     names = set(servers(config))
     for cwd in cwds:
         names |= set(servers(projects.get(cwd)))
-        names |= set(servers(_read_json(Path(cwd) / ".mcp.json")))
+        names |= set(servers(failure_log.read_json(Path(cwd) / ".mcp.json")))
     return sorted(names)
 
 
