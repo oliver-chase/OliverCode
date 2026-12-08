@@ -256,15 +256,17 @@ class DrainCase(Patched):
 
     def test_a_refusal_ahead_of_the_reader_parks_the_story_as_a_refused_landing_does(self):  # #1551
         weak = "Refused: this commit weakens a test, so nothing landed: tests/test_x.py:1 removes 1 assertion(s) without removing the code they cover."
-        io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": weak, "reason": weak}] * 2})
-        io.land = lambda wt, n: self.fail("a refused commit reached the landing")
-        notes, build = [], io.build
-        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-        _, _, st = self.run_drain(io)
-        self.assertEqual(["", f"{drain_story.WAYS_OUT}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and both ways out
-        self.assertEqual([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} weakened-test\n\n{weak}")], io.comments)
-        self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
-        self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
+        for word, ways in (("weakened-test", drain_story.WAYS_OUT), ("cut-grew", drain_story.AGAIN)):  # #2447: the gate names the check that refused
+            with self.subTest(word):
+                io = FakeIo([issue(1)], builds={1: [{"done": False, "refused": f"{word}\n\n{weak}", "reason": weak}] * 2})
+                io.land = lambda wt, n: self.fail("a refused commit reached the landing")
+                notes, build = [], io.build
+                io.build = lambda i, wt, note, notes=notes, build=build: notes.append(note) or build(i, wt, note)
+                _, _, st = self.run_drain(io)
+                self.assertEqual(["", f"{ways}\n\n{weak}"], notes)  # #1957: the builder's one second round holds the refusal and its ways out
+                self.assertEqual([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} {word}\n\n{weak}")], io.comments)
+                self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
+                self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
     def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal_and_the_story_lands(self):  # #1957
         refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."

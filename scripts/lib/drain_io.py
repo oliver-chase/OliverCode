@@ -503,11 +503,17 @@ class Io:
                 self.blame(tail, n)
             return code == 0, tail
 
-        def gate(cwd):  # the landing's weakened-test check against the merge base, since the rebase may not have run
+        def gate(cwd):  # the landing's checks, in its order, against the merge base, since the rebase may not have run. Returns "word\n\nrefusal" or ""
             if not (since := gitfiles.out(cwd, "merge-base", f"origin/{self.branch()}", "HEAD").strip()):
                 return ""  # the landing still checks
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
-            return cmd_land.weakening(worktree, since, issue.get("body") or "" if body is None else body)[0]
+            body = issue.get("body") or "" if body is None else body
+            area = intake.files_area(body)
+            for word, refusal in (("weakened-test", lambda: cmd_land.weakening(worktree, since, body)[0]), ("cut-grew", lambda: cmd_land.growth(worktree, since, body)),
+                                  ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)), ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
+                if text := refusal():
+                    return f"{word}\n\n{text}"
+            return ""
 
         out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate)
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog

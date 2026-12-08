@@ -281,11 +281,12 @@ def _work_story(io, issue: dict, state: dict, queue=None) -> tuple[bool | None, 
             io.comment(n, f"Drain stopped: reader failed, so nothing was pushed. The branch is kept in {worktree} and the story goes back to Ready. {out['reader_failed']}")
             return False, tokens
         if out.get("refused") and not fixed:  # the first refusal goes back to the builder, which keeps the story In Progress
-            fixed, tries, note = True, restart, f"{WAYS_OUT}\n\n{out['refused']}"
+            word, _, text = out["refused"].partition("\n\n")  # the gate names the check that refused
+            fixed, tries, note = True, restart, f"{WAYS_OUT if word == 'weakened-test' else AGAIN}\n\n{text}"
             continue
         if out.get("refused"):  # the landing would refuse the commit, so it parks as a refused landing does and no reader was paid
             io.saved.add(n)
-            io.comment(n, f"Drain blocked: Landing failed: {REFUSED} weakened-test\n\n{out['refused']}")
+            io.comment(n, f"Drain blocked: Landing failed: {REFUSED} {out['refused']}")
             return False, tokens
         if out.get("usage_limit"):  # the story goes back to Ready unblocked, and the drain starts no new builder
             state.setdefault("limited", []).append(n)

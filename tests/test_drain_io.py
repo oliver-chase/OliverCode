@@ -104,7 +104,7 @@ class TestRealIo(unittest.TestCase):
                 git(repo, "commit", "-qm", "work (#7)")
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
-        story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py", labels=labels, size=size)  # M by default, which is read
+        story = issue(7, f"{body}\nSize: {size}\nFiles area: scripts/a.py, tests/test_a.py\nCreates: scripts/a.py, scripts/lib/policy.py", labels=labels, size=size)  # M by default, which is read
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), mock.patch.object(cmd_drain.agent_loop, "validate_code", return_value=(0, "")), \
                 mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]), \
                 mock.patch.object(drain_io.cmd_land, "validate_tests", return_value=[]):
@@ -112,13 +112,17 @@ class TestRealIo(unittest.TestCase):
         return sessions, out
 
     def test_a_commit_the_landing_would_refuse_starts_no_reader(self):  # #1551
-        sessions, out = self.read_commit(ONE_TEST)
-        self.assertEqual((["story-7"], False), (sessions, out["done"]))
-        self.assertEqual("Refused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing).", out["refused"])  # #2095
+        for tests, code, refused in (
+            (ONE_TEST, "scripts/a.py", "weakened-test\n\nRefused: this commit weakens a test, so nothing landed: tests/test_a.py:2 removes 1 assertion(s) without removing the code they cover; add to the story: `Removes tests: tests/test_a.py::test_two` (1 assertion(s)) (a renamed test excuses nothing)."),  # #2095
+            (TWO_TESTS, "scripts/b.py", "unplanned-file\n\nRefused: this commit adds scripts/b.py, which no Creates line names, so nothing landed. Put the code in an existing file, or add a Creates line with its Fit reason."),  # #2447
+        ):
+            with self.subTest(refused.partition("\n")[0]):
+                sessions, out = self.read_commit(tests, code=code)
+                self.assertEqual((["story-7"], False, refused), (sessions, out["done"], out["refused"]))
 
     def test_a_clean_commit_or_one_with_named_removals_starts_the_reader(self):  # #1551
         for name, tests, kwargs in (
-            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True}),
+            ("clean though origin moved on", TWO_TESTS + "\n\ndef test_three():\n    assert 3\n", {"base_moves": True, "body": "Pins behavior: tests/test_a.py::test_three"}),
             ("removals the story names", ONE_TEST, {"body": "Removes tests: tests/test_a.py::test_two"}),
         ):
             with self.subTest(name):
@@ -765,7 +769,7 @@ class CurrentBase(unittest.TestCase):
                     self.commit(self.wt, "more.txt", "more\n", "more (#7)")
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1", "cost_usd": cost}
 
-        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
+        story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", wraps=cmd_drain.agent_loop.validate_code) as validations, \
                 mock.patch.dict(cmd_drain.agent_loop.SPEND, clear=True), mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]):
@@ -856,7 +860,7 @@ class CurrentBase(unittest.TestCase):
                 self.commit(self.wt, "more.txt", "the story's line\n", "more (#7)")
             return {"code": 0, "text": "PASS", "tokens": 1, "session_id": "c1"}
 
-        story = issue(7, "Size: M\nFiles area: story.txt, more.txt")
+        story = issue(7, "Size: M\nFiles area: story.txt, more.txt\nCreates: story.txt, more.txt")
         with mock.patch.object(cmd_drain.agent_loop.model, "run_cli", run), \
                 mock.patch.object(drain_io.cmd_land, "story_body", return_value=story["body"]):
             out, _ = quiet(self.io.build, story, self.wt, "")
