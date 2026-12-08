@@ -30,3 +30,11 @@ Accepted: no-assert tests/test_drain_io.py:820 - it asserts through left_as_it_w
 Accepted: no-assert tests/test_drain_io.py:827 - it asserts through conflicts, which the sweep does not follow
 Accepted: one-caller scripts/lib/intake.py:353 - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
 Accepted: one-caller scripts/lib/intake.py:360 - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
+
+## The 8 Dec pre-promotion audit (#2455, #2499)
+
+Accepted: one-caller skills/audit/scripts/check_report.py - sections and why_problems are named steps of one report check, kept apart so check does not grow past reading
+Accepted: one-caller skills/audit/scripts/check_skill_structure.py - the trigger, reference and baseline steps are named steps of one structure scan, kept apart so main reads as a list
+Accepted: one-caller skills/audit/scripts/skill_weight.py - print_route_report and print_weight_table are the report printers check_skill_structure.py calls, kept beside the weight pass they print
+Accepted: one-caller skills/audit/scripts/audit_ledger.py - run_lines is the line-count step of write_ledger, kept apart so write_ledger reads as the ledger's steps
+Accepted: one-caller skills/audit/scripts/findings.py - _join and _absorb are the merge steps of cross, report_full is the report half of main, kept apart so no function grows past reading

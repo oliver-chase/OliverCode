@@ -3,7 +3,7 @@
 
 Usage:
     done_check.py [repo] [--epic N]...   # exit 0 only when every check passes
-Checks: the repo's validation passes (scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds nothing; a sharing verdict is recorded ("Sharing:
+Checks: the repo's validation passes (scripts/validate.sh, else the npm script its CLAUDE.md names, else npm validate or check, which fails when none exists); fleet_check.py reports no voice violation or board difference; sweep.py finds no candidate (its debt rows are listed, never counted); a sharing verdict is recorded ("Sharing:
 portable" or "Sharing: personal" with a reason, in the README or docs/SHARING.md) and portability.py
 finds no blocker that the verdict says matters; and, with --epic, the epic and every story citing it are
 closed (--epic repeats for each epic); the repo has no open issue except one labeled
@@ -78,7 +78,7 @@ def checks(repo, epics=(), run=sh):
     rc, text = run([sys.executable, str(HERE / "sweep.py"), str(repo)], repo)
     # A sweep row names `file:line`, and an accepted row holds while the file keeps the def, so the line number is not compared.
     kept = {(k, re.sub(r":\d+$", "", w)) for k, w in skip}
-    left = [(k, w) for k, w in rows(text) if (k, re.sub(r":\d+$", "", w)) not in kept]
+    left = [(k, w) for k, w in rows(text) if k != "debt" and (k, re.sub(r":\d+$", "", w)) not in kept]  # debt is listed, never a candidate
     out.append(("sweep", not left and not crashed(text, rc), "; ".join(crashed(text, rc)) or (f"{len(left)} row(s), first {left[0][0]} {left[0][1]}" if left else "")))
     v = verdict(repo)
     out.append(("sharing verdict recorded", v is not None, "" if v else 'add "Sharing: portable" or "Sharing: personal - reason" to README.md or docs/SHARING.md'))

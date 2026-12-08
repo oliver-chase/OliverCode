@@ -35,7 +35,8 @@ class DoneCheckTest(unittest.TestCase):
 
     def test_all_clear_with_a_recorded_verdict_is_done(self):
         clean_voice = {"fleet_check": (0, "== Voice\nvoice: no violations found\n== Board\nboard: matches the baseline\n")}
-        for out in ({}, clean_voice):
+        debt_only = {"sweep.py": (0, "debt        scripts/lib/a.py:3  600 s wait limit, raise it when a drain runs longer\n")}
+        for out in ({}, clean_voice, debt_only):
             with self.subTest(out=out):
                 self.assertEqual(self.names(done_check.checks(repo("Sharing: portable\n"), run=fake(out))), set())
 
