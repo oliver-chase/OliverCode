@@ -341,10 +341,6 @@ def changes_risky(cwd: str | Path) -> bool:
     return ran.returncode != 0 or bool(risky_paths(ran.stdout.split("\0")))
 
 
-def label_names(labels) -> set[str]:
-    return {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
-
-
 def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
     """The review lane: none for a story route starts on the smallest model, which validation and the commit gates cover, else full."""
     return "none" if route(size, labels, files, priority)[0] == LADDER[0] else "full"
@@ -353,7 +349,7 @@ def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
     """(model, reason) a story starts on. Only a story labeled design takes the largest. A story labeled security, M and L take the middle. XS and S take the
     smallest unless their Files area touches a risky path, or their priority is P0, which take the middle. The reason names the rule."""
-    names = label_names(labels)
+    names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
     if "design" in names:
         return LADDER[-1], "labeled design"
     if "security" in names:
@@ -694,7 +690,7 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     no verdict twice adds 'reader_failed' with the cause. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
     with 'usage_limit', and 'reset' in epoch seconds when the message names one that can be read.
     `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records.
-    `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories, which are still read when their commits
+    `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
     change a risky path.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)

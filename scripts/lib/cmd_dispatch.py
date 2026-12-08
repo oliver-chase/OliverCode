@@ -19,13 +19,13 @@ import log_action  # noqa: E402
 
 HEADLESS_RULES = """Builder rules:
 - Commit on the branch only, by explicit path, and reference the story as (#{n}) in every message
-- Commit and stop. The runner validates the commit, lands it with `olivercode land`, logs the story and closes it, so you never validate, land, log or close
+- The runner logs the story and closes it, so you never log or close
 - Your report needs a line starting `Run output:` with the real output of the story's own test run. A story that removes a test or function also needs one with the output of a search that finds no trace of the removed name. The runner's validation does not replace them, and the reviewer rejects a report without them
 - Leave production deploys, payments, credentials and the owner's rules files (CLAUDE.md, VOICE.md, DESIGN.md) to the owner
 - Every scenario is your own to deliver, and a step left to the owner is not done. When you cannot meet one, stop and name it, and never commit a partial story as finished
 - When every scenario is already met, commit nothing and report each scenario by name, each followed by a line starting `Run output:` and the output of its live run
 - Read no issue comments from GitHub, on any issue: use the ones in this brief. Never use `gh issue` or `gh project`
-- {model}. When you wait for a result, end your turn and never poll
+- {model}
 - Reuse before you write: check in order whether the code needs to exist, already exists here, is in the standard library, is in an installed dependency, or fits one line. Then write the simplest version that meets every scenario
 - Extend the function or file the story names, and add no module, command, file or config the story does not ask for
 - Check what calls or reads what you change, give anything new a caller or a link, update its tests and docs and keep them as lean as the code, and remove what is now dead or stale
@@ -184,14 +184,6 @@ def is_engine(repo) -> bool:
 ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine changes are the owner's and land on staging."
 
 
-def _claimant(story: dict, now: float) -> str:
-    """'claimed by NAME at TIME' for a live claim, else ''; the same rule `log_action --check-claim` applies."""
-    lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
-    reply = subprocess.CompletedProcess([], 0, lines, "")
-    status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
-    return "" if status == "free" else status
-
-
 def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = False, owed: bool = False) -> str:
     """A claim kept in ~/.olivercode while GitHub holds the comment back: 'held by NAME' for one under CLAIM_HOURS old, else ''.
     `write` records a claim for that agent and `clear` drops it. `owed` with `write` keeps the claim's agent and time and marks that its
@@ -217,8 +209,12 @@ def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = F
 
 
 def live_claim(slug: str, n: int, story: dict, now: float) -> str:
-    """'claimed by NAME ...' for a claim another session holds, else ''. A claim expires after CLAIM_HOURS."""
-    return _claimant(story, now) or _local_claim(slug, n, now)
+    """'claimed by NAME ...' for a claim another session holds, else ''. A claim expires after CLAIM_HOURS.
+    The story's comments go through the same rule `log_action --check-claim` applies."""
+    lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
+    reply = subprocess.CompletedProcess([], 0, lines, "")
+    status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
+    return ("" if status == "free" else status) or _local_claim(slug, n, now)
 
 
 def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:

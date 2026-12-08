@@ -15,7 +15,7 @@ from typing import NamedTuple
 from lib import backlog_setup as _backlog_setup
 from lib import agent_loop, failure_log, gitfiles, placement, repo_gates, update_state
 from lib import repo_state as _repo_state
-from lib.cli import require_dir, take_flag
+from lib.cli import require_dir, take_flag, take_value
 from lib.cmd_repo import hand_changes, repo_visibility
 from lib.gitfiles import commit_after, commit_changes
 from lib.local_config import OC_ROOT, load_local
@@ -26,11 +26,9 @@ def command_backlog_setup(argv: list[str]) -> int:
     """`olivercode backlog-setup [DIR] [--apply [--commit --story REF]]`: see lib/backlog_setup.py and docs/SETUP.md."""
     apply, rest = take_flag(argv, "--apply")
     commit, rest = take_flag(rest, "--commit")
-    story = None
-    if "--story" in rest and rest.index("--story") + 1 < len(rest):
-        at = rest.index("--story")
-        story, rest = rest[at + 1], rest[:at] + rest[at + 2:]
-    if len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
+    bare = "--story" in rest
+    story, rest = take_value(rest, "--story")
+    if (bare and story is None) or len(rest) > 1 or (rest and rest[0].startswith("-")) or (commit and not (apply and story)):
         print("Usage: olivercode backlog-setup [DIR] [--apply [--commit --story REF]]")
         return 1
     target = Path(rest[0] if rest else ".").expanduser()
