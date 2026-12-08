@@ -58,7 +58,7 @@ def unsized_line(board: dict) -> str:
     size = next((f for f in board["fields"] if f["name"].lower() == "size"), None)
     if not size:
         return ""
-    n = sum(1 for i in board["items"] if size["id"] not in i["values"])
+    n = sum(1 for i in board["items"] if i.get("state") == "OPEN" and size["id"] not in i["values"])
     if not n:
         return ""
     return (f"{n} issue{' has' if n == 1 else 's have'} no Size yet. An issue is built only in Ready with a Size, "

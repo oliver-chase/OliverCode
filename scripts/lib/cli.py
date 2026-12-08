@@ -63,7 +63,7 @@ def newer_python() -> str | None:
 
 COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
-    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program and security labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
+    ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
     ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
     ("olivercode install [--show-allow]", "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to settings.json (backs up anything it replaces). --show-allow prints the permission rules it adds and changes nothing"),
     ("olivercode uninstall", "Remove the links and settings.json hooks install wrote, restoring what it backed up"),

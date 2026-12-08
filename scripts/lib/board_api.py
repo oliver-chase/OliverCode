@@ -78,7 +78,8 @@ class Api:
 # elsewhere (#687), and a security fix (#1641).
 LABELS = (("owner-action", "D93F0B", "Only the owner can do this: an account sign-in, a device, a purchase or a decision"),
           ("program", "5319E7", "Tracked by a fleet program on its own epic, outside this repo's audit"),
-          ("security", "B60205", "Fixes a security fault, so it builds on at least Sonnet"))
+          ("security", "B60205", "Fixes a security fault, so it builds on at least Sonnet"),
+          ("design", "1D76DB", "A design call, so it builds on the largest model"))
 
 
 def missing_labels(api: Api, slug: str) -> list[tuple[str, str, str]]:
@@ -105,7 +106,7 @@ FIELDS_QUERY = """query($p:ID!){node(id:$p){... on ProjectV2{id title number
 
 ITEMS_QUERY = """query($p:ID!,$c:String){node(id:$p){... on ProjectV2{items(first:100,after:$c){
  pageInfo{hasNextPage endCursor}
- nodes{id content{__typename ... on Issue{number title} ... on PullRequest{number title} ... on DraftIssue{title}}
+ nodes{id content{__typename ... on Issue{number title state} ... on PullRequest{number title} ... on DraftIssue{title}}
  fieldValues(first:30){nodes{... on ProjectV2ItemFieldSingleSelectValue{optionId name field{... on ProjectV2FieldCommon{id name}}}}}}}}}}"""
 
 
@@ -135,7 +136,7 @@ def read_items(api: Api, project_id: str) -> list[dict]:
                 if v and v.get("field"):
                     values[v["field"]["id"]] = {"optionId": v["optionId"], "name": v["name"]}
             items.append({"id": n["id"], "number": content.get("number"), "title": content.get("title", ""),
-                          "values": values})
+                          "state": content.get("state"), "values": values})
         if not page["pageInfo"]["hasNextPage"]:
             return items
         cursor = page["pageInfo"]["endCursor"]

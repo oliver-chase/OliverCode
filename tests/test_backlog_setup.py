@@ -155,7 +155,7 @@ class FakeGitHub:
                     if f["id"] in it["values"]:
                         o = next(o for o in f["options"] if o["id"] == it["values"][f["id"]])
                         values.append({"optionId": o["id"], "name": o["name"], "field": {"id": f["id"], "name": f["name"]}})
-                nodes.append({"id": it["id"], "content": {"number": it["number"], "title": it["title"]},
+                nodes.append({"id": it["id"], "content": {"number": it["number"], "title": it["title"], "state": it.get("state", "OPEN")},
                               "fieldValues": {"nodes": values}})
             return {"node": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}
         raise KeyError(q[:60])
@@ -408,10 +408,10 @@ class TestExistingBoard(SetupCase):
     def test_apply_creates_the_owner_action_program_and_security_labels_once(self):
         self.write_inherited_config()
         self.run_setup(apply=False)
-        self.assertIn("create the labels owner-action, program, security", self.text)
+        self.assertIn("create the labels owner-action, program, security, design", self.text)
         self.assertEqual({}, self.fake.labels)
         self.run_setup(apply=True)
-        self.assertEqual({"owner-action", "program", "security"}, set(self.fake.labels))
+        self.assertEqual({"owner-action", "program", "security", "design"}, set(self.fake.labels))
         self.run_setup(apply=True)
         self.assertNotIn("create the label", self.text)
 
@@ -496,7 +496,8 @@ class TestNextSteps(SetupCase):
         self.assertNotIn("not committed yet", self.text)
 
     def test_issues_with_no_size_get_the_ready_and_size_step(self):
-        self.seed_existing_board()
+        project = self.seed_existing_board()
+        self.fake.add_item(project, "six", Status="Done")["state"] = "CLOSED"  # a closed issue with no Size is not counted
         self.run_setup()
         self.assertIn("1 issue has no Size yet", self.text)
         self.assertIn("built only in Ready with a Size", self.text)
