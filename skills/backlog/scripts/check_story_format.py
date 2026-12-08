@@ -212,12 +212,13 @@ def removes_form_problems(body):
 def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, files=False, fit=False, title="", new=False):
     """Return a list of (missing part, fix) for the body. An empty list means it is complete.
 
-    `blocker=True` requires the Blocked by line and `line_numbers=True` flags a line number; the command sets both,
-    and the library default leaves them off so intake's scan and the generated bodies are judged as they were.
+    `blocker=True` requires the Blocked by line, set by the command, bug intake and settle_stopped; `line_numbers=True`
+    flags a line number, set by the command and settle_stopped. The library default leaves both off so intake's scan and
+    the generated bodies are judged as they were.
     `files=True` requires the Files area line of a story, which dispatch needs; the command sets it.
     `root` is the repo the story changes, so a Files area entry that is a folder there is named.
     `fit=True` requires a story's Fit line, a second-opinion result on its coverage line, and a `Deletes:` line when the Fit
-    line says it replaces or reworks something; the command and bug intake set it.
+    line says it replaces or reworks something; the command, bug intake and settle_stopped set it.
     `new=True` requires a story's Repeatable and Left out lines; only the command's `--new` sets it, so a filed story is not judged.
     A story's size limits always apply, and the shrink rule reads `title` and what the story sentence asks for.
     """
@@ -262,7 +263,7 @@ def check_body(body, kind=None, blocker=False, line_numbers=False, root=None, fi
     if new and kind == "Story" and not LEFT_OUT_LINE.search(body):
         problems.append(("Left out line", "add `Left out: <what a larger version would add>, because <why it is left out>`, "
                                           "as in " + TEMPLATE))
-    p = PRIORITY.search(body + " ")
+    p = re.search(FIELDS_LINE + ".*?" + PRIORITY.pattern, body + " ", re.M | re.I)  # own line only: a quoted one never stands in
     if not p:
         problems.append(("Priority", "add `Priority: P0`, `P1` or `P2`"))
     elif p.group(1).upper() not in PRIORITIES:

@@ -64,6 +64,10 @@ class StorySize(unittest.TestCase):
         self.assertEqual([], sf.check_body(quoting))
         self.assertEqual("Story", sf.kind_of(quoting))
         self.assertEqual(["Size L is too large for a Story"], parts_of(sized("L", quoting.replace("`Size: L.", "`Size: S."))))
+        quoted = body("story-good.body").replace("Given the nightly backup job ran and exited with an error",
+                                                 "Given a body with `Priority: P9.`")
+        self.assertEqual([], sf.check_body(quoted.replace("Priority: P1.", "Priority: P2.")))
+        self.assertEqual(["Priority"], parts_of(quoted.replace("Priority: P1. ", "")))
 
     def test_xs_s_and_m_stories_pass_and_an_epic_keeps_any_size(self):
         for size in ("XS", "S", "M"):
