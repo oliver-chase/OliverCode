@@ -27,25 +27,41 @@ def _family(model: str) -> str:
     return next((f for f in (*FAMILIES, "sonnet") if f in name), name)
 
 
+STARTED_PREFIX = "background (from the session that started this one)"  # the app opens a started session's first prompt with this
+# A prompt that starts like this came from another session or the system, so the owner did not type it.
+SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
+                 "system-notification:", "<system-reminder", "<task-notification", "<side-sessions-event", "<ci-monitor-event",
+                 "[system notification", "another claude session sent a message", "<agent-message", "[subagent hand-back]",
+                 "<scheduled-task", STARTED_PREFIX)
+
+
+def from_owner(prompt: str) -> bool:
+    """True when the owner typed the prompt: it is not a message from another session, a notification or a hand-back."""
+    text = (prompt or "").lstrip().lower()
+    return bool(text) and not text.startswith(SKIP_PREFIXES) and "another claude session sent a message" not in text[:300]
+
+
+def owner_text(entry) -> str:
+    """What the owner typed in one transcript entry, or "" when a tool, a skill, the system or another session wrote it."""
+    message = entry.get("message") if isinstance(entry, dict) else None
+    if not isinstance(message, dict) or message.get("role") != "user" or entry.get("isMeta"):
+        return ""  # isMeta entries are loaded skills and injected text
+    content = message.get("content")
+    if isinstance(content, list):
+        content = [str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+    return "\n".join(t for t in ([content] if isinstance(content, str) else content or []) if from_owner(t))
+
+
 def owner_messages(transcript: str) -> list[str]:
-    """The owner's typed messages in this session, oldest first, with tool results and injected text left out."""
-    import status_hint  # loaded here: only a call that names a model reads the transcript
-    lines = []
+    """The owner's typed messages in this session, oldest first."""
+    messages = []
     with Path(transcript).open(encoding="utf-8", errors="replace") as f:
         for raw in f:
             try:
-                entry = json.loads(raw)
+                messages.append(owner_text(json.loads(raw)))
             except json.JSONDecodeError:
                 continue
-            message = entry.get("message") if isinstance(entry, dict) else None
-            if not isinstance(message, dict) or message.get("role") != "user" or entry.get("isMeta"):
-                continue  # isMeta entries are loaded skills and injected text
-            content = message.get("content")
-            if isinstance(content, str):
-                lines.append(content)
-            elif isinstance(content, list):
-                lines.extend(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return [line for line in lines if status_hint.from_owner(line)]
+    return [m for m in messages if m]
 
 
 def _owner_text(transcript: str) -> str:

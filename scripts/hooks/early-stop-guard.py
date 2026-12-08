@@ -20,6 +20,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model_guard import owner_text  # noqa: E402
+
 PROMISE_RE = re.compile(
     r"\b(I'?ll|I will|let me|next,? I|now I'?ll)\b[^.]{0,60}"
     r"\b(now|next|then|implement|create|write|add|run|fix|save|build|start|proceed)\b",
@@ -70,16 +73,6 @@ def _ask_text(block: dict) -> str | None:
     return None
 
 
-def _is_owner_message(obj: dict, msg: dict) -> bool:
-    """A user entry the owner wrote, which starts a new turn; a tool result does not."""
-    if obj.get("type") != "user" and msg.get("role") != "user":
-        return False
-    content = msg.get("content")
-    if isinstance(content, str):
-        return bool(content.strip())
-    return isinstance(content, list) and any(isinstance(b, dict) and b.get("type") != "tool_result" for b in content)
-
-
 def _reversed_lines(f, block: int = 1 << 16):
     """The file's lines, last first, read from the end in blocks."""
     f.seek(0, os.SEEK_END)
@@ -112,7 +105,7 @@ def _current_turn(transcript_path: Path) -> list[dict] | None:
                     continue
                 if not isinstance(obj, dict):
                     continue
-                if _is_owner_message(obj, obj.get("message", obj)):
+                if owner_text(obj):
                     break
                 turn.append(obj)
     except OSError:

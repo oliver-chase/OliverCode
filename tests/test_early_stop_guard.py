@@ -107,6 +107,10 @@ class EarlyStopGuard(unittest.TestCase):
     def test_a_question_from_an_earlier_turn_does_not_count(self):
         self.assertTrue(self.blocks(user("a"), tool(WRAP_UP, {"recap": "r", "ask": "Go?"}), result(), text("Asked."),
                                     user("yes"), text("I'll implement the fix now.")))
+        # A notification or injected entry is not the owner's reply, so the question before it still ends the turn.
+        for between in (user("<task-notification>done</task-notification>"), {**user("skill text"), "isMeta": True}):
+            self.assertFalse(self.blocks(user("a"), tool(WRAP_UP, {"recap": "r", "ask": "Go?"}), result(), text("Asked."),
+                                         between, text("I'll implement the fix now.")), between)
 
     def test_a_promise_before_the_last_sentence_does_not_block(self):
         closing = "I fixed it. I'll mention the hook now runs on every commit. The tests pass."

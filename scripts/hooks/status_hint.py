@@ -20,22 +20,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import cmd_owner, cmd_status, failure_log, gh_budget  # noqa: E402
+from model_guard import from_owner  # noqa: E402
 
 STOPS_PER_PROMPT = 3  # each new story costs one title read, so the rest wait for the next prompt and the hook stays inside its timeout
 SPEND_SECONDS = 0.5  # the most a prompt spends reading new transcript lines for the day's spend, so the check adds under a second (#1815)
-STARTED_PREFIX = "background (from the session that started this one)"  # the app opens a started session's first prompt with this
-# A prompt that starts like this came from another session or the system, so the owner did not type it.
-SKIP_PREFIXES = ("<cross-session-message", "[cross-session-message", "<system-notification", "[system-notification",
-                 "system-notification:", "<system-reminder", "<task-notification", "<side-sessions-event", "<ci-monitor-event",
-                 "[system notification", "another claude session sent a message", "<agent-message", "[subagent hand-back]",
-                 "<scheduled-task", STARTED_PREFIX)
-
-
-def from_owner(prompt: str) -> bool:
-    """True when the owner typed the prompt: it is not a message from another session, a notification or a hand-back."""
-    text = (prompt or "").lstrip().lower()
-    return bool(text) and not text.startswith(SKIP_PREFIXES) and "another claude session sent a message" not in text[:300]
 
 
 def interactive_session(data: dict) -> str:
