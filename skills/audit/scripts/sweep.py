@@ -19,6 +19,7 @@ Kinds:
     edge         a comparison or timedelta cutoff in a non-test script that no test of its module names by value or constant (not gated)
     pinned-literal  a test string equal to a constant of a module the test imports (not gated)
     stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with (not gated)
+    repeat-call, raw-subprocess, fixed-branch, direct-config-read, example-drift, absent-text, untested-refusal  see sweep_rows.py (not gated)
     debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
@@ -38,6 +39,7 @@ from pathlib import Path
 
 from _fleet import accepted, git, is_test, quoted, read, tracked as git_tracked
 from cut_measure import alike, functions
+import sweep_rows
 
 CODE = {".py", ".sh", ".js", ".ts"}
 TEXT = CODE | {".md", ".json", ".yml", ".yaml", ".toml", ".html", ""}
@@ -332,7 +334,7 @@ def gate_rows(repo, files):
     keep, new, at_head = accepted(repo), [], None
     for kind, where, detail in sweep(repo, similar=False):
         rel = where.rsplit(":", 1)[0]
-        if kind in ("debt", "edge", "pinned-literal", "stale-name", "misplaced-test", "unused-import") or rel not in files or (kind, where) in keep or (kind, rel) in keep:
+        if kind in ("debt", "edge", "pinned-literal", "stale-name", "misplaced-test", "unused-import", *sweep_rows.KINDS) or rel not in files or (kind, where) in keep or (kind, rel) in keep:
             continue
         head = git(repo, "show", f"HEAD:{rel}")  # "" when the file is new
         name = detail.split()[0]
@@ -394,7 +396,7 @@ def sweep(repo, similar=True):
                 rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
     copies = near_copies(repo, files, set(), changed=False) if similar else []  # all pairs: the gate runs its own on the commit's functions
     return (rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files) + stale_rows(repo, files, text)
-            + copies + layout_rows(text, files))
+            + copies + layout_rows(text, files) + sweep_rows.rows(files, text))
 
 
 def show(kind, where, detail):

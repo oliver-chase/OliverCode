@@ -11,6 +11,7 @@ Owner answer, 1 December: keep all four features (usage report, heads down runs,
 Accepted: oversized skills/audit/scripts/findings.py:1 - kept as one ledger module; splitting it is out of scope
 Accepted: oversized skills/audit/scripts/sweep.py:1 - one sweep whose kinds share one pass over the tracked files; splitting it is a story of its own
 Accepted: one-caller skills/audit/scripts/sweep.py - _can_fail, test_rows, _sites, _passes, call_rows, head_rows, moved_from and near_copies are named steps of one sweep and its gate, kept apart so no function grows past reading
+Accepted: one-caller skills/audit/scripts/sweep_rows.py - _helpers, _calls_helper, call_shape_rows, config_rows and weak_test_rows are named steps of one rows call, kept apart so no function grows past reading
 Accepted: one-caller scripts/lib/placement_gate.py - scratch_violation sits beside violation and repo_create_violation, the library half of its guard, tested on its own
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading
