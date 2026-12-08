@@ -246,10 +246,11 @@ class DrainCase(Patched):
                 self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
                 self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
 
-    def test_a_refused_landing_comments_its_refusal_and_promises_no_retry(self):  # #1539
+    def test_a_rebase_conflict_is_rebuilt_once_then_comments_its_refusal(self):  # #1539, #2448
         io = FakeIo([issue(1)])
         io.land = lambda wt, n: io.saved.add(n) or (False, f"{drain_io.REFUSED} rebase-conflict")
         self.run_drain(io)
+        self.assertEqual([1, 1], io.started)
         self.assertEqual(([(1, f"Drain blocked: Landing failed: {drain_io.REFUSED} rebase-conflict")], [1]), (io.comments, io.kept))
         self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 

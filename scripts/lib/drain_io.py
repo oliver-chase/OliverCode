@@ -638,7 +638,7 @@ class Io:
                     pass
             if word == "validate-failed" and text:
                 self.blame(agent_loop.gate_tail(text), n)
-            if word in ("weakened-test", "rebase-conflict"):  # a retry meets the same refusal; every other result goes back to Ready
+            if word in ("weakened-test", "rebase-conflict"):  # after its one fix round the story waits in Backlog; every other result goes back to Ready
                 self.saved.add(n)
                 gate = [line for line in text.splitlines() if word == "weakened-test" and line.startswith("Refused:")]
                 quote = "\n".join(gate) or agent_loop.gate_tail(text) or out.stdout.strip()
