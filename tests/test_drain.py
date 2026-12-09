@@ -166,20 +166,13 @@ class DrainCase(Patched):
 
     def test_committed_stories_stack_validate_once_and_land_together(self):  # #1317
         io = FakeIo([issue(1), issue(2), issue(3)], cap=3)
-        real_land = io.land
-        def land(wt, n):
-            for _ in range(200):  # the first land holds the queue until the other builders have started and committed
-                if len(io.started) == 3:
-                    break
-                time.sleep(0.01)
-            time.sleep(0.1)
-            return real_land(wt, n)
-        io.land = land
         _, _, st = self.run_drain(io)
         self.assertEqual([1, 2, 3], sorted(st["closed"]))
         self.assertTrue(io.stacked)  # a batch of two or more stacked, and a lone story never does
         self.assertTrue(all(len(batch) >= 2 for batch in io.stacked))
         self.assertLessEqual(len(io.stacked), 2)  # one validation per batch
+        self.assertEqual(1, len(io.stacked))  # #2587: the first commit waits for the builders still running, so all three share one validation
+        self.assertEqual(3, len(io.stacked[0]))
         self.assertEqual(len(io.moved), 3)
 
     def test_a_committed_story_is_landed_when_github_cannot_be_read_after_it_commits(self):  # #1317

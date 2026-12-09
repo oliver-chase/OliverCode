@@ -31,6 +31,7 @@ FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder be
 RECHECK = 240  # seconds between picks while stories build or land, so a newly Ready story is claimed within five minutes
 EPIC = re.compile(intake.FIELDS_LINE + r".*?Work type:\s*epic", re.IGNORECASE | re.MULTILINE)  # the fields line only: a scenario may quote an epic's fields
 OPEN_SHOWN = 10  # the open stories the drain lists, highest priority first
+BATCH_HOLD = 180  # seconds a committed story waits for the builders still running, so their stories validate together
 HEARTBEAT = 1800  # seconds without a notification before the drain says it is still running
 NO_AREA = "it names no Files area"
 LARGE = ("L", "XL")  # the text Sizes one builder cannot take
@@ -199,6 +200,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     reasons = state["why"]  # story number -> that reason in words, which the run-end row keeps
     stopped = False
     hold_waited = False
+    hold_end = 0.0  # when the oldest waiting story's batch hold ends
     checked, base_red, told = (None, 0), "", ""  # closed and base-held counts at the last base check, its failing line, the red lines last said
     low = ""  # the free space at the last pick, when a nearly full disk held it back
     state.setdefault("head", io.code_head())  # the code this run started on
@@ -226,7 +228,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         return bool(at_cap(state, say) or ended or state.get("moved") or state.get("gone"))
 
     def enqueue(issue: dict, worktree: Path) -> None:
+        nonlocal hold_end
         committed[issue["number"]] = issue
+        if not waiting:
+            hold_end = time.monotonic() + BATCH_HOLD
         waiting.append((issue, worktree))
 
     def retry(issue: dict, brief: str) -> bool:
@@ -269,9 +274,13 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if status != "waits":  # a landed story that waits on the limit keeps its claim until its close
                 attempt(lambda: io.release(n))
 
+    def holding() -> bool:
+        """True while a builder that has not committed still runs and the oldest waiting story is under BATCH_HOLD old."""
+        return bool(waiting) and time.monotonic() < hold_end and any(i["number"] not in committed for i in running.values())
+
     def start_batch() -> None:
-        """Hand every committed story that waits to the queue, when no batch is in flight."""
-        if waiting and not landing:
+        """Hand every committed story that waits to the queue, when no batch is in flight and no hold is open."""
+        if waiting and not landing and not holding():
             batch = [waiting.popleft() for _ in range(len(waiting))]
             landing[lander.submit(land_batch, io, batch, say)] = batch
 
@@ -280,6 +289,8 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         nonlocal due
         now, gap_over = time.monotonic(), io.last_start + START_GAP
         end = min(due, gap_over) if gap_over > now else due
+        if holding():
+            end = min(end, hold_end)
         done, _ = wait([*running, *landing], timeout=max(0.0, end - now), return_when=FIRST_COMPLETED)
         io.reread = time.monotonic() >= due  # a deadline, so builders that finish often never put the live read off
         if io.reread:
