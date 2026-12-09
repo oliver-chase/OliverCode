@@ -18,24 +18,14 @@ Accepted: one-caller scripts/lib/placement_gate.py - scratch_violation sits besi
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and similar_rows are named steps of cut_measure's main, each with its own docstring and a direct test in test_cut_measure.py, kept apart so main reads as a list of rows
-Accepted: one-caller scripts/lib/slowdowns.py:74 - figure_series is the run-log comparison that bug_speed's slowdowns reads, moved whole from cmd_status with its rows (#2439)
-Accepted: one-caller scripts/lib/slowdowns.py:130 - task_series is the scheduled-task comparison that bug_speed's task_slowdowns reads, moved whole from cmd_status (#2439)
 Accepted: one-caller scripts/lib/bug_speed.py:58 - validation_budget is the one budget every reader calls; it had one caller, slow_validation, before the split too, and the split changed its file (#2432)
 Accepted: oversized scripts/lib/health_checks.py:1 - extends health_checks with the errorEpic check; each check is a named step of the health command with its own docstring, kept in one module (#2570)
-Accepted: one-caller scripts/lib/health_checks.py:302 - _check_error_epic is a named step of command_health, with its own docstring, kept apart so command_health does not grow past reading (#2570)
 
 ## The cmd_drain split (#2434)
 
 These rows were already at HEAD in scripts/lib/cmd_drain.py and tests/test_drain.py. The split moved them to new files, so the gate reads them as new.
 Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and stays whole; splitting Io is a story of its own
-Accepted: unpassed-param scripts/lib/drain_story.py:151 - cmd_drain passes queue through pool.submit(work_story, io, issue, state, enqueue), which the sweep does not follow
-Accepted: one-caller scripts/lib/drain_story.py:199 - policy_stopped is a named step of _work_story with its own docstring
 Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_gap are named steps of file_gaps, each with its own docstring, kept apart so file_gaps does not grow past reading
-Accepted: no-assert tests/test_drain_io.py:806 - it asserts through left_as_it_was, which the sweep does not follow
-Accepted: no-assert tests/test_drain_io.py:820 - it asserts through left_as_it_was, which the sweep does not follow
-Accepted: no-assert tests/test_drain_io.py:827 - it asserts through conflicts, which the sweep does not follow
-Accepted: one-caller scripts/lib/intake.py:353 - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
-Accepted: one-caller scripts/lib/intake.py:360 - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading (#2432)
 
 ## The 8 Dec pre-promotion audit (#2455, #2499)
 
@@ -53,11 +43,8 @@ Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stab
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
 
 Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)
-Accepted: one-caller scripts/lib/health_checks.py:313 - _canary_landing is the canary moved out of _check_install_settings, which the function limit would otherwise refuse
 Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is the Maintainer section of the health run, kept apart so it reads one canary result
 Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
-
-Accepted: one-caller scripts/lib/cli.py:146 - take_value has a second caller in scripts/olivercode, a launcher the sweep does not read; this story only re-wrapped the drain row above it (#2610)
 
 Accepted: one-caller scripts/lib/agent_loop.py:179 - _tune is the step that grows or drops the validation level, kept out of turn so its clock and load are tested without a held lock (#2581)
 Accepted: one-caller scripts/lib/health_checks.py:346 - _advise_validation_turns is the validation-limit advice, kept out of _check_health_settings so its run log, load and GitHub readings are tested on their own (#2581)
