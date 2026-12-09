@@ -15,7 +15,7 @@ running time, and again every HANG_SECONDS; it is left running.
 
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
 modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the larger of the processes other validations
-hold and the one-minute load rounded down, which takes at most half the cores (read once, when the run starts; #2420, #2433), and bounded by the available memory in whole GB
+hold and the one-minute load rounded down (read once, when the run starts; #2420, #2576), and bounded by the available memory in whole GB
 divided by PROCESS_GB, the measured peak of one test process with its children (#1697), never under 2 on more than one core, and a
 memory read that fails leaves the core count. Each running unit holds a locked
 file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
@@ -161,15 +161,14 @@ def busy_cores() -> int:
 
 def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
     """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
-    cores the load takes (now, when None), whichever is more, since other validations' processes are part of the load. The load takes
-    at most half the cores, so a busy machine still runs half of them (#2433). That is bounded by the available memory in GB (`read`,
+    cores the load takes (now, when None), whichever is more, since other validations' processes are part of the load (#2576). That is bounded by the available memory in GB (`read`,
     else available_gb) divided by PROCESS_GB, at least 1. With no others, at least 2 on more than one core."""
     if asked():
         return asked()
     cores = os.cpu_count() or 4
     free = (read or available_gb)()
     load = busy_cores() if busy is None else busy
-    cap = cores - max(others, min(load, cores - cores // 2))  # the cores, never the memory reading
+    cap = cores - max(others, load)  # the cores, never the memory reading
     bound = cap if free is None else min(cap, int(free // PROCESS_GB))
     return max(1, bound) if others else max(bound, min(2, cores))
 

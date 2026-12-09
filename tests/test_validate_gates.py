@@ -101,9 +101,9 @@ class ParallelGates(unittest.TestCase):
         self.assertIn("never started", err)
         self.assertIn("stalled gate 'later'", out)
 
-    def test_the_gate_cap_defaults_to_the_core_count(self):
-        for env, want in (("", 8), ("0.5", 1), ("3", 3)):  # a cap under one still runs one gate
-            with self.subTest(env=env), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env}), mock.patch("os.cpu_count", return_value=8):
+    def test_the_gate_cap_defaults_to_the_free_cores(self):
+        for env, load, want in (("", 0.3, 8), ("", 0.9, 8), ("", 5.7, 2), ("", 19.0, 1), ("0.5", 0.0, 1), ("3", 19.0, 3)):  # a cap under one runs one gate
+            with self.subTest(env=env, load=load), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env}), mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", return_value=(load, 0, 0)):
                 self.assertEqual(want, validate_gates.default_max_gates())
 
     def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
@@ -271,11 +271,11 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertEqual(8, smoke_runner.jobs())
         with mock.patch("os.getloadavg", return_value=(0.9, 0, 0)):  # under 1 takes no core
             self.assertEqual(8, smoke_runner.jobs())
-        with mock.patch("os.getloadavg", return_value=(6.0, 0, 0)):  # 8 cores less the 6 the load takes, but never under half
-            self.assertEqual(4, smoke_runner.jobs())
-            self.assertIn("Test processes at once: 4, set by the one-minute load", self.run_two_modules())
-        with mock.patch("os.getloadavg", return_value=(75.0, 0, 0)):  # a load of 75 still leaves half the cores (#2433)
-            self.assertEqual(4, smoke_runner.jobs())
+        with mock.patch("os.getloadavg", return_value=(5.0, 0, 0)):  # 8 cores less the 5 the load takes
+            self.assertEqual(3, smoke_runner.jobs())
+            self.assertIn("Test processes at once: 3, set by the one-minute load", self.run_two_modules())
+        with mock.patch("os.getloadavg", return_value=(45.0, 0, 0)):  # a load past the cores leaves the floor of 2 (#2576)
+            self.assertEqual(2, smoke_runner.jobs())
 
     def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
         rows = (  # GB available, cores, GB a process takes, other runs' slots, the count

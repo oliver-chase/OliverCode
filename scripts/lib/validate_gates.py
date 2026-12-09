@@ -5,7 +5,7 @@ hold the run to a time budget (#757, #776).
     validate_gates.py NAME=COMMAND...
 
 Each argument is a gate: a name, then `=`, then a shell command. Up to OLIVERCODE_VALIDATE_GATES gates run at once (default: the
-core count), each writing to its own file, and the rest start as running gates finish. A line goes to stderr the moment a gate
+cores the one-minute load leaves free when the run starts, at least 1; #2576), each writing to its own file, and the rest start as running gates finish. A line goes to stderr the moment a gate
 starts and the moment it finishes, with its elapsed seconds, so a slow run shows its step at once. At the end the output is
 replayed in the order the gates were given, so the log reads as if they had run one after another. The exit code is the first
 failing gate's exit code (any failing gate fails the run), and 0 when every gate passes.
@@ -63,8 +63,8 @@ def default_timeout() -> float:
 
 
 def default_max_gates() -> int:
-    """How many gates run at once: OLIVERCODE_VALIDATE_GATES, or the core count."""
-    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES", os.cpu_count() or 1)))
+    """How many gates run at once: OLIVERCODE_VALIDATE_GATES, or the cores less the one-minute load, rounded down, at least 1; a load under 1 takes none."""
+    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES", (os.cpu_count() or 1) - (_load() if _load() >= 1 else 0))))
 
 
 def _kill(proc: subprocess.Popen) -> None:
