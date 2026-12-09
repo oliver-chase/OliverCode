@@ -365,8 +365,10 @@ def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
 
 
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
-    """(model, reason) a story starts on. Only a story labeled design takes the largest. A story labeled security, M and L take the middle. XS and S take the
-    smallest unless their Files area touches a risky path, or their priority is P0, which take the middle. The reason names the rule."""
+    """(model, reason) a story starts on. Only a story labeled design takes the largest. A story
+    labeled security, M and L take the middle. XS and S take the smallest unless their Files area
+    touches a risky path, which takes the middle. Priority never changes the route. The reason
+    names the rule."""
     names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
     if "design" in names:
         return LADDER[-1], "labeled design"
@@ -376,9 +378,7 @@ def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]
         return LADDER[1], f"size {size}"
     if risky := risky_paths(files):
         return LADDER[1], f"its Files area touches {', '.join(risky)}"
-    if priority == "P0":
-        return LADDER[1], "priority P0"
-    return LADDER[0], f"size {size} with no risky path or P0 priority"
+    return LADDER[0], f"size {size} with no risky path"
 
 
 def escalate(model_name: str, failures: int) -> str:

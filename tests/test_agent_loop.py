@@ -861,26 +861,31 @@ class TestLoop(unittest.TestCase):
     def test_the_model_follows_the_size_and_only_a_design_label_takes_the_largest(self):
         cases = (
             # size, labels, files, priority, model, reason
-            ("XS", (), ("docs/RULES.md", "tests/test_cmd_status.py", "scripts/lib/cmd_status.py"), "P2", "haiku", "size XS with no risky path or P0 priority"),
-            ("S", (), (), "", "haiku", "size S with no risky path or P0 priority"),
+            ("XS", (), ("docs/RULES.md", "tests/test_cmd_status.py",
+                        "scripts/lib/cmd_status.py"), "P2",
+             "haiku", "size XS with no risky path"),
+            ("S", (), (), "", "haiku", "size S with no risky path"),
             ("M", (), (), "", "sonnet", "size M"),
             ("L", (), (), "", "sonnet", "size L"),
             ("S", (), ("scripts/lib/agent_loop.py",), "", "sonnet", "its Files area touches scripts/lib/agent_loop.py"),
-            ("S", (), (), "P0", "sonnet", "priority P0"),
+            ("S", (), (), "P0", "haiku", "size S with no risky path"),
+            ("S", (), ("scripts/lib/cmd_land.py",), "P0", "sonnet",
+             "its Files area touches scripts/lib/cmd_land.py"),
             ("M", ({"name": "design"},), (), "", "opus", "labeled design"),
             ("XS", ({"name": "security"},), ("docs/RULES.md",), "P2", "sonnet", "labeled security"),
             ("S", ({"name": "security"},), ("docs/RULES.md",), "P2", "sonnet", "labeled security"),
             ("S", ({"name": "security"}, {"name": "design"}), (), "", "opus", "labeled design"),
-            ("S", ({"name": "program"},), ("docs/RULES.md",), "P2", "haiku", "size S with no risky path or P0 priority"),
+            ("S", ({"name": "program"},), ("docs/RULES.md",), "P2", "haiku",
+             "size S with no risky path"),
         )
         for size, labels, files, priority, model_name, reason in cases:
             with self.subTest(size=size, labels=labels, files=files, priority=priority):
                 self.assertEqual((model_name, reason), agent_loop.route(size, labels, files, priority))
 
-    def test_only_medium_or_larger_design_p0_or_risky_stories_get_a_fresh_reader(self):
+    def test_only_medium_or_larger_design_security_or_risky_stories_get_a_fresh_reader(self):
         self.assertEqual("none", agent_loop.review_mode("S", files=["docs/RULES.md"], priority="P2"))
         self.assertEqual("full", agent_loop.review_mode("S", files=["scripts/hooks/gh_guard.py"], priority="P2"))
-        self.assertEqual("full", agent_loop.review_mode("S", priority="P0"))
+        self.assertEqual("none", agent_loop.review_mode("S", priority="P0"))
         self.assertEqual("full", agent_loop.review_mode("M", files=["docs/RULES.md"], priority="P2"))
         for label in ("design", "security"):
             self.assertEqual("full", agent_loop.review_mode("XS", labels=[{"name": label}], priority="P2"))
