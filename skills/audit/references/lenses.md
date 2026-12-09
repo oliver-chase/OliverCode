@@ -53,6 +53,7 @@ Every claim is checked against the code, and the code wins.
 
 - **Setting no machine has on.** A settings file leaves a setting at its default and code runs only when it is set: report the setting, the lines of code and tests behind it, and the owner's question, turn it on or remove it
 - **Job that runs and changes nothing.** For each cleanup or repair step, count its logged runs and the runs that changed something. A step that ran while what it cleans kept growing is a finding: name the step, how often it ran, how often it changed something and what it left behind
+- **Mechanism that rarely fires.** For each batch, retry, skip or other step that acts only on some of what it could act on, count its firings against its chances in the run log, such as batches landed against landed stories. A share under half is a finding: name the mechanism, the times it fired, the times it could have, the share and the log counted, then recommend fixing what stops it firing or removing it, with the lines of code and tests behind it. A mechanism that fires in most of its chances gets no finding
 - **Line the log repeats.** A finding printed on most runs with the same text is a fix that does not work or a line nobody acts on: count the repeats and name which
 - **Finding printed twice.** Two commands report the same fact in one run: name both places and the one that keeps it
 - **Feature table.** A whole-target audit adds one table of its features, largest first, with lines of code, lines of tests, the last evidence of use and a keep, turn on or remove recommendation
