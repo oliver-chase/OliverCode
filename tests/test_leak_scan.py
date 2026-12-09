@@ -54,6 +54,8 @@ class TestLeakScan(unittest.TestCase):
         leak_scan.release(self.repo, dest)
         self.assertEqual(git(dest, "rev-list", "--count", "HEAD").stdout.strip(), "1")
         self.assertEqual(git(dest, "log", "-1", "--format=%an <%ae>").stdout.strip(), "OliverCode Release <" + leak_scan.NEUTRAL_AUTHOR[1] + ">")
+
+    def test_a_release_with_a_missing_destination_is_a_usage_error(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(leak_scan.main([str(self.repo), "--release"]), 2)  # a trailing --release names no destination: usage, not IndexError
 

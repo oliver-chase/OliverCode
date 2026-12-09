@@ -39,18 +39,23 @@ class TestOwnerQueue(unittest.TestCase):
             self.assertEqual(2, len(cmd_owner.items()))
             cmd_owner._append({"id": 99, "status": "done"})  # a row with no created line no longer breaks summary (#1901)
             self.assertIn("1 open, 2 added and 1 done", cmd_owner.summary())
-            first = cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k")
-            self.assertIsNone(cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k"))
-            self.assertEqual(1, sum(i.get("key") == "k" for i in cmd_owner.items()))
-            for n in range(3):  # three lines of one kind are one block, and one answer closes all of them (#2009)
-                quiet(cmd_owner.command_owner, ["add", "--session", "s3", "--step", f"maintain branches: branch {n} is behind", "--decision"])
-            self.assertIn("maintain-branches: 3 open. One answer closes them all: olivercode owner done maintain-branches", cmd_owner.summary())
-            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
-            self.assertEqual(["Backlog"] * 3, [i["answer"] for i in cmd_owner.items() if i.get("step", "").startswith("maintain branches:")])
-            self.assertEqual(1, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
-            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "1"])[0])
-            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", str(first["id"])])[0])
-            self.assertEqual("Owner queue: 0 open, 6 added and 6 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line
+            self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "1"])[0])  # closes the open command step by id
+
+    def test_a_repeated_key_is_queued_once_and_a_block_closes_on_one_answer(self):
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
+        patch.start()
+        self.addCleanup(patch.stop)
+        first = cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k")
+        self.assertIsNone(cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k"))
+        self.assertEqual(1, sum(i.get("key") == "k" for i in cmd_owner.items()))
+        for n in range(3):  # three lines of one kind are one block, and one answer closes all of them (#2009)
+            quiet(cmd_owner.command_owner, ["add", "--session", "s3", "--step", f"maintain branches: branch {n} is behind", "--decision"])
+        self.assertIn("maintain-branches: 3 open. One answer closes them all: olivercode owner done maintain-branches", cmd_owner.summary())
+        self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
+        self.assertEqual(["Backlog"] * 3, [i["answer"] for i in cmd_owner.items() if i.get("step", "").startswith("maintain branches:")])
+        self.assertEqual(1, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
+        self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", str(first["id"])])[0])
+        self.assertEqual("Owner queue: 0 open, 4 added and 4 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line
 
 
 class TestHooksOwnerLine(unittest.TestCase):
