@@ -72,6 +72,23 @@ def _test_functions(source: str) -> dict[str, tuple[int, int]] | None:
     return found
 
 
+JS_TEST = re.compile(r"""\b(?:test|it)(?:\.\w+)*\(\s*(['"`])(.*?)\1""")
+
+
+def _js_tests(source: str) -> dict[str, tuple[int, int]]:
+    """{name: (line, line)} of each node test( or it( call."""
+    lines = enumerate(source.split("\n"), 1)
+    return {m.group(2): (n, n) for n, text in lines for m in JS_TEST.finditer(text)}
+
+
+def _is_js(path: str) -> bool:
+    return path.endswith((".js", ".mjs", ".cjs", ".ts"))
+
+
+def _parser(path: str):
+    return _js_tests if _is_js(path) else _test_functions
+
+
 def _answering(name: str, old: dict, new: dict) -> tuple[list[str], list[str]]:
     return tuple([q for q in found if q == name or q.endswith(f"::{name}")] for found in (old, new))
 
@@ -80,12 +97,14 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
     """(the declared tests this commit deletes whole, {file: the base line numbers of the assertions in them}). A test is deleted whole
     when exactly one function on the base answers to its name, none in the commit does and the commit adds none of its bare name, so a test that
     stays, moves to another class or shares its name excuses nothing; `Class::name` tells two of one name apart.
-    shortcut: only Python files parse, so a declared test in another language is still refused; upgrade when a story has to remove one."""
+    A JavaScript file is read for test names only."""
     gone, excused = [], {}
     for entry in declared:
         path, _, name = entry.partition("::")
         before = gitfiles.run(wt, "show", f"{since}:{path}").stdout
-        old, new = _test_functions(before), _test_functions(gitfiles.run(wt, "show", f"HEAD:{path}").stdout)  # a deleted file reads as empty
+        parse, name = _parser(path), name.strip('"') if _is_js(path) else name
+        after = gitfiles.run(wt, "show", f"HEAD:{path}").stdout  # a deleted file reads as empty
+        old, new = parse(before), parse(after)
         if old is None or new is None:
             continue
         was, left = _answering(name, old, new)
@@ -96,9 +115,11 @@ def _removed_whole(wt: Path, since: str, declared: list[str]) -> tuple[list[str]
         gone.append(entry)
         excused.setdefault(path, set()).update(n for n in range(first, last + 1) if ASSERT.search(lines[n - 1]))
     for path in excused:  # a file deleted whole with every test named takes its helpers' assertions too (#1956)
-        old = _test_functions(gitfiles.run(wt, "show", f"{since}:{path}").stdout)
-        named = {e.partition("::")[2] for e in gone if e.startswith(f"{path}::")}
-        if not gitfiles.run(wt, "show", f"HEAD:{path}").stdout and all(any(q == n or q.endswith(f"::{n}") for n in named) for q in old or () if q.split("::")[-1].startswith("test")):
+        old = _parser(path)(gitfiles.run(wt, "show", f"{since}:{path}").stdout)
+        named = {e.partition("::")[2].strip('"') for e in gone if e.startswith(f"{path}::")}
+        every = all(any(q == n or q.endswith(f"::{n}") for n in named)
+                    for q in old or () if _is_js(path) or q.split("::")[-1].startswith("test"))
+        if not gitfiles.run(wt, "show", f"HEAD:{path}").stdout and every:
             lines = gitfiles.run(wt, "show", f"{since}:{path}").stdout.split("\n")
             excused[path] = {n for n, text in enumerate(lines, 1) if ASSERT.search(text)}
     return gone, excused

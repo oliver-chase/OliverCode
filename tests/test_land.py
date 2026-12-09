@@ -1091,6 +1091,23 @@ class TestDeclaredRemovals(Base):
         by_class = NAMED.replace("::", "::TestOther::")
         self.assertEqual([by_class], land_gate._removed_whole(self.wt, "origin/main", [by_class])[0])
 
+    def test_a_javascript_test_is_named_in_quotes_and_a_deleted_file_excuses_only_all_named(self):
+        js = "t/x.test.mjs"
+        two = 'test("a b", () => { expect(1) });\ntest("c", () => { expect(2) });\n'
+        (self.wt / "t").mkdir()
+        (self.wt / js).write_text(two)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "js (#9)")
+        git(self.wt, "push", "-q", "origin", "HEAD:main")
+        (self.wt / js).write_text('test("c", () => { expect(2) });\n')
+        git(self.wt, "commit", "-qam", "cut (#9)")
+        entry, both = f'{js}::"a b"', [f'{js}::"a b"', f'{js}::"c"']
+        removed = land_gate._removed_whole
+        self.assertEqual(([entry], {js: {1}}), removed(self.wt, "origin/main", [entry]))
+        (self.wt / js).unlink()
+        git(self.wt, "commit", "-qam", "delete (#9)")
+        self.assertEqual({1}, removed(self.wt, "origin/main", [entry])[1][js])
+        self.assertEqual({1, 2}, removed(self.wt, "origin/main", both)[1][js])
+
     def test_a_named_test_that_is_renamed_excuses_no_assertion_removed_elsewhere(self):
         self.commit(GUIDE_TESTS.replace("names_every_command", "names_commands").replace(OPENS_ASSERTS, "        pass\n"))
         self.refused(f"{GUIDE}:10 removes 2 assertion(s)")

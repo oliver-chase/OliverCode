@@ -173,9 +173,13 @@ class StorySize(unittest.TestCase):
 
     def test_the_removes_check_splits_entries_as_the_land_gate_does(self):
         line = ("**Removes tests:** `tests/test_x.py::test_a`, bare_name, (tests/test_x.py::test_b), "
-                "tests/test_x.py::Thing::test_a\nFiles area: tests/test_x.py")
+                "tests/test_x.py::Thing::test_a, "
+                "tests/x.test.mjs::\"valid times still normalize\"\n"
+                "Files area: tests/test_x.py")
         alone = body("story-good.body").replace("Files area: skills/backlog/scripts/check_story_format.py", line)
         self.assertEqual(["bare_name"], [p.split('"')[1] for p, _ in sf.check_body(alone) if p.startswith("Removes tests entry")])
+        js = "tests/x.test.mjs::\"valid times still normalize\""
+        self.assertIn(js, intake.removed_tests(alone))
 
 
 class RepeatableLine(unittest.TestCase):
