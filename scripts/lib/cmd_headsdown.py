@@ -14,6 +14,7 @@ since the last groom, and that groom is skipped when it ran less than a day ago 
 grown by a quarter, one more groom runs. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
 reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready, and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path, with that verdict.
+After that, `main` backs up and clears the worktrees the run left (`command_clean`).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
 (`held_seconds` is None).
@@ -34,6 +35,7 @@ from functools import partial
 from pathlib import Path
 
 from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_groom, settle_stopped
+from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, unless the start names another figure
@@ -177,6 +179,13 @@ class Io:
         _to_ready(repo, numbers)
         print(f"{repo['slug']} moves {', '.join(f'#{n}' for n in numbers)} from Backlog to Ready before its first drain.")
         return numbers
+
+    def clean(self) -> None:
+        """Back up and clear the worktrees the run left. A fault in it never fails the run."""
+        try:
+            cmd_repo.command_clean(apply=True)
+        except Exception as exc:  # noqa: BLE001 -- the run has ended; the log says why
+            print(f"The worktrees were not cleared: {type(exc).__name__}: {exc}", file=sys.stderr)
 
     def goal(self, record: dict) -> dict:
         """Judge the run's stated goal as it ends. A fault in the check never fails the run, and the report says the goal is unknown."""
@@ -606,7 +615,10 @@ def main(argv: list[str], io=None) -> int:
     """The module's entry point: no argument is the run's own process, as `start` spawns it. `start` is the one entry that begins a run, with or
     without `--hours`, and `olivercode drain REPO --hours` hands its repos to it; a chat calls `start` and `follow`."""
     if not argv:
-        return run(io)
+        io = io or Io()
+        code = run(io)
+        io.clean()  # after the report, so the record and the report never wait on the cleanup
+        return code
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
         values, repos = parsed

@@ -12,6 +12,7 @@ from _support import REPO_ROOT, load_script, quiet, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cmd_drain, cmd_headsdown, cmd_owner, cmd_status, run_lock, settle_stopped  # noqa: E402
+from lib import cmd_repo  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, cost_row, run_end  # noqa: E402
 
 session = load_script("scripts/hooks/session_check.py")
@@ -172,7 +173,9 @@ class TestHeadsDownReport(HeadsDownCase):
     def test_the_end_writes_one_report_prints_its_path_and_the_next_chat_shows_it_once(self):
         io = FakeDrains()
         self.start(io)
-        code, out = quiet(cmd_headsdown.run, io)
+        with mock.patch.object(cmd_repo, "command_clean", return_value=0) as clean:
+            code, out = quiet(cmd_headsdown.main, [], io)
+        clean.assert_called_once_with(apply=True)
         path = cmd_status.report_path()
         self.assertEqual(0, code)
         self.assertEqual(cmd_headsdown.folder() / "report.md", path)
@@ -573,6 +576,10 @@ class TestHeadsDownHeld(HeadsDownCase):
         with mock.patch.object(settle_stopped, "settle", side_effect=ValueError("boom")), mock.patch.object(sys, "stderr") as err:
             self.assertEqual([], cmd_headsdown.Io().settle({"start": time.time(), "repos": []}, {"name": "r", "slug": "o/r", "path": "/repo"}, lambda: True))
         self.assertIn("boom", "".join(c.args[0] for c in err.write.call_args_list))
+        with mock.patch.object(cmd_repo, "command_clean", side_effect=OSError("disk")), \
+                mock.patch.object(sys, "stderr") as err:
+            cmd_headsdown.Io().clean()
+        self.assertIn("disk", "".join(c.args[0] for c in err.write.call_args_list))
 
 class TestHeadsDownCap(HeadsDownCase):
     def test_the_cap_ends_the_drains_now_and_starts_nothing_more(self):

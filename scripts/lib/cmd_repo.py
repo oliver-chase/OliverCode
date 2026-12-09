@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 from lib.cli import require_dir
@@ -377,10 +378,67 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
     return lines
 
 
+ABANDONED_DAYS = 3  # a story worktree idle this long, or closed, is backed up at run end
+
+
+def back_up_abandoned(apply: bool) -> list[str]:
+    """Back up each dirty or unmerged story worktree that no run lock holds and is closed or idle.
+    Without apply, say what would be saved. A worktree a builder used lately stays (held_reason)."""
+    from lib import open_issues, placement, repo_state, run_lock
+    lines, open_by_repo = [], {}
+    for wt in placement.worktrees():
+        story = placement.STORY_BRANCH.fullmatch(wt.branch or "")
+        if not story or wt.dirty is None or not (wt.dirty or not wt.merged):
+            continue
+        if placement._runs_olivercode(wt.path) or placement.held_reason(wt):
+            continue
+        n, slug = story.group(1), repo_state.origin(wt.common, timeout=30)
+        if slug and int(n) in run_lock.active(slug).get("building", []):  # the lock records ints
+            continue
+        if slug not in open_by_repo:
+            rows = open_issues.fetch(slug) if slug else None
+            open_by_repo[slug] = None if rows is None else {str(r["number"]) for r in rows}
+        closed = open_by_repo[slug] is not None and n not in open_by_repo[slug]
+        if closed or time.time() - placement._last_touched(wt) >= ABANDONED_DAYS * 86400:
+            lines.append(_back_up(wt, n) if apply else
+                         f"SAVE   {wt.path} (story #{n} closed or idle; run with --apply)")
+    return lines
+
+
+def _back_up(wt, n: str) -> str:
+    """Commit the worktree's work to backup/<name>, push it and remove the worktree.
+    A failure keeps the worktree and queues a line saying why; a success queues the branch."""
+    from lib import cmd_owner, placement
+    name, branch = wt.path.name, f"backup/{wt.path.name}"
+
+    def stays(why: str) -> str:
+        cmd_owner.add("clean", f"{wt.path} stays: {why}. Save or discard its work by hand.",
+                      key=f"backup:{name}")
+        return f"FAILED {wt.path}: {why}"
+
+    steps = [["switch", "-c", branch]]
+    if wt.dirty:
+        steps += [["add", "-A"], ["commit", "-qm", f"Back up uncommitted work of story #{n}"]]
+    for args in steps + [["push", "-q", "origin", branch]]:
+        done = gitfiles.run(wt.path, *args, timeout=120)
+        if done.returncode:
+            return stays(f"its work could not be pushed to {branch} ({done.stderr.strip()[:60]})")
+    if placement.uncommitted(wt.path) is not False:  # ignored .env files would be lost
+        return stays("it holds local files git ignores, which were not backed up")
+    done = gitfiles.run(wt.common, "worktree", "remove", str(wt.path), timeout=60)
+    if done.returncode:
+        why = done.stderr.strip()[:60]
+        return stays(f"{branch} is pushed, but removing the worktree failed ({why})")
+    cmd_owner.add("clean", f"{branch} on origin holds the work of story #{n} from {wt.path}, "
+                  "which was abandoned and removed: finish it or discard it.", key=f"backup:{name}")
+    return f"BACKED UP {wt.path} to {branch}, and removed it"
+
+
 def command_clean(apply: bool) -> int:
-    """`olivercode clean [--apply]`: remove merged, clean worktrees, rebuild the hooks of stale clean ones and say why the rest stay."""
+    """`olivercode clean [--apply]`: remove merged clean worktrees, rebuild stale hooks,
+    back up abandoned story worktrees and say why the rest stay."""
     from lib import placement
-    lines = placement.clean(apply=apply) + rebuild_stale_hooks(apply)
+    lines = placement.clean(apply=apply) + rebuild_stale_hooks(apply) + back_up_abandoned(apply)
     print("\n".join(lines) if lines else "No linked worktrees found.")
     return 1 if any(line.startswith("FAILED") for line in lines) else 0
 
