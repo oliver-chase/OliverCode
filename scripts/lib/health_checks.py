@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -288,15 +291,42 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
 
 
 def _check_install_settings() -> tuple[int, int, int]:
-    """Two INFO lines for settings that hold a drain back (#2578): an install on a branch other than main with no engineBranch, and a maxBuilders
-    pinned below the machine's default. Neither fails health, since a branch or a pin can be deliberate; each line names the setting to change."""
+    """Two INFO lines for settings that hold a drain back: an install on a branch other
+    than main with no engineBranch, and a maxBuilders pinned below the machine's default. Neither
+    fails health, since a branch or a pin can be deliberate; each line names the setting to change.
+    A maintainer then gets one canary landing check: the quick gates and a short test sample, so a
+    computer that cannot land says so in a minute. A failure is an INFO line naming the test, the
+    likely cause and the story to file, and health stays clean."""
     here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
     if here and here not in ("main", "HEAD") and not setting("engineBranch"):
         print(f"  [INFO] this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")
     saved, best = setting("maxBuilders"), min(default_builders(), 4)
     if isinstance(saved, int) and not isinstance(saved, bool) and 1 <= saved < best:
         print(f"  [INFO] maxBuilders is pinned at {saved} in olivercode.local.json and this computer's default is {best}; clearing the setting restores the default")
-    return 0, 0, 0
+    if not setting("engineBranch"):
+        return 0, 0, 0
+    validate = str(OC_ROOT / "scripts/validate.sh")
+    gates = ("bloat", "quality", "refs", "docs")
+    # shortcut: two modules that failed alone on one computer, swap in the next that does
+    sample = ("test_placement", "test_repo_name_guard")
+    runs = [(g, ["bash", validate, "--gate", g], OC_ROOT) for g in gates]
+    runs.append(("tests", [sys.executable, "-m", "unittest", "-b", *sample], OC_ROOT / "tests"))
+    for name, cmd, cwd in runs:
+        try:
+            done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            done = subprocess.CompletedProcess(cmd, 1, "", "")
+        if done.returncode:
+            text = done.stdout + done.stderr
+            failing = re.findall(r"^(?:FAIL|ERROR): (\S+ \(\S+\))", text, re.M)
+            what = ", ".join(failing) or f"the {name} gate"
+            print(f"  [INFO] this computer cannot land: {what} fails here. The likely cause "
+                  f"is a path, setting or tool that differs on this computer; "
+                  f"file a story to fix {what}")
+            return 0, 0, 1
+    print(f"  [OK] this computer can land: the {', '.join(gates)} gates "
+          f"and {', '.join(sample)} pass")
+    return 1, 0, 0
 
 
 def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:

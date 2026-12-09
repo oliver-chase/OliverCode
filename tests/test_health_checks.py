@@ -975,11 +975,26 @@ class StateLimits(unittest.TestCase):
 
 
 class InstallSettings(HealthBase):
-    def run_check(self, branch, pinned=None, engine=None, default=4):
+    def run_check(self, branch, pinned=None, engine=None, default=4, runs=None):
         saved = {"engineBranch": engine, "maxBuilders": pinned}
+        done = [subprocess.CompletedProcess([], c, stdout="", stderr=e) for c, e in runs or ()]
+        spawn = {"side_effect": done} if runs else {"return_value": mock.Mock(returncode=0)}
         with mock.patch.object(health, "setting", side_effect=saved.get), mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
-                mock.patch.object(health, "default_builders", return_value=default):
+                mock.patch.object(health, "default_builders", return_value=default), \
+                mock.patch.object(subprocess, "run", **spawn):
             return quiet(health._check_install_settings)
+
+    def test_a_maintainer_gets_one_canary_that_names_a_failing_test_and_a_user_gets_none(self):
+        ok = [(0, "")] * 5
+        result, out = self.run_check("main", engine="main", runs=ok)
+        self.assertEqual((1, 0, 0), result)
+        self.assertIn("[OK] this computer can land", out)
+        bad = (1, "FAIL: test_x (test_placement.P.test_x)")
+        result, out = self.run_check("main", engine="main", runs=ok[:4] + [bad])
+        self.assertEqual((0, 0, 1), result)
+        for text in ("[INFO]", "test_x (test_placement.P.test_x)", "file a story"):
+            self.assertIn(text, out)
+        self.assertEqual(((0, 0, 0), ""), self.run_check("main"))
 
     def test_a_non_main_install_with_no_engine_branch_is_named_and_health_stays_clean(self):
         result, out = self.run_check("staging")
@@ -996,7 +1011,7 @@ class InstallSettings(HealthBase):
     def test_main_an_engine_branch_and_an_unpinned_limit_print_nothing(self):
         for branch, pinned, engine, default in (("main", None, None, 4), ("main", 4, None, 4), ("main", 3, None, 2), ("staging", None, "staging", 4)):
             with self.subTest(branch=branch, pinned=pinned, engine=engine):
-                self.assertEqual("", self.run_check(branch, pinned, engine, default)[1])
+                self.assertNotIn("[INFO]", self.run_check(branch, pinned, engine, default)[1])
 
 
 class GitIdentity(HealthBase):
