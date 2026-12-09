@@ -75,6 +75,13 @@ def temp_dir(case, prefix="olivercode-test-", resolve=False):
     return path.resolve() if resolve else path
 
 
+def started(test, patch):
+    """Start PATCH now and stop it when TEST ends; returns what starting it returns."""
+    value = patch.start()
+    test.addCleanup(patch.stop)
+    return value
+
+
 def access(args, push=True):
     """The reply to the read of the account's push access (log_action.write_refusal, #1744), or None for any other `gh api` call."""
     if len(args) == 1 and args[0].startswith("repos/") and args[0].count("/") == 2:

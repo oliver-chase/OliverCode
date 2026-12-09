@@ -10,19 +10,15 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from _support import REPO_ROOT, temp_dir  # noqa: E402
+from _support import REPO_ROOT, started, temp_dir  # noqa: E402
 from lib import cmd_install, local_config  # noqa: E402
 
 
 class LocalConfig(unittest.TestCase):
     def setUp(self):
         self.file = temp_dir(self) / "olivercode.local.json"
-        patcher = mock.patch.object(local_config, "LOCAL_FILE", self.file)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        env = mock.patch.dict(os.environ, {}, clear=False)
-        env.start()
-        self.addCleanup(env.stop)
+        started(self, mock.patch.object(local_config, "LOCAL_FILE", self.file))
+        started(self, mock.patch.dict(os.environ, {}, clear=False))
         for key in ("OLIVERCODE_SKILLS_ROOT", "OLIVERCODE_LOCAL_CONFIG"):
             os.environ.pop(key, None)
 
@@ -103,9 +99,7 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.fleet = self.root / "repos"
         self.fleet.mkdir()
         self.home = self.root / "home"
-        patcher = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.file), "OLIVERCODE_HOME": str(self.home)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.file), "OLIVERCODE_HOME": str(self.home)}))
 
     def write(self, data):
         self.file.write_text(json.dumps(data))
@@ -161,9 +155,7 @@ class ConvergeLocalConfig(unittest.TestCase):
 class VoiceFile(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self)
-        patcher = mock.patch.object(local_config, "LOCAL_FILE", self.home / "olivercode.local.json")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        started(self, mock.patch.object(local_config, "LOCAL_FILE", self.home / "olivercode.local.json"))
 
     def test_default_is_the_shipped_voice_and_an_owner_file_wins(self):
         with mock.patch.dict(os.environ, {"OLIVERCODE_VOICE_FILE": ""}):

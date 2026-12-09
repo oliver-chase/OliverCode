@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from _maintain_case import Base
-from _support import quiet
+from _support import quiet, started
 from lib import cmd_owner, maintain, outsiders
 from log_action import gh_budget  # the module the one gh runner reads its hold from
 
@@ -34,9 +34,7 @@ class TestOutsideWarnings(Base):
         super().setUp()
         self.issues, self.comments, self.visibility, self.limit = [], [], "public", {}
         self.failing, self.calls = (), []
-        gh = mock.patch.object(outsiders.subprocess, "run", side_effect=self.gh)
-        gh.start()
-        self.addCleanup(gh.stop)
+        started(self, mock.patch.object(outsiders.subprocess, "run", side_effect=self.gh))
 
     def gh(self, args, **_):
         self.calls.append(args)

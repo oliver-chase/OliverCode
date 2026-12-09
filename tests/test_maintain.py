@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from _maintain_case import Base
-from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, temp_dir, tree_bytes
+from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_earlier_runner, started, temp_dir, tree_bytes
 from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
@@ -25,13 +25,6 @@ def committed_repo(path):
     (repo / "a.txt").write_text("a")
     git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
     return repo
-
-
-def started(test, patch):
-    """Start PATCH now and stop it when TEST ends; returns what starting it returns."""
-    value = patch.start()
-    test.addCleanup(patch.stop)
-    return value
 
 
 class TestEpicsAndJobPython(Base):

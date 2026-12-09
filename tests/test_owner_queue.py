@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from _support import REPO_ROOT, quiet, temp_dir  # noqa: E402
+from _support import REPO_ROOT, quiet, started, temp_dir  # noqa: E402
 from _headsdown_case import FakeDrains, HeadsDownCase, ask, answer  # noqa: E402  the fake heads down run and the questions it queues
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -42,10 +42,8 @@ class TestOwnerQueue(unittest.TestCase):
             self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "1"])[0])  # closes the open command step by id
 
     def test_a_repeated_key_is_queued_once_and_a_block_closes_on_one_answer(self):
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patch.start()
-        self.addCleanup(patch.stop)
-        first = cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k")
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        first =cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k")
         self.assertIsNone(cmd_owner.add("s1", "Allow it", "ls", "denied", extra={"resolve": {}}, key="k"))
         self.assertEqual(1, sum(i.get("key") == "k" for i in cmd_owner.items()))
         for n in range(3):  # three lines of one kind are one block, and one answer closes all of them (#2009)
@@ -63,9 +61,7 @@ class TestHooksOwnerLine(unittest.TestCase):
 
     def setUp(self):
         self.home = temp_dir(self)
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)})
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.cfg = mock.Mock(root=temp_dir(self))
 
     def run_daily(self, problems):
@@ -116,9 +112,7 @@ class TestHooksOwnerLine(unittest.TestCase):
 
 class TestPreparedOwnerSteps(unittest.TestCase):
     def setUp(self):
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))})
-        patch.start()
-        self.addCleanup(patch.stop)
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
 
     def run_cmd(self, *argv):
         buf = io.StringIO()
