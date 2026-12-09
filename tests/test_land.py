@@ -292,6 +292,19 @@ class TestLand(Base):
         self.assertFalse(cmd_land.link_venv(main, own))
         self.assertFalse((own / "node_modules").is_symlink())
 
+    def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
+        main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
+        (main / "sdr" / "node_modules").mkdir(parents=True)
+        (wt / "sdr").mkdir(); (wt / "sdr" / "package.json").write_text("{}")
+        (wt / "other").mkdir(); (main / "other" / "node_modules").mkdir(parents=True)  # no package.json there, so it stays unlinked
+        (main / "own" / "node_modules").mkdir(parents=True)  # a folder the worktree already has its own node_modules in is left alone
+        (wt / "own" / "node_modules").mkdir(parents=True); (wt / "own" / "package.json").write_text("{}")
+        self.assertTrue(cmd_land.link_venv(main, wt))
+        self.assertTrue((wt / "sdr" / "node_modules").is_symlink())
+        self.assertFalse((wt / "own" / "node_modules").is_symlink())
+        self.assertFalse((wt / "other" / "node_modules").exists())
+        self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
+
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
         self.assertFalse(cmd_land.link_venv(self.main, self.wt))
         self.assertFalse((self.wt / ".venv").exists())
