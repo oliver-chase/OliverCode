@@ -18,6 +18,10 @@ A generated report or cache is ignored and never tracked. Downstream repos inher
 - The hooks are written in `core/hooks/` and built into `core/templates/project/`, untracked, by `scripts/build-hooks.py`, which every command that reads them runs first. `.githooks/` links to the built files. Edit the gate files and never a built hook
 - Validation is `bash scripts/validate.sh` from the repo root, which wraps `.githooks/pre-commit` and the tests in `tests/`. Downstream repos name their own validation command in their `CLAUDE.md`
 
+## Lean code baseline
+
+One lean code baseline, in `docs/LIMITS.json`, measures every repo the audit reads: comments and docstrings at 3 lines in 100, no story or issue number in code, lines at 100 characters, functions at 40 lines, files at 400 lines, no more test lines than code lines, and no markdown document over 10 KB. `python3 $OC/skills/audit/scripts/cut_measure.py --style REPO` prints one row per measure with its figure, its limit and the files that break it. A repo built before the baseline has its breaches filed as rewrite stories of one or two files each, sized XS or S, whose scenarios require every existing test to keep passing and every used feature to stay (`skills/audit/references/cut.md`).
+
 ## Execution
 
 Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec.

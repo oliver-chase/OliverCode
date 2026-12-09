@@ -5,6 +5,7 @@ Usage:
     cut_measure.py [repo]
     cut_measure.py --map [repo]           # adds `module` rows: file, test lines, code lines, ratio (runs every test)
     cut_measure.py --similar [repo]       # adds `similar` rows: function pairs in one Python file that are 70% or more alike
+    cut_measure.py --style [repo]         # adds `style` rows: the repo against the lean code baseline in docs/LIMITS.json
     cut_measure.py --trace OUT [repo] -- ARGS...   # runs `olivercode ARGS` and its child Python processes under sys.monitoring, writes OUT (any path the caller gives, e.g. in the audit report folder)
 Prints tab-separated rows:
     test     file, lines, tests, repeated, text_only, doc_reading, longest
@@ -13,12 +14,16 @@ Prints tab-separated rows:
 repeated: lines of 25+ characters used again after their first use. text_only: tests whose only calls are self.assert* checks
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
 module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
+style    measure, figure, limit, files that break it -- comment share, story numbers in code, line width, function length,
+         file length and test share (against docs/LIMITS.json), each over every tracked Python file, then markdown bytes
+         (over every tracked .md file).
 OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
 Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 """
 
 import ast
 import collections, difflib, itertools
+import json
 import os
 import re
 import subprocess
@@ -32,6 +37,8 @@ from overlap import coverage_map
 WINDOW, BURST, MIN_LINE, SIMILAR = 14 * 86400, 10, 25, 0.7
 KEPT = ("install", "uninstall", "watch", "guide", "telemetry")
 CODE_DIRS = ("scripts/lib", "scripts/hooks")
+LIMITS_FILE = "docs/LIMITS.json"
+STORY_NUMBER = re.compile(r"#\d{2,6}")
 
 
 HOOK = """import atexit, os, sys
@@ -104,6 +111,88 @@ def functions(source):
     return [(f"{n.name}:{n.lineno}", [re.sub(r"\d+", "N", re.sub(r"\"[^\"]*\"|'[^']*'", "S", l.strip())) for l in source.splitlines()[n.lineno:n.end_lineno] if l.strip()]) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
 
+def comment_lines(source):
+    """Comment and docstring line count in one Python file's text: lines starting with # plus the lines of every
+    module, class and function docstring; 0 when it does not parse."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return 0
+    doc = sum(n.body[0].end_lineno - n.body[0].lineno + 1 for n in ast.walk(tree)
+              if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(n))
+    return doc + sum(1 for l in source.splitlines() if l.strip().startswith("#"))
+
+
+def function_lengths(source):
+    """Line count (end - start + 1) of every function in a Python file's text; [] when it does not parse."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    return [n.end_lineno - n.lineno + 1 for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def style_limits(repo):
+    """The lean code baseline in docs/LIMITS.json, or {} when it is missing, unreadable or not an object."""
+    text = read(repo, LIMITS_FILE)
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def style_rows(repo):
+    """(measure, figure, limit, files that break it) against docs/LIMITS.json: comment share, story numbers in code,
+    line width, function length and file length over every tracked Python file, then test share (test lines against
+    the same-named source file's) and markdown bytes over every tracked .md file."""
+    limits = style_limits(repo)
+    py = sorted(f for f in tracked(repo) if f.endswith(".py"))
+    source = {f: read(repo, f) for f in py}
+    lines = {f: s.splitlines() for f, s in source.items()}
+    total_lines = sum(len(l) for l in lines.values()) or 1
+
+    comment = {f: comment_lines(s) for f, s in source.items()}
+    comment_limit = limits.get("commentShare", 1)
+    over_comment = sorted(f for f in py if lines[f] and comment[f] / len(lines[f]) > comment_limit)
+    comment_row = ("comment share", f"{round(100 * sum(comment.values()) / total_lines, 1)}%", f"{comment_limit:.0%}", over_comment)
+
+    numbers = {f: len(STORY_NUMBER.findall(s)) for f, s in source.items()}
+    number_limit = limits.get("storyNumbers", 0)
+    number_row = ("story numbers in code", sum(numbers.values()), number_limit, sorted(f for f, n in numbers.items() if n > number_limit))
+
+    width = limits.get("lineWidth", 100)
+    wide = {f: sum(1 for l in lines[f] if len(l) > width) for f in py}
+    width_row = ("line width", sum(wide.values()), width, sorted(f for f, n in wide.items() if n))
+
+    flen = limits.get("functionLines", 40)
+    long_funcs = {f: sum(1 for n in function_lengths(source[f]) if n > flen) for f in py}
+    func_row = ("function length", sum(long_funcs.values()), flen, sorted(f for f, n in long_funcs.items() if n))
+
+    file_limit = limits.get("fileLines", 400)
+    over_files = sorted(f for f in py if len(lines[f]) > file_limit)
+    file_row = ("file length", f"{len(over_files)}/{len(py)}", file_limit, over_files)
+
+    share_limit = limits.get("testShare", 1)
+    by_base = {}  # basename -> the first tracked file of it, so test_X.py pairs with X.py whatever folder each lives in
+    for f in py:
+        by_base.setdefault(f.rsplit("/", 1)[-1], f)
+    pairs = [(f, by_base[f.rsplit('/', 1)[-1][5:]]) for f in py
+             if f.rsplit("/", 1)[-1].startswith("test_") and f.rsplit("/", 1)[-1][5:] in by_base]
+    test_total, code_total = sum(len(lines[t]) for t, c in pairs) or 0, sum(len(lines[c]) for t, c in pairs) or 1
+    over_tests = sorted(t for t, c in pairs if lines[c] and len(lines[t]) / len(lines[c]) > share_limit)
+    test_row = ("test share", f"{round(100 * test_total / code_total, 1)}%", f"{share_limit:.0%}", over_tests)
+
+    md = {f: len(read(repo, f).encode("utf-8")) for f in tracked(repo) if f.endswith(".md")}
+    doc_limit = limits.get("docBytes", 10240)
+    over_docs = sorted(f for f, n in md.items() if n > doc_limit)
+    doc_row = ("markdown bytes", f"{sum(md.values()) // 1024}KB", f"{doc_limit // 1024}KB", over_docs)
+
+    return [comment_row, number_row, width_row, func_row, file_row, test_row, doc_row]
+
+
 def alike(x, y):
     """(percent alike, lines that differ, lines a merge saves) of two normalised bodies when they are 70% or more alike, else None."""
     if not x or not y or 2 * min(len(x), len(y)) < SIMILAR * (len(x) + len(y)): return None  # a length gap alone rules a pair out
@@ -167,7 +256,7 @@ def main(argv):
     out = argv.pop(argv.index("--trace") + 1) if "--trace" in argv else None
     args = argv[argv.index("--") + 1:] if "--" in argv else []
     argv = argv[:argv.index("--")] if "--" in argv else argv
-    flags = [a for a in argv if a in ("--map", "--trace", "--similar")]
+    flags = [a for a in argv if a in ("--map", "--trace", "--similar", "--style")]
     argv = [a for a in argv if a not in flags]
     repo = Path(argv[1] if len(argv) > 1 else ".")
     if out:
@@ -183,6 +272,9 @@ def main(argv):
             print("module", f, test_lines, code_lines, f"{test_lines / code_lines:.2f}", sep="\t")
     if "--similar" in flags:
         for row in (r for f in tracked(repo) if f.endswith(".py") for r in similar_rows(f, read(repo, f))): print("similar", *row, sep="\t")
+    if "--style" in flags:
+        for name, figure, limit, files in style_rows(repo):
+            print("style", name, figure, limit, *files, sep="\t")
     for row in commit_rows(repo):
         print("commit", *row, sep="\t")
     for row in burst_rows(repo):

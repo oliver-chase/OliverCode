@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -63,3 +64,25 @@ class CutMeasureTest(unittest.TestCase):
         with mock.patch.object(cut_measure, "coverage_map", lambda path: maps[path.name]):
             rows = cut_measure.module_rows(root, ["t1.py", "t2.py"])
         self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
+
+    def test_style_measures_each_baseline_measure_against_limits_json_and_lists_the_files_that_break_it(self):
+        limits = json.dumps({"commentShare": 0.1, "storyNumbers": 0, "lineWidth": 20, "functionLines": 3,
+                              "fileLines": 5, "testShare": 1, "docBytes": 1024})
+        root = git_repo({
+            "docs/LIMITS.json": limits,
+            "a.py": "# a comment about issue #42\ndef f():\n    x = 1\n    y = 2\n    z = 3\n    return x + y + z\n",
+            "tests/test_a.py": "def test_f():\n    pass\n\n\ndef test_g():\n    pass\n\n\ndef test_h():\n    pass\n",
+            "docs/BIG.md": "x" * 2048,
+        })
+        rows = {name: (figure, limit, files) for name, figure, limit, files in cut_measure.style_rows(root)}
+        self.assertEqual(("6.2%", "10%", ["a.py"]), rows["comment share"])
+        self.assertEqual((1, 0, ["a.py"]), rows["story numbers in code"])
+        self.assertEqual((1, 20, ["a.py"]), rows["line width"])
+        self.assertEqual((1, 3, ["a.py"]), rows["function length"])
+        self.assertEqual(("2/2", 5, ["a.py", "tests/test_a.py"]), rows["file length"])
+        self.assertEqual(("166.7%", "100%", ["tests/test_a.py"]), rows["test share"])
+        self.assertEqual(("2KB", "1KB", ["docs/BIG.md"]), rows["markdown bytes"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cut_measure.main(["cut_measure.py", "--style", str(root)])
+        self.assertIn("style\tcomment share\t6.2%\t10%\ta.py", out.getvalue().splitlines())
