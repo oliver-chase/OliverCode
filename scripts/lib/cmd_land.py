@@ -215,15 +215,16 @@ def _main_checkout(wt: Path) -> Path | None:
 def squash(wt: Path, story: str, log) -> bool:
     """Replace a branch's commits since it left origin/main, or last merged it, with one commit holding the same tree, so main gains one commit per
     story and a conflict a merge commit resolved stays resolved through the rebase. Its message is the first non-merge commit's subject
-    with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
+    that ends in (#N), or else the first one, with the story number, passing over saved partial work, so a finished branch never reads as unfinished. A branch of one commit keeps its own message
     when its subject ends in (#N), the form placement's landing_sha reads, and else gains the number and keeps its body. Returns False when the squash failed."""
     upstream = f"origin/{agent_loop.default_branch(wt)}"
     commits = gitfiles.run(wt, "log", "--reverse", "--format=%p%x09%s", f"{upstream}..HEAD").stdout.splitlines()
     alone = len(commits) == 1
     if not commits or alone and commits[0].endswith(f"(#{story})"):
         return True
-    subjects = [subject for parents, _, subject in (c.partition("\t") for c in commits) if " " not in parents]  # two parents make a merge
-    title = re.sub(r"\s*\(#\d+\)\s*$", "", next((s for s in subjects if not s.startswith(PARTIAL)), "")).strip() or f"Story {story}"
+    subjects = [s for parents, _, s in (c.partition("\t") for c in commits) if " " not in parents and not s.startswith(PARTIAL)]  # two parents make a merge
+    own = next((s for s in subjects if s.endswith(f"(#{story})")), subjects[0] if subjects else "")  # a range reaching past a history rewrite holds other stories' commits (#2580)
+    title = re.sub(r"\s*\(#\d+\)\s*$", "", own).strip() or f"Story {story}"
     tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
     fork = gitfiles.run(wt, "merge-base", upstream, "HEAD").stdout.strip()
     body = gitfiles.run(wt, "log", "-1", "--format=%b").stdout.strip() if alone else ""

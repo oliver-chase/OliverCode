@@ -155,12 +155,13 @@ class TestLandResumes(Base):
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
 
-    def test_several_commits_land_as_one_with_the_title_and_number(self):
-        for name in ("c", "d"):
+    def test_several_commits_land_as_one_with_the_title_and_number(self):  # #2580: another story's commit, left in the range by a history rewrite, names nothing
+        git(self.wt, "commit", "-q", "--amend", "-m", "Other story (#907)")
+        for name, subject in (("c", "fix up c"), ("d", "Add d (#9)")):
             (self.wt / f"{name}.txt").write_text(name)
-            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", f"fix up {name} (#9)")
+            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", subject)
         self.landed()
-        self.assertEqual(["Add b (#9)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
+        self.assertEqual(["Add d (#9)", "one"], git(self.main, "log", "--format=%s", "origin/main").stdout.splitlines())
         for name in ("b", "c", "d"):
             self.assertEqual(name, git(self.main, "show", f"origin/main:{name}.txt").stdout)
 
