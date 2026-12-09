@@ -972,3 +972,28 @@ class StateLimits(unittest.TestCase):
         self.assertEqual(none, health.state_limits(root))
         path.write_text(json.dumps({"stateLogBytes": 100, "stateEntries": 80}))
         self.assertEqual({"stateEntries": 80, "stateBytes": None, "stateLogBytes": 100}, health.state_limits(root))
+
+
+class InstallSettings(HealthBase):
+    def run_check(self, branch, pinned=None, engine=None, default=4):
+        saved = {"engineBranch": engine, "maxBuilders": pinned}
+        with mock.patch.object(health, "setting", side_effect=saved.get), mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
+                mock.patch.object(health, "default_builders", return_value=default):
+            return quiet(health._check_install_settings)
+
+    def test_a_non_main_install_with_no_engine_branch_is_named_and_health_stays_clean(self):
+        result, out = self.run_check("staging")
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("on staging", out)
+        self.assertIn("engineBranch", out)
+
+    def test_a_pinned_builder_limit_below_the_default_is_named(self):
+        result, out = self.run_check("main", pinned=1)
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("pinned at 1", out)
+        self.assertIn("default is 4", out)
+
+    def test_main_an_engine_branch_and_an_unpinned_limit_print_nothing(self):
+        for branch, pinned, engine, default in (("main", None, None, 4), ("main", 4, None, 4), ("main", 3, None, 2), ("staging", None, "staging", 4)):
+            with self.subTest(branch=branch, pinned=pinned, engine=engine):
+                self.assertEqual("", self.run_check(branch, pinned, engine, default)[1])

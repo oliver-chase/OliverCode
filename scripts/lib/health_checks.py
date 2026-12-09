@@ -15,7 +15,7 @@ from pathlib import Path
 from lib import failure_log, gitfiles, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
-from lib.local_config import OC_ROOT, design_file, setting
+from lib.local_config import OC_ROOT, default_builders, design_file, setting
 
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
@@ -285,6 +285,18 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
         return 0, 1, 0
     print(f"  [OK] the clean-clone suite passed on commit {commit}: {data.get('tests', 0)} tests, {age:.1f} days ago")
     return 1, 0, 0
+
+
+def _check_install_settings() -> tuple[int, int, int]:
+    """Two INFO lines for settings that hold a drain back (#2578): an install on a branch other than main with no engineBranch, and a maxBuilders
+    pinned below the machine's default. Neither fails health, since a branch or a pin can be deliberate; each line names the setting to change."""
+    here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if here and here not in ("main", "HEAD") and not setting("engineBranch"):
+        print(f"  [INFO] this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")
+    saved, best = setting("maxBuilders"), min(default_builders(), 4)
+    if isinstance(saved, int) and not isinstance(saved, bool) and 1 <= saved < best:
+        print(f"  [INFO] maxBuilders is pinned at {saved} in olivercode.local.json and this computer's default is {best}; clearing the setting restores the default")
+    return 0, 0, 0
 
 
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")
