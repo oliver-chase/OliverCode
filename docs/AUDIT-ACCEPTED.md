@@ -51,3 +51,5 @@ Accepted: one-caller scripts/lib/health_checks.py:346 - _advise_validation_turns
 Accepted: one-caller scripts/lib/repo_name_guard.py - _open_rows, scrub_issues and _scrub_command are named steps of the --scrub-issues command, kept apart so main stays under the 40-line limit the gate enforces
 Accepted: one-caller skills/backlog/scripts/check_story_format.py - name_problems is a named step of main, kept apart so main stays under the 40-line limit the gate enforces
 Accepted: one-caller skills/backlog/scripts/log_action.py - name_refusal, config_repo, check_args and post_and_confirm are named steps of main, kept apart so main stays under the 40-line limit the gate enforces
+Accepted: one-caller scripts/hooks/commit_guard.py - _wrapped, _git_prefix, _hookspath_changed, _alias_commits, _verb_entry and _segments_and_heredocs are named steps of _commits, kept apart so _commits stays under the 40-line limit the gate enforces (#2667)
+Accepted: one-caller scripts/hooks/gh_guard.py - _lex_parts, _unwrap_step and _unwrapped_interpreter are named steps of _steps, kept apart so _steps stays under the 40-line limit the gate enforces (#2667)

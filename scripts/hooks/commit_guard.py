@@ -36,23 +36,143 @@ def _located(where: Path, option: str, value: str) -> Path:
     return path if option == "--work-tree" else where
 
 
+def _wrapped(words: list[str], here: Path, exported: list[str], env: list[str],
+             aliases_in: dict | None, depth: int, seen: frozenset,
+             verbs: tuple) -> tuple[bool, list]:
+    """`bash -c "git commit ..."` or `eval ...` hides the commit inside a string; read that
+    string as a command line. (matched, entries) -- matched is True for a shell or eval word."""
+    if words and Path(words[0]).name in policy.SHELLS:
+        flags = [k for k, w in enumerate(words[1:], 1)
+                 if w.startswith("-") and not w.startswith("--") and "c" in w]
+        if not (flags and flags[0] + 1 < len(words)):
+            return True, []
+        inner = _commits(words[flags[0] + 1], here, aliases_in, depth + 1, seen, verbs)
+        return True, [(w, k, exported + env + e, a) for w, k, e, a in inner]
+    if words and Path(words[0]).name == "eval":
+        inner = _commits(" ".join(words[1:]), here, aliases_in, depth + 1, seen, verbs)
+        return True, [(w, k, exported + env + e, a) for w, k, e, a in inner]
+    return False, []
+
+
+def _git_prefix(words: list[str], here: Path, aliases_in: dict | None, exported: list[str],
+                 env: list[str]) -> tuple[list[str], int, Path, dict]:
+    """git's global options before the subcommand: (-c keys they set, the subcommand's index, the
+    directory it runs in, `git -c alias.ci='commit -n' ci`'s aliases)."""
+    keys, i, where = [], 1, here
+    aliases = dict(aliases_in or {})
+    while i < len(words) and words[i].startswith("-"):
+        w = words[i]
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if w == "-C" and nxt:
+            where = (where / Path(nxt).expanduser()).resolve()
+            i += 2
+        elif w in ("-c", "--config-env") and nxt:
+            keys.append(nxt.split("=", 1)[0].lower())
+            _alias(nxt if w == "-c" else _from_env(nxt, exported + env), aliases)
+            i += 2
+        elif w.startswith("-c") and len(w) > 2:
+            keys.append(w[2:].split("=", 1)[0].lower())
+            _alias(w[2:], aliases)
+            i += 1
+        elif w.startswith("--config-env="):
+            keys.append(w.split("=", 1)[1].split("=", 1)[0].lower())
+            _alias(_from_env(w.split("=", 1)[1], exported + env), aliases)
+            i += 1
+        elif w.split("=", 1)[0] in GLOBAL_VALUE_OPTIONS and ("=" in w or nxt):
+            option, value = w.split("=", 1) if "=" in w else (w, nxt)
+            where = _located(where, option, value)
+            i += 1 if "=" in w else 2
+        else:
+            i += 1
+    return keys, i, where, aliases
+
+
+def _hookspath_changed(words: list[str], i: int) -> bool:
+    """True when `git ... config core.hooksPath ...` at index i points git away from the gates."""
+    if not (i < len(words) and words[i] == "config"):
+        return False
+    rest = [w.lower() for w in words[i + 1:]]
+    if "core.hookspath" not in rest:
+        return False
+    at = rest.index("core.hookspath")
+    value = rest[at + 1] if at + 1 < len(rest) else ""
+    unsets = any(w.startswith("--unset") for w in rest)
+    # Pointing git back at the repo's own gates is the fix the refusal message recommends.
+    restores = value in (".githooks", "./.githooks") and not unsets
+    return (at + 1 < len(rest) or unsets) and not restores
+
+
+def _alias_commits(words: list[str], i: int, aliases: dict, where: Path, keys: list[str],
+                    exported: list[str], env: list[str], depth: int, seen: frozenset,
+                    verbs: tuple) -> tuple[bool, list]:
+    """`git ci -n` where `ci` is an alias for `commit -n`: expand, recurse. (matched, entries)."""
+    if not (i < len(words) and words[i].lower() in aliases):
+        return False, []
+    name = words[i].lower()
+    expansion = aliases[name]
+    if (name, tuple(expansion)) in seen:
+        return True, []  # an alias that expands to itself; git refuses the loop
+    args = words[i + 1:]
+    rest = " ".join(shlex.quote(w) for w in args)
+    if expansion[0] == "!":
+        # git runs a shell alias with the remaining words appended, which its body
+        # can also read as "$@" and $1..$9.
+        body = expansion[1]
+        for token in ('"${@}"', "${@}", '"${*}"', "${*}", '"$@"', "$@", '"$*"', "$*"):
+            body = body.replace(token, rest)
+        for n in range(9, 0, -1):
+            value = shlex.quote(args[n - 1]) if n <= len(args) else ""
+            for form in (f'"${{{n}}}"', f"${{{n}}}", f'"${n}"', f"${n}"):
+                body = body.replace(form, value)
+        line = f"{body} {rest}"
+    else:
+        # Reparse as a git command line, so a chained alias or leading global options resolve too.
+        head = " ".join(shlex.quote(w) for w in words[:i] + expansion)
+        line = f"{head} {rest}"
+    inner = _commits(line, where, aliases, depth + 1, seen | {(name, tuple(expansion))}, verbs)
+    return True, [(w, k + keys, exported + env + e, a) for w, k, e, a in inner]
+
+
+def _verb_entry(words: list[str], i: int, where: Path, keys: list[str], hooks_path_changed: bool,
+                 exported: list[str],
+                 env: list[str]) -> tuple[Path, list[str], list[str], list[str]]:
+    """The (directory, config keys, env, commit args) tuple once words[i] is a verb in `verbs`."""
+    if hooks_path_changed:
+        keys = keys + ["core.hookspath"]
+    for assignment in exported + env:
+        name, _, value = assignment.partition("=")
+        if name in ("GIT_DIR", "GIT_WORK_TREE") and value:
+            where = _located(where, "--git-dir" if name == "GIT_DIR" else "--work-tree", value)
+    return where, keys, exported + env, words[i + 1:]
+
+
+def _segments_and_heredocs(command: str, here: Path, aliases_in: dict | None, depth: int,
+                            seen: frozenset, verbs: tuple) -> tuple[list | None, list]:
+    """This command's words split into runs by `;`, `&&` and the rest, plus whatever a `bash
+    <<EOF` heredoc body finds. Segments is None when the caller should stop and return found."""
+    try:
+        segments = list(policy._segments(command))  # a heredoc body is data; keep its first line
+    except ValueError:
+        return None, []
+    found = []
+    if depth > 200:
+        return None, found  # far past any real alias chain; loops end below by name
+    if depth < 2:
+        for body in policy._shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
+            found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
+    return segments, found
+
+
 def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
              seen: frozenset = frozenset(), verbs: tuple = ("commit",)) -> list[tuple[Path, list[str], list[str], list[str]]]:
     """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory it runs in, config keys it sets,
     environment assignments before it, commit args). Anything unparseable yields nothing."""
-    found = []
     here = cwd
     exported: list[str] = []  # `export NAME=value` reaches every later command in the line
     hooks_path_changed = False  # an earlier `git config core.hooksPath ...` reaches every later commit
-    try:
-        segments = list(policy._segments(command))  # a heredoc body is data; keep its first line
-    except ValueError:
+    segments, found = _segments_and_heredocs(command, here, aliases_in, depth, seen, verbs)
+    if segments is None:
         return found
-    if depth > 200:
-        return found  # far past any real alias chain; loops end below by name
-    if depth < 2:
-        for body in policy._shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
-            found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
     for words in segments:
         words = policy._past_keywords(words)  # `then git commit -n`, `! git commit -n`
         # A shell function definition wraps its body: `f() { git commit -n; }; f`.
@@ -65,86 +185,21 @@ def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int
         if len(words) >= 2 and words[0] == "cd":
             here = (here / Path(words[1]).expanduser()).resolve()
             continue
-        if words and Path(words[0]).name in policy.SHELLS:
-            # `bash -c "git commit ..."` hides the commit inside a string; read that string as a command line.
-            flags = [k for k, w in enumerate(words[1:], 1) if w.startswith("-") and not w.startswith("--") and "c" in w]
-            if flags and flags[0] + 1 < len(words):
-                found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(words[flags[0] + 1], here, aliases_in, depth + 1, seen, verbs)]
-            continue
-        if words and Path(words[0]).name == "eval":
-            found += [(w, k, exported + env + e, a) for w, k, e, a in _commits(" ".join(words[1:]), here, aliases_in, depth + 1, seen, verbs)]
+        wrapped, entries = _wrapped(words, here, exported, env, aliases_in, depth, seen, verbs)
+        if wrapped:
+            found += entries
             continue
         if not words or Path(words[0]).name != "git":
             continue
-        keys, i, where = [], 1, here
-        aliases = dict(aliases_in or {})  # `git -c alias.ci='commit -n' ci` runs a commit under another name
-        while i < len(words) and words[i].startswith("-"):
-            w = words[i]
-            nxt = words[i + 1] if i + 1 < len(words) else ""
-            if w == "-C" and nxt:
-                where = (where / Path(nxt).expanduser()).resolve()
-                i += 2
-            elif w in ("-c", "--config-env") and nxt:
-                keys.append(nxt.split("=", 1)[0].lower())
-                _alias(nxt if w == "-c" else _from_env(nxt, exported + env), aliases)
-                i += 2
-            elif w.startswith("-c") and len(w) > 2:
-                keys.append(w[2:].split("=", 1)[0].lower())
-                _alias(w[2:], aliases)
-                i += 1
-            elif w.startswith("--config-env="):
-                keys.append(w.split("=", 1)[1].split("=", 1)[0].lower())
-                _alias(_from_env(w.split("=", 1)[1], exported + env), aliases)
-                i += 1
-            elif w.split("=", 1)[0] in GLOBAL_VALUE_OPTIONS and ("=" in w or nxt):
-                option, value = w.split("=", 1) if "=" in w else (w, nxt)
-                where = _located(where, option, value)
-                i += 1 if "=" in w else 2
-            else:
-                i += 1
-        if i < len(words) and words[i] == "config":
-            rest = [w.lower() for w in words[i + 1:]]
-            if "core.hookspath" in rest:
-                at = rest.index("core.hookspath")
-                value = rest[at + 1] if at + 1 < len(rest) else ""
-                unsets = any(w.startswith("--unset") for w in rest)
-                # Pointing git back at the repo's own gates is the fix the refusal message recommends.
-                restores = value in (".githooks", "./.githooks") and not unsets
-                if (at + 1 < len(rest) or unsets) and not restores:
-                    hooks_path_changed = True
-        if i < len(words) and words[i].lower() in aliases:
-            name = words[i].lower()
-            expansion = aliases[name]
-            if (name, tuple(expansion)) in seen:
-                continue  # an alias that expands to itself; git refuses the loop
-            args = words[i + 1:]
-            rest = " ".join(shlex.quote(w) for w in args)
-            if expansion[0] == "!":
-                # git runs a shell alias with the remaining words appended, which its body
-                # can also read as "$@" and $1..$9.
-                body = expansion[1]
-                for token in ('"${@}"', "${@}", '"${*}"', "${*}", '"$@"', "$@", '"$*"', "$*"):
-                    body = body.replace(token, rest)
-                for n in range(9, 0, -1):
-                    value = shlex.quote(args[n - 1]) if n <= len(args) else ""
-                    for form in (f'"${{{n}}}"', f"${{{n}}}", f'"${n}"', f"${n}"):
-                        body = body.replace(form, value)
-                line = f"{body} {rest}"
-            else:
-                # Reparse as a git command line, so a chained alias or leading global options resolve too.
-                head = " ".join(shlex.quote(w) for w in words[:i] + expansion)
-                line = f"{head} {rest}"
-            found += [(w, k + keys, exported + env + e, a)
-                      for w, k, e, a in _commits(line, where, aliases, depth + 1, seen | {(name, tuple(expansion))}, verbs)]
+        keys, i, where, aliases = _git_prefix(words, here, aliases_in, exported, env)
+        hooks_path_changed = hooks_path_changed or _hookspath_changed(words, i)
+        matched, entries = _alias_commits(words, i, aliases, where, keys, exported, env,
+                                           depth, seen, verbs)
+        if matched:
+            found += entries
             continue
         if i < len(words) and words[i] in verbs:
-            if hooks_path_changed:
-                keys = keys + ["core.hookspath"]
-            for assignment in exported + env:
-                name, _, value = assignment.partition("=")
-                if name in ("GIT_DIR", "GIT_WORK_TREE") and value:
-                    where = _located(where, "--git-dir" if name == "GIT_DIR" else "--work-tree", value)
-            found.append((where, keys, exported + env, words[i + 1:]))
+            found.append(_verb_entry(words, i, where, keys, hooks_path_changed, exported, env))
     return found
 
 

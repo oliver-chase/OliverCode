@@ -46,9 +46,10 @@ def _shell_options(args: list[str]) -> tuple[list[str], list[str]]:
     return options, args
 
 
-def _steps(command: str, repeated: bool = False):
-    """(words, words past an interpreter, repeated) for each command the shell would run, with leading shell words,
-    wrappers and variable assignments removed. `repeated` marks a command in a loop or run by xargs."""
+def _lex_parts(command: str) -> tuple[list[list[str]], list[list[str]], list[str]]:
+    """(the words of each command the shell would run, the substitutions a double-quoted word
+    marked for later, heredoc bodies a shell reads as a script) for one command line. Falls back
+    to a split on `;`, `|`, `&&` and the like when the lexer cannot read it."""
     bodies = list(policy._shell_heredoc_bodies(command))  # a heredoc a shell reads is a script of commands
     command = policy.COMMENT.sub(lambda m: m.group(1) or "", strip_heredocs(command)).replace("\\\n", "")
     # Backticks are read as $(...), so a step either form cuts ends in `$`.
@@ -72,37 +73,63 @@ def _steps(command: str, repeated: bool = False):
                 parts.append(shlex.split(part))
             except ValueError:
                 continue
+    return parts, quoted, bodies
+
+
+def _unwrap_step(words: list[str]) -> tuple[list[str], bool, bool]:
+    """Strip leaders, shell keywords and variable assignments from one step's words down to the
+    real command, and (it opens a while/until loop, it is piped through xargs)."""
+    opens = piped = False
+    while words:
+        base = words[0]
+        if os.path.basename(base) == "xargs":
+            piped, words = True, words[1:]
+            while words and words[0].startswith("-"):
+                words = words[2 if words[0] in XARGS_VALUE_FLAGS else 1:]
+        elif (os.path.basename(base) in LEADERS or base in policy.KEYWORDS
+              or re.fullmatch(r"[A-Za-z_]\w*=.*", base) or re.fullmatch(r"-\S+|\d+[smh]?", base)):
+            opens = opens or base in ("while", "until")
+            words = words[1:]
+        else:
+            break
+    return words, opens, piped
+
+
+def _unwrapped_interpreter(words: list[str]) -> tuple[list[str], str | None]:
+    """When words is `python ...` or a shell: (its args past the interpreter and its flags, the
+    string to read as a command line of its own, from `-c "..."` or a single word holding
+    spaces); else words unchanged and None."""
+    base = os.path.basename(words[0]) if words else ""
+    if not (base.startswith("python") or base in policy.SHELLS):
+        return words, None
+    # `bash -c "gh pr merge 1"`: the command string is a command line of its own.
+    options, args = _shell_options(words[1:])
+    shell_c = any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", o) for o in options)
+    if base in policy.SHELLS and args and shell_c:
+        return words, args[0]
+    rest = [w for w in words[1:] if not w.startswith("-")] or words
+    return rest, rest[0] if len(rest) == 1 and " " in rest[0] else None
+
+
+def _steps(command: str, repeated: bool = False):
+    """(words, words past an interpreter, repeated) for each command the shell would run, with
+    leading shell words, wrappers and variable assignments removed. `repeated` marks a command in
+    a loop or run by xargs."""
+    parts, quoted, bodies = _lex_parts(command)
     loops = 0
     for words in parts:
         inside = [body for w in words for i in MARK.findall(w) for body in quoted[int(i)]]
         words = [MARK.sub("", w) for w in words]
-        opens = piped = False
-        while words:
-            if os.path.basename(words[0]) == "xargs":
-                piped, words = True, words[1:]
-                while words and words[0].startswith("-"):
-                    words = words[2 if words[0] in XARGS_VALUE_FLAGS else 1:]
-            elif (os.path.basename(words[0]) in LEADERS or words[0] in policy.KEYWORDS
-                  or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]) or re.fullmatch(r"-\S+|\d+[smh]?", words[0])):
-                opens = opens or words[0] in ("while", "until")
-                words = words[1:]
-            else:
-                break
+        words, opens, piped = _unwrap_step(words)
         loops += opens or words[:1] in (["for"], ["select"])
         again = repeated or piped or loops > 0
         if words and re.match(r"done(?![\w.-])", words[0]):  # also `done<list`, which the lexer keeps as one word
             loops = max(0, loops - 1)
         raw = words
-        if words and (os.path.basename(words[0]).startswith("python") or os.path.basename(words[0]) in policy.SHELLS):
-            # `bash -c "gh pr merge 1"`: the command string is a command line of its own.
-            options, args = _shell_options(words[1:])
-            if os.path.basename(words[0]) in policy.SHELLS and args and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", o) for o in options):
-                yield from _steps(args[0], again)
-                continue
-            words = [w for w in words[1:] if not w.startswith("-")] or words
-            if len(words) == 1 and " " in words[0]:
-                yield from _steps(words[0], again)
-                continue
+        words, nested = _unwrapped_interpreter(words)
+        if nested is not None:
+            yield from _steps(nested, again)
+            continue
         if words:
             yield raw, words, again
         for body in inside:
