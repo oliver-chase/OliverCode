@@ -862,6 +862,19 @@ class SettleStopped(SettleStoppedCase):
         self.assertEqual([], self.settle(io))
         self.assertEqual((3, 2), (len(self.asked), len(io.cards)))
 
+    def test_a_leave_that_names_an_open_story_it_waits_on_adds_it_to_the_blocked_by_line_and_puts_the_card_on_ready(self):  # #2568
+        io = RewriteIo(body=OLD_BODY, status="Backlog")
+        io.issues.append(_drain_case.issue(2))
+        self.replies["story-1"] = judgement(**{"waits on": "#2"})
+        self.stop(1)
+        self.assertEqual([1], self.settle(io))
+        self.assertIn("Blocked by: #2.", io.body())
+        self.assertEqual([(1, {"status": "Ready"})], io.cards)
+        self.assertEqual("waits", self.repo["judgements"]["1"]["outcome"])
+        self.assertIn("Its Blocked by line now names #2", io.comments[0][1])
+        self.assertEqual([{"story": 1, "field": "Blocked by", "old": "none.", "new": "#2."}, {"story": 1, "field": "Status", "old": "Backlog", "new": "Ready"}],
+                         self.repo["changes"])
+
     def test_a_retry_never_lifts_a_stop_only_the_owner_may_lift(self):
         saved = f"{drain_story.SAVED} story/1, which no drain lands by itself."
         weak = f"Drain blocked: Landing failed: {drain_io.REFUSED} weakened-test\n\nRefused."

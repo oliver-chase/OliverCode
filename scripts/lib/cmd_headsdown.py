@@ -443,10 +443,10 @@ def github_reset(io) -> float:
 
 
 def left_stopped(repo: dict, drain: dict) -> list[int]:
-    """The stories this drain stopped that the run judged to be left, and has not yet put back on Ready once."""
+    """The stories this drain stopped that the run judged to be left, or to wait on a Blocked by story (#2568), and has not yet put back on Ready once."""
     judged = repo.get("judgements", {})
     return [n for n in settle_stopped.stopped_stories(repo, drain["started"])
-            if judged.get(str(n), {}).get("outcome") == "leave" and n not in repo.get("relaunched", [])]
+            if judged.get(str(n), {}).get("outcome") in ("leave", "waits") and n not in repo.get("relaunched", [])]
 
 
 def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None:

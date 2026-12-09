@@ -9,7 +9,8 @@ owner can answer, which every policy ask is, joins the owner queue under `settle
 under `settle-again:OWNER/NAME#N`. A story's card goes to Ready for a `retry` verdict that names what changed since the stop, or with an applied rewrite.
 A `rewrite` verdict carries the new body, which replaces the old one only when it passes `loosened`, a second fresh reviewer agrees and the body did not
 change meanwhile. A `security` story's rewrite goes to the owner, as does one the second reviewer does not agree to. Neither change is made to a story
-whose stop only the owner may lift. A label is never changed.
+whose stop only the owner may lift. A label is never changed. A `leave` verdict that names an open story it waits on adds that number to the story's
+Blocked by line and puts its card on Ready, so the drain builds it once that story closes (#2568).
 
 A question the owner answers (`owner done ID --answer`) gives its story one more judgement, which reads the answer (#1659). The answer lifts the hold of
 a policy ask and closes the drain's own line for it. Saved partial work, a weakened-test refusal and a `security` label hold as before. The run in progress
@@ -41,7 +42,7 @@ from check_story_format import check_body  # noqa: E402  the lib imports above p
 
 QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
 FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
-FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
+FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE|WAITS ON)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)
 NEW_BODY = re.compile(r"^[ \t>*_#-]*NEW BODY[ \t*_]*:[ \t*_]*$", re.I | re.M)
 KEPT_LINES = ("Epic", "Blocked by", "Removes tests", "Removes assertions", "Renames", "Creates")  # a rewrite keeps these lines, as it keeps the fields and the check below
@@ -59,6 +60,7 @@ JUDGE_BRIEF = ("You are a second reviewer of one backlog story that a heads down
                "RECOMMENDED: the one option you recommend\n"
                "REASON: why you recommend it\n"
                "CHANGED: for retry only, what changed since the stop\n"
+               "WAITS ON: for leave only, the open story of this repo the story waits on, or none\n"
                f"CATEGORY: for owner only, one of {OWNER_CATEGORIES}\n"
                "QUESTION: for owner only, the question only the owner can answer\n"
                "NEW BODY: for rewrite only and last, this label alone on its line, then the whole new body to the end of your reply, with no fence around it\n"
@@ -256,6 +258,11 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     ask = policy or found["verdict"] == "owner" or bool(check.get("category"))
     changed = found.get("changed", "")
     retry = found["verdict"] == "retry" and not NO_CHANGE.match(changed) and not lifted
+    ref = re.search(r"#(\d+)", found.get("waits on", "")) if found["verdict"] == "leave" and not lifted else None  # the open story a leave waits on (#2568)
+    blocker = int(ref[1]) if ref and int(ref[1]) in issues and int(ref[1]) != n else 0
+    from lib import settle_groom  # it imports this module, so the Blocked by edit is read here
+    edit = settle_groom.blocker_edit(issues[n].get("body") or "", io.slug, add=blocker) if blocker else ("", "", "")
+    blocker = blocker if edit[0] else 0  # shortcut: a story with no Blocked by line to add the number to is only commented on
     lines = [f"{drain_io.JUDGED}, after a heads down run stopped this story. Verdict: {found['verdict']}.", "",
              f"> Recommended: {found['recommended']}", f"> Reason: {found['reason']}"]
     if answer and not unsafe(answer, repo):
@@ -271,6 +278,8 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         lines += [f"> Changed since the stop: {changed}", "", "It goes back to Ready once in this run, because of that change."]
     elif rewrite:
         lines += ["", f"The body is unchanged, since {check['held']}. {waits if ask else 'The card stays where it is.'}"]
+    elif blocker:
+        lines += ["", f"Its Blocked by line now names #{blocker}, so the card goes to Ready and the drain builds the story once #{blocker} closes."]
     elif ask:
         lines += ["", waits]
     elif found["verdict"] == "retry":
@@ -292,11 +301,16 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
             io.comment(n, f"{drain_io.JUDGED}: GitHub refused the new body, so the body is unchanged and the card stays where it is.")
             return "not rewritten, since GitHub refused the new body", True
         repo.setdefault("rewrites", []).append({"story": n, "what": found["recommended"]})
-    if retry or applied:
+    if blocker:
+        if not write_body(io, n, edit[0]):
+            io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
+            return "not blocked, since GitHub refused the body", True
+        repo.setdefault("changes", []).append({"story": n, "field": "Blocked by", "old": edit[1], "new": edit[2]})
+    if retry or applied or blocker:
         io.set_card(n, {"status": "Ready"})
         if (old := issues[n]["status"]) != "Ready":
             repo.setdefault("changes", []).append({"story": n, "field": "Status", "old": old, "new": "Ready"})
-    return "rewrite" if applied else "retry" if retry else "owner" if ask else "leave", True
+    return "rewrite" if applied else "retry" if retry else "waits" if blocker else "owner" if ask else "leave", True
 
 def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | None:
     """(finished, total, bodies) when a stop reports `n of m items` with 0 < n < m, m is the story's scenario count, and the story has its scenario fence:
@@ -430,7 +444,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         outcome, posted = act(repo, io, issues[n], rows, comments, reply, second, question["answer"] if question else "")
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
-        if outcome in ("retry", "rewrite"):
+        if outcome in ("retry", "rewrite", "waits"):
             returned.append(n)
     if judged:  # an answer may free work already on the board, which restarts the repo too (#1788)
         returned += [n for n in sorted(issues) if n not in returned and buildable(io, issues[n], set(issues))]
