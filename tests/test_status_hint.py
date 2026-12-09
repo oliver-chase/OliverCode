@@ -36,6 +36,7 @@ class DailySpend(unittest.TestCase):
         self.config.write_text("{}", encoding="utf-8")
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "HOME": str(self.tmp), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
         self.midnight = datetime.combine(date.today(), datetime.min.time()).timestamp()
 
     def reply(self, session, mid, dollars, model="claude-sonnet-5-5", at=None, end="\n"):
@@ -101,6 +102,56 @@ class DailySpend(unittest.TestCase):
         self.assertIn("$102.00, past", self.added())
 
 
+class LongChat(unittest.TestCase):
+    """#2577: a long chat and a long uptime are named on the user's prompt until they act."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self, resolve=True)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp)}))
+        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))  # no computer has been up that long
+        self.now = datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()
+        self.transcript = self.tmp / "t.jsonl"
+
+    def write(self, summaries, hours_old):
+        first = datetime.fromtimestamp(self.now - hours_old * 3600, timezone.utc).isoformat()
+        rows = [{"type": "user", "timestamp": first}] + [{"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}}] * summaries
+        self.transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def thread(self, hours_later=0, session="s1", prompt="fix the parser"):
+        data = {"prompt": prompt, "session_id": session, "transcript_path": str(self.transcript)}
+        with mock.patch("time.time", return_value=self.now + hours_later * 3600):
+            out = run_in_process(self, data)
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_the_hook_names_count_and_age_and_the_line_returns_after_a_new_summary_and_every_six_hours(self):
+        self.write(1, 2)
+        self.assertEqual("", self.thread())  # one summary and young
+        self.write(2, 2)
+        self.assertIn("2 time(s) by auto-compaction and its first entry is 2 hours old", self.thread())
+        self.assertEqual("", self.thread(1))
+        self.write(3, 2)
+        self.assertIn("3 time(s)", self.thread(1))
+        self.assertEqual("", self.thread(6))
+        self.assertIn("3 time(s)", self.thread(7))
+        self.write(0, 25)
+        self.assertIn("25 hours old", self.thread(0, session="s2"))  # a day old with no summary
+
+    def test_a_headless_chat_and_a_prompt_nobody_typed_get_no_line_and_the_chat_is_not_stopped(self):
+        self.write(5, 30)
+        self.assertEqual("", self.thread(prompt="<task-notification>done</task-notification>"))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_HEADLESS": "1"}):
+            self.assertEqual("", self.thread())
+        self.assertIn("handoff", self.thread())  # the next prompt a person types still gets it
+
+    def test_a_week_up_gets_one_restart_line_a_day(self):
+        self.assertEqual("", self.thread(session="s1"))
+        with mock.patch.object(hint, "UPTIME_LIMIT", -10**12):  # the faked clock may precede the real boot
+            self.assertIn("recommend a restart", self.thread())
+            self.assertEqual("", self.thread())
+            self.assertEqual("", self.thread(session="s2"))
+
+
 class HandedBack(unittest.TestCase):
     """#1532: the owner's next prompt in an OliverCode chat names each story the drain handed back, once."""
 
@@ -111,6 +162,7 @@ class HandedBack(unittest.TestCase):
         gh.chmod(0o755)
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
