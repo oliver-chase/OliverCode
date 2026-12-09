@@ -1277,15 +1277,16 @@ class DrainCase(Patched):
     def test_checkout_blocker_updates_a_clean_checkout_that_is_behind_and_asks_the_owner_about_edits(self):  # #2026
         io = mock.Mock(agent="a")
         for lag, update_ok, asks, want in [((0, "clean"), True, 0, ""), ((3, "clean"), True, 0, ""), ((3, "clean"), False, 0, "failed"),
-                                           ((0, "edited"), True, 1, "edited (a.py)"), ((3, "off main"), True, 1, "off main")]:
-            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(maintain, "main_checkout_lag", return_value=lag), \
+                                           ((0, "edited"), True, 1, "edited (a.py)"), ((3, "off main"), True, 1, "off main"), (None, True, 0, "")]:
+            with self.subTest(lag=lag, update_ok=update_ok), mock.patch.object(maintain, "main_checkout_lag", return_value=lag or (3, "off main")), \
+                    mock.patch.object(drain_io.agent_loop, "is_engine_repo", return_value=lag is not None), \
                     mock.patch.object(drain_io.gitfiles, "out", return_value="a.py\n"), mock.patch.object(drain_io.cmd_owner, "add") as add:
                 io.update_checkout.reset_mock(return_value=True)
                 io.update_checkout.return_value = update_ok
                 self.assertIn(want, drain_io.Io.checkout_blocker(io))
                 self.assertEqual(asks, add.call_count)
                 self.assertTrue(all(c.kwargs["key"] == "checkout-blocked" for c in add.call_args_list))
-                self.assertEqual(int(lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)
+                self.assertEqual(int(bool(lag) and lag[0] > 0 and lag[1] == "clean"), io.update_checkout.call_count)  # lag None: a drain of another repo
 
     def test_a_staged_deletion_on_the_installs_own_branch_blocks_the_checkout_and_the_drain_starts_nothing(self):  # #2350
         tmp = temp_dir(self, resolve=True)
@@ -1296,7 +1297,8 @@ class DrainCase(Patched):
         git(tmp, "clone", "-q", str(origin), "oc")
         git(tmp / "oc", "rm", "-q", "a.py")  # a staged deletion: `olivercode update` changes nothing
         io = mock.Mock(agent="a", repo=Path("/repo"))
-        with mock.patch.object(drain_io, "OC_ROOT", tmp / "oc"), mock.patch.object(drain_io.cmd_owner, "add") as add:
+        with mock.patch.object(drain_io, "OC_ROOT", tmp / "oc"), mock.patch.object(drain_io.agent_loop, "is_engine_repo", return_value=True), \
+                mock.patch.object(drain_io.cmd_owner, "add") as add:
             blocker = drain_io.Io.checkout_blocker(io)
             drain_io.Io.checkout_blocker(io)
         self.assertIn("edited (a.py)", blocker)

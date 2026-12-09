@@ -174,8 +174,10 @@ class Io:
 
     def checkout_blocker(self) -> str:
         """Why the installed checkout cannot take a landing, or "" when it can. A clean checkout that is behind origin is updated; one with tracked edits, or off main,
-        gets one owner question naming the edited files, since the drain discards nothing.
+        gets one owner question naming the edited files, since the drain discards nothing. Only a drain of OliverCode itself lands through the install.
         shortcut: every tracked edit is read as the owner's, upgrade when the drain writes edits to its own checkout."""
+        if not agent_loop.is_engine_repo(self.repo):
+            return ""
         from lib import maintain
         behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
         if state == "clean" and behind:
