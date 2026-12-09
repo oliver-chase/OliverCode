@@ -166,6 +166,7 @@ class Patched(unittest.TestCase):
     def setUp(self):
         self.removed = self.enterContext(mock.patch.object(cmd_drain.placement, "remove_landed"))  # the fake worktrees at /wt/N are no folders, and a real git call slows the threads
         self.notify = self.enterContext(mock.patch.object(drain_io, "notify"))
+        self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))  # #2579: a real reading under pressure runs `top` on every drain pass
 
     def with_real_blockers(self, io, linked=()):
         """`io` answering blockers() as a real drain does, where `linked` are the open stories each dependency link read names."""
@@ -184,6 +185,7 @@ class DrainStubs(unittest.TestCase):
         mock.patch.object(cmd_drain, "resolve_repo", return_value=Path("/x/r")).start()
         mock.patch.object(cmd_drain, "slug_of", return_value="o/r").start()
         self.notify = mock.patch.object(drain_io, "notify").start()
+        mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)).start()  # #2579: as in Patched
         self.addCleanup(mock.patch.stopall)
 
     def rows(self):
@@ -204,7 +206,7 @@ class FakeMachine(unittest.TestCase):
                         mock.patch.object(os, "sysconf", lambda name: {"SC_PAGE_SIZE": 2**30, "SC_PHYS_PAGES": self.gb}.get(name) or sysconf(name)),
                         mock.patch.object(os, "getloadavg", lambda: (self.load, 0.0, 0.0)),
                         mock.patch("lib.health_machine._sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.level}"),
-                        mock.patch("lib.health_machine._top_text", lambda: ""),  # no real `top -l 1` run
+                        mock.patch("lib.health_machine.memory_report", return_value=([], [])),  # #2579: no real top or ps at a high level
                         mock.patch.object(cmd_drain.agent_loop, "processes", lambda: []),  # no real ps run
                         mock.patch.object(cmd_drain.time, "monotonic", lambda: self.clock)):
             self.enterContext(patcher)

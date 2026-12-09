@@ -941,8 +941,9 @@ class Held(FakeIo):
         return super().build(i, wt, note)
 
 
-class StoppedRun(unittest.TestCase):
+class StoppedRun(Patched):
     def setUp(self):
+        super().setUp()
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
         mock.patch.object(cmd_drain.run_scope, "_stopped", False).start()  # a stopped run refuses later runs for the life of its process (#1615)
         self.addCleanup(mock.patch.stopall)
@@ -1448,7 +1449,7 @@ class DetachedRun(DrainStubs):
         self.assertEqual([[]], [r["ready"] for r in self.rows() if r["stage"] == "queue"])
 
 
-class CloseByScript(unittest.TestCase):
+class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")
         io = FakeIo([a, b, c, d])
