@@ -16,6 +16,7 @@ from pathlib import Path
 
 from lib import gitfiles
 from lib.cli import MIN_PYTHON, MIN_PYTHON_TEXT, PYTHON_FIX, gh_problem, python_version
+from lib.local_config import OC_ROOT, setting
 from lib.local_config import claude_dir as _claude_dir
 
 GITHUB_FILE_LIMIT = 100 * 1024 * 1024
@@ -285,3 +286,31 @@ def _check_path_checkout(claude_md: Path | None = None) -> tuple[int, int, int]:
     print(f"  [FAIL] `olivercode` on PATH runs {runs}, but ~/.claude/CLAUDE.md links to {linked}, so tests run one version and the session runs another. "
           f"Put {linked / 'scripts'} before {runs / 'scripts'} on PATH, or remove {runs / 'scripts'} from PATH")
     return 0, 1, 0
+
+
+def main_checkout_exists(root: Path) -> bool:
+    """True when a checkout of the repo at `root` has main checked out, the users' view."""
+    trees = gitfiles.out(root, "worktree", "list", "--porcelain").splitlines()
+    return "branch refs/heads/main" in trees
+
+
+def _check_maintainer(landing: tuple[int, ...]) -> tuple[int, ...]:
+    """The Maintainer section: each check a maintainer needs, OK or with its fix. `landing` is the
+    canary's result, added to the tally unchanged. A user's install has no section."""
+    if not setting("engineBranch"):
+        return landing
+    print("\nMaintainer:")
+    here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    fix = "run `olivercode install --maintainer`"
+    rows = [
+        (setting("engineBranch") == "staging", "engineBranch is staging", fix),
+        (here == "staging", "this checkout is on staging", fix),
+        (main_checkout_exists(OC_ROOT), "a main checkout holds the users' view", fix),
+        (bool(landing[0]), "the canary landing passes", "file the story the landing line names"),
+    ]
+    for ok, what, how in rows:
+        print(f"  [OK] {what}" if ok else f"  [FAIL] {what} is not met: {how}")
+    bad = sum(not ok for ok, *_ in rows[:3])
+    print("  [INFO] this computer is a maintainer" if all(r[0] for r in rows)
+          else "  [INFO] this computer is set up as a maintainer, but a check above fails")
+    return landing[0] + 3 - bad, bad, landing[2]

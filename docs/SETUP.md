@@ -62,6 +62,10 @@ Before the install step writes `permissions.allow`, run `scripts/olivercode inst
 
 A new chat starts with its system prompt, the rules and memory it loads, and the tool definitions of every connected server, and those fill it before you type. `olivercode health` takes the median first call of the chats from the last 7 days. Past 40% of the auto-compact point (the window your settings set, else the one `install` set), it warns with that median, the point, and the tool servers the chat connects, named only: your user-level servers and the folder's own in `~/.claude.json`, and its `.mcp.json`. To turn one off for a chat, run `/mcp` in that chat and disable it there. Health changes no setting. A chat summarized within its first 20 calls is counted in the same line.
 
+### A second owner computer as a maintainer
+
+On the owner's own computer, run `olivercode install --maintainer` from a clone of OliverCode. It moves that checkout to staging, adds a main checkout beside it for the users' view, sets `engineBranch` to staging in `olivercode.local.json` and runs install as above, whose canary landing line says whether this computer can land. It exits 1 when a step fails. `olivercode health` then prints a Maintainer section that names the computer a maintainer and gives each failing check's fix. Two maintainers share one board: a claim is a story comment, so each drain skips what the other holds. A computer the owner does not own stays a user install.
+
 ## Step 3: merge your global rules in
 
 Sort your old `~/.claude/CLAUDE.md` into `~/.claude/rules/` (rules for every project, which Claude Code loads in each session), each repo's own `CLAUDE.md` (repo rules) and a skill (personal or business rules). Write each rules file under `~/.claude/rules/` as a new file, and never overwrite or remove one that is there. The OliverCode checkout does not change: none of its files are edited. Anything you cannot classify stays and is flagged for the human. Every path in a rules file must resolve from anywhere, so use `$OC/...` for OliverCode's files.

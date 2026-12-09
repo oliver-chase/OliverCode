@@ -52,5 +52,8 @@ Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stab
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
 
 Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)
+Accepted: one-caller scripts/lib/health_checks.py:312 - _canary_landing is the canary moved out of _check_install_settings, which the function limit would otherwise refuse
+Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is the Maintainer section of the health run, kept apart so it reads one canary result
+Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
 
 Accepted: one-caller scripts/lib/cli.py:146 - take_value has a second caller in scripts/olivercode, a launcher the sweep does not read; this story only re-wrapped the drain row above it (#2610)

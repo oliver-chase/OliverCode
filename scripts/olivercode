@@ -102,6 +102,7 @@ def main() -> int:
         return command_backlog_setup(argv)
     if cmd == "install":
         show, rest = _take_flag(argv, "--show-allow")
+        maintainer, rest = _take_flag(rest, "--maintainer")
         _reject_extra(cmd, rest)
         if show:
             from lib import claude_settings
@@ -109,7 +110,7 @@ def main() -> int:
             print("Install adds these rules to permissions.allow in ~/.claude/settings.json and keeps every rule you have:")
             print("\n".join(claude_settings.allow_lines(_claude_dir() / "settings.json")))
             return 0
-        return command_install(OC_ROOT)
+        return command_install(OC_ROOT, maintainer=maintainer)
     if cmd == "uninstall":
         _reject_extra(cmd, argv)
         return command_uninstall(OC_ROOT)

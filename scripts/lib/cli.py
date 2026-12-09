@@ -65,7 +65,10 @@ COMMANDS = [
     ("olivercode bootstrap DIR [--dry-run]", "Stamp the project template into a repo, per the bootstrap manifest"),
     ("olivercode backlog-setup [DIR] [--apply [--commit --story REF]]", "Set up or repair a repo's GitHub Project board, backlog config, owner-action, program, security and design labels and commit-msg hook. Dry run unless --apply, and --commit commits what it wrote under the story --story names"),
     ("olivercode discover --root DIR", "Scan for git repos and report what governance they already have"),
-    ("olivercode install [--show-allow]", "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to settings.json (backs up anything it replaces). --show-allow prints the permission rules it adds and changes nothing"),
+    ("olivercode install [--show-allow|--maintainer]",
+     "Symlink CLAUDE.md, VOICE.md, DESIGN.md + skills into ~/.claude and add its hooks to "
+     "settings.json (backs up anything it replaces). --show-allow prints the permission rules it "
+     "adds and changes nothing. --maintainer makes this owner computer a maintainer"),
     ("olivercode uninstall", "Remove the links and settings.json hooks install wrote, restoring what it backed up"),
     ("olivercode place", "Check that every repo, worktree and backup on this machine lives under repoRoot (olivercode.local.json). Exits non-zero on any stray and names the fix"),
     ("olivercode commit-check FILE_OR_TEXT", "Run the commit-msg gate on a draft message in this repo and print every finding at once: each blocking one and each voice warning. It exits non-zero on a blocking finding, commits nothing, queues no card and logs no refusal. Run it before git commit"),

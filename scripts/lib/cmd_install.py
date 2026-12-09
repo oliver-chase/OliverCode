@@ -18,6 +18,7 @@ from typing import NamedTuple
 from lib import launchd
 from lib.local_config import claude_dir as _claude_dir
 from lib.local_config import DEFAULTS, OC_ROOT, design_file, local_path, private_repos, setting, voice_file
+from lib.local_config import save_local
 
 from lib import claude_settings as _claude_settings
 from lib import agent_loop, cmd_guide, failure_log, placement, repo_repair, repo_state
@@ -25,6 +26,7 @@ from lib.cli import COMMANDS, first_sentence
 from lib.health_chat import (AUTO_COMPACT_KEY, AUTO_COMPACT_RECORD, AUTO_COMPACT_WINDOW, auto_compact_record, compaction_choices,
                              low_window, low_window_note)
 from lib.health_checks import _check_install_settings, role_line
+from lib.health_topology import main_checkout_exists
 from lib import launcher as _launcher
 from lib import repo_gates as _repo_gates
 from lib.skills_catalog import skill_dirs
@@ -592,7 +594,31 @@ def board_step(repos: list[tuple[str, Path]]) -> str:
     return ""
 
 
-def command_install(oc_root: Path) -> int:
+def _maintainer(oc_root: Path) -> bool:
+    """The maintainer setup: this checkout is the engine on staging, a main checkout stays beside
+    it for the users' view and engineBranch names staging. False at the first step that fails."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(oc_root), *args], capture_output=True, text=True)
+    view = str(oc_root.parent / f"{oc_root.name}-main")
+    if git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != "staging":
+        steps = [("this checkout is on staging", ("checkout", "staging"))]
+    else:
+        steps = []
+    steps.append(("a main checkout for the users' view", ("worktree", "add", view, "main")))
+    for what, args in steps:
+        if args[0] == "worktree" and main_checkout_exists(oc_root):
+            continue  # read after the move off main, so a checkout still on main does not count
+        done = git(*args)
+        if done.returncode:
+            print(f"  [FAIL] {what}: {(done.stderr or done.stdout).strip()}")
+            return False
+        print(f"  [SET] {what}")
+    save_local({"engineBranch": "staging"})
+    print("  [SET] engineBranch is staging")
+    return True
+
+
+def command_install(oc_root: Path, maintainer: bool = False) -> int:
     """Activate this checkout: symlink CLAUDE.md, the voice and every skill into ~/.claude.
 
     This is the step that makes the rules load in every session from any directory.
@@ -610,7 +636,8 @@ def command_install(oc_root: Path) -> int:
     at, failed = ["python"], []  # the step in progress, and each step that failed while install went on
     code = None  # stays None when a step raises
     try:
-        code = _install(oc_root, at, failed)
+        at[0] = "maintainer"
+        code = 1 if maintainer and not _maintainer(oc_root) else _install(oc_root, at, failed)
         return code
     finally:
         step = failed[0] if failed and code is not None else at[0]

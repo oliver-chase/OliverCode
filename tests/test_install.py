@@ -89,6 +89,18 @@ class InstallAsksNothing(unittest.TestCase):
         self.board = mock.Mock()
         return run_install(self.claude, terminal, board_step=self.board)[1]
 
+    def test_the_maintainer_setup_moves_to_staging_and_keeps_a_main_checkout(self):
+        from lib import cmd_install
+        repo = scratch_repo(self.root / "engine", branch="main")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        git(repo, "branch", "staging")
+        out = quiet(cmd_install._maintainer, repo)
+        self.assertTrue(out[0], out[1])
+        self.assertEqual("staging", git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+        view = self.root / "engine-main"
+        self.assertEqual("main", git(view, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+        self.assertEqual("staging", json.loads(self.config.read_text())["engineBranch"])
+
     def test_an_existing_voice_and_design_file_are_not_replaced(self):
         self.claude.mkdir()
         (self.claude / "VOICE.md").write_text("my voice")

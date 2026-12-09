@@ -20,6 +20,7 @@ from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
 from lib.local_config import OC_ROOT, default_builders, design_file, setting, BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, has_backlog_config, backlog_config
 
+from lib.health_topology import _check_maintainer
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
 
@@ -305,6 +306,11 @@ def _check_install_settings() -> tuple[int, int, int]:
         print(f"  [INFO] maxBuilders is pinned at {saved} in olivercode.local.json and this computer's default is {best}; clearing the setting restores the default")
     if not setting("engineBranch"):
         return 0, 0, 0
+    return _check_maintainer(_canary_landing())
+
+
+def _canary_landing() -> tuple[int, int, int]:
+    """The quick gates and a short test sample: a computer that cannot land says so."""
     validate = str(OC_ROOT / "scripts/validate.sh")
     gates = ("bloat", "quality", "refs", "docs")
     # shortcut: two modules that failed alone on one computer, swap in the next that does

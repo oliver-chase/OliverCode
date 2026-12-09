@@ -996,6 +996,24 @@ class InstallSettings(HealthBase):
             self.assertIn(text, out)
         self.assertEqual(((0, 0, 0), ""), self.run_check("main"))
 
+    def test_the_maintainer_section_names_a_maintainer_and_gives_each_failing_check_its_fix(self):
+        both = "branch refs/heads/staging\n\nbranch refs/heads/main\n"
+        fix = "a main checkout holds the users' view is not met: run `olivercode install"
+        for engine, here, trees, want, tally in (
+                ("staging", "staging", both, "this computer is a maintainer", (4, 0, 0)),
+                ("staging", "main", "branch refs/heads/main\n", "a check above fails", (3, 1, 0)),
+                ("staging", "staging", "branch refs/heads/staging\n", fix, (3, 1, 0)),
+                (None, "main", "", "", (1, 0, 0))):
+            with self.subTest(engine=engine, here=here):
+                answers = {"rev-parse": here + "\n", "worktree": trees}
+                with mock.patch.object(health_topology, "setting", return_value=engine), \
+                        mock.patch.object(health_topology.gitfiles, "out",
+                                          side_effect=lambda root, cmd, *a: answers[cmd]):
+                    result, out = quiet(health_topology._check_maintainer, (1, 0, 0))
+                self.assertEqual(tally, result)
+                self.assertIn(want, out)
+                self.assertEqual(bool(engine), "Maintainer:" in out)
+
     def test_a_non_main_install_with_no_engine_branch_is_named_and_health_stays_clean(self):
         result, out = self.run_check("staging")
         self.assertEqual((0, 0, 0), result)
