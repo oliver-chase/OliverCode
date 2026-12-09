@@ -891,6 +891,28 @@ class SettleStopped(SettleStoppedCase):
                 self.assertEqual([], getattr(io, "cards", []))
                 self.assertIn("The card stays where it is", io.comments[0][1])
 
+    def test_a_weakened_test_refusal_that_names_its_removes_entry_adds_it_once_and_a_second_refusal_goes_to_the_owner(self):  # #2567
+        entry = "Removes assertions: tests/test_thing.py::TestThing::test_runs"
+        refused = f"Drain blocked: Landing failed: {drain_io.REFUSED} weakened-test\n\nRefused: this commit weakens a test, so nothing landed; add to the story: `{entry}` (1 assertion(s))."
+        body = OLD_BODY.replace("Files area: scripts/thing.py", "Files area: scripts/thing.py, tests/test_thing.py")
+        for name, verdict in (("the second reviewer disagrees", "disagree"), ("the second reviewer agrees", "agree")):
+            with self.subTest(name):
+                self.repo.pop("judgements", None)
+                io = RewriteIo(body=body)
+                io.notes[1] = said(refused)
+                self.replies["story-1"] = second_opinion(verdict)
+                self.stop(1)
+                self.settle(io)
+                if verdict == "disagree":
+                    self.assertEqual((body, []), (io.body(), getattr(io, "cards", [])))
+                    continue
+                self.assertLess(io.body().index(entry), io.body().index("Files area:"))
+                self.assertEqual([(1, {"status": "Ready"})], io.cards)
+                self.assertEqual("removes", self.repo["judgements"]["1"]["outcome"])
+                self.stop(1)  # the second refusal of the same kind
+                self.assertEqual([], self.settle(io))
+                self.assertEqual(["settle-again:o/r#1"], [i["key"] for i in self.queued()])
+
     def test_a_label_a_blocker_or_a_claim_that_appears_during_the_review_writes_nothing(self):
         changes = {"an owner label": lambda io: io.issues[0].update(labels=[{"name": "owner-action"}]),
                    "a Blocked by line": lambda io: io.deps.update({1: [2]}), "a claim": lambda io: io.claims.add(1)}

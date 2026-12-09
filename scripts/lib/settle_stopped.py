@@ -22,6 +22,9 @@ open stories the repo's own people wrote (#1658). A not met verdict is queued fo
 
 A stop whose report says `n of m items` done, with some left, is split instead of judged (#2042): the story's finished part is commented on it, and each
 batch of at most 20 remaining scenarios is filed as a story of its own. No reviewer starts for it.
+
+A weakened-test refusal that names one `Removes` entry is fixed once, not judged (#2567): when the second reviewer agrees the story's Do list or scenarios
+already describe that test change, the entry goes above Files area and the card goes to Ready to build once more. A second refusal goes to the owner.
 """
 
 from __future__ import annotations
@@ -84,6 +87,8 @@ SPLIT = "Split into smaller stories by the heads down run"  # how the comment on
 SPLIT_BATCH = 20  # the most scenarios one split story names (#2042)
 PROGRESS = re.compile(r"\b(\d+) of (\d+) items\b")  # a builder's report of the items it finished out of all (#2042)
 GHERKIN = re.compile(r"^```gherkin\n(.*?)^```", re.M | re.S)  # the fence a story's scenarios sit in (#2042)
+WEAK_HOLD = "its landing was refused for a weakened test"  # the hold a weakened-test refusal puts on a story's retry
+REMOVES_NAMED = re.compile(r"`((?:Removes (?:tests|assertions)): [^`]+)`")  # the entry a weakened-test refusal names for the story (#2567)
 
 def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     """The stopped rows a drain wrote for each story of the repo since the run started, oldest first, by story number.
@@ -199,7 +204,7 @@ def never_lifted(slug: str, n: int, policy: bool, comments: list[dict]) -> str:
     if any(drain_story.SAVED in body for body in bodies):
         return "partial work is saved on its branch"
     if any(f"{drain_io.REFUSED} weakened-test" in body for body in bodies):
-        return "its landing was refused for a weakened test"
+        return WEAK_HOLD
     return ""
 
 def has_security_label(issue: dict) -> bool:
@@ -434,6 +439,31 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
                 return None
             return review_with(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
 
+        # #2567: a weakened-test refusal that names its one Removes entry is fixed once, when the second reviewer agrees the Do list or scenarios already describe it
+        texts = [c.get("body") or "" for c in comments if not (c.get("body") or "").startswith(drain_io.JUDGED)]
+        refusal = next((text for text in reversed(texts) if f"{drain_io.REFUSED} weakened-test" in text), "")
+        named, body = REMOVES_NAMED.findall(refusal), (issues[n].get("body") or "").replace("\r\n", "\n")
+        area = intake.AREA.search(body)
+        policy = any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
+        new = body[:area.start()] + f"{named[0]}\n" + body[area.start():] if len(named) == 1 and area and named[0] not in body and "to the Files area" not in refusal else ""
+        if (not question and new and never_lifted(io.slug, n, policy, comments) in ("", WEAK_HOLD)
+                and not check_body(new, line_numbers=True, root=io.repo, files=True, fit=True, title=issues[n].get("title") or "")
+                and (reply := second(f"The refusal names the entry `{named[0]}`, which the story's Do list or scenarios already describe. The new body adds only that line, above Files area:\n{new}"))
+                and agent_loop.verdict_line(reply["text"], r"verdict (?:agree|disagree)")[0] == "verdict agree" and not unsafe(reply["text"], repo)
+                and NO_CHANGE.match(fields(reply["text"]).get("category", ""))):
+            current = read_open(io) or {}  # the review took minutes, so the body, the claim and the card are read again before writing
+            if n in current and (current[n].get("body") or "") == (issues[n].get("body") or "") and not left_alone(io, current[n], set(current)) and write_body(io, n, new):
+                io.comment(n, f"{drain_io.JUDGED}, after a heads down run stopped this story. Its landing was refused as a weakened test and named `{named[0]}`, and the "
+                              "second reviewer agrees that the story's Do list or scenarios already describe that test change. So the entry is added above Files area, "
+                              "and the story goes back to Ready once to build again. A second refusal goes to the owner.")
+                io.set_card(n, {"status": "Ready"})
+                repo.setdefault("changes", []).append({"story": n, "field": "Removes", "old": "none", "new": named[0]})
+                if issues[n]["status"] != "Ready":
+                    repo["changes"].append({"story": n, "field": "Status", "old": issues[n]["status"], "new": "Ready"})
+                judgements[key], seen[key] = {"outcome": "removes", "posted": True}, at
+                say(f"Judged #{n} in {io.slug}: removes.")
+                returned.append(n)
+                continue
         reply = review_with(JUDGE_BRIEF, tail)
         if question and reply["verdict"] != "none" and parse(reply["text"]):  # a verdict spends the answer; a review that gives none keeps it for the next run (#1869)
             judged = True
