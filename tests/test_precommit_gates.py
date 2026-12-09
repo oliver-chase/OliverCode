@@ -221,6 +221,26 @@ class TestPublicHook(GateHarness):
                 else:
                     self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
 
+    def test_a_merge_is_judged_on_the_lines_its_resolution_adds(self):
+        # The other parent's wide line passes the merge; a wide line the resolution adds is refused.
+        home = self.tmp / ".git" / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
+        wide = "w = '" + "a" * 150 + "'\n"
+        self.stage("a.py", "x = 1\n")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "base")
+        story = git(self.tmp, "branch", "--show-current").stdout.strip()
+        git(self.tmp, "checkout", "-q", "-b", "staging")
+        self.stage("b.py", wide)
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "engine")
+        git(self.tmp, "checkout", "-q", story)
+        git(self.tmp, "merge", "-q", "--no-commit", "--no-ff", "staging")
+        self.assertAllowed(HOME=str(home))
+        self.write("a.py", "x = 1\n" + wide)
+        git(self.tmp, "add", "a.py")
+        out = self.assertBlocked("merge resolution", HOME=str(home)).stdout
+        self.assertIn("BLOCKED: a.py:2 line is 156 wide", out)
+
     def test_a_private_repo_named_like_sample_data_blocks_only_under_a_real_owner(self):
         config = self.tmp / "local.json"
         config.write_text(json.dumps({"repoRoot": str(self.tmp / "none"), "privateRepos": {"widgets": str(self.tmp / "w")}}))

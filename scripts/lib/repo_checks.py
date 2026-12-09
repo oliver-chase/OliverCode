@@ -142,10 +142,23 @@ COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*
 
 
 def _added_lines(root: str) -> dict[str, set[int]]:
-    """The line numbers each staged code file adds, read from the staged diff."""
+    """The line numbers each staged code file adds, read from the staged diff.
+    During a merge a line counts only when the staged tree also adds it against
+    MERGE_HEAD, so a line the other parent brings is not the merge's own."""
+    added = _diff_added(root)
+    if gitfiles.out(Path(root), "rev-parse", "-q", "--verify", "MERGE_HEAD").strip():
+        other = _diff_added(root, "MERGE_HEAD")
+        added = {rel: lines & other.get(rel, set()) for rel, lines in added.items()}
+    return added
+
+
+def _diff_added(root: str, base: str | None = None) -> dict[str, set[int]]:
+    """The line numbers each staged code file adds against base.
+
+    base None means HEAD, and an unborn HEAD counts as empty."""
     diff = gitfiles.out(
         Path(root), "-c", "core.quotepath=false", "diff", "--cached", "-U0", "--no-renames",
-        "--diff-filter=ACMT", "--", *(f"*{s}" for s in STYLE_SUFFIXES))
+        "--diff-filter=ACMT", *([base] if base else []), "--", *(f"*{s}" for s in STYLE_SUFFIXES))
     added: dict[str, set[int]] = {}
     current = None
     for line in diff.splitlines():
