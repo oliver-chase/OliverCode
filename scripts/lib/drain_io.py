@@ -127,6 +127,7 @@ class Io:
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
         self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left
+        self.base_failed: dict[str, str] = {}  # origin commit -> the failing line of its base check this run, so one broken base costs one validation
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
@@ -198,11 +199,15 @@ class Io:
         return agent_loop.validation_command(self.repo)
 
     def base_failure(self, fresh: bool = False, story: int = 0) -> str:
-        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "". A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now, and a timeout is rerun once and then read as unknown. The log says when the validation starts and how it ended, or that a recorded pass answered, and names `story` when its failed validation is what asked. A failed check saves its whole output to a file the closing line names.
+        """The failing line of the validation's output when it fails on a worktree of origin's default branch, else "". A tree with a recorded pass is not validated again unless `fresh`, since an old pass says nothing about the machine now, and a timeout is rerun once and then read as unknown. The log says when the validation starts and how it ended, or that a recorded pass or an earlier failure of the same commit answered, and names `story` when its failed validation is what asked. A failed check saves its whole output to a file the closing line names.
         shortcut: a base that cannot be fetched or checked out counts as passing, upgrade when a drain needs to stop on an unreadable base."""
         git = ["git", "-C", str(self.repo)]
         if subprocess.run([*git, "fetch", "-q", "origin", self.branch()], capture_output=True, text=True).returncode:
             return ""
+        commit = subprocess.run([*git, "rev-parse", f"origin/{self.branch()}"], capture_output=True, text=True).stdout.strip()
+        if commit in self.base_failed:
+            print(f"Base validation: the recorded base failure for origin/{self.branch()} at {commit[:8]} answered.")
+            return self.base_failed[commit]
         folder = placement_config().worktrees  # under repoRoot's worktrees folder, where the temp folder's size slowed the check 12-fold
         folder.mkdir(parents=True, exist_ok=True)
         wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-base-", dir=folder))
@@ -228,6 +233,8 @@ class Io:
                 self.base_output = getattr(tail, "whole", tail)
                 failure_log.write_private(saved, self.base_output)
                 detail = f": {line} (whole output: {saved})"
+            if code:
+                self.base_failed[commit] = line
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
         finally:

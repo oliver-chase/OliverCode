@@ -60,6 +60,19 @@ class TestRealIo(unittest.TestCase):
                 mock.patch.object(cmd_drain.agent_loop, "validate_code", validate):
             return self.io.base_failure(**kw)
 
+    def test_a_failed_base_check_answers_the_same_commit_again_and_a_new_commit_is_validated(self):
+        git(self.repo, "remote", "add", "origin", str(self.repo))
+        runs = []
+        def validate(wt):
+            runs.append(wt)
+            return 1, "FAIL: gate"
+        _, said = quiet(lambda: [self.base(validate, fresh=True, story=n) for n in (1, 2)])
+        self.assertEqual((1, True), (len(runs), "recorded base failure" in said))
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "moves", "--no-verify")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        quiet(self.base, validate, fresh=True, story=3)
+        self.assertEqual(2, len(runs))
+
     def test_the_log_says_when_the_base_check_starts_and_how_it_ended(self):
         """#1552: a line before the validation runs and one with its seconds after it, or one line for a recorded pass."""
         git(self.repo, "remote", "add", "origin", str(self.repo))
@@ -72,6 +85,7 @@ class TestRealIo(unittest.TestCase):
                     return code, "FAIL: gate"
                 self.base(validate)
             self.assertEqual([start, "(validating)", ended], [c.args[0] for c in out.call_args_list])
+        self.io.base_failed.clear()  # the failures above were of this same commit
         _, said = quiet(self.base, lambda wt: self.fail("validated again"), recorded=True)
         self.assertEqual("Base validation: the recorded pass for origin/main's tree was used.\n", said)
         _, said = quiet(self.base, lambda wt: (0, "ok"), fresh=True, story=7)
