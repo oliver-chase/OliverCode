@@ -25,6 +25,24 @@ class LocalConfig(unittest.TestCase):
     def write(self, data):
         self.file.write_text(json.dumps(data))
 
+    def test_backlog_config_reads_the_engine_branch_copy_for_a_maintainer_only(self):
+        """An engineBranch names where OliverCode's settings are read; else the checkout's copy."""
+        repo = temp_dir(self) / "oc"
+        (repo / "docs").mkdir(parents=True)
+        def git(*a):
+            subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+        git("init", "-q", "-b", "staging")
+        git("remote", "add", "origin", "https://github.com/me/oc.git")
+        (repo / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 2561}')
+        git("add", ".")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        (repo / local_config.BACKLOG_CONFIG).write_text('{"errorEpic": 722}')
+        started(self, mock.patch.object(local_config, "OC_ROOT", repo))
+        for engine, want in (("staging", 2561), (None, 722)):
+            with self.subTest(engine=engine):
+                self.write({"engineBranch": engine})
+                self.assertEqual(local_config.backlog_config(repo)["errorEpic"], want)
+
     def test_the_builder_limit_follows_cores_and_memory_unless_the_owner_sets_it(self):
         """#1055: half the cores or the memory in GB less 4, whichever is smaller, and never below 1."""
         for cores, mem_gb, want in ((8, 8, 4), (16, 32, 8), (2, 4, 1), (16, 8, 4)):

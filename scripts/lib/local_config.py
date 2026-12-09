@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -234,7 +235,19 @@ def backlog_config(repo: Path) -> dict:
     docs/backlog-config.local.json on top, so a user who cannot push names their own repo and Project
     without editing a tracked file. Raises OSError or ValueError as reading one file would."""
     tracked, local = Path(repo) / BACKLOG_CONFIG, Path(repo) / LOCAL_BACKLOG_CONFIG
-    base = json.loads(tracked.read_text(encoding="utf-8")) if tracked.is_file() or not local.is_file() else {}
+    base, branch = None, setting("engineBranch")
+    if branch:  # OliverCode's own settings come from the engine branch's copy
+        from lib import repo_state  # lazy: repo_state must not load while local_config loads
+        found = repo_state.origin(repo, timeout=30, any_host=True) or ""
+        mine = repo_state.origin(OC_ROOT, timeout=30, any_host=True) or ""
+        if found and found.lower() == mine.lower():
+            shown = subprocess.run(
+                ["git", "-C", str(OC_ROOT), "show", f"{branch}:{BACKLOG_CONFIG}"],
+                capture_output=True, text=True, timeout=30)
+            base = json.loads(shown.stdout) if shown.returncode == 0 else None
+    if base is None:
+        has_tracked = tracked.is_file() or not local.is_file()
+        base = json.loads(tracked.read_text(encoding="utf-8")) if has_tracked else {}
     if local.is_file():
         base = _overlay(base, json.loads(local.read_text(encoding="utf-8")))
     return base
