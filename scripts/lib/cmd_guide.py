@@ -56,6 +56,7 @@ GROUPS = (
         ("run", "Run one task in a fresh headless Claude session and validate it"),
         ("dispatch", "Build one story in its own session and land it"),
         ("drain", "Build every open story in a repo, one after another"),
+        ("watch", "Follow a running drain one line at a time"),
         ("land", "Put a finished story on main"),
         ("wip", "Save uncommitted work without touching the working tree"),
         ("validated", "Record or check that a commit passed full validation"),
@@ -69,17 +70,12 @@ GROUPS = (
         ("backlog-setup", "Set up or repair a repo's board"),
         ("board groom", "Fix drifted cards and fill in missing fields"),
         ("board sync", "Move closed stories to Complete and add open stories with no card"),
-        ("story", "Hold a story request until GitHub has room to file it"),
-        ("candidates", "Keep ideas for stories until the owner picks them"),
         ("gh-limit", "Show or lift the shared GitHub rate-limit hold"),
         ("gated", "Run a scheduled job's command only when a check finds work"),
     )),
     ("Owner and decisions", (
         ("owner", "Keep the steps only the owner can take"),
         ("decisions", "Keep the owner's decisions in their own words"),
-    )),
-    ("Learning", (
-        ("lesson", "Record a mistake and the rule that prevents it"),
     )),
     ("Fleet and policy", (
         ("discover", "Find the git repos on this machine and register them"),

@@ -48,6 +48,38 @@ class TestValidateTimeout(unittest.TestCase):
         self.assertIn("ran past", tail)
 
 
+class TestValidateOnce(unittest.TestCase):
+    """#1290: the runner's pass is recorded so land never repeats it, and every story runs the repo's --quick validation when it has one."""
+
+    def setUp(self):
+        self.repo = temp_dir(self)
+        (self.repo / "scripts").mkdir()
+        self.script = self.repo / "scripts" / "validate.sh"
+        self.script.write_text("exit 0\n")
+
+    def argv(self, quick, code=0):
+        ran = agent_loop.subprocess.CompletedProcess([], code, "ok", "")
+        with mock.patch.object(agent_loop.subprocess, "run", return_value=ran) as run, mock.patch.object(agent_loop.validated, "record") as record:
+            agent_loop.validate(self.repo, quick=quick)
+        return run.call_args.args[0], record
+
+    def test_a_pass_is_recorded_for_the_worktree_and_a_failure_is_not(self):
+        self.assertEqual(1, self.argv(False)[1].call_count)
+        self.assertEqual(0, self.argv(False, code=1)[1].call_count)
+
+    def test_quick_adds_the_flag_only_when_the_script_offers_it(self):
+        self.assertNotIn("--quick", self.argv(True)[0])
+        self.script.write_text('if [[ "$1" == "--quick" ]]; then exit 0; fi\n')
+        self.assertEqual("--quick", self.argv(True)[0][-1])
+        self.assertNotIn("--quick", self.argv(False)[0])
+
+    def test_every_story_validates_quick_whatever_its_review(self):
+        for mode in ("none", "full"):
+            with self.subTest(mode=mode), mock.patch.object(agent_loop, "validate", return_value=(False, "bad")) as check:
+                agent_loop.run_loop("do it", self.repo, "s1", run=Scripted(reply("built")), say=lambda *_: None, rounds=1, review_mode=mode)
+            check.assert_called_once_with(str(self.repo), quick=True)
+
+
 class TestValidationCommand(unittest.TestCase):
     """#1012: the repo's own validation runs, whatever it is called."""
 
@@ -248,6 +280,13 @@ class TestLoop(unittest.TestCase):
     def test_a_small_story_touching_only_docs_tests_or_one_command_starts_on_the_smallest_model(self):
         self.assertEqual("haiku", agent_loop.model_for("XS", files=["docs/RULES.md", "tests/test_cmd_status.py", "scripts/lib/cmd_status.py"], priority="P2"))
 
+    def test_only_medium_or_larger_design_p0_or_risky_stories_get_a_fresh_reader(self):
+        self.assertEqual("none", agent_loop.review_mode("S", files=["docs/RULES.md"], priority="P2"))
+        self.assertEqual("full", agent_loop.review_mode("S", files=["scripts/hooks/gh_guard.py"], priority="P2"))
+        self.assertEqual("full", agent_loop.review_mode("S", priority="P0"))
+        self.assertEqual("full", agent_loop.review_mode("M", files=["docs/RULES.md"], priority="P2"))
+        self.assertEqual("full", agent_loop.review_mode("S", labels=[{"name": "design"}], priority="P2"))
+
     def test_the_route_names_the_rule_that_chose_the_model(self):
         self.assertEqual(("sonnet", "its Files area touches scripts/lib/agent_loop.py"), agent_loop.route("XS", files=["scripts/lib/agent_loop.py"]))
         self.assertEqual(("sonnet", "priority P0"), agent_loop.route("S", priority="P0"))
@@ -388,6 +427,39 @@ class TestLoop(unittest.TestCase):
         self.assertNotIn("make no tool call", seen["system"] + seen["prompt"])
         self.assertIn("not a finding", seen["prompt"])
 
+    def stage_rows(self):
+        return [r for r in (json.loads(l) for l in (self.home / "run-log.jsonl").read_text().splitlines()) if "stage" in r]
+
+    def test_a_loop_with_a_repo_logs_validating_and_one_building_row_per_fix_round_each_with_the_seconds_of_the_stage_before(self):
+        """#1291: stage rows carry story, repo, stage, at and seconds, and the story id is the one the round rows use."""
+        agent_loop.STAGE_START["s1"] = 1000.0
+        with mock.patch.object(agent_loop.time, "time", return_value=1090.0):
+            self.loop(Scripted(reply(), reply()), [(False, "a"), (True, "")], review_mode="none", repo="r")
+        rows = self.stage_rows()
+        self.assertEqual(["validating", "building", "validating"], [r["stage"] for r in rows])
+        self.assertEqual({"s1"}, {r["story"] for r in rows})
+        self.assertEqual({"r"}, {r["repo"] for r in rows})
+        self.assertEqual(90, rows[0]["seconds"])
+        self.assertRegex(rows[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_a_loop_with_no_repo_logs_no_stage_rows(self):
+        self.loop(Scripted(reply()), [(True, "")], review_mode="none")
+        self.assertEqual([], self.stage_rows())
+
+    def test_a_stopped_stage_row_carries_its_reason_and_a_claimed_row_starts_at_zero_seconds(self):
+        agent_loop.log_stage("s2", "r", "claimed")
+        agent_loop.log_stage("s2", "r", "stopped", reason="validation failed")
+        claimed, stopped = self.stage_rows()
+        self.assertEqual(0, claimed["seconds"])
+        self.assertEqual("validation failed", stopped["reason"])
+        self.assertNotIn("reason", claimed)
+
+    def test_a_routine_story_does_not_start_a_second_model_session_after_validation(self):
+        run = Scripted(reply("built"))
+        out = self.loop(run, [(True, "all green")], review_mode="none")
+        self.assertTrue(out["done"])
+        self.assertEqual(1, len(run.prompts))
+
     def test_a_restart_after_three_rounds_starts_the_next_build_one_level_up(self):
         run = Scripted(reply("built"), reply("fixed"), reply("again"))
         out = self.loop(run, [(False, "a"), (False, "b"), (False, "c")], model_name="haiku", rounds=3)
@@ -403,7 +475,7 @@ class TestLoop(unittest.TestCase):
 
     def test_the_brief_names_the_builder_and_reader_the_runner_starts(self):
         from lib import cmd_dispatch
-        for size, labels, expect in (("S", [], "Run on Haiku (size S with no risky path or P0 priority), and a fresh Sonnet reader"),
+        for size, labels, expect in (("S", [], "Run on Haiku (size S with no risky path or P0 priority), and repository validation and commit gates"),
                                      ("M", [], "Run on Sonnet (size M), and a fresh Sonnet reader"),
                                      ("M", [{"name": "design"}], "Run on Opus (labeled design), and a fresh Opus reader")):
             with self.subTest(size=size, labels=labels):

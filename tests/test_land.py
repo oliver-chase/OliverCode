@@ -264,17 +264,61 @@ class TestLand(Base):
         (wt / ".venv").mkdir(); (wt / ".venv" / "x").write_text("x")
         self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
 
-    def test_the_symlink_test_fails_with_only_the_directory_pattern(self):
+    def test_a_linked_venv_is_ignored_even_with_only_the_directory_pattern(self):
         main, wt = self.root / "omain", self._repo_with_gitignore("owt", ".venv/\n")
         (main / ".venv").mkdir(parents=True)
         cmd_land.link_venv(main, wt)
-        self.assertIn(".venv", git(wt, "status", "--porcelain").stdout)
+        self.assertNotIn(".venv", git(wt, "status", "--porcelain").stdout)
+
+    def test_a_node_repo_gets_node_modules_linked_and_an_existing_one_is_left_alone(self):
+        main, wt = self.root / "nmain", self.root / "nwt"
+        (main / "node_modules").mkdir(parents=True); wt.mkdir()
+        self.assertTrue(cmd_land.link_venv(main, wt))
+        self.assertTrue((wt / "node_modules").is_symlink())
+        own = self.root / "nwt2"
+        (own / "node_modules").mkdir(parents=True)
+        self.assertFalse(cmd_land.link_venv(main, own))
+        self.assertFalse((own / "node_modules").is_symlink())
+
+    def test_a_linked_node_modules_symlink_is_ignored_with_either_gitignore_pattern(self):
+        for i, pattern in enumerate(("node_modules/\n", "node_modules\n", "\n")):
+            main, wt = self.root / f"gmain{i}", self._repo_with_gitignore(f"gwt{i}", pattern)
+            (main / "node_modules").mkdir(parents=True)
+            self.assertTrue(cmd_land.link_venv(main, wt))
+            self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout, pattern)
+            git(wt, "add", "-A")
+            self.assertNotIn("node_modules", git(wt, "diff", "--cached", "--name-only").stdout, pattern)
+
+    def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
+        main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
+        (main / "sdr" / "node_modules").mkdir(parents=True)
+        (wt / "sdr").mkdir(); (wt / "sdr" / "package.json").write_text("{}")
+        (wt / "other").mkdir(); (main / "other" / "node_modules").mkdir(parents=True)  # no package.json there, so it stays unlinked
+        (main / "own" / "node_modules").mkdir(parents=True)  # a folder the worktree already has its own node_modules in is left alone
+        (wt / "own" / "node_modules").mkdir(parents=True); (wt / "own" / "package.json").write_text("{}")
+        self.assertTrue(cmd_land.link_venv(main, wt))
+        self.assertTrue((wt / "sdr" / "node_modules").is_symlink())
+        self.assertFalse((wt / "own" / "node_modules").is_symlink())
+        self.assertFalse((wt / "other" / "node_modules").exists())
+        self.assertNotIn("node_modules", git(wt, "status", "--porcelain").stdout)
 
     def test_a_repo_without_a_venv_links_nothing_and_raises_nothing(self):
         self.assertFalse(cmd_land.link_venv(self.main, self.wt))
         self.assertFalse((self.wt / ".venv").exists())
         code, out = self.land()
         self.assertEqual(0, code, out)
+
+    def test_the_landing_push_is_allowed_past_the_default_branch_gate(self):
+        """#1293: land pushes only its own landing branch, which may be the owner's engineBranch, so the pre-push gate lets it through."""
+        real, pushes = cmd_land._run, []
+        def spy(wt, log, *cmd, env=None):
+            if cmd[:2] == ("git", "push"):
+                pushes.append((env or {}).get("ALLOW_BRANCH_PUSH"))
+            return real(wt, log, *cmd, env=env)
+        with mock.patch.object(cmd_land, "_run", spy):
+            code, _ = self.land()
+        self.assertEqual(0, code)
+        self.assertEqual(["1"], pushes[:1])
 
     def test_a_landing_pushes_and_fast_forwards_a_clean_main_checkout(self):
         code, out = self.land()
@@ -489,27 +533,40 @@ OR_TRUE_LINE = "make " + "|" + "| true"
 class TestLandStaysInStory(Base):
     """A landing refuses a commit that changes a file outside its story's Files area, or that weakens a test (#1073)."""
 
-    def test_the_test_of_a_listed_file_is_inside_the_area_and_another_files_test_is_not(self):
-        """#1078: the test the rules require is never refused; a test of an unlisted file still is."""
+    def test_every_test_file_is_inside_the_area_and_an_unlisted_code_file_is_not(self):
+        """The rules ask for a test with every change, and a module's test often has another name (cmd_status.py is tested in
+        test_status.py) or covers a neighbour, so a test file never counts as scope creep. The weakened-test check still guards it."""
         from lib import intake
-        area = ["scripts/lib/maintain.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
-        for path in ("tests/test_maintain.py", "skills/audit/scripts/test_check_report.py", "tests/test_early_stop_guard.py", "scripts/lib/maintain.py"):
+        area = ["scripts/lib/cmd_status.py", "skills/audit/scripts/check_report.py", "scripts/hooks/early-stop-guard.py"]
+        for path in ("tests/test_status.py", "tests/test_limits.py", "skills/audit/scripts/test_check_report.py",
+                     "skills/backlog/scripts/test_board_hygiene.py", "tests/test_early_stop_guard.py", "scripts/lib/cmd_status.py"):
             self.assertTrue(intake.in_area(path, area), path)
-        for path in ("tests/test_limits.py", "scripts/lib/cmd_health.py", "tests/maintain.py"):
+        for path in ("scripts/lib/cmd_health.py", "tests/maintain.py", "skills/backlog/SKILL.md"):
             self.assertFalse(intake.in_area(path, area), path)
 
-    def test_a_commit_outside_the_files_area_is_refused_and_named_on_the_story(self):
-        self.body = "Files area: a.txt"
-        before = git(self.root / "origin.git", "rev-parse", "main").stdout
+    def test_a_commit_that_adds_a_test_of_another_name_lands(self):
+        self.body = "Files area: b.txt"
+        (self.wt / "tests").mkdir()
+        (self.wt / "tests" / "test_other.py").write_text("import unittest\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Test b (#9)")
         code, out = self.land()
-        self.assertEqual(1, code)
-        self.assertIn("RESULT outside-area", out)
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
+        self.comment.assert_not_called()
+
+    def test_a_commit_outside_the_files_area_lands_and_is_named_on_the_story(self):
+        """A refusal made each restart repeat the same edit and burned the story's restarts, so validation and the reader judge the change and
+        the story records the extra files."""
+        self.body = "Files area: a.txt"
+        code, out = self.land()
+        self.assertEqual(0, code, out)
+        self.assertIn("RESULT pushed", out)
         self.assertIn("b.txt", (self.root / "logs" / "land-main-9.log").read_text())
         self.comment.assert_called_once()
         text = self.comment.call_args.args[2]
         self.assertIn("b.txt", text)
-        self.assertIn("Widen the Files area", text)
-        self.assertEqual(before, git(self.root / "origin.git", "rev-parse", "main").stdout, "nothing reached main")
+        self.assertIn("outside the Files area", text)
+        self.assertEqual("b", git(self.root / "origin.git", "show", "main:b.txt").stdout, "the commit reached main")
 
     def test_a_commit_inside_its_files_area_lands_and_gets_no_comment(self):
         self.body = "Files area: b.txt, scripts/"

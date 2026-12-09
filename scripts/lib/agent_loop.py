@@ -13,11 +13,12 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lib import failure_log, model, usage_sessions
-from lib.local_config import OC_ROOT
+from lib import failure_log, model, usage_sessions, validated
+from lib.local_config import OC_ROOT, setting
 
 MAX_ROUNDS = 2  # the builder session and one short fix session (#888)
 RESUMABLE = ("max_turns", "timeout")  # stops that leave a healthy session worth one more round (#877)
@@ -66,8 +67,24 @@ def validation_command(cwd: str | Path) -> list[str] | None:
     return None
 
 
+def origin_of(path: str | Path) -> str:
+    """'owner/name' of a checkout's origin remote, lower-cased, or '' when it has none."""
+    ran = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True)
+    url = ran.stdout.strip().removesuffix(".git") if ran.returncode == 0 else ""
+    return url.replace(":", "/").split("github.com/")[-1].lower() if url else ""
+
+
+def is_engine_repo(path: str | Path) -> bool:
+    """True when `path` is any checkout of the repository OliverCode runs from (#1293)."""
+    found = origin_of(path)
+    return bool(found) and found == origin_of(OC_ROOT)
+
+
 def default_branch(cwd: str | Path) -> str:
-    """The repo's default branch as origin names it: origin/HEAD, else the first of main, master and develop that origin holds, else main."""
+    """The branch a story starts from and lands on: the owner's engineBranch for an OliverCode checkout (#1293), else origin/HEAD, else the first of
+    main, master and develop that origin holds, else main."""
+    if (engine := setting("engineBranch")) and is_engine_repo(cwd):
+        return engine
     ran = subprocess.run(["git", "-C", str(cwd), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True)
     if ran.returncode == 0 and ran.stdout.strip():
         return ran.stdout.strip().removeprefix("origin/")
@@ -77,16 +94,31 @@ def default_branch(cwd: str | Path) -> str:
     return "main"
 
 
-def validate(cwd: str | Path) -> tuple[bool, str]:
-    """(passed, the end of its output). It waits for a slot in the per-user validation queue."""
+def offers_quick(command: list[str], cwd: str | Path) -> bool:
+    """True when the command is scripts/validate.sh and that script takes --quick (#1290)."""
+    try:
+        return command[-1] == "scripts/validate.sh" and "--quick" in (Path(cwd) / "scripts" / "validate.sh").read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def validate(cwd: str | Path, quick: bool = False) -> tuple[bool, str]:
+    """(passed, the end of its output). It waits for a slot in the per-user validation queue.
+
+    `quick` runs the repo's `validate.sh --quick` when the script offers it (#1290). A pass is recorded for the worktree's tree, so land reuses
+    it and never runs the same validation again."""
     command = validation_command(cwd)
     if command is None:
         return False, NO_VALIDATION
+    if quick and offers_quick(command, cwd):
+        command = [*command, "--quick"]
     argv = [sys.executable, str(OC_ROOT / "scripts" / "olivercode"), "queue", "run", "--", *command]
     try:
         ran = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=VALIDATE_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
+    if ran.returncode == 0:
+        validated.record(Path(cwd))
     return ran.returncode == 0, gate_tail(ran.stdout + ran.stderr)
 
 
@@ -126,6 +158,19 @@ def risky_paths(files) -> list[str]:
         if name.rsplit("/", 1)[-1] in RISKY_FILES or any(name == d or name.startswith(d + "/") for d in RISKY_DIRS):
             hits.append(path)
     return hits
+
+
+def review_mode(size: str, labels=(), files=(), priority: str = "") -> str:
+    """Return the safe review lane: full for substantial or risky work, none for routine XS/S work (#1015).
+
+    Every story still runs repository validation and commit gates. A fresh reader is required for medium-or-larger work,
+    design and P0 work, and changes to the runner's safety boundary. Keeping this decision here gives every runner caller
+    the same conservative policy.
+    """
+    names = {(l.get("name") if isinstance(l, dict) else l or "").lower() for l in labels or []}
+    if size not in ("XS", "S") or "design" in names or priority == "P0" or risky_paths(files):
+        return "full"
+    return "none"
 
 
 def route(size: str, labels=(), files=(), priority: str = "") -> tuple[str, str]:
@@ -193,16 +238,17 @@ def review_brief(task: str, cwd: str | Path, finding: str) -> str:
     return FIX_BRIEF.format(task=task, diff=branch_diff(cwd), finding=finding)
 
 
-def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER) -> dict:
+def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
+           max_turns: int = READER_TURNS, attempts: int = 2) -> dict:
     """One fresh headless reader on the diff, the story and the test output (#891). Only a reply whose first word is PASS passes (#1015).
     A reader that exits non-zero or replies with nothing is asked once more, and a second failure returns verdict 'none' so the story is held.
     Returns {'verdict': 'pass' | 'findings' | 'none', 'text': str} and appends one line for it to the run log."""
     run = run or model.run_cli
     prompt = REVIEW_BRIEF.format(task=task, diff=branch_diff(cwd), tail=tail)
     failure = ""
-    for attempt in (1, 2):
+    for attempt in range(1, attempts + 1):
         try:
-            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=READER_TURNS, session=f"{session}-review", system=READER_SYSTEM, model=model_name)
+            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=max_turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name)
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
             failure = str(exc)
         else:
@@ -269,6 +315,26 @@ def log_round(story: str, n: int, model_name: str, reply: dict, start_tokens: in
         pass
 
 
+STAGE_START: dict[str, float] = {}  # story -> when its current stage began, so each row says how long the stage before it took (#1291)
+
+
+def log_stage(story: str, repo: str, stage: str, started_at: float | None = None, reason: str = "", **extra) -> None:
+    """Append one stage row to the run log: claimed, building, validating, landing, landed, stopped or run-end (a drain's last row, with `extra` counts). `at` is when the stage began and `seconds` is how long the
+    stage before it took, counted from `started_at` (default: when this story's previous stage began). Status reads these rows for what is building (#1291)."""
+    now = time.time()
+    began = now if stage == "claimed" else (started_at if started_at is not None else STAGE_START.get(story, now))
+    STAGE_START[story] = now
+    row = {"story": story, "repo": repo, "stage": stage, "at": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": int(max(0, now - began))}
+    if reason:
+        row["reason"] = reason[:300]
+    row.update(extra)
+    try:
+        with open(failure_log.home() / "run-log.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
 def exit_reason(reply: dict, n: int, resumed: bool = False) -> str:
     """Why a round ended in a non-zero exit, with the CLI's own stop reason and the tail of its stderr, so the run log and the story comment can be diagnosed (#877)."""
     why = f"claude exited {reply['code']} in round {n}"
@@ -282,21 +348,24 @@ def exit_reason(reply: dict, n: int, resumed: bool = False) -> str:
 
 
 def run_loop(task: str, cwd: str | Path, session: str, max_turns: int = 30, model_name: str = "", rounds: int = MAX_ROUNDS,
-             run=None, check=None, say=print, why: str = "") -> dict:
+             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "") -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'held' with the reader's finding when a second read still
     finds a problem, or when the reader gave no verdict twice, so nothing is pushed (#975, #1015). Every story is read before it lands (#1015).
-    `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records (#1026)."""
-    return _loop(task, cwd, session, max_turns, model_name, rounds, run, check, say, why)
+    `run` and `check` default to model.run_cli and validate. `why` is the rule that chose the model, which the run log records (#1026).
+    `review_mode` is `full` for the historical direct-run behavior, and the drain selects `none` for routine stories."""
+    return _loop(task, cwd, session, max_turns, model_name, rounds, run, check, say, why, review_mode, repo)
 
 
-def _loop(task, cwd, session, max_turns, model_name, rounds, run, check, say, why="") -> dict:
-    run, check = run or model.run_cli, check or validate
+def _loop(task, cwd, session, max_turns, model_name, rounds, run, check, say, why="", review_mode="full", repo="") -> dict:
+    run, check = run or model.run_cli, check or (lambda c: validate(c, quick=True))  # every story runs quick validation, which widens to the full suite itself when a change needs it (#1290)
     model_name = model_name or os.environ.get("OLIVERCODE_MODEL") or DEFAULT_MODEL
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, findings, fix_owed, n = model_name, 0, 0, False, 0
     while n < rounds or fix_owed:  # a reader's finding is owed one fix session even after the last round (#975)
         n += 1
+        if repo and n > 1:
+            log_stage(session, repo, "building")  # a fix round is building time again (#1291)
         fix_owed, model_name = False, escalate(start, failures)
         resumed = False
         while True:
@@ -331,9 +400,15 @@ def _loop(task, cwd, session, max_turns, model_name, rounds, run, check, say, wh
         if validation_command(cwd) is None and not Path(cwd).exists():  # the builder landed the story and its worktree is gone, so there is nothing left to validate (#877)
             return {"done": True, "reason": "The story landed during the round, so its worktree is gone and validation is skipped.",
                     "rounds": n, "tokens": tokens, "summary": summary}
+        if repo:
+            log_stage(session, repo, "validating")
         passed, tail = check(cwd)
         if passed:
-            verdict = review(task, cwd, session, tail, run=run, say=say, model_name=reader_for(model_name))
+            if review_mode == "none":
+                return {"done": True, "reason": "The repo's validation passes; routine story review is covered by validation and commit gates.",
+                        "rounds": n, "tokens": tokens, "summary": summary}
+            verdict = review(task, cwd, session, tail, run=run, say=say, model_name=reader_for(model_name),
+                             max_turns=READER_TURNS, attempts=2)
             if verdict["verdict"] == "none":  # the reader gave no verdict twice, so the story is held for a retry and nothing lands (#1015)
                 return {"done": False, "held": verdict["text"], "reason": f"The fresh reader gave no verdict, so nothing is pushed: {verdict['text'][:300]}",
                         "rounds": n, "tokens": tokens, "summary": summary}
