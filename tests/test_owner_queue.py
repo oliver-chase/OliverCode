@@ -56,6 +56,15 @@ class TestOwnerQueue(unittest.TestCase):
         self.assertEqual("Owner queue: 0 open, 4 added and 4 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line
 
 
+    def test_a_keyed_line_closes_once_its_cause_clears_and_a_new_block_queues_again(self):  # #2589
+        started(self, mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))
+        cmd_owner.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked")
+        cmd_owner.close_key("checkout-blocked", "the installed checkout can take a landing again")
+        self.assertEqual([], cmd_owner.open_items())
+        self.assertEqual(["the installed checkout can take a landing again"], [i["reason"] for i in cmd_owner.items() if i["status"] == "done"])
+        self.assertIsNotNone(cmd_owner.add("a", "Drain waits on you: the installed checkout is edited", key="checkout-blocked"))  # a new block queues again
+
+
 class TestHooksOwnerLine(unittest.TestCase):
     """#1798: one owner line asks about every worktree whose commit hooks differ, and the earlier per-worktree lines close."""
 

@@ -121,6 +121,13 @@ def close(item_id: int, reason: str = "", answer: str = "") -> None:
     _append({"id": item_id, "status": "done", "closed": _now().isoformat(timespec="seconds"), "reason": reason, **({"answer": answer} if answer else {})})
 
 
+def close_key(key: str, reason: str) -> None:
+    """Close every open line with the key once the condition behind it clears, e.g. the drain's checkout line when its check passes (#2589)."""
+    for item in open_items():
+        if item.get("key") == key:
+            close(item["id"], reason)
+
+
 def mark_gone(item_id: int) -> None:
     """Record on a closed line that its problem stopped being reported, so a return of it is queued again."""
     _append({"id": item_id, "gone": _now().isoformat(timespec="seconds")})

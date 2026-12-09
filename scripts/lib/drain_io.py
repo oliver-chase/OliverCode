@@ -180,13 +180,17 @@ class Io:
             return ""
         from lib import maintain
         behind, state = maintain.main_checkout_lag(OC_ROOT, fetch=True, branch=agent_loop.default_branch(OC_ROOT))  # the install's own branch, which is staging here and not main
+        if state == "unknown":
+            return ""  # git could not read the checkout, so the condition is not shown cleared and an open line stays
         if state == "clean" and behind:
-            return "" if self.update_checkout() else "`olivercode update` failed on the installed checkout"
-        if state == "edited" or (behind and state != "unknown"):
+            if not self.update_checkout():
+                return "`olivercode update` failed on the installed checkout"
+        elif state == "edited" or behind:
             files = ", ".join(gitfiles.out(OC_ROOT, "diff", "--name-only", "HEAD").split()) or state
             why = f"the installed checkout is {state} ({files}) and cannot take a landing"
             cmd_owner.add(self.agent, f"Drain waits on you: {why}. Commit or discard the edits, then run `olivercode update`.", key="checkout-blocked")
             return why
+        cmd_owner.close_key("checkout-blocked", "the installed checkout can take a landing again")  # the check passes, so the owner's line on it closes (#2589)
         return ""
 
     def validation(self) -> list[str] | None:
