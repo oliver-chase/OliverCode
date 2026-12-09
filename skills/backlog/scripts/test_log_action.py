@@ -170,7 +170,7 @@ class LogAction(unittest.TestCase):
         self.assertEqual(0, run(BUILDER_ARGS, runner)[0])
         self.assertEqual(1, len(posted))
 
-    def test_an_olivercode_comment_naming_another_repo_is_refused_before_the_post(self):
+    def test_a_comment_naming_another_repo_is_refused_before_the_post_in_any_repo(self):
         rec = Recorder()
         argv = ["--repo", "o/OliverCode", "--story", "5", "--agent", "b", "--role", "builder", "--commit", "abc1234",
                 "--files", "1", "--result", "synced zz-example-repo"]
@@ -179,7 +179,8 @@ class LogAction(unittest.TestCase):
         self.assertIn("another repo", err)
         self.assertNotIn("zz-example-repo", err)
         argv[1] = "o/r"
-        self.assertEqual(0, run(argv, rec, names=["zz-example-repo"])[0])
+        self.assertEqual(1, run(argv, rec, names=["zz-example-repo"])[0])
+        self.assertEqual(0, run(argv, rec, names=["other"])[0])
 
     def test_the_comment_names_agent_role_commit_files_and_result(self):
         body = la.build_comment("builder-1", "builder", "abc1234", 4, "tests pass")

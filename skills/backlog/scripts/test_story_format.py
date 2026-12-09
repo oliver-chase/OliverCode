@@ -263,6 +263,16 @@ class DeletesLine(unittest.TestCase):
             self.assertEqual([], parts_of(self.replacing(fit), fit=True), fit)
 
 
+class NamesAnotherRepo(unittest.TestCase):
+    def test_a_story_may_name_its_own_repo_and_no_other(self):
+        body = "Fix\nSee OliverCode here\n"
+        with mock.patch("lib.repo_name_guard.fleet_names", return_value=[]):
+            (part, why), = sf.name_problems(body, "o/widget", None)
+            self.assertIn("line 2", why)
+            self.assertIn("another repo", why)
+            self.assertEqual(sf.name_problems(body, "o/OliverCode", None), [])
+
+
 class FitNamesCode(unittest.TestCase):
     """#2363: a Fit line that says it extends or reuses code names the file or function, or a Creates line and why no file fits."""
 

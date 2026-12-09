@@ -217,10 +217,28 @@ def parse_args(argv):
     return args
 
 
-def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author, pushed=commit_pushed, names=None, names_story=commit_names_story):
-    args = parse_args(argv)
+def name_refusal(body, repo, names=None):
+    """Why `body` may not be posted on `repo`: it names a repo but its own, or ''."""
+    return repo_name_guard.refusal(body, repo_name_guard.others(repo) if names is None else names)
+
+
+def config_repo(config, problems):
+    """OWNER/NAME from the backlog config at `config`, else a reason added to `problems`."""
+    if not config:
+        problems.append("pass --config or --repo so the comment has a repo to go to")
+        return ""
+    try:
+        data = json.loads(Path(config).read_text(encoding="utf-8"))
+        return f"{data['repoOwner']}/{data['repoName']}"
+    except (OSError, KeyError, ValueError) as exc:
+        problems.append(f"cannot read the repo from {config}: {exc}")
+        return ""
+
+
+def check_args(args, git, pushed, names_story):
+    """(problems, agent, repo) for the parsed arguments."""
     problems = []
-    root = Path(args.config).resolve().parent.parent if args.config else None  # the config sits in <repo>/docs
+    root = Path(args.config).resolve().parent.parent if args.config else None  # config: <repo>/docs
     plain = args.check_claim or args.role == "claim"
     if not plain and not HASH.match(args.commit):
         problems.append(f"--commit {args.commit!r} is not a commit hash (7 to 40 hex characters)")
@@ -246,18 +264,32 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
         problems.append("--check-claim takes only --story")
     if args.result is not None and ("\n" in args.result or not args.result.strip()):
         problems.append("--result must be one non-empty line")
-    repo = args.repo
-    if not repo:
-        if not args.config:
-            problems.append("pass --config or --repo so the comment has a repo to go to")
-        else:
-            try:
-                config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-                repo = f"{config['repoOwner']}/{config['repoName']}"
-            except (OSError, KeyError, ValueError) as exc:
-                problems.append(f"cannot read the repo from {args.config}: {exc}")
+    repo = args.repo or config_repo(args.config, problems)
     if repo and not REPO.match(repo):
         problems.append(f"repo {repo!r} is not OWNER/NAME")
+    return problems, agent, repo
+
+
+def post_and_confirm(repo, story, body, role, agent, runner):
+    """(url, "") once posted, and for a claim confirmed as earliest, else ("", why)."""
+    try:
+        url = post_comment(repo, story, body, runner)
+    except RuntimeError as exc:
+        return "", f"the comment on {repo}#{story} was not posted: {exc}"
+    if role == "claim":  # two sessions can both claim a free story: reread, earliest wins
+        try:
+            holder = claim_status(repo, story, runner)
+        except RuntimeError as exc:
+            return "", f"the claim on {repo}#{story} at {url} was not confirmed: {exc}"
+        if not holder.startswith(f"claimed by {agent} at "):
+            return "", f"the claim on {repo}#{story} lost to {holder}; do not build it"
+    return url, ""
+
+
+def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_author,
+         pushed=commit_pushed, names=None, names_story=commit_names_story):
+    args = parse_args(argv)
+    problems, agent, repo = check_args(args, git, pushed, names_story)
     if problems:
         for line in problems:
             print(f"log_action: {line}", file=err)
@@ -273,30 +305,21 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, git=git_autho
         body = build_claim(agent, datetime.datetime.now(datetime.timezone.utc))
     else:
         body = build_comment(agent, args.role, args.commit, args.files, args.result)
-    reason = repo_name_guard.refusal(body, names) if repo_name_guard.is_olivercode(repo) else ""
+    reason = name_refusal(body, repo, names)
     if reason:
         print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
         return 1
     if args.dry_run:
         print(f"Dry run: would comment on {repo}#{args.story}\n\n{body}", file=out)
         return 0
-    if reason := write_refusal(repo, Path(args.config).resolve().parent if args.config else None, runner):
+    config_root = Path(args.config).resolve().parent if args.config else None
+    if reason := write_refusal(repo, config_root, runner):
         print(f"log_action: the comment on {repo}#{args.story} was not posted: {reason}", file=err)
         return 1
-    try:
-        url = post_comment(repo, args.story, body, runner)
-    except RuntimeError as exc:
-        print(f"log_action: the comment on {repo}#{args.story} was not posted: {exc}", file=err)
+    url, error = post_and_confirm(repo, args.story, body, args.role, agent, runner)
+    if error:
+        print(f"log_action: {error}", file=err)
         return 1
-    if args.role == "claim":  # two sessions can both read a story as free, so reread and let the earliest claim win
-        try:
-            holder = claim_status(repo, args.story, runner)
-        except RuntimeError as exc:
-            print(f"log_action: the claim on {repo}#{args.story} was posted at {url} but not confirmed: {exc}", file=err)
-            return 1
-        if not holder.startswith(f"claimed by {agent} at "):
-            print(f"log_action: the claim on {repo}#{args.story} lost to an earlier one ({holder}); do not build it", file=err)
-            return 1
     print(f"Logged on {repo}#{args.story}: {url}", file=out)
     return 0
 

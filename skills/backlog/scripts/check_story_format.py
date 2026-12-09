@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from lib import backlog_setup, intake  # noqa: E402  the origin slug and the open-stories read; intake is also the land gate's Removes reader
+from lib import repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
 EPIC_LINE = re.compile(r"^\s*Epic:\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*$", re.M)
@@ -298,6 +299,23 @@ def check_body(body, kind=None, line_numbers=False, root=None, files=False, fit=
     return problems
 
 
+def repo_of(config):
+    """(slug, root) of the repo `config` names, else (None, the current checkout's top)."""
+    if config:
+        cfg = json.loads(Path(config).read_text(encoding="utf-8"))
+        return f"{cfg['repoOwner']}/{cfg['repoName']}", Path(config).resolve().parent.parent
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return None, (top.stdout.strip() or None) if top.returncode == 0 else None
+
+
+def name_problems(body, slug, root):
+    """(part, fix) when the body names a repo other than the one it is filed in."""
+    origin = (slug,) if slug else backlog_setup.origin_owner_name(Path(root or "."))
+    names = repo_name_guard.others("/".join(origin)) if origin else []
+    reason = repo_name_guard.refusal(body, names)
+    return [("Another repo's name in the body", reason)] if reason else []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("body_file", nargs="?", default="-", help="issue body file, or - for stdin")
@@ -314,18 +332,13 @@ def main(argv=None):
     if not body.strip():
         print("The body is empty. Write it from " + TEMPLATE + ".", file=sys.stderr)
         return 1
-    slug = None
-    if args.config:  # the slug and root as intake.command_fit reads them
-        try:
-            cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
-            slug, root = f"{cfg['repoOwner']}/{cfg['repoName']}", Path(args.config).resolve().parent.parent
-        except (OSError, ValueError, KeyError) as e:
-            print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
-            return 2
-    else:
-        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-        root = (top.stdout.strip() or None) if top.returncode == 0 else None
+    try:
+        slug, root = repo_of(args.config)
+    except (OSError, ValueError, KeyError) as e:
+        print(f"Cannot read the repo from {args.config}: {e}", file=sys.stderr)
+        return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
+    problems += name_problems(body, slug, root)
     if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root, slug)

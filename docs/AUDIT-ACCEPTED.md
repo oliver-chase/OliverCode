@@ -57,3 +57,7 @@ Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is t
 Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
 
 Accepted: one-caller scripts/lib/cli.py:146 - take_value has a second caller in scripts/olivercode, a launcher the sweep does not read; this story only re-wrapped the drain row above it (#2610)
+
+Accepted: one-caller scripts/lib/repo_name_guard.py - _open_rows, scrub_issues and _scrub_command are named steps of the --scrub-issues command, kept apart so main stays under the 40-line limit the gate enforces
+Accepted: one-caller skills/backlog/scripts/check_story_format.py - name_problems is a named step of main, kept apart so main stays under the 40-line limit the gate enforces
+Accepted: one-caller skills/backlog/scripts/log_action.py - name_refusal, config_repo, check_args and post_and_confirm are named steps of main, kept apart so main stays under the 40-line limit the gate enforces

@@ -7,6 +7,8 @@ lists the existing issues and comments that already do. It edits nothing on GitH
 
 Usage: python3 -m lib.repo_name_guard --text-file FILE      (exit 1 and the lines to reword when FILE names a repo)
        python3 -m lib.repo_name_guard --scan-issues [--repo OWNER/NAME]   (prints the numbers that name a repo)
+       python3 -m lib.repo_name_guard --scrub-issues --repo OWNER/NAME [--yes]
+           (lists the open lines that name another repo; --yes rewrites them)
 A machine with no other checkout and no private repo has no names, so it passes.
 """
 
@@ -29,6 +31,12 @@ from lib.fleet_name_check import fleet_names  # noqa: E402
 def is_olivercode(repo: str) -> bool:
     """True for OWNER/OliverCode, the only repo whose text this guard protects."""
     return repo.rsplit("/", 1)[-1].lower() == "olivercode"
+
+
+def others(repo: str) -> list[str]:
+    """The names `repo` (OWNER/NAME) may not write: the fleet's and OliverCode's, but its own."""
+    own = repo.rsplit("/", 1)[-1].lower()
+    return sorted({*fleet_names(ROOT), "olivercode"} - {own}, key=lambda n: (-len(n), n))
 
 
 def _pattern(names: list[str]) -> re.Pattern:
@@ -93,13 +101,74 @@ def scan_issues(repo: str, names: list[str], fetch=_gh_pages) -> tuple[list[int]
     return sorted(numbers), ""
 
 
+def _gh_write(method: str, path: str, **fields: str) -> None:
+    args = [x for k, v in fields.items() for x in ("-f", f"{k}={v}")]
+    done = subprocess.run(["gh", "api", "-X", method, path, *args],
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or f"gh api {method} {path} failed")
+
+
+def _open_rows(repo: str, issues: list[dict], comments: list[dict]) -> list[tuple[int, str, dict]]:
+    """(issue number, REST path, fields to scrub) for each open issue and each comment on one."""
+    rows = [(r["number"], f"repos/{repo}/issues/{r['number']}",
+             {"title": r.get("title") or "", "body": r.get("body") or ""})
+            for r in issues if "pull_request" not in r]
+    open_numbers = {n for n, _, _ in rows}
+    for c in comments:
+        tail = str(c.get("issue_url") or "").rsplit("/", 1)[-1]
+        if tail.isdigit() and int(tail) in open_numbers:
+            rows.append((int(tail), f"repos/{repo}/issues/comments/{c['id']}",
+                         {"body": c.get("body") or ""}))
+    return rows
+
+
+def scrub_issues(repo: str, names: list[str], out, fetch=_gh_pages, yes: bool = False) -> int:
+    """Print `#N line L` for each open issue and comment that names a repo in `names`. With `yes`,
+    rewrite each to say "another repo" and post one comment naming the numbers changed.
+    Returns how many issues changed, or -1 when GitHub could not be read."""
+    issues = fetch(f"repos/{repo}/issues", ["-f", "state=open"])
+    comments = fetch(f"repos/{repo}/issues/comments", [])
+    if issues is None or comments is None:
+        return -1
+    changed = set()
+    for number, path, fields in _open_rows(repo, issues, comments):
+        found = hits("\n".join(fields.values()), names)
+        for line, _ in found:
+            print(f"#{number} line {line}", file=out)
+        if found:
+            changed.add(number)
+            if yes:
+                _gh_write("PATCH", path, **{k: scrub(v, names) for k, v in fields.items()})
+    if yes and changed:
+        said = ", ".join(f"#{n}" for n in sorted(changed))
+        _gh_write("POST", f"repos/{repo}/issues/{min(changed)}/comments",
+              body=f"Scrubbed another repo's name from {said}.")
+    return len(changed)
+
+
+def _scrub_command(args, names: list[str], out, err, fetch) -> int:
+    if not args.repo:
+        print("repo_name_guard: pass --repo OWNER/NAME to scrub.", file=err)
+        return 2
+    count = scrub_issues(args.repo, names, out, fetch, yes=args.yes)
+    if count < 0:
+        print(f"repo_name_guard: GitHub could not be read for {args.repo}", file=err)
+        return 2
+    verdict = "rewritten" if args.yes else "would change; run again with --yes to rewrite them"
+    print(f"{count} open issue(s) in {args.repo} {verdict}.", file=err)
+    return 0
+
+
 def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Keep other repo names out of OliverCode's text.")
     p.add_argument("--text-file", help="a commit message, story body or comment to check")
     p.add_argument("--scan-issues", action="store_true", help="list the issue numbers that already name a repo")
+    p.add_argument("--scrub-issues", action="store_true", help="list open lines naming a repo")
+    p.add_argument("--yes", action="store_true", help="with --scrub-issues, rewrite them")
     p.add_argument("--repo", default="", help="OWNER/NAME for --scan-issues, default the origin of this checkout")
     args = p.parse_args(argv)
-    names = fleet_names(ROOT) if names is None else names
+    given, names = names, fleet_names(ROOT) if names is None else names
     if args.text_file:
         try:
             text = Path(args.text_file).read_text(encoding="utf-8")
@@ -126,7 +195,9 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
             print(number, file=out)
         print(f"{len(numbers)} issue(s) in {repo} name another repo. Reword them by hand.", file=err)
         return 1 if numbers else 0
-    p.error("pass --text-file FILE or --scan-issues")
+    if args.scrub_issues:
+        return _scrub_command(args, others(args.repo) if given is None else given, out, err, fetch)
+    p.error("pass --text-file FILE, --scan-issues or --scrub-issues")
 
 
 if __name__ == "__main__":
