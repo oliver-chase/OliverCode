@@ -9,8 +9,9 @@ at most. A drain that ended while `gh_budget` reports GitHub held, or its points
 that only if it landed a story. The run waits for no reset after its end. A repo another run holds gets its drain once that run ends. The record names each
 wait, its cause and its reset.
 Between drains a second reviewer, one model call a story, judges the stories the run's drains stopped, and one more call checks
-a rewrite before it replaces a body. Before the first drain, and again once a repo's open stories have grown by a quarter, one reviewer grooms the
-backlog (settle_groom.groom). The run ends when every repo is done, or after the work in progress once its time or its spending cap is
+a rewrite before it replaces a body. Before the first drain one reviewer grooms the backlog (settle_groom.groom), reading only the stories that changed
+since the last groom, and that groom is skipped when it ran less than a day ago and the backlog has not grown by a quarter; once a repo's open stories have
+grown by a quarter, one more groom runs. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
 reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready, and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of every repo
 to `headsdown/report.md` and prints its path, with that verdict.
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes

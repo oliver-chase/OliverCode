@@ -1,17 +1,20 @@
 """The backlog groom of a heads down run (#1667), split out of settle_stopped.py. `groom` runs once before a run's first drain and once more when a repo's
-open stories have grown by a quarter. One fresh reviewer reads the repo's own open stories and the board sweep's findings and proposes operations: a move
+open stories have grown by a quarter. A groom less than a day old is skipped unless the backlog has grown, and each groom reads only the stories that changed (#2600). One fresh reviewer reads the repo's own open stories and the board sweep's findings and proposes operations: a move
 between P1 and P2, a blocker added or a completed one removed, or an exact duplicate closed as not planned. `groom` writes only those, after reading each
 story and its claim again, and queues every other question.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, gh_budget, intake, local_config, repo_name_guard
+from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, failure_log, gh_budget, intake, local_config, repo_name_guard
 from lib.open_issues import priority
 from lib.settle_stopped import card_check, frozen, has_security_label, others, read_open, unsafe, write_body
 
@@ -29,7 +32,11 @@ GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read onc
                "Write nothing else: no story body and no other text is read.\n\nThe stories:\n{task}\n\nThe board sweep's findings:\n{tail}")
 GROOM_SESSION = "headsdown-groom"  # the reviewer's session, whose cost counts toward the repo's spending (#1667)
 GROW = 1.25  # the open stories grow by this share before one more groom runs in the run (#1667)
+DAY = 24 * 3600  # a groom this recent holds, unless the backlog has grown by a quarter (#2600)
 SWEEP = Path(local_config.OC_ROOT) / "skills" / "backlog" / "scripts" / "check_board_hygiene.py"
+# close-gate reads every closed-as-not-planned story, 77 of the sweep's 111 seconds (#2600), and drift reads the board again. A groom only moves,
+# blocks and closes open stories, which these three dimensions cover.
+SWEEP_DIMENSIONS = ("fields", "duplicates", "groom")
 GROOM_OPS = re.compile(r"^[ \t>*_-]*(MOVE|BLOCK|UNBLOCK|DUPLICATE|ASK)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 GROOM_ARGS = {"MOVE": re.compile(r"#(\d+) to (P\d)\b"), "BLOCK": re.compile(r"#(\d+) by #(\d+)\b"), "UNBLOCK": re.compile(r"#(\d+) from #(\d+)\b"),
               "DUPLICATE": re.compile(r"#(\d+) of #(\d+)\b"), "ASK": re.compile(r"#(\d+)\b")}
@@ -40,8 +47,9 @@ def sweep_findings(repo: dict) -> list[str] | None:
     """The board sweep's findings for the repo, one line each, [] when it is clean, or None when it did not run. The sweep runs as its own process, since
     its helpers exit on a failed read (#1667)."""
     config = Path(repo["path"]) / "docs" / "backlog-config.json"
+    dimensions = [flag for name in SWEEP_DIMENSIONS for flag in ("--dimension", name)]
     try:
-        ran = subprocess.run([sys.executable, str(SWEEP), "--config", str(config)], capture_output=True, text=True, timeout=900)
+        ran = subprocess.run([sys.executable, str(SWEEP), "--config", str(config), *dimensions], capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.SubprocessError):
         return None
     if ran.returncode == 0:
@@ -49,6 +57,21 @@ def sweep_findings(repo: dict) -> list[str] | None:
     if ran.returncode == 1 and "finding(s)" in ran.stdout:
         return [line.strip()[2:] for line in ran.stdout.splitlines() if line.startswith("  - ")]
     return None
+
+
+def record_path() -> Path:
+    """Where each repo's last groom is kept: its count, when it ran and what it read of each story (#2600)."""
+    return failure_log.home() / "headsdown" / "groomed.json"
+
+
+def recorded(slug: str) -> dict:
+    """The last groom of the repo's backlog, from an earlier run, or {} when none is recorded."""
+    return failure_log.read_json(record_path()).get(slug, {})
+
+
+def digest(issue: dict) -> str:
+    """The part of a story the reviewer reads, its title, card and body, so a change to any of them makes it read again (#2600)."""
+    return hashlib.sha256(json.dumps([issue.get("title"), issue.get("status"), issue.get("body")]).encode()).hexdigest()
 
 
 def groom_ops(text: str) -> list[dict] | None:
@@ -251,24 +274,43 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     if gh_budget.refusal() or (issues := read_open(io)) is None:
         return False
     count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
-    first = "count" not in state
-    if not first and (state.get("grown") or not (count > state["count"] and count >= state["count"] * GROW)):
+    if not state:  # a restart: the last groom of this backlog is read back from disk (#2600)
+        state.update(recorded(io.slug))
+
+    def skip(why: str) -> bool:
+        state["skipped"] = why  # the run report says when a groom was skipped and why (#2600)
+        say(f"The backlog of {io.slug} was not groomed: {why}.")
         return False
+
+    fresh = "count" in state and time.time() - state["at"] < DAY
+    grew = fresh and count > state["count"] and count >= state["count"] * GROW
+    if state.get("grown") or (fresh and not grew):
+        return skip("it was groomed once more already in this run" if state.get("grown") else
+                    f"it was groomed at {local_config.local_time(state['at'], '%H:%M %Z')}, less than a day ago, and has not grown by a quarter")
     if why := io.write_refusal():
         say(f"The backlog of {io.slug} is not groomed: {why}.")
         return False
     stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
-    if not stories or not may_review():
+    if not stories:
         return False
-    if first:  # counted only once the reviewer may start, so a first groom without a budget is not spent (#1869)
-        state["count"] = count
-    else:
+    changed = {n: issue for n, issue in stories.items() if state.get("read", {}).get(str(n)) != digest(issue)}  # only these are read again (#2600)
+    if not changed:
+        return skip(f"none of its {len(stories)} stories changed since the groom at {local_config.local_time(state['at'], '%H:%M %Z')}")
+    if not may_review():
+        return False
+    # counted only once the reviewer may start, so a first groom without a budget is not spent (#1869)
+    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
+    state.pop("skipped", None)
+    if grew:
         state["grown"] = True
+    grooms = failure_log.read_json(record_path())  # what the groom read and when, so a restart does not read the whole backlog again (#2600)
+    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
+    failure_log.write_private(record_path(), json.dumps(grooms))
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     findings = sweep(repo)
     tail = "The board sweep did not run." if findings is None else "\n".join(f"- {line}" for line in findings) or "The board sweep found nothing."
     task = f"Repo: {io.slug}\n\n" + "\n\n".join(f"Story #{n}: {issue.get('title', '')}\nCard: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
-                                               for n, issue in sorted(stories.items()))
+                                               for n, issue in sorted(changed.items()))
     agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug  # so the reviewer's cost counts toward this repo's spending
     reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF, attempts=1, model_name=agent_loop.READER)
     reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))  # #2554: another repo's name is replaced before the reply is read

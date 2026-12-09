@@ -476,6 +476,10 @@ class TestGroom(unittest.TestCase):
     def groom(self, io, may=True, findings=()):
         return settle_groom.groom(self.repo, io, lambda: may, review=self.review, sweep=lambda repo: list(findings), say=self.said.append)
 
+    def forget(self):  # a groom of its own: nothing is read back from an earlier one, in this run or on disk (#2600)
+        self.repo.pop("groom", None)
+        settle_groom.record_path().unlink(missing_ok=True)
+
     def queued(self, n):
         return [i for i in cmd_owner.items() if i["status"] == "open" and i.get("key") == f"groom:o/r#{n}"]
 
@@ -511,6 +515,19 @@ class TestGroom(unittest.TestCase):
         io.issues.extend(_drain_case.issue(n, "Priority: P1.") for n in range(6, 9))
         self.assertFalse(self.groom(io), "one growth groom only, in the run")
         self.assertEqual(2, len(self.asked))
+
+    def test_a_restart_skips_a_groom_a_day_old_or_less_and_reads_only_the_changed_story(self):  # #2600
+        io = GroomIo(_drain_case.issue(1, "Priority: P1."), _drain_case.issue(2, "Priority: P2."))
+        self.assertTrue(self.groom(io))
+        self.repo.pop("groom")  # a restart: the new run's record is empty, so the last groom is read back from disk
+        self.assertFalse(self.groom(io), "groomed a moment ago and not grown")
+        self.assertIn("groomed at", self.said[-1])
+        io.by(2)["body"] += " edited"
+        self.repo.pop("groom")
+        self.assertFalse(self.groom(io), "a changed story waits for the day to pass or the backlog to grow")
+        with mock.patch.object(settle_groom.time, "time", return_value=time.time() + settle_groom.DAY):
+            self.assertTrue(self.groom(io), "a groom a day old reads the changed story")
+        self.assertEqual((2, True, False), (len(self.asked), "Story #2:" in self.asked[-1][0], "Story #1:" in self.asked[-1][0]))
 
     def test_a_move_between_p1_and_p2_changes_the_body_line_and_the_card_together(self):
         io = GroomIo(_drain_case.issue(1, "Priority: P2. Size: S. Work type: Story."))
@@ -556,7 +573,7 @@ class TestGroom(unittest.TestCase):
         }
         for label, (dup, kept, labels) in cases.items():
             with self.subTest(label):
-                self.repo.pop("groom", None)  # each case is a groom of its own, not a growth check
+                self.forget()  # each case is a groom of its own, not a growth check
                 io = GroomIo(_drain_case.issue(1, dup, labels=labels), _drain_case.issue(2, kept))
                 self.reply = "VERDICT: groom\nDUPLICATE: #1 of #2 | same work"
                 self.groom(io)
@@ -599,7 +616,7 @@ class TestGroom(unittest.TestCase):
         for label, reply, may in (("no verdict", "I would move #1", True), ("usage limit", None, True),
                                   ("spending cap", "VERDICT: groom\nMOVE: #1 to P1 | x", False)):
             with self.subTest(label):
-                self.repo.pop("groom", None)
+                self.forget()
                 self.reply = reply
                 self.groom(io, may=may)
                 self.assertEqual(([], []), (io.writes, io.cards))
