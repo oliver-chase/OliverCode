@@ -20,6 +20,9 @@ POLICY = "Stopped by the policy"  # how the comment, and so the stopped row, of 
 SAVED = "Builder stopped without landing, and its work is kept on branch"  # how the comment on a story with saved partial work starts
 WAYS_OUT = ("Your commit was refused. Fix it in this round, by one of two ways: restore each removed assertion in the file and test named, or add the "
             "`Removes assertions: file::test` (or `Removes tests:`) line that names it to the story, which you do by ending your reply with that line, with the file in the Files area.")  # the builder's one second round
+PINS_OUT = ("Your commit was refused as unproven: a new test passes on the base. If it guards "
+            "behavior that already worked, end your reply with a `Pins behavior: file::test` "
+            "line for each such test, and the drain adds it to the story.")
 NO_RUN_OUTPUT = "Your report has no line starting `Run output:`. Run the story's own tests and paste the real output on such a line, and for a removed name paste the output of a search that finds no trace of it on another."
 UNPROVEN = "Your report was not accepted. For each scenario below, run it now and paste the real output on a line starting `Run output:`."
 AGAIN = "Your last build of this story stopped, and this is its one more round in this run. Fix what stopped it. The stop:"  # the brief of a stopped story's one retry
@@ -148,12 +151,38 @@ def restart_hold(io, state: dict, say) -> str:
     return need
 
 
+class _Declaring:
+    """The builder's io for one story. After a fix round, the reply's lines the brief asked
+    for join the story: Removes lines after WAYS_OUT, Pins behavior lines after PINS_OUT."""
+
+    def __init__(self, io):
+        vars(self)["io"] = io
+
+    def __getattr__(self, name):
+        return getattr(self.io, name)
+
+    def __setattr__(self, name, value):  # state the story sets on io stays on io
+        setattr(self.io, name, value)
+
+    def build(self, issue: dict, worktree, note: str) -> dict:
+        out = self.io.build(issue, worktree, note)
+        if note.startswith((WAYS_OUT, PINS_OUT)):
+            weak = note.startswith(WAYS_OUT)
+            ask = r"\s*Removes (tests|assertions):" if weak else r"\W*Pins behavior:"
+            lines = out.get("summary", "").splitlines()
+            self.io.declare(issue["number"], [x.strip() for x in lines if re.match(ask, x, re.I)])
+        return out
+
+
 def work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
     """Drive one story to landed, restarting a crashed or timed-out builder once on the same worktree. Returns (closed, tokens used here). A story that did not land is left open on Ready, and the claim is released on every exit. Each builder takes one story, so no commit carries two stories' work.
     The builder's slot ends at its commit: the story is handed to `queue`, the landing queue, closed comes back None and the claim stays until the queue settles it."""
     n, handed = issue["number"], False
+    fix = state.get("fix", {})
+    if fix.get(n, "").startswith(AGAIN) and "RESULT unproven-test" in fix[n]:  # pins way out
+        fix[n] = fix[n].replace(AGAIN, PINS_OUT, 1)
     try:
-        closed, used = _work_story(io, issue, state, queue)
+        closed, used = _work_story(_Declaring(io), issue, state, queue)
         handed = closed is None
         if closed is False:
             io.keep_open(n)  # a story that did not land stays open with its card in Ready
@@ -253,8 +282,6 @@ def _work_story(io, issue: dict, state: dict, queue) -> tuple[bool | None, int]:
         state["sessions"] += 1
         out = io.build(issue, worktree, note)
         tokens += out.get("tokens", 0)
-        if note.startswith(WAYS_OUT):  # the one body edit of the fix round: the reply's Removes lines join the story
-            io.declare(n, [ln.strip() for ln in out.get("summary", "").splitlines() if re.match(r"\s*Removes (tests|assertions):", ln)])
         if out.get("no_commit") and not io.policy_stop(n, worktree):  # the work may already be met, so a fresh reader judges the report
             report = out.get("summary", "").strip()
             verdict = io.read_report(issue, worktree, report)

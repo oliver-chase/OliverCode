@@ -201,7 +201,11 @@ class DrainCase(Patched):
                         gate.wait(0.3)
                     return real_build(i, wt, note)
                 io.build = build
+                notes = []
+                io.build = lambda i, wt, note, build=build: notes.append(note) or build(i, wt, note)
                 _, _, st = self.run_drain(io)
+                pins = any(x.startswith(drain_story.PINS_OUT) for x in notes)
+                self.assertEqual(result == "unproven-test", pins)
                 self.assertEqual(([1], [2], [1, 2, 2]), (st["closed"], st["blocked"], sorted(io.started)))  # #2426: one retry, and the second failure blocks
                 self.assertEqual(([2], [1, 2]), (io.kept, sorted(io.released)))
                 self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
@@ -229,15 +233,31 @@ class DrainCase(Patched):
                 self.assertEqual(([1, 1], {1}, [1], [1]), (io.started, io.saved, io.kept, st["blocked"]))  # no crash restart, and the card goes to Backlog after the second round
                 self.notify.assert_not_called()  # the reason stays in the comment and in status (#1950)
 
-    def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal_and_the_story_lands(self):  # #1957
-        refusal = "Refused: tests/t.py:1 removes 1 assertion(s)."
-        io = FakeIo([issue(1)], builds={1: [{"done": True}, {"done": True, "summary": "Fixed.\nRemoves assertions: tests/t.py::test_a\nRun output: ok"}]})
-        io.land_refusals = [refusal]
-        notes, build = [], io.build
-        io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
-        self.run_drain(io)
-        self.assertEqual(["", f"{drain_story.WAYS_OUT}\n\n{refusal}"], notes)
-        self.assertEqual(([1, 1], [1], [(1, ["Removes assertions: tests/t.py::test_a"])], []), (io.started, io.closed, io.declared, io.comments))
+    def test_a_landing_refusal_goes_back_to_the_builder_which_declares_the_removal(self):
+        weak, unproven = "Refused: tests/t.py:1 removes 1 assertion(s).", "RESULT unproven-test"
+        rm, pin = "Removes assertions: tests/t.py::test_a", "Pins behavior: tests/t.py::test_a"
+        ways, pins = drain_story.WAYS_OUT, drain_story.PINS_OUT
+        stop = f"Landing failed: {unproven}"
+        for name, refusal, replies, brief, declared in (
+                ("removes after WAYS_OUT", weak, [None, rm], f"{ways}\n\n{weak}", [rm]),
+                ("pins after PINS_OUT", unproven, [None, pin], f"{pins}\n\n{stop}", [pin]),
+                ("a Removes line after PINS_OUT", unproven, [None, rm], f"{pins}\n\n{stop}", []),
+                ("pins on a first build", None, [pin], None, [])):
+            with self.subTest(name):
+                said = [{"summary": f"Fixed.\n{r}\nRun output: ok"} if r else {} for r in replies]
+                builds = [{"done": True, **x} for x in said]
+                io = FakeIo([issue(1)], builds={1: builds})
+                if refusal == unproven:  # the gate's own stop, not a land_refusals one
+                    real_land, stops = io.land, [unproven]
+                    io.land = lambda wt, n: (False, stops.pop()) if stops else real_land(wt, n)
+                else:
+                    io.land_refusals = [refusal] if refusal else []
+                notes, build = [], io.build
+                io.build = lambda i, wt, note: notes.append(note) or build(i, wt, note)
+                self.run_drain(io)
+                self.assertEqual(["", brief] if brief else [""], notes)
+                got = [x for _, ls in getattr(io, "declared", []) for x in ls]
+                self.assertEqual(([1], [], declared), (io.closed, io.comments, got))
 
     def test_a_report_with_no_run_output_goes_back_to_the_builder_once_and_then_blocks(self):  # #2025
         io = FakeIo([issue(1)], builds={1: [{"done": True, "summary": "Done."}, {"done": True, "summary": "Done."}]})

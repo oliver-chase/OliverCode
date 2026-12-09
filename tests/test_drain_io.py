@@ -1225,7 +1225,10 @@ class DrainCase(Patched):
         calls = []
         io = drain_io.Io(temp_dir(self), "o/r", runner=lambda args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""))
         story = "As the owner\nFiles area: a.py\n"
-        for line, added in (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"), ("Removes assertions: b.py::x", None)):
+        rows = (("Removes tests: tests/test_a.py::test_b", "tests/test_a.py"),
+                ("Removes assertions: b.py::x", None),
+                ("Pins behavior: tests/test_a.py::test_edge", "tests/test_a.py"))
+        for line, added in rows:
             with self.subTest(line):
                 calls.clear()
                 with mock.patch.object(drain_io.cmd_land, "story_body", return_value=story):

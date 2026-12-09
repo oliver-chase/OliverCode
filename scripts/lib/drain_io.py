@@ -699,7 +699,9 @@ class Io:
         if not lines or body is None:
             return
         said, area = "\n".join(lines), intake.AREA.search(body)
-        named = dict.fromkeys(e.partition("::")[0] for e in intake.removed_tests(said) + intake.removed_assertions(said))
+        tests = intake.removed_tests(said) + intake.removed_assertions(said)
+        tests += intake.named_tests(intake.PINS, said)
+        named = dict.fromkeys(e.partition("::")[0] for e in tests)
         extra = [p for p in named if area and cmd_land.TEST_FILE.search(p) and p not in intake.files_area(body)]
         if extra:
             body = body[:area.end(1)] + ", " + ", ".join(extra) + body[area.end(1):]
