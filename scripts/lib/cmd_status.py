@@ -1041,7 +1041,8 @@ def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float,
     if record.get("cap_reached"):
         lines.append(f"The run reached its spending cap of ${record['cap']:.2f}. Recorded spend: {spent}.")
     else:
-        lines.append(f"Recorded spend: {spent}, with a cap of ${record['cap']:.2f}.")
+        cap = f"a cap of ${record['cap']:.2f}" if record["cap"] else "no cap"
+        lines.append(f"Recorded spend: {spent}, with {cap}.")
     if len(caps := record.get("caps", [])) > 1:  # each cap the owner set, and when
         history = ", then ".join(f"${c['cap']:.2f} from {_minute(c['at'])}" for c in caps)
         lines.append(f"The spending cap was {history}.")

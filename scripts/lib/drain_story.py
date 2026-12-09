@@ -49,7 +49,7 @@ def at_cap(state: dict, say=print) -> str:
     from lib import cmd_headsdown, cmd_status  # both import cmd_drain, which imports this module
     with SPEND_LOCK:
         cmd_headsdown.read_spend(record, state["counted"])
-        if record["spent"] >= record["cap"]:
+        if record["cap"] and record["spent"] >= record["cap"]:
             first = "capped" not in state
             state["capped"] = f"{cmd_headsdown.CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({cmd_status.PRICE_NOTE})."
             if first:

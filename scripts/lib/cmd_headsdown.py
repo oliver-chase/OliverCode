@@ -39,7 +39,7 @@ from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status,
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
-CAP = 100.0  # US dollars at API prices, unless the start names another figure
+CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
 MOST_TRIES = 6  # such tries before the run gives the limit up
@@ -148,6 +148,21 @@ class Io:
     open_stories = staticmethod(cmd_status.board_open)
     points = staticmethod(partial(gh_budget.points_reading, fresh=True))
 
+    def scope(self, repos: list[str]) -> dict | None:
+        """The repos of a run by slug, or None after a refusal is printed."""
+        scope: dict[str, dict] = {}
+        for name in repos:
+            repo = cmd_drain.resolve_repo(name)
+            if repo is None or cmd_dispatch.is_engine(repo):
+                print(f"Refused: {name} is not a repo with docs/backlog-config.json."
+                      if repo is None else cmd_dispatch.ENGINE_REFUSAL)
+                return None
+            slug = cmd_drain.slug_of(repo)
+            scope.setdefault(slug, {"name": repo.name, "path": str(repo), "slug": slug,
+                                    "state": "waiting", "why": "", "waited": [], "starts": 0,
+                                    "landed": 0, "stopped": 0})
+        return scope
+
     def settle(self, record: dict, repo: dict, may_review) -> list[int]:
         """Judge the stories this run's drains stopped in the repo, and return the ones now back on Ready. A fault in it never ends the run."""
         try:
@@ -223,24 +238,16 @@ class Io:
         return True
 
 
-def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: str = "", io=None) -> int:
+def start(repos: list[str], hours: float | None = None, cap: float | None = None,
+          goal: str = "", io=None) -> int:
     """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. A start while a run is in progress is refused and names it.
     An accepted start closes the open unmet-goal lines of earlier runs."""
     io = io or Io()
-    if not repos or (hours is not None and not hours > 0) or not cap > 0:
+    if not repos or (hours is not None and not hours > 0) or (cap is not None and not cap > 0):
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
         return 1
-    scope: dict[str, dict] = {}
-    for name in repos:
-        repo = cmd_drain.resolve_repo(name)
-        if repo is None:
-            print(f"Refused: {name} is not a repo with docs/backlog-config.json.")
-            return 1
-        if cmd_dispatch.is_engine(repo):
-            print(cmd_dispatch.ENGINE_REFUSAL)
-            return 1
-        slug = cmd_drain.slug_of(repo)
-        scope.setdefault(slug, {"name": repo.name, "path": str(repo), "slug": slug, "state": "waiting", "why": "", "waited": [], "starts": 0, "landed": 0, "stopped": 0})
+    if (scope := io.scope(repos)) is None:
+        return 1
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
@@ -264,7 +271,9 @@ def start(repos: list[str], hours: float | None = None, cap: float = CAP, goal: 
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
             cmd_owner.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
-    print(f"Heads down run started on {', '.join(scope)} in its own process, with a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE}). Log: {out.name}. {sleep}")
+    held = f"a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE})" if cap else "no spending cap"
+    print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
+          f"Log: {out.name}. {sleep}")
     return 0
 
 
@@ -324,7 +333,7 @@ def check_end(io, record: dict, counted: set) -> None:
     the cap whenever it is reached. At the cap each drain's end time is set to now."""
     adopt_cap(record)
     read_spend(record, counted)
-    if not record["cap_reached"] and record["spent"] >= record["cap"]:
+    if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:
         record["cap_reached"] = True
         failure_log.write_private(end_path(), _stamp(io.now()))
         print(f"{CAP_REACHED} ${record['spent']:.2f} of ${record['cap']:.2f} ({cmd_status.PRICE_NOTE}).")
@@ -667,7 +676,8 @@ def main(argv: list[str], io=None) -> int:
             numbers = {"": 0.0}
         if all((0 <= number <= cmd_drain.MOST) if name == "after" else (0 < number <= cmd_drain.MOST) for name, number in numbers.items()):  # also refuses nan; an id may be 0
             if argv[0] == "start":
-                return start(repos, numbers.get("hours"), numbers.get("cap", CAP), values.get("--goal", ""), io=io)
+                return start(repos, numbers.get("hours"), numbers.get("cap"),
+                             values.get("--goal", ""), io=io)
             if not repos:
                 return follow(int(numbers.get("after", 0)), io)
     print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS]'

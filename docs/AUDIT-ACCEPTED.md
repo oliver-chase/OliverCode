@@ -52,3 +52,5 @@ Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stab
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
 
 Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)
+
+Accepted: one-caller scripts/lib/cli.py:146 - take_value has a second caller in scripts/olivercode, a launcher the sweep does not read; this story only re-wrapped the drain row above it (#2610)

@@ -3,7 +3,7 @@ name: backlog
 description: >
   Owns the GitHub Project of a repo whose CLAUDE.md names a backlog-config.json. Files, closes and sweeps
   the board's items. Trigger on "file this", "add a story", "add an epic", "close this out", "backlog status",
-  "groom the backlog", "board hygiene", "heads down", "I'll be away", "finish everything", "how's it going",
+  "groom the backlog", "board hygiene", "heads down", "drain to 0", "I'll be away", "finish everything", "how's it going",
   "update", "status", "progress", or new scope a skill names to track.
 ---
 
@@ -76,7 +76,7 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 - **What it does:** it builds the open stories it can in the repos named, lands and pushes each that passes, tidies the backlog without asking and asks only the questions that are the owner's to answer
 - **How to ask:** say heads down, with hours, a dollar cap, a goal, other repos, or none of these. With no hours it runs until no story is left
 - **How it stops:** say stop or run `olivercode drain --stop`. It also ends at its time, its cap or an empty queue, after the work in progress
-- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. New work stops at 100 US dollars at API prices unless another cap is named, and work in progress can pass that figure. Chat turns do not count against it
+- **What it spends:** builds and reviews use the signed-in Claude subscription's limits. There is no cap unless one is named, and then new work stops at it, and work in progress can pass that figure. Chat turns do not count against it
 
 The offer also says the computer has to stay on, and that a Mac is kept from sleeping while the run lasts. Start a run only after the owner's yes.
 

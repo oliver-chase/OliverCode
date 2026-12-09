@@ -595,10 +595,12 @@ def parse_args(argv: list[str]) -> dict | None:
             if not 0 < number <= MOST:  # also refuses nan
                 return None
             options[arg[2:]] = number
-    if "hours" in options:
+    if "goal" in options or "hours" in options:  # a goal alone is a drain to zero, with no end time
+        options.setdefault("hours", None)
+        options.setdefault("cap", None)
         fits = options["repos"] and not options.keys() & {"parallel", "foreground"}
     else:
-        fits = len(options["repos"]) == 1 and "goal" not in options
+        fits = len(options["repos"]) == 1
     return options if fits else None
 
 

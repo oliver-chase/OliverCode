@@ -1181,17 +1181,21 @@ class HeadsDown(unittest.TestCase):
 
         return quiet(cmd_drain.command_drain, list(argv), factory or (lambda *a, **k: self.fail("a drain ran")), spawn=spawn)
 
-    def test_hours_start_a_run_over_the_repos_with_a_cap_of_100_dollars(self):
+    def test_hours_start_a_run_over_the_repos_with_no_cap_and_a_goal_alone_with_no_end(self):
         a, b, _ = self.repos
         self.assertEqual(0, self.command(b, a, "--hours", "1.5")[0])
         record = cmd_headsdown.read()
-        self.assertEqual((["o/b", "o/a"], 100.0, "", 5400), ([r["slug"] for r in record["repos"]], record["cap"], record["goal"], round(record["until"] - record["start"])))
+        slugs = [r["slug"] for r in record["repos"]]
+        self.assertEqual((["o/b", "o/a"], None, "", 5400),
+                         (slugs, record["cap"], record["goal"],
+                          round(record["until"] - record["start"])))
         self.assertEqual(["-m", "lib.cmd_headsdown"], self.spawned[0][0][-2:])
         cmd_headsdown.record_path().unlink()  # a live run refuses a second
         with self.subTest("the cap and goal named"):
-            self.assertEqual(0, self.command("--goal", "clear the P1s", a, "--cap", "12.5", "--hours", "2")[0])
+            self.assertEqual(0, self.command("--goal", "clear the P1s", a, "--cap", "12.5")[0])
             record = cmd_headsdown.read()
-            self.assertEqual((12.5, "clear the P1s"), (record["cap"], record["goal"]))
+            self.assertEqual((12.5, "clear the P1s", None),
+                             (record["cap"], record["goal"], record["until"]))
 
     def test_one_repo_and_no_run_option_drains_as_before(self):
         self.assertEqual(0, self.command(self.repos[0], "--parallel", "2", "--cap", "20")[0])
@@ -1219,8 +1223,9 @@ class HeadsDown(unittest.TestCase):
 
     def test_wrong_use_prints_the_use_and_starts_nothing(self):
         a, b, _ = self.repos
-        wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"], [a, "--goal", "x"], [a, "--stop"],
-                 ["--stop", "now"], [a, "--hours"], [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
+        wrong = [[], [a, b], [a, b, "--parallel", "2"], ["--hours", "2"], [a, "--bogus"],
+                 [a, "--stop"], ["--stop", "now"], [a, "--hours"],
+                 [a, "--hours", "2", "--goal"], [a, "--hours", "2", "--goal", "--cap"],
                  [a, "--hours", "2", "--parallel", "2"], [a, "--hours", "2", "--foreground"], [a, "--parallel", "1.5"]]
         wrong += [[a, "--hours", "2", flag, bad] for flag in ("--hours", "--cap") for bad in ("0", "-1", "two", "nan", "inf", "1e12")]
         for argv in wrong:

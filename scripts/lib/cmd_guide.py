@@ -27,7 +27,7 @@ THREAD_LINE = "The thread that started a run is the one to steer it. `olivercode
 # Heads down, printed once in the habits below and once as the tour's mode line, so the guide, the first install and the tour agree (#1746).
 HEADS_DOWN = ("Say heads down to have queued stories worked on their own for a set time or until none is left, with each that passes pushed. "
               "Name hours, a dollar cap, a goal, other repos or none of these. Say stop or run `olivercode drain --stop` to end it. "
-              "Spending is at API prices and stops at 100 US dollars unless you name another cap.")
+              "Spending is at API prices and has no cap unless you name one.")
 
 # The habits that keep OliverCode cheap, printed by the guide and by the first install's introduction, one line each (#991).
 USING_IT_WELL = (
