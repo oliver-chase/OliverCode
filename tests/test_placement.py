@@ -222,6 +222,22 @@ class TestClean(unittest.TestCase):
         self.assertFalse(landed.exists())
         self.assertFalse(placement.remove_landed(open_ / "missing"))
 
+    def test_a_change_that_landed_under_another_name_counts_as_merged_and_one_that_never_landed_does_not(self):  # #2592
+        landed, open_ = self.add("story-92", branch="story/92"), self.add("story-93", branch="story/93")
+        (landed / "a.txt").write_text("v2\n")
+        git(landed, "add", "a.txt")
+        git(landed, "commit", "-q", "-m", "work")  # no (#N): it lands under another name or branch
+        (open_ / "b.txt").write_text("unlanded\n")
+        git(open_, "add", "b.txt")
+        git(open_, "commit", "-q", "-m", "work")
+        (self.repo / "a.txt").write_text("v2\n")  # main holds the same final content under a different message
+        git(self.repo, "add", "a.txt")
+        git(self.repo, "commit", "-q", "-m", "landed elsewhere")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        found = {wt.path.name: wt for wt in placement.worktrees(self.cfg)}
+        self.assertTrue(found["story-92"].merged)
+        self.assertFalse(found["story-93"].merged)
+
     def test_the_worktrees_that_hold_the_running_code_or_the_installed_rules_are_kept_whatever_their_state(self):  # #1724
         engine, installed = self.add("engine"), self.add("installed")
         (installed / "CLAUDE.md").write_text("rules\n")  # uncommitted, and the line still names OliverCode
