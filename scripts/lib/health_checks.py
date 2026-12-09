@@ -15,7 +15,7 @@ from pathlib import Path
 from lib import failure_log, gitfiles, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
-from lib.local_config import OC_ROOT, default_builders, design_file, setting
+from lib.local_config import OC_ROOT, default_builders, design_file, setting, BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, has_backlog_config, backlog_config
 
 from lib.skill_links import broken_links, link_states
 from lib.skills_catalog import skill_dirs
@@ -297,6 +297,50 @@ def _check_install_settings() -> tuple[int, int, int]:
     if isinstance(saved, int) and not isinstance(saved, bool) and 1 <= saved < best:
         print(f"  [INFO] maxBuilders is pinned at {saved} in olivercode.local.json and this computer's default is {best}; clearing the setting restores the default")
     return 0, 0, 0
+
+
+def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
+    """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs.
+
+    Checks each repo's errorEpic: if set, verify it exists and is open or closed. If deleted or unset,
+    prints a failing line naming the repo, the epic number, and the config file to fix."""
+    from lib.intake import epic_of  # noqa: PLC0415
+
+    print("\nBacklog error epics:")
+    if not repos:
+        print("  [INFO] no repos to check for error epics")
+        return 0, 0, 0
+
+    passed = failed = 0
+    for name, repo in repos:
+        if not has_backlog_config(repo):
+            continue
+        cfg = backlog_config(repo)
+        epic = cfg.get("errorEpic")
+        if not isinstance(epic, int):
+            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
+            print(f"  [FAIL] {repo.name} has no errorEpic set — add the errorEpic key to {config_file}")
+            failed += 1
+            continue
+
+        result = epic_of(repo, OC_ROOT, asked={})
+        if result is None:
+            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
+            print(f"  [FAIL] {repo.name}'s errorEpic #{epic} could not be checked — set the errorEpic key to an open epic's issue number in {config_file}")
+            failed += 1
+        elif result[2] == "deleted":
+            config_file = repo / (BACKLOG_CONFIG if (repo / BACKLOG_CONFIG).is_file() else LOCAL_BACKLOG_CONFIG)
+            print(f"  [FAIL] {repo.name}'s errorEpic #{result[1]} is deleted — set the errorEpic key to an open epic's issue number in {config_file}")
+            failed += 1
+        elif result[2] not in ("open", "closed"):
+            print(f"  [INFO] {repo.name}'s errorEpic #{result[1]} could not be read — skipping")
+        else:
+            print(f"  [OK] {repo.name}'s errorEpic #{result[1]} exists")
+            passed += 1
+
+    if not failed and passed:
+        return passed, 0, 0
+    return passed, failed, 0
 
 
 STATE_KEYS = ("stateEntries", "stateBytes", "stateLogBytes")

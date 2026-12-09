@@ -997,3 +997,91 @@ class InstallSettings(HealthBase):
         for branch, pinned, engine, default in (("main", None, None, 4), ("main", 4, None, 4), ("main", 3, None, 2), ("staging", None, "staging", 4)):
             with self.subTest(branch=branch, pinned=pinned, engine=engine):
                 self.assertEqual("", self.run_check(branch, pinned, engine, default)[1])
+
+
+class ErrorEpic(HealthBase):
+    def repo_with_config(self, name="repo"):
+        repo = self.root / name
+        repo.mkdir(parents=True)
+        docs = repo / "docs"
+        docs.mkdir()
+        config = docs / "backlog-config.json"
+        config.write_text(json.dumps({"repoOwner": "owner", "repoName": "repo"}))
+        return repo, config
+
+    def check(self, repos):
+        with mock.patch.object(health, "OC_ROOT", self.root / "OliverCode"):
+            return quiet(health._check_error_epic, repos)
+
+    def test_no_repos_to_check_skips(self):
+        result, out = self.check([])
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("no repos to check", out)
+
+    def test_repo_with_no_backlog_config_is_skipped(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        result, out = self.check([("repo", repo)])
+        self.assertEqual((0, 0, 0), result)
+        self.assertNotIn("[OK]", out)
+        self.assertNotIn("[FAIL]", out)
+
+    def test_repo_with_backlog_config_but_no_error_epic_fails(self):
+        repo, config = self.repo_with_config()
+        result, out = self.check([("repo", repo)])
+        self.assertEqual((0, 1, 0), result)
+        self.assertIn("[FAIL]", out)
+        self.assertIn("repo", out)
+        self.assertIn("no errorEpic set", out)
+        self.assertIn(str(config), out)
+
+    def test_repo_with_deleted_error_epic_fails(self):
+        repo, config = self.repo_with_config()
+        cfg = json.loads(config.read_text())
+        cfg["errorEpic"] = 722
+        config.write_text(json.dumps(cfg))
+
+        def mock_epic_of(where, root, **kwargs):
+            return ("owner/repo", 722, "deleted")
+
+        with mock.patch("lib.intake.epic_of", mock_epic_of):
+            result, out = self.check([("repo", repo)])
+        self.assertEqual((0, 1, 0), result)
+        self.assertIn("[FAIL]", out)
+        self.assertIn("repo", out)
+        self.assertIn("#722", out)
+        self.assertIn("deleted", out)
+        self.assertIn(str(config), out)
+
+    def test_repo_with_valid_error_epic_passes(self):
+        repo, config = self.repo_with_config()
+        cfg = json.loads(config.read_text())
+        cfg["errorEpic"] = 722
+        config.write_text(json.dumps(cfg))
+
+        def mock_epic_of(where, root, **kwargs):
+            return ("owner/repo", 722, "open")
+
+        with mock.patch("lib.intake.epic_of", mock_epic_of):
+            result, out = self.check([("repo", repo)])
+        self.assertEqual((1, 0, 0), result)
+        self.assertIn("[OK]", out)
+        self.assertIn("repo", out)
+        self.assertIn("#722", out)
+
+    def test_repo_with_unreadable_error_epic_skips(self):
+        repo, config = self.repo_with_config()
+        cfg = json.loads(config.read_text())
+        cfg["errorEpic"] = 722
+        config.write_text(json.dumps(cfg))
+
+        def mock_epic_of(where, root, **kwargs):
+            return ("owner/repo", 722, "unreadable")
+
+        with mock.patch("lib.intake.epic_of", mock_epic_of):
+            result, out = self.check([("repo", repo)])
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("[INFO]", out)
+        self.assertIn("repo", out)
+        self.assertIn("#722", out)
+        self.assertIn("could not be read", out)

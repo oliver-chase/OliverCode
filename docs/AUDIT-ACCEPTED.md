@@ -19,6 +19,8 @@ Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and simil
 Accepted: one-caller scripts/lib/slowdowns.py:74 - figure_series is the run-log comparison that bug_speed's slowdowns reads, moved whole from cmd_status with its rows (#2439)
 Accepted: one-caller scripts/lib/slowdowns.py:130 - task_series is the scheduled-task comparison that bug_speed's task_slowdowns reads, moved whole from cmd_status (#2439)
 Accepted: one-caller scripts/lib/bug_speed.py:58 - validation_budget is the one budget every reader calls; it had one caller, slow_validation, before the split too, and the split changed its file (#2432)
+Accepted: oversized scripts/lib/health_checks.py:1 - extends health_checks with the errorEpic check; each check is a named step of the health command with its own docstring, kept in one module (#2570)
+Accepted: one-caller scripts/lib/health_checks.py:302 - _check_error_epic is a named step of command_health, with its own docstring, kept apart so command_health does not grow past reading (#2570)
 
 ## The cmd_drain split (#2434)
 
