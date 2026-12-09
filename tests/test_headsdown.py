@@ -104,13 +104,19 @@ class TestHeadsDown(HeadsDownCase):
 
     def test_a_run_with_a_refused_story_waiting_ends_stopped_and_names_it(self):  # #2095
         io = FakeDrains()
-        io.open_stories = lambda repo: ([{"number": 7}], "")
-        rows = [{"story": "story-7", "stage": "stopped", "runner": "drain", "slug": "o/a", "at": "2999-01-01T00:00:00", "reason": "Landing refused: weakened-test"}]
+        io.open_stories = lambda repo: ([{"number": 7}, {"number": 8}], "")  # story 9 closed
+        stop = {"stage": "stopped", "runner": "drain", "slug": "o/a", "at": "2999-01-01T00:00:00"}
+        rows = [{**stop, "story": "story-7", "reason": "Landing refused: weakened-test"},
+                {**stop, "story": "story-8", "reason": "Close refused: no commit\nmore"},
+                {**stop, "story": "story-9", "reason": "Close refused: gone"}]
         with mock.patch.object(cmd_headsdown.settle_stopped.agent_loop, "run_log_rows", return_value=rows), \
                 mock.patch.object(cmd_headsdown.settle_stopped.intake, "runner", return_value="drain"):
             record = self.run_it(io, repos=self.repos[:1])
         self.assertTrue(record["why"].startswith("Stopped, not done"))
         self.assertIn("#7 (o/a) needs the `Removes tests:`", record["why"])
+        self.assertIn("#8 (o/a) landed and stays open: Close refused: no commit.",
+                      record["why"])
+        self.assertNotIn("#9", record["why"])
 
     def test_the_run_ends_at_its_time_after_the_work_in_progress_with_no_restart(self):
         def late(io):

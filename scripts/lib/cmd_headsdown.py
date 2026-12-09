@@ -351,16 +351,21 @@ def buildable(io, repo: dict) -> list[int]:
 
 
 def refused_waiting(io, record: dict) -> list[str]:
-    """Each story a drain of this run saw refused by the landing gate that still waits open, with what it needs."""
+    """Each story of this run left open by a refusal: the landing gate's, with what it needs, or a
+    landed story's refused close, with the refusal's first line."""
     found = []
     for repo in record["repos"]:
         try:
             open_ = {s["number"] for s in io.open_stories(repo)[0] or []}
         except Exception:  # noqa: BLE001 -- an unreadable board names nothing
             continue
-        found += [f"#{n} ({repo['slug']}) needs the `Removes tests:` or `Removes assertions:` entry its refusal comment names"
-                  for n, rows in settle_stopped.stopped_stories(repo, record["start"]).items()
-                  if n in open_ and "weakened-test" in str(rows[-1].get("reason"))]
+        for n, rows in settle_stopped.stopped_stories(repo, record["start"]).items():
+            reason, name = str(rows[-1].get("reason")), f"#{n} ({repo['slug']})"
+            if n in open_ and reason.startswith("Close refused:"):
+                found.append(f"{name} landed and stays open: {reason.splitlines()[0]}")
+            elif n in open_ and "weakened-test" in reason:
+                found.append(f"{name} needs the `Removes tests:` or `Removes assertions:` entry"
+                             " its refusal comment names")
     return found
 
 
