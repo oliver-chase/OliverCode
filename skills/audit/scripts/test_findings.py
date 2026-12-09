@@ -361,6 +361,38 @@ class Pipeline(Base):
         self.assertIn("Creates: scripts/new.py", new)
         self.assertIn("Blocked by: none.", new)
 
+    def test_a_full_epic_continues_under_one_part_2_epic_filed_once(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        base = fake_run([])
+        epics, comments, links, stories_text = [], [], [], []
+
+        def run(args, cwd=None, input=None):  # the parent 1 holds 100 sub-issues; its part 2 is #500
+            if args == ["gh", "api", "repos/acme/widgets/issues/1"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps({"title": "Audit", "body": "Goal: fix it",
+                                                                        "sub_issues_summary": {"total": 100}}), "")
+            if "title=Audit (part 2)" in args:
+                epics.append(args)
+                return subprocess.CompletedProcess(args, 0, "500\n", "")
+            if any(a.endswith("/issues/1/comments") for a in args):
+                comments.append(args)
+            if any("sub_issues" in a for a in args):
+                links.append(args)
+            if any(a.startswith("body=@") for a in args):
+                stories_text.append(Path(next(a for a in args if a.startswith("body=@"))[len("body=@"):]).read_text(encoding="utf-8"))
+            return base(args, cwd, input)
+
+        with mock.patch.object(findings, "run", run):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(epics), 1)
+        self.assertTrue(any(a.startswith("body=Part 2 of #1, which holds") for a in epics[0]))
+        self.assertEqual(len(comments), 1)
+        self.assertIn("continue under #500.", comments[0][-1])
+        self.assertEqual([c[4] for c in links], ["repos/acme/widgets/issues/500/sub_issues"] * 2)
+        self.assertEqual(findings.load(self.path)["parts"], {"1": "500"})
+        self.assertEqual(len(stories_text), 2)
+        self.assertTrue(all("Epic: #500\n" in t for t in stories_text))
+
     def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         self.led["findings"][0]["defect"] = "a | b\nc"

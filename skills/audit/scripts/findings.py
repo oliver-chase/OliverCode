@@ -32,6 +32,7 @@ from check_report import LENSES
 
 ROOT = Path(__file__).resolve().parents[3]
 SCALE = ("P0", "P1", "P2")
+SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
 PROSE = ("what it is", "goal", "size today", "cuts", "outcomes", "read and unknown", "engine parts")
@@ -368,9 +369,42 @@ def _near(text, title, cwd):
     return sorted({int(n) for n in re.findall(r"^MISSING Open story #(\d+)", out, re.M)})
 
 
+def _epic_for(led, path, repo, epic, pri, size, opened):
+    """The epic a story files under: the parent while it has room, else its part-2 epic. A full epic opens its part once and
+    the ledger's parts keep it, so a stopped run reuses it. A new epic is added to opened as (number, pri, size) for the board."""
+    parts = led.setdefault("parts", {})
+    cur = str(epic)
+    while True:
+        r = run(["gh", "api", f"repos/{repo}/issues/{cur}"])
+        if r.returncode != 0:
+            raise Refused(f"gh could not read #{cur}: {r.stderr.strip()}. Fix: check gh auth, then run again")
+        info = json.loads(r.stdout or "{}")
+        if (info.get("sub_issues_summary") or {}).get("total", 0) < SUB_ISSUE_LIMIT:
+            return cur
+        nxt = parts.get(cur)
+        if nxt is None:
+            n = len(parts) + 2
+            r = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={info.get('title', '')} (part {n})",
+                     "-f", f"body=Part {n} of #{cur}, which holds GitHub's limit of {SUB_ISSUE_LIMIT} sub-issues.\n\n{info.get('body') or ''}",
+                     "--jq", ".number"])
+            if r.returncode != 0:
+                raise Refused(f"gh could not open part {n} of #{cur}: {r.stderr.strip()}. Fix: check gh auth, then run again")
+            nxt = r.stdout.strip()
+            parts[cur] = nxt
+            save(path, led)  # before the comment, so a failed comment does not open a second part
+            opened.append((int(nxt), pri, size))
+            c = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{cur}/comments",
+                     "-f", f"body=Full at {SUB_ISSUE_LIMIT} sub-issues: new stories continue under #{nxt}."])
+            if c.returncode != 0:
+                raise Refused(f"part {n} is #{nxt}, but the comment on #{cur} failed: {c.stderr.strip()}. Fix: comment on #{cur} by hand, then run again")
+            print(f"opened part {n} as #{nxt} for #{cur}: it holds {SUB_ISSUE_LIMIT} sub-issues")
+        cur = str(nxt)
+
+
 def stories(path, led, session, epic, dry_run=False):
     """File each group as a story under the epic, after the backlog's format, guard and fit checks, then set its fields.
-    A finding that already holds an issue is skipped, so a stopped run continues where it ended."""
+    A finding that already holds an issue is skipped, so a stopped run continues where it ended. An epic at its sub-issue
+    limit takes the story under its part-2 epic instead."""
     _owner(led, session)
     if not led["cross"]:
         raise Refused("the cross-cutting pass has not run. Fix: run verdicts first, which crosses the findings")
@@ -382,7 +416,7 @@ def stories(path, led, session, epic, dry_run=False):
     config, repo = _slug(led["target"])
     plan = group(led["findings"])
     t0 = time.perf_counter()
-    filed = []
+    filed, opened = [], []
     with tempfile.TemporaryDirectory() as tmp:
         failed = False
         try:
@@ -390,12 +424,13 @@ def stories(path, led, session, epic, dry_run=False):
                 title = _clean(cur[0]["fix"]).rstrip(".")
                 title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title  # cut at a word, not mid-word
                 pri, size = _size_pri(cur)
+                target = epic if dry_run else _epic_for(led, path, repo, epic, pri, size, opened)
                 text = Path(tmp) / "story.md"
                 new = [f for f in files if not (Path(led["target"]) / f).exists()]
-                text.write_text(body(epic, cur, files, new=new), encoding="utf-8")
+                text.write_text(body(target, cur, files, new=new), encoding="utf-8")
                 near = _near(text, title, led["target"])
                 if near:
-                    text.write_text(body(epic, cur, files, near, new), encoding="utf-8")
+                    text.write_text(body(target, cur, files, near, new), encoding="utf-8")
                 _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"],
                       f"{title}: story format", led["target"])
                 _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text)], f"{title}: repo name check", led["target"])
@@ -411,9 +446,9 @@ def stories(path, led, session, epic, dry_run=False):
                 if r.returncode != 0:
                     raise Refused(f"gh could not file {title!r}: {r.stderr.strip()}. Fix: check gh auth, then run again")
                 number, ident = r.stdout.split()
-                sub = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{epic}/sub_issues", "-F", f"sub_issue_id={ident}"])
+                sub = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{target}/sub_issues", "-F", f"sub_issue_id={ident}"])
                 if sub.returncode != 0:
-                    raise Refused(f"#{number} is filed but not linked to #{epic}: {sub.stderr.strip()}. Fix: link it by hand, then run again")
+                    raise Refused(f"#{number} is filed but not linked to #{target}: {sub.stderr.strip()}. Fix: link it by hand, then run again")
                 for f in cur:
                     file_issue(led, session, f["id"], number)
                 save(path, led)
@@ -423,8 +458,9 @@ def stories(path, led, session, epic, dry_run=False):
             failed = True
             raise
         finally:
-            if filed:
-                batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]}
+            if filed or opened:
+                batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]
+                         + [{"number": n, "fields": {"status": "Backlog", "priority": p, "size": s, "workType": "Epic"}} for n, p, s in opened]}
                 r = run([sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config), "--input", "-"],
                         cwd=led["target"], input=json.dumps(batch))
                 if r.returncode != 0:

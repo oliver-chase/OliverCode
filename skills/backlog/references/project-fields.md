@@ -40,7 +40,7 @@ gh api -X GET search/issues -f q="repo:$REPO is:issue <topic>" --jq '.items[] | 
 gh api graphql -f query="{ repository(owner: \"$(jq -r '.repoOwner' "$CONFIG")\", name: \"$(jq -r '.repoName' "$CONFIG")\") { issue(number: <parent>) { subIssuesSummary { total completed } } } }"
 ```
 
-GitHub allows 100 sub-issues per parent, and a link past that fails with GitHub's own error. At that point, file or reuse a follow-on epic, link the story there, and name the follow-on epic in a comment on the full parent.
+GitHub allows 100 sub-issues per parent, and a link past that fails with GitHub's own error. The audit's `findings.py stories` opens a part-2 epic itself at 100, links the story there, and comments on the full parent. By hand, file or reuse a follow-on epic, link the story there, and name the follow-on epic in a comment on the full parent.
 
 ```bash
 gh api -X POST "repos/$REPO/issues/<follow-on>/sub_issues" -F sub_issue_id="$(gh api "repos/$REPO/issues/<story>" --jq .id)"
