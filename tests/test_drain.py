@@ -291,6 +291,12 @@ class DrainCase(Patched):
         self.assertIn("Drain done: 3 stories closed", out)
         self.assertEqual(code, 0)
 
+    def test_a_drain_that_ends_releases_a_claim_no_story_settled(self):
+        io = FakeIo([issue(1)], cap=1)
+        io.claimed_at[7] = 1.0  # taken, and left claimed by a held validation turn
+        code, _, _ = self.run_drain(io)
+        self.assertEqual((0, [1, 7], {}), (code, sorted(io.released), io.claimed_at))
+
     def test_only_the_fields_line_or_the_label_marks_an_epic(self):  # #1514
         quoting = ("Scenario: A real epic\n    Given a body reading `Priority: P1. Size: L. Work type: Epic.`\n"
                    "    Work type: Epic\n\nPriority: P1. Size: S. Work type: Story.")
@@ -705,7 +711,7 @@ class DrainCase(Patched):
         _, _, st = self.run_drain(io)
         self.assertEqual(([], [], [], [1]), (io.closed, st["blocked"], io.comments, list(st["waiting"])))  # no comment, no stopped row
         self.assertIn("1 of them waits on GitHub's write limit", cmd_drain.waiting_line(st))
-        self.assertEqual([], io.released)  # the claim stays while the story waits
+        self.assertEqual(([], [1]), (io.released, list(io.claimed_at)))  # it keeps its claim
         io.refuse_close = ""
         drain_story.close_held(io, st)
         self.assertEqual(([1], [1], {}, [1]), (io.closed, st["closed"], st["waiting"], io.released))

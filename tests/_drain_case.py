@@ -34,6 +34,7 @@ def reads(*pages):
 
 class FakeIo:
     def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
+        self.claimed_at = {}
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()
         self.ghost_land = False
         self.kept_reasons = []
@@ -72,7 +73,7 @@ class FakeIo:
     def capacity(self, held):
         return self.cap.pop(0) if isinstance(self.cap, list) and len(self.cap) > 1 else (self.cap[0] if isinstance(self.cap, list) else self.cap)
     def limit(self): return 4
-    def claim(self, n, size=""): pass
+    def claim(self, n, size=""): self.claimed_at[n] = 1.0
     def beat(self, building): self.beats = getattr(self, "beats", []) + [list(building)]
     def worktree(self, n): return Path(f"/wt/{n}")
     def read_waves(self, wt): return [], []
@@ -143,7 +144,7 @@ class FakeIo:
         self.closed.append(n)
         self.moved.append(n)
         return True, ""
-    def release(self, n): self.released.append(n)
+    def release(self, n): self.claimed_at.pop(n, None); self.released.append(n)
     def checkout_blocker(self): return getattr(self, "blocker", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]

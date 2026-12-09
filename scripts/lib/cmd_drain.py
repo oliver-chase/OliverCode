@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import functools
 import json
 import os
 import re
@@ -179,6 +180,20 @@ def log_queue(io, state: dict, stories: list[dict]) -> None:
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "queue", slug=io.slug, ready=ready)
 
 
+def releasing(run):
+    """A drain that ends holds no claim on a story it did not settle, so the next drain
+    does not skip it. A landed story the write limit holds keeps its claim for its close."""
+    @functools.wraps(run)
+    def ended(io, state, *args, **kwargs):
+        try:
+            return run(io, state, *args, **kwargs)
+        finally:
+            for n in [n for n in io.claimed_at if n not in state.get("waiting", ())]:
+                attempt(lambda: io.release(n))
+    return ended
+
+
+@releasing
 def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
     """Run the loop until no story is left to start. Returns 0 when it ended and 1 when the run stops early: OliverCode's
     checkout is blocked, GitHub's hold is still on after its reset, or the open stories could not be read. A stop (Ctrl-C, SIGTERM or SIGHUP) releases
