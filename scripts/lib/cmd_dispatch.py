@@ -10,7 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, local_config
+from lib import agent_loop, backlog_setup, failure_log, intake, gh_budget, limits, local_config
+from lib import repo_checks
 from lib.local_config import OC_ROOT
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
@@ -88,6 +89,8 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
 EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
+LONG_NOTE = ("Functions in the Files area over the limit. A commit that adds a line inside one "
+             "is refused until it is at or under the limit, so split it before you write:\n")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -142,12 +145,21 @@ def modules(created: list[str], repo) -> list[str]:
 
 
 def file_excerpts(body: str, repo) -> str:
-    """The functions the story names in its Files area, with their callers, bounded to EXCERPT_CHARS, then the docs/SYSTEM-MAP.md row of each
-    folder the Files area sits in, at most MAP_ROWS. '' when the story names neither (#887, #2450)."""
-    repo, parts = Path(repo), []
+    """The Files area's long functions, then the named functions with their callers,
+    bounded to EXCERPT_CHARS. Then the docs/SYSTEM-MAP.md row of each folder the Files area
+    sits in, at most MAP_ROWS. '' when none of these applies."""
+    repo, parts, long = Path(repo), [], []
+    limit = limits.read_limits(repo).get("functionLines", 40)
     for rel in intake.files_area(body):
         if not rel.endswith(".py"):
             continue
+        try:
+            spans = repo_checks._py_spans((repo / rel).read_text(encoding="utf-8"))[1]
+        except (OSError, ValueError):
+            spans = []
+        note = f"(functionLines {limit} in docs/LIMITS.json)"
+        long += [f"{rel}: {name} is {last - first + 1} lines {note}"
+                 for first, last, name in spans if last - first + 1 > limit]
         for name, source in _functions(repo / rel, body):
             callers = _callers(repo, name, rel)
             parts.append(f"{rel}: {name}\n```python\n{source}\n```" + ("\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""))
@@ -157,7 +169,9 @@ def file_excerpts(body: str, repo) -> str:
             break
         out += part + "\n\n"
     rows = map_rows(body, repo)
-    sections = [f"Code the story names:\n\n{out}"] if out else []
+    sections = [LONG_NOTE + "\n".join(long) + "\n"] if long else []
+    if out:
+        sections.append(f"Code the story names:\n\n{out}")
     if rows:
         sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
     return "\n".join(sections)
