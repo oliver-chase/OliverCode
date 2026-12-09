@@ -1060,6 +1060,29 @@ class InstallSettings(HealthBase):
                 self.assertNotIn("[INFO]", self.run_check(branch, pinned, engine, default)[1])
 
 
+class ValidationTurnAdvice(HealthBase):
+    def advise(self, waited, load, left, pinned=None, default=1, turns=1):
+        at = health.time.strftime("%Y-%m-%dT%H:%M:%SZ", health.time.gmtime())
+        rows = [{"check": "validation", "at": at, "waited": waited, "load": load}, {"check": "validation", "at": "2000-01-01T00:00:00Z", "waited": 99999, "load": load}]
+        points = {"remaining": int(left * 100), "limit": 100} if left is not None else {}
+        with mock.patch.object(health.os, "cpu_count", return_value=8), mock.patch("lib.gh_budget.points_reading", return_value=points), \
+                mock.patch("lib.agent_loop.run_log_rows", return_value=rows), mock.patch("lib.agent_loop.pinned_turns", return_value=pinned), \
+                mock.patch("lib.agent_loop.default_turns", return_value=default), mock.patch("lib.agent_loop.turns", return_value=turns):
+            return quiet(health._advise_validation_turns)[1]
+
+    def test_waits_with_room_suggest_one_more_turn_and_a_loaded_or_spent_machine_one_fewer(self):
+        for case, args, expected in (
+                ("room", (1200, 2.0, 0.9), "waited 20 minutes"), ("room, one turn more", (1200, 2.0, 0.9, 2, 1, 2), "validationTurns to 3"),
+                ("loaded", (0, 20.0, 0.9, 3, 1), "above 8 cores; set it to 2"), ("spent", (0, 2.0, 0.3, 3, 1), "30% of this hour's points left; set it to 2"),
+                ("short waits", (600, 2.0, 0.9), ""), ("load high while waiting", (1200, 9.0, 0.9), ""), ("budget half spent", (1200, 2.0, 0.4), ""),
+                ("pin at the default", (0, 20.0, 0.3, 1, 1), ""), ("moderate", (0, 4.0, 0.9, 3, 1), "")):
+            with self.subTest(case):
+                out = self.advise(*args)
+                self.assertIn(expected, out)
+                self.assertEqual(bool(expected), "[INFO]" in out)
+                self.assertNotIn("[FAIL]", out)
+
+
 class GitIdentity(HealthBase):
     def git_config(self, git_name, git_email):
         def _git_config(repo, cmd, key):

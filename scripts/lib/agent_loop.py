@@ -137,19 +137,66 @@ TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, s
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
 HOLD_KEY = "validation-hold"
+GROW_AFTER = 300  # seconds of room a waiting validation sees before the turn count rises by one
 
 
-def turns() -> int:
-    """How many validations this computer runs at once: the validationTurns setting from 1 to 4, else the smaller of its cores and its GB of memory,
-    each divided by 8 and rounded down, from 1 to 4."""
+def pinned_turns() -> int | None:
+    """The validationTurns setting when it is a whole number from 1 to 4, else None."""
     pinned = setting("validationTurns")
-    if isinstance(pinned, int) and not isinstance(pinned, bool) and 1 <= pinned <= 4:
-        return pinned
+    return pinned if isinstance(pinned, int) and not isinstance(pinned, bool) and 1 <= pinned <= 4 else None
+
+
+def default_turns() -> int:
+    """The smaller of this computer's cores and its GB of memory, each divided by 8 and rounded down, from 1 to 4."""
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
         gb = 0
     return max(1, min((os.cpu_count() or 1) // 8, gb // 8, 4))
+
+
+def _level_file() -> Path:
+    return failure_log.home() / "validate-turns" / "level"
+
+
+def ceiling_turns() -> int:
+    """How far an unpinned limit may grow: default_turns(), or a saved maxBuilders when that is lower."""
+    saved = setting("maxBuilders")
+    return default_turns() if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1 else min(default_turns(), saved)
+
+
+def turns() -> int:
+    """How many validations this computer runs at once: the validationTurns setting from 1 to 4, else the level a wait has grown to, which starts at 1
+    and stops at default_turns(), or at a saved maxBuilders when that is lower (#2581)."""
+    if (pinned := pinned_turns()) is not None:
+        return pinned
+    try:
+        return max(1, min(int(_level_file().read_text()), ceiling_turns()))
+    except (OSError, ValueError):
+        return 1
+
+
+def _tune(calm):
+    """Move the grown level one step from what the machine shows, and return the state for the next call: None before the first look, False after a drop
+    for this overload, else the monotonic time the room began. The level rises after GROW_AFTER seconds of room and drops one step as soon as the load passes
+    the core count or memory pressure rises. A device that pins validationTurns never grows. shortcut: two runs writing the level at once may lose a step, upgrade when the limit drifts."""
+    from lib.health_machine import LOW, memory_pressure
+    if pinned_turns() is not None:
+        return calm
+    level = turns()
+    room = os.getloadavg()[0] < (os.cpu_count() or 1) and (memory_pressure()[0] or 0) < LOW
+    now = time.monotonic()
+    if room:
+        calm = calm or now
+        if now - calm >= GROW_AFTER:
+            level, calm = min(level + 1, ceiling_turns()), now
+    else:
+        level -= calm is not False  # one step down for each overload, however long it lasts
+        calm = False
+    with contextlib.suppress(OSError):
+        _level_file().parent.mkdir(parents=True, exist_ok=True)
+        _level_file().write_text(str(max(1, level)))
+    return calm
 
 
 def processes() -> list[tuple[str, float, bool]]:
@@ -183,7 +230,7 @@ def turn(say=print):
     """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs. Yields (the seconds it waited,
     the environment the validation runs in). While every turn is held it says so once and tries each file again, without blocking, until one is free.
     After HOLD_NOTICE seconds it adds one owner-queue line, closed when the turn comes free. The system frees a turn when its holder dies. A run inside another validation, or with no home to write, takes none."""
-    held = began = None
+    held = began = calm = None
     told = False
     if TURN_MARK not in os.environ:
         try:
@@ -202,6 +249,7 @@ def turn(say=print):
                     else:
                         why = "Close what you can of the busiest outside processes: " + ", ".join(f"{n} {c:.0f}%" for n, c, _ in sorted((r for r in rows if not r[2]), key=lambda r: -r[1])[:3]) + "."
                     cmd_owner.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY)
+                calm = _tune(calm)
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass

@@ -8,8 +8,9 @@ from lib import claude_settings as _claude_settings
 from lib import launcher as _launcher
 from lib.health_checks import (
     _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder,
-    _check_temp_folder, _check_install_settings, _check_error_epic, _check_git_identity, role_line,
+    _check_temp_folder, _check_error_epic, _check_git_identity, role_line,
 )
+from lib.health_checks import _check_health_settings as _check_install_settings  # adds the advice
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
 from lib.health_standards import _check_managed_hooks_only, _check_standards, _check_worktree_hooks, install_linked

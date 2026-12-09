@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from _support import REPO_ROOT, git, quiet, scratch_repo, temp_dir  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, model, placement, settle_stopped  # noqa: E402
+from lib import agent_loop, bug_speed, cmd_status, drain_io, drain_story, health_machine, model, placement, settle_stopped  # noqa: E402
 
 
 def reply(text="done", code=0, tokens=10, session_id="c1"):
@@ -197,6 +197,7 @@ class TestValidationTurns(unittest.TestCase):
         self.repo, self.home, self.said, self.now = repo_with_validation(self, f'test -n "${agent_loop.TURN_MARK}"\n'), temp_dir(self), [], 0.0
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.home)}))
         self.enterContext(mock.patch.object(agent_loop, "turns", return_value=1))
+        self.enterContext(mock.patch.object(agent_loop, "_tune"))
         self.enterContext(mock.patch.object(agent_loop.validated, "record"))
         os.environ.pop(agent_loop.TURN_MARK, None)  # this suite itself may run inside a validation that holds a turn
 
@@ -320,12 +321,43 @@ class TestTurnCount(unittest.TestCase):
         for cores, gb, expected in ((8, 8, 1), (15, 64, 1), (64, 15, 1), (16, 16, 2), (24, 64, 3), (64, 24, 3), (32, 32, 4), (128, 512, 4)):
             with self.subTest(cores=cores, gb=gb), mock.patch.object(agent_loop.os, "cpu_count", return_value=cores), \
                     mock.patch.object(agent_loop.os, "sysconf", side_effect={"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": gb * 2**18}.get):
-                self.assertEqual(expected, agent_loop.turns())
+                self.assertEqual(expected, agent_loop.default_turns())
         with mock.patch.object(agent_loop.os, "cpu_count", return_value=64), mock.patch.object(agent_loop.os, "sysconf", side_effect=OSError):
-            self.assertEqual(1, agent_loop.turns())
+            self.assertEqual(1, agent_loop.default_turns())
             for pinned, expected in ((3, 3), (1, 1), (4, 4), (0, 1), (5, 1), (True, 1), ("3", 1), (None, 1)):  # a value that does not fit is unset
                 with self.subTest(pinned=pinned), mock.patch.object(agent_loop, "setting", return_value=pinned):
                     self.assertEqual(expected, agent_loop.turns())
+
+
+class TestTurnGrowth(unittest.TestCase):
+    """#2581: an unpinned limit starts at 1, rises one step after 5 minutes of room up to its ceiling, and drops one step when the machine is loaded."""
+
+    def test_the_level_grows_with_room_stops_at_the_ceiling_and_drops_on_load(self):
+        home = temp_dir(self)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)}))
+        self.enterContext(mock.patch.object(agent_loop, "setting", side_effect={"maxBuilders": 3}.get))
+        self.enterContext(mock.patch.object(agent_loop, "default_turns", return_value=4))
+        load, pressure, clock = mock.Mock(return_value=(1.0, 0, 0)), mock.Mock(return_value=(1, "", 0)), mock.Mock(return_value=1000.0)
+        for target, name, value in ((agent_loop.os, "getloadavg", load), (agent_loop.os, "cpu_count", mock.Mock(return_value=8)),
+                                    (health_machine, "memory_pressure", pressure), (agent_loop.time, "monotonic", clock)):
+            self.enterContext(mock.patch.object(target, name, value))
+        self.assertEqual(1, agent_loop.turns())
+        calm = agent_loop._tune(None)
+        clock.return_value += agent_loop.GROW_AFTER - 1
+        calm = agent_loop._tune(calm)
+        self.assertEqual(1, agent_loop.turns())  # not yet 5 minutes
+        for expected in (2, 3, 3):  # the saved maxBuilders of 3 is the ceiling
+            clock.return_value += agent_loop.GROW_AFTER
+            calm = agent_loop._tune(calm)
+            self.assertEqual(expected, agent_loop.turns())
+        load.return_value = (9.0, 0, 0)
+        self.assertIs(False, agent_loop._tune(calm))
+        self.assertEqual(2, agent_loop.turns())
+        self.assertIs(False, agent_loop._tune(False))  # one step for the whole overload
+        self.assertEqual(2, agent_loop.turns())
+        load.return_value, pressure.return_value = (1.0, 0, 0), (2, "", 0)  # memory pressure at warning
+        agent_loop._tune(None)
+        self.assertEqual(1, agent_loop.turns())
 
 
 class TestValidationCommand(unittest.TestCase):

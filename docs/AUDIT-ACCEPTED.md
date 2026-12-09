@@ -53,12 +53,14 @@ Accepted: one-caller scripts/lib/update_state.py:58 - move_to_stable is the stab
 Accepted: one-caller scripts/lib/update_state.py:183 - _update is the step list command_update wraps, kept apart so each step names itself in at[0] and command_update writes one run row
 
 Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole out of cmd_land.py, which was already over the limit; splitting the gate is a story of its own (#2476)
-Accepted: one-caller scripts/lib/health_checks.py:312 - _canary_landing is the canary moved out of _check_install_settings, which the function limit would otherwise refuse
+Accepted: one-caller scripts/lib/health_checks.py:313 - _canary_landing is the canary moved out of _check_install_settings, which the function limit would otherwise refuse
 Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is the Maintainer section of the health run, kept apart so it reads one canary result
 Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
 
 Accepted: one-caller scripts/lib/cli.py:146 - take_value has a second caller in scripts/olivercode, a launcher the sweep does not read; this story only re-wrapped the drain row above it (#2610)
 
+Accepted: one-caller scripts/lib/agent_loop.py:179 - _tune is the step that grows or drops the validation level, kept out of turn so its clock and load are tested without a held lock (#2581)
+Accepted: one-caller scripts/lib/health_checks.py:346 - _advise_validation_turns is the validation-limit advice, kept out of _check_health_settings so its run log, load and GitHub readings are tested on their own (#2581)
 Accepted: one-caller scripts/lib/repo_name_guard.py - _open_rows, scrub_issues and _scrub_command are named steps of the --scrub-issues command, kept apart so main stays under the 40-line limit the gate enforces
 Accepted: one-caller skills/backlog/scripts/check_story_format.py - name_problems is a named step of main, kept apart so main stays under the 40-line limit the gate enforces
 Accepted: one-caller skills/backlog/scripts/log_action.py - name_refusal, config_repo, check_args and post_and_confirm are named steps of main, kept apart so main stays under the 40-line limit the gate enforces

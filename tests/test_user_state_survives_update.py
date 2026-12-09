@@ -23,7 +23,7 @@ class WithIgnore(Checkout):
         super().setUp()
         self.release(".gitignore", (REPO_ROOT / ".gitignore").read_text())
         git(self.clone, "pull", "-q", "--ff-only")
-        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.clone / "olivercode.local.json")})
+        patch = mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.clone / "olivercode.local.json"), "OLIVERCODE_GH_PROBE": "0"})
         patch.start()
         self.addCleanup(patch.stop)
 

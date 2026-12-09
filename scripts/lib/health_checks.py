@@ -336,6 +336,32 @@ def _canary_landing() -> tuple[int, int, int]:
     return 1, 0, 0
 
 
+def _check_health_settings() -> tuple[int, int, int]:
+    """The install settings lines, then the validation advice, which only health prints."""
+    result = _check_install_settings()
+    _advise_validation_turns()
+    return result
+
+
+def _advise_validation_turns() -> None:
+    """One INFO line (#2581) from the last 7 days of validation rows in the run log and the hour's GitHub points: more turns when validations waited 20 minutes
+    in all while the load stayed under the core count and over half the points are left, or one fewer for a pinned validationTurns above the default when the
+    load stayed over the core count or under half the points are left. Nothing prints otherwise."""
+    from lib import agent_loop, gh_budget  # noqa: PLC0415
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7 * 86400))
+    rows = [r for r in agent_loop.run_log_rows() if r.get("check") == "validation" and str(r.get("at", "")) >= since]
+    loads, cores = [r["load"] for r in rows if isinstance(r.get("load"), (int, float))], os.cpu_count() or 1
+    points = gh_budget.points_reading()
+    left = points["remaining"] / points["limit"] if points.get("limit") else None
+    pinned, waited = agent_loop.pinned_turns(), sum(r.get("waited") or 0 for r in rows)
+    if pinned and pinned > agent_loop.default_turns() and (loads and min(loads) > cores or left is not None and left < 0.5):
+        why = f"the load stayed above {cores} cores" if loads and min(loads) > cores else f"GitHub has {left:.0%} of this hour's points left"
+        print(f"  [INFO] validationTurns is {pinned} in olivercode.local.json and {why}; set it to {pinned - 1}")
+    elif waited >= 1200 and loads and max(loads) < cores and left is not None and left > 0.5 and (pinned or agent_loop.turns()) < 4:
+        print(f"  [INFO] validations waited {waited // 60} minutes for a turn in the last 7 days and the load stayed under {cores} cores; "
+              f"set validationTurns to {(pinned or agent_loop.turns()) + 1} in olivercode.local.json")
+
+
 def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
     """A repo with a backlog config must have an errorEpic that is not deleted, so bug intake can file bugs.
 
