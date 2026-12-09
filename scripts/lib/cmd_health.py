@@ -8,7 +8,7 @@ from lib import claude_settings as _claude_settings
 from lib import launcher as _launcher
 from lib.health_checks import (
     _check_activation_links, _check_voice_copies, _check_placement_drift, _check_vault_skill_links, _check_clean_clone_suite, _check_state_folder,
-    _check_temp_folder, _check_install_settings, _check_error_epic, role_line,
+    _check_temp_folder, _check_install_settings, _check_error_epic, _check_git_identity, role_line,
 )
 from lib.health_chat import _check_auto_compact, _check_chat_start, _check_memory, _check_memory_link
 from lib.health_machine import _check_long_claude, _check_pressure, _check_scheduled_jobs, _check_sleep
@@ -168,6 +168,7 @@ def command_health(daily_run: bool = False) -> int:
     t.add(*_check_commits_behind(OC_ROOT))
     t.add(*_check_clean_clone_suite())
     t.add(*_check_install_settings())
+    t.add(*_check_git_identity())
     backlog_repos = [(OC_ROOT.name, OC_ROOT)]
     backlog_repos.extend((n, p) for n, p in _private_repos().items())
     t.add(*_check_error_epic(backlog_repos))
