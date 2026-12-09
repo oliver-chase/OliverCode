@@ -6,6 +6,7 @@ nightly job run: it names a main checkout that is ahead of origin, mid-rebase or
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 from pathlib import Path
 
@@ -43,8 +44,12 @@ def _shell_writes(command: str, cwd: Path) -> list[Path]:
 
 def reason(data: dict) -> str:
     """The refusal for an edit or commit made in the main checkout of OliverCode or a private repo, or an empty string."""
-    import commit_guard
-    import repo_gates
+    from lib import repo_gates
+    # by path: maintain and health run with no hooks folder on the import path
+    hook = Path(__file__).resolve().parent.parent / "hooks" / "commit_guard.py"
+    spec = importlib.util.spec_from_file_location("commit_guard", hook)
+    commit_guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(commit_guard)
     tool_input = data.get("tool_input") or {}
     cwd = Path(data.get("cwd") or ".")
     command = tool_input.get("command") or ""

@@ -44,6 +44,14 @@ class TestMainCheckout(Base):
         with mock.patch.object(main_checkout, "fleet_roots", return_value=[]):
             self.assertEqual("", main_checkout.reason(edit))
 
+    def test_reason_loads_its_helpers_with_only_scripts_on_the_path(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from lib import main_checkout; "
+                "data = {'tool_input': {'command': 'git commit -m x'}, 'cwd': sys.argv[2]}; "
+                "main_checkout.reason(data)")
+        argv = [sys.executable, "-c", code, str(REPO_ROOT / "scripts"), str(self.root)]
+        done = subprocess.run(argv, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+
     def test_a_git_ignored_state_file_is_not_refused(self):
         """#846: a file under .claude-optimization/memory/state is git ignored and holds no landed work, so it is not refused."""
         work = self.repo()
