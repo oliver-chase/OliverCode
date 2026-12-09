@@ -976,8 +976,10 @@ class StoppedRun(Patched):
                 time.sleep(0.01)
             time.sleep(0.2)
             return [(issue(1), "closed", ""), (issue(2), "refused", "")]
+        real_wait, deadline = cmd_drain.wait, time.monotonic() + 5
         def wait(fs, timeout=None, return_when=None):
-            entered.wait(5)
+            if not entered.is_set() and time.monotonic() < deadline:
+                return real_wait(fs, timeout=0.02, return_when=return_when)
             raise KeyboardInterrupt
         st = state()
         with mock.patch.object(cmd_drain, "land_batch", land_batch), mock.patch.object(cmd_drain, "wait", wait), self.assertRaises(KeyboardInterrupt):
