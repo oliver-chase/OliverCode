@@ -87,13 +87,14 @@ def drain_env() -> dict:
     return {**os.environ, gh_budget.LANE_ENV: "drain"}
 
 
-def validate_twice(cwd: str | Path, story: int = 0, tests=()) -> tuple[int, str]:
+def validate_twice(cwd: str | Path, story: int = 0, tests=(), fresh=False) -> tuple[int, str]:
     """agent_loop.validate_code (of `tests` alone, when given), run once more when it runs out of time, so a busy computer costs one more run. The log says so for `story`."""
-    code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
-    if code == agent_loop.TIMED_OUT:
-        if story:
-            print(f"#{story}: validation ran out of time and runs again.", flush=True)
+    with agent_loop.holding("drain", fresh):
         code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
+        if code == agent_loop.TIMED_OUT:
+            if story:
+                print(f"#{story}: validation ran out of time and runs again.", flush=True)
+            code, tail = agent_loop.validate_code(cwd, **({'tests': tests} if tests else {}))
     return code, tail
 
 
@@ -227,7 +228,7 @@ class Io:
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")
             began = time.monotonic()
-            code, tail = validate_twice(wt)
+            code, tail = validate_twice(wt, fresh=fresh)
             if code == agent_loop.TIMED_OUT:  # a slow machine is not a red staging, so build everything
                 print("Base validation timed out twice, so staging is unknown and stories of every priority build (#1436).")
                 return ""

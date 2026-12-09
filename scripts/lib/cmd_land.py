@@ -99,7 +99,7 @@ def _validates(wt: Path, log, after_wait=None) -> bool:
                 tail = agent_loop.gate_tail(text)
                 if proc.timed_out:
                     code, tail = agent_loop.TIMED_OUT, f"Validation ran past {agent_loop.VALIDATE_TIMEOUT} seconds and was stopped."
-                agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text)
+                agent_loop.log_validation(wt, waited, time.monotonic() - began, code, tail, text, "landing")
                 if code == 0:
                     return True
         log.write("--- validate failed, rerun\n")
@@ -521,7 +521,8 @@ def stack(items: list[tuple[Path, str]]) -> bool:
             if len(trees) < 2:
                 return False
             link_venv(main, scratch)
-            passed, tail = agent_loop.validate(scratch)
+            with agent_loop.holding("landing"):
+                passed, tail = agent_loop.validate(scratch)
             print(f"A batch of {len(trees)} stories {'passed' if passed else 'failed'} its one validation." + ("" if passed else f"\n{tail}"))
             if passed:
                 for tree in trees[:-1]:
@@ -766,7 +767,8 @@ def promote(repo: Path) -> int:
                 print(f"Refused: a main user's update to {staging} fails in a sandbox, so nothing was promoted.\n{said}")
                 return 1
             began: list[float] = []  # filled once the run holds its turn, so a wait is not timed (#1714)
-            passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
+            with agent_loop.holding("landing", fresh=True):
+                passed, tail = agent_loop.validate(wt, lambda: began.append(time.monotonic()))
             if not passed:
                 print(f"Refused: the repo's validation failed on {staging}, so nothing was promoted. Failing gate output:\n{tail}")
                 return 1

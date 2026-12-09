@@ -451,6 +451,13 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     done = landings(mine)[:3]
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
     lines += last_run(mine, slug)
+    held: dict[str, int] = {}
+    hour = [row for row in log if row.get("check") == "validation" and "holder" in row and _epoch(row.get("at")) > now - 3600]
+    for row in hour:
+        held[row["holder"]] = held.get(row["holder"], 0) + row.get("seconds", 0)
+    if total := sum(held.values()):
+        lines.append("Validation turns, the last hour: " + ", ".join(f"{kind} {100 * sec // total}%" for kind, sec in sorted(held.items(), key=lambda kv: -kv[1]))
+                     + f" of the held seconds. Longest wait {max(row.get('waited', 0) for row in hour)} seconds.")
     return lines + [next_line(ready, slug)] + warnings
 
 

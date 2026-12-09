@@ -120,8 +120,24 @@ class TestValidationRow(unittest.TestCase):
         self.assertRegex(row.pop("at"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         row.pop("commit")
         self.assertIsInstance(row.pop("seconds"), int)
-        self.assertEqual({"check": "validation", "story": "story-17", "slug": "owner/widgets", "waited": 0, "exit": 0, "load": 2.46, "tests": 41,
+        self.assertEqual({"check": "validation", "story": "story-17", "slug": "owner/widgets", "waited": 0, "exit": 0, "holder": "session", "load": 2.46, "tests": 41,
                           "processes": 3, "processes_most": 6, "processes_set_by": "available memory"}, row)
+
+    def test_a_holder_is_named_and_a_recorded_pass_takes_no_turn_unless_fresh(self):
+        with agent_loop.holding("builder"):
+            self.validate()
+        self.assertEqual("builder", self.rows()[0]["holder"])
+        with mock.patch.object(agent_loop.validated, "recorded_pass", return_value={"time": "t"}), mock.patch.object(agent_loop.run_scope, "run") as ran:
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", "all")
+            result, said = quiet(agent_loop.validate_code, self.repo)
+            self.assertEqual((0, ""), result)
+            self.assertIn("already passed, so it takes no turn", said)
+            ran.assert_not_called()
+            with agent_loop.holding("drain", fresh=True):
+                ran.return_value = agent_loop.subprocess.CompletedProcess([], 0, self.OUTPUT, None)
+                agent_loop.validate_code(self.repo)
+            ran.assert_called_once()
 
     def test_a_failed_run_adds_its_failing_line_cut_to_300_characters_and_skips_quoted_runner_lines(self):
         quoted = "--- test_smoke_runner ---\n  Test processes at once: 99, set by the core count\n  Ran 1 tests across 1 modules, all passed\n"

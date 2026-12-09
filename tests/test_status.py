@@ -122,6 +122,14 @@ class TestWatchActivity(unittest.TestCase):
                 self.assertEqual(warned, "the last run on story-7 stopped with usage limit" in text)
                 self.assertNotRegex(text, r"#\d+ in %s\b" % ("b" if slug == "o/a" else "a"))
 
+    def test_status_names_each_holders_share_of_the_last_hours_turns_and_the_longest_wait(self):  # #2585
+        now = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc).timestamp()
+        rows = [{"check": "validation", "at": f"2026-11-22T{at}:00Z", "holder": h, "seconds": s, "waited": w}
+                for at, h, s, w in (("09:30", "builder", 60, 5), ("09:40", "landing", 180, 90), ("09:50", "builder", 60, 0), ("07:00", "drain", 999, 999))]
+        text = "\n".join(cmd_status.activity(now, {}, rows, False, None, {}))
+        self.assertIn("Validation turns, the last hour: landing 60%, builder 40% of the held seconds. Longest wait 90 seconds.", text)
+        self.assertNotIn("Validation turns", "\n".join(cmd_status.activity(now + 86400, {}, rows, False, None, {})))
+
 
 class TestRunReport(unittest.TestCase):  # #1662
     START = datetime(2026, 11, 22, 10, tzinfo=timezone.utc).timestamp()

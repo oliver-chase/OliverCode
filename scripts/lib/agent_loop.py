@@ -8,6 +8,7 @@ the caller's gate refuses the commit ahead of the reader, and a stopped loop lea
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import hashlib
 import json
@@ -213,15 +214,34 @@ def turn(say=print):
             held.close()
 
 
+HOLDER: contextvars.ContextVar[tuple[str, bool]] = contextvars.ContextVar("holder", default=("", False))
+
+
+@contextlib.contextmanager
+def holding(kind: str, fresh: bool = False):
+    """Name the kind of holder (builder, drain or landing) of the validations started inside the block, and with `fresh` let none reuse a recorded pass."""
+    token = HOLDER.set((kind, fresh))
+    try:
+        yield
+    finally:
+        HOLDER.reset(token)
+
+
 def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
     """(exit code, the end of its output, both streams merged as land logs them, so two runs of one failure compare equal). A pass is recorded for the worktree's tree, so land reuses it and never runs the same validation again.
     The run holds a validation turn, and its time limit and seconds count from there. `started` is called at that point.
-    Given `tests`, only those files run through smoke_runner and no pass is recorded, so the landing still runs the full suite."""
+    Given `tests`, only those files run through smoke_runner and no pass is recorded, so the landing still runs the full suite.
+    A full validation of a clean tree with a recorded pass takes no turn and says so, unless `holding` asked for a fresh one. The run-log row names the holder `holding` set, else session."""
+    holder, fresh = HOLDER.get()
+    holder = holder or "session"
     command = validation_command(cwd)
     if command is None:
         return 1, NO_VALIDATION
     if tests:
         command = [sys.executable, smoke_runner.__file__, ".", *tests]
+    elif not fresh and (tree := gitfiles.out(cwd, "rev-parse", "HEAD^{tree}").strip()) and validated.working_tree(Path(cwd)) == tree and validated.recorded_pass(tree):
+        print(f"Validation: tree {tree[:12]} already passed, so it takes no turn.", flush=True)  # a clean tree only, since a dirty one is not the committed tree
+        return 0, ""
     with turn() as (waited, env):
         if waited and (story := _story_of(cwd)) in STAGE_START:
             STAGE_START[story] += waited  # the story's stage seconds, which a landing row reports, leave the wait out too
@@ -232,12 +252,12 @@ def validate_code(cwd: str | Path, started=None, tests=()) -> tuple[int, str]:
             ran = run_scope.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=VALIDATE_TIMEOUT)
         except subprocess.TimeoutExpired as exc:
             stopped = f"Validation ran past {VALIDATE_TIMEOUT} seconds and was stopped."
-            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "")
+            log_validation(cwd, waited, time.monotonic() - began, TIMED_OUT, stopped, exc.output if isinstance(exc.output, str) else "", holder)
             return TIMED_OUT, stopped
         seconds, tail = time.monotonic() - began, gate_tail(ran.stdout)
         if ran.returncode == 0 and not tests:
             validated.record(Path(cwd))
-        log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout)
+        log_validation(cwd, waited, seconds, ran.returncode, tail, ran.stdout, holder)
         return ran.returncode, tail
 
 
@@ -247,11 +267,11 @@ def _story_of(cwd: str | Path) -> str:
     return f"story-{branch[1]}" if branch else ""
 
 
-def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str) -> None:
-    """Append the run-log row of one validation. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
+def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, tail: str, output: str, holder="") -> None:
+    """Append the run-log row of one validation, with the kind of `holder` of its turn. A figure that cannot be read is left out, never written as zero. Its `check` key and its lack of
     `stage`, `round`, `review` and `repo` keep it out of what reads stories, runs and spend."""
     from lib import drain_io  # imported here because drain_io imports this module
-    row = {"check": "validation", "at": failure_log.stamp(), "waited": int(waited), "seconds": int(seconds), "exit": code}
+    row = {"check": "validation", "at": failure_log.stamp(), "waited": int(waited), "seconds": int(seconds), "exit": code, "holder": holder or HOLDER.get()[0] or "session"}
     if story := _story_of(cwd):
         row["story"] = story
     if slug := STORY_SLUG.get(row.get("story", "")) or origin_of(cwd):
@@ -269,8 +289,9 @@ def log_validation(cwd: str | Path, waited: float, seconds: float, code: int, ta
 
 
 def validate(cwd: str | Path, started=None) -> tuple[bool, str]:
-    """(passed, the end of its output). `started` is as in validate_code."""
-    code, tail = validate_code(cwd, started)
+    """(passed, the end of its output). `started` is as in validate_code. Its holder is the builder unless a landing or the drain named it."""
+    with holding(HOLDER.get()[0] or "builder", HOLDER.get()[1]):
+        code, tail = validate_code(cwd, started)
     return code == 0, tail
 
 
