@@ -101,8 +101,17 @@ def check(root: Path, sha: str) -> int:
     return 1
 
 
+def scan_base(root: Path) -> str:
+    """The merge base of a story branch and origin's default branch when its tree has a recent passing record, else ''."""
+    if not gitfiles.out(root, "branch", "--show-current").strip().startswith("story/"):
+        return ""
+    base = gitfiles.out(root, "merge-base", "HEAD", "refs/remotes/origin/HEAD").strip()
+    tree = gitfiles.out(root, "rev-parse", f"{base}^{{tree}}").strip() if base else ""
+    return base if tree and is_validated(tree) else ""
+
+
 def command(argv: list[str]) -> int:
-    """`olivercode validated snapshot | record [TREE]` (in the current repo) or `olivercode validated check SHA`."""
+    """`olivercode validated snapshot | record [TREE] | scan-base` (in the current repo) or `olivercode validated check SHA`."""
     root = Path(gitfiles.out(Path.cwd(), "rev-parse", "--show-toplevel", check=True).strip())
     if argv == ["snapshot"]:
         print(working_tree(root))
@@ -110,7 +119,10 @@ def command(argv: list[str]) -> int:
     if argv[:1] == ["record"] and len(argv) <= 2:
         record(root, argv[1] if len(argv) == 2 else None)
         return 0
+    if argv == ["scan-base"]:
+        print(scan_base(root))
+        return 0
     if len(argv) == 2 and argv[0] == "check":
         return check(root, argv[1])
-    print("Usage: olivercode validated snapshot | record [TREE] | check SHA")
+    print("Usage: olivercode validated snapshot | record [TREE] | scan-base | check SHA")
     return 1

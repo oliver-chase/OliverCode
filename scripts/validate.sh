@@ -14,7 +14,10 @@ run_precommit() {
   if [[ -x "$PRECOMMIT" ]]; then
     echo "=== validate: running pre-commit gates over the whole tree ==="
     # The hook reads staged files by default, so on a clean tree it would scan nothing.
-    OLIVERCODE_SCAN_TREE=1 bash "$PRECOMMIT"
+    # A story branch whose merge base already passed reads only the files changed since it.
+    local base
+    base="$(python3 "${SCRIPT_DIR}/olivercode" validated scan-base 2>/dev/null)" || base=""
+    OLIVERCODE_SCAN_TREE=1 OLIVERCODE_SCAN_BASE="$base" bash "$PRECOMMIT"
     echo "=== validate: pre-commit passed ==="
   else
     echo "=== validate: pre-commit hook not found at $PRECOMMIT ==="

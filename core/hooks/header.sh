@@ -15,7 +15,10 @@ else
 fi
 # A commit checks only what it stages, so a clean commit says nothing about the rest of the tree.
 # `validate.sh --tree` sets this to run every gate over every tracked file.
-if [ "${OLIVERCODE_SCAN_TREE:-}" = 1 ]; then
+if [ -n "${OLIVERCODE_SCAN_BASE:-}" ]; then
+  STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off diff --name-only --no-renames --diff-filter=ACMT "$OLIVERCODE_SCAN_BASE..HEAD")
+  echo "  Pre-commit gates read the $(printf '%s' "$STAGED_FILES" | grep -c .) files changed since ${OLIVERCODE_SCAN_BASE:0:12}, a tree that passed."
+elif [ "${OLIVERCODE_SCAN_TREE:-}" = 1 ]; then
   STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off ls-files)
 else
   STAGED_FILES=$(git -C "$REPO_ROOT" -c core.quotepath=off diff --cached --name-only --no-renames --diff-filter=ACMT)

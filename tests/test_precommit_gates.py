@@ -24,7 +24,7 @@ from unittest import mock
 from _support import ISOLATION, REPO_ROOT, git, git_env, scratch_repo
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import engine_only  # noqa: E402
+from lib import engine_only, validated  # noqa: E402
 
 HOOK = REPO_ROOT / ".githooks" / "pre-commit"
 _SAVED_GIT_ENV = {}
@@ -262,6 +262,10 @@ class TestPersonalAddresses(PersonalAddressCases):
                     scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
                     self.assertIn(f"BLOCKED: {path}:1 holds a personal address", scan.stdout)
                     self.assertSilentOn(scan.stdout + scan.stderr)
+                    head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+                    self.assertAllowed(OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=head)  # nothing changed since the passed base
+                    base = git(self.tmp, "rev-parse", "HEAD~1").stdout.strip()
+                    self.assertBlocked("changed since base", OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=base)
 
     def test_the_address_in_user_email_is_searched_for_before_any_commit_uses_it(self):
         self.stage("docs/PII-GATE.json", EXEMPT)
@@ -477,6 +481,19 @@ class TestTreeScan(GateHarness):
         result = self.run_hook(OLIVERCODE_SCAN_TREE="1")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("secret pattern", result.stdout)
+
+    def test_scan_base_is_the_merge_base_of_a_story_branch_whose_tree_passed(self):
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp / "home")}))
+        self.stage("a.txt", "a\n")
+        git(self.tmp, "commit", "-q", "--no-verify", "-m", "a")
+        base = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "update-ref", "refs/remotes/origin/HEAD", base)
+        git(self.tmp, "checkout", "-q", "-b", "story/1")
+        self.assertEqual(validated.scan_base(self.tmp), "")  # no pass on record for the base
+        validated.record(self.tmp, git(self.tmp, "rev-parse", f"{base}^{{tree}}").stdout.strip())
+        self.assertEqual(validated.scan_base(self.tmp), base)
+        git(self.tmp, "checkout", "-q", "-b", "other")
+        self.assertEqual(validated.scan_base(self.tmp), "")  # outside a landing
 
 
 OWNER = "zorbian" + "quill"  # a made-up author, joined at runtime
