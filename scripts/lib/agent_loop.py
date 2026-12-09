@@ -135,7 +135,11 @@ TURN_PAUSE = 1  # seconds between a waiting run's tries
 
 
 def turns() -> int:
-    """How many validations this computer runs at once: the smaller of its cores and its GB of memory, each divided by 8 and rounded down, from 1 to 4."""
+    """How many validations this computer runs at once: the validationTurns setting from 1 to 4, else the smaller of its cores and its GB of memory,
+    each divided by 8 and rounded down, from 1 to 4."""
+    pinned = setting("validationTurns")
+    if isinstance(pinned, int) and not isinstance(pinned, bool) and 1 <= pinned <= 4:
+        return pinned
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn

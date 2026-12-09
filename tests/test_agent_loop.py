@@ -293,6 +293,9 @@ class TestTurnCount(unittest.TestCase):
                 self.assertEqual(expected, agent_loop.turns())
         with mock.patch.object(agent_loop.os, "cpu_count", return_value=64), mock.patch.object(agent_loop.os, "sysconf", side_effect=OSError):
             self.assertEqual(1, agent_loop.turns())
+            for pinned, expected in ((3, 3), (1, 1), (4, 4), (0, 1), (5, 1), (True, 1), ("3", 1), (None, 1)):  # a value that does not fit is unset
+                with self.subTest(pinned=pinned), mock.patch.object(agent_loop, "setting", return_value=pinned):
+                    self.assertEqual(expected, agent_loop.turns())
 
 
 class TestValidationCommand(unittest.TestCase):
