@@ -142,9 +142,11 @@ class ConvergeLocalConfig(unittest.TestCase):
         self.assertEqual(json.loads(backups[0].read_text())["retiredKey"], ["old"])
 
     def test_a_value_the_user_chose_is_kept(self):
-        self.write({"maxBuilders": 3, "repoRoot": str(self.fleet)})
+        """A pinned validationTurns is a listed key, so install keeps it."""
+        saved = {"maxBuilders": 3, "repoRoot": str(self.fleet), "validationTurns": 2}
+        self.write(saved)
         self.assertEqual(cmd_install._converge_local_config(), [])
-        self.assertEqual(self.read(), {"maxBuilders": 3, "repoRoot": str(self.fleet)})
+        self.assertEqual(self.read(), saved)
 
     def test_a_repo_that_moved_points_at_its_checkout_and_one_with_no_checkout_is_kept_and_named_missing(self):
         """#1873: a folder on an unmounted drive is not forgotten; one warning line names it and the file keeps it."""

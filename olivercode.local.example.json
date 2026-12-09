@@ -18,6 +18,7 @@
   "skillsRoot": null,
   "standing": [],
   "timeZone": "local",
+  "validationTurns": null,
   "voiceFile": null,
   "watchRoots": null
 }
