@@ -14,12 +14,17 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 from _support import ISOLATION, REPO_ROOT, git, git_env, scratch_repo
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import engine_only  # noqa: E402
 
 HOOK = REPO_ROOT / ".githooks" / "pre-commit"
 _SAVED_GIT_ENV = {}
@@ -186,6 +191,15 @@ class TestPublicHook(GateHarness):
 
     def test_each_gate_input_gets_its_verdict(self):
         self.each_verdict(PUBLIC)
+
+    def test_a_private_repo_named_like_sample_data_blocks_only_under_a_real_owner(self):
+        config = self.tmp / "local.json"
+        config.write_text(json.dumps({"repoRoot": str(self.tmp / "none"), "privateRepos": {"widgets": str(self.tmp / "w")}}))
+        self.stage("docs/sample.md", "A sample repo is acme/widgets.\n")
+        self.stage("docs/real.md", "Work on realco/widgets.\n")
+        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(config)}):
+            found = engine_only.personal_findings(self.tmp, ["docs/sample.md", "docs/real.md"])
+        self.assertEqual([line.split()[0] for line in found], ["docs/real.md"])
 
     def test_a_renamed_file_is_scanned(self):
         self.stage("notes.txt", "a plain line of notes that is long enough to be renamed as one file\n")

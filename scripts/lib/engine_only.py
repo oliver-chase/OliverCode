@@ -20,12 +20,19 @@ PERSONAL_GLOBS = (
     "olivercode.local.json", "*.local.json", "docs/LESSONS.jsonl", ".claude-optimization/memory/*",
     ".claude-optimization/state/*", "stories/*", "docs/stories/*", "queue/*", "owner-queue/*", "docs/owner-queue/*",
 )
+# Owners the tree's own sample data uses, so a private repo named like a sample repo (acme/widgets) never blocks it.
+SAMPLE_OWNERS = frozenset({"o", "acme", "me", "example", "you", "someone"})
 FIX = "move it to the private fleet repo and keep it out of this checkout"
 
 
 def _read(root: Path, rel: str) -> str:
     done = subprocess.run(["git", "-C", str(root), "show", f":{rel}"], capture_output=True, text=True, errors="replace", check=False)
     return done.stdout if done.returncode == 0 else ""
+
+
+def _names_fleet(pattern, text: str) -> bool:
+    """True when TEXT holds an owner/name match whose owner is not a sample owner."""
+    return any(m.group(0).rstrip("/").split("/")[-2].lower() not in SAMPLE_OWNERS for m in pattern.finditer(text))
 
 
 def personal_findings(root: Path, paths: list[str]) -> list[str]:
@@ -39,7 +46,7 @@ def personal_findings(root: Path, paths: list[str]) -> list[str]:
             continue
         if any(fnmatch.fnmatch(rel, g) for g in PERSONAL_GLOBS) and not rel.endswith(".example.json"):
             why = "is personal to one owner"
-        elif pattern and (pattern.search(rel) or pattern.search(_read(root, rel))):
+        elif pattern and (_names_fleet(pattern, rel) or _names_fleet(pattern, _read(root, rel))):
             why = "names a fleet repo"
         else:
             continue

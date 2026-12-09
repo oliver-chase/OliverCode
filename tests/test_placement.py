@@ -154,6 +154,7 @@ class TestClean(unittest.TestCase):
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "x")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.cfg.worktrees.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}))  # no real dispatch claim from this device holds a story
 
     def add(self, name, branch=None, age_hours=3):
         """A worktree from origin/main with no commit. Its folder, its .git file and its index are dated age_hours back, so no
