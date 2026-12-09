@@ -35,7 +35,11 @@ def command_commit_check(argv: list[str]) -> int:
         return 1
     given = Path(draft).expanduser()
     with tempfile.TemporaryDirectory(prefix="olivercode-commit-check-") as tmp:
-        if len(argv) == 1 and given.is_file():
+        try:
+            is_file = len(argv) == 1 and given.is_file()
+        except OSError:
+            is_file = False
+        if is_file:
             message = given
         else:
             message = Path(tmp) / "COMMIT_EDITMSG"
