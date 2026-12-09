@@ -23,6 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
+from lib import local_config
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
@@ -140,62 +141,128 @@ HOLD_KEY = "validation-hold"
 GROW_AFTER = 300  # seconds of room a waiting validation sees before the turn count rises by one
 
 
-def pinned_turns() -> int | None:
-    """The validationTurns setting when it is a whole number from 1 to 4, else None."""
-    pinned = setting("validationTurns")
-    return pinned if isinstance(pinned, int) and not isinstance(pinned, bool) and 1 <= pinned <= 4 else None
+LIMITS = ("validationTurns", "maxBuilders")  # the two limits that size themselves to the room
+
+
+def pin_of(name: str) -> int | None:
+    """The owner's pinned number for a limit: a whole number from 1, and for
+    validationTurns from 1 to 4. Else None."""
+    saved = setting(name)
+    ok = isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1
+    return saved if ok and (name != "validationTurns" or saved <= 4) else None
+
+
+def is_fixed(name: str) -> bool:
+    """True when the owner pinned the limit and listed it in fixedLimits."""
+    fixed = setting("fixedLimits")
+    return pin_of(name) is not None and isinstance(fixed, list) and name in fixed
 
 
 def default_turns() -> int:
-    """The smaller of this computer's cores and its GB of memory, each divided by 8 and rounded down, from 1 to 4."""
+    """The ceiling for validations at once: the smaller of the cores divided by 3
+    and the GB divided by 5, each rounded down, from 1 to 4. A 10 core 16 GB Mac
+    gets 3, and the load, memory pressure and GitHub budget lower it below that."""
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
         gb = 0
-    return max(1, min((os.cpu_count() or 1) // 8, gb // 8, 4))
+    return max(1, min((os.cpu_count() or 1) // 3, gb // 5, 4))
 
 
-def _level_file() -> Path:
-    return failure_log.home() / "validate-turns" / "level"
+def _state_file() -> Path:
+    return failure_log.home() / "limits.json"
 
 
-def ceiling_turns() -> int:
-    """How far an unpinned limit may grow: default_turns(), or a saved maxBuilders when that is lower."""
+def _start(name: str) -> int:
+    """Where a limit begins: the pin, else 1 turn or the builder rule for this computer."""
+    return pin_of(name) or (1 if name == "validationTurns" else local_config.max_builders())
+
+
+def ceiling(name: str) -> int:
+    """How far a limit may rise. Validations: default_turns(), or a saved maxBuilders
+    when that is lower. Builders: the cores and memory rule up to 8, never below the start."""
+    if name == "maxBuilders":
+        return max(_start(name), min(local_config.default_builders(), 8))
     saved = setting("maxBuilders")
-    return default_turns() if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1 else min(default_turns(), saved)
+    if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1:
+        return default_turns()
+    return min(default_turns(), saved)
+
+
+def limit(name: str) -> int:
+    """The number a limit has now: a fixed pin as it stands, else the level the waits
+    moved it to from its start, at least 1 and no higher than its ceiling or its pin."""
+    start = _start(name)
+    if is_fixed(name):
+        return start
+    row = failure_log.read_json(_state_file()).get(name)
+    seen = isinstance(row, dict) and row.get("start") == start and isinstance(row.get("level"), int)
+    return max(1, min(row["level"] if seen else start, max(ceiling(name), start)))
 
 
 def turns() -> int:
-    """How many validations this computer runs at once: the validationTurns setting from 1 to 4, else the level a wait has grown to, which starts at 1
-    and stops at default_turns(), or at a saved maxBuilders when that is lower (#2581)."""
-    if (pinned := pinned_turns()) is not None:
-        return pinned
-    try:
-        return max(1, min(int(_level_file().read_text()), ceiling_turns()))
-    except (OSError, ValueError):
-        return 1
+    """How many validations this computer runs at once."""
+    return limit("validationTurns")
 
 
-def _tune(calm):
-    """Move the grown level one step from what the machine shows, and return the state for the next call: None before the first look, False after a drop
-    for this overload, else the monotonic time the room began. The level rises after GROW_AFTER seconds of room and drops one step as soon as the load passes
-    the core count or memory pressure rises. A device that pins validationTurns never grows. shortcut: two runs writing the level at once may lose a step, upgrade when the limit drifts."""
+def builders() -> int:
+    """How many builders the drain holds at once on this computer."""
+    return limit("maxBuilders")
+
+
+def limit_note(name: str) -> str:
+    """One sentence for a pinned limit that a run adjusted or the owner fixed: the pin,
+    the number used, why and how to fix it. '' otherwise."""
+    pin, used = pin_of(name), limit(name)
+    if pin is None or (used == pin and not is_fixed(name)):
+        return ""
+    if is_fixed(name):
+        return f"{name} is pinned at {pin} and fixed, so {pin} is used."
+    why = (failure_log.read_json(_state_file()).get(name) or {}).get("why") or "the room"
+    return (f"{name} is pinned at {pin} and {used} is used this run because of {why}; "
+            f'the saved setting is unchanged. To keep {pin}, add "{name}" to fixedLimits '
+            "in olivercode.local.json.")
+
+
+def _tune(calm, say=print):
+    """Move each limit one step from what the machine shows. Returns the state for the
+    next call: None before the first look, False after a drop for this overload, else
+    the monotonic time the room began. A limit rises after GROW_AFTER seconds of room
+    and drops one step as soon as the load passes the core count, memory pressure rises
+    or under half the hour's GitHub points are left, which also stops a rise and is said
+    once. A pin moves the same way for the run and is never saved; a fixed pin never
+    moves. shortcut: it runs only while a validation waits and two runs writing the
+    level at once may lose a step, upgrade when the limit drifts."""
+    from lib import gh_budget
     from lib.health_machine import LOW, memory_pressure
-    if pinned_turns() is not None:
-        return calm
-    level = turns()
-    room = os.getloadavg()[0] < (os.cpu_count() or 1) and (memory_pressure()[0] or 0) < LOW
+    points = gh_budget.points_reading()
+    spent = bool(points.get("limit")) and points["remaining"] / points["limit"] < 0.5
+    why = ("the load was above the core count" if os.getloadavg()[0] >= (os.cpu_count() or 1)
+           else "memory pressure was high" if (memory_pressure()[0] or 0) >= LOW
+           else "the GitHub budget was under half" if spent else "")
     now = time.monotonic()
-    if room:
+    grow = drop = False
+    if not why:
         calm = calm or now
         if now - calm >= GROW_AFTER:
-            level, calm = min(level + 1, ceiling_turns()), now
+            grow, calm = True, now
     else:
-        level -= calm is not False  # one step down for each overload, however long it lasts
-        calm = False
+        drop, calm = calm is not False, False  # one step down for each overload
+        if spent and drop:
+            say("Not raised: the GitHub budget has under half its points left.", flush=True)
+    state = failure_log.read_json(_state_file())
+    for name in LIMITS:
+        if is_fixed(name):
+            continue
+        level, reason = limit(name), (state.get(name) or {}).get("why", "")
+        if grow and level < ceiling(name):
+            level, reason = level + 1, "the machine having room"
+        elif drop:
+            level, reason = level - 1, why
+        state[name] = {"start": _start(name), "level": max(1, level), "why": reason}
     with contextlib.suppress(OSError):
-        _level_file().parent.mkdir(parents=True, exist_ok=True)
-        _level_file().write_text(str(max(1, level)))
+        _state_file().parent.mkdir(parents=True, exist_ok=True)
+        _state_file().write_text(json.dumps(state))
     return calm
 
 
@@ -249,7 +316,7 @@ def turn(say=print):
                     else:
                         why = "Close what you can of the busiest outside processes: " + ", ".join(f"{n} {c:.0f}%" for n, c, _ in sorted((r for r in rows if not r[2]), key=lambda r: -r[1])[:3]) + "."
                     cmd_owner.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY)
-                calm = _tune(calm)
+                calm = _tune(calm, say)
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass

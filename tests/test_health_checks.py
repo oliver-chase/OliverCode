@@ -1003,12 +1003,11 @@ class StateLimits(unittest.TestCase):
 
 
 class InstallSettings(HealthBase):
-    def run_check(self, branch, pinned=None, engine=None, default=4, runs=None):
-        saved = {"engineBranch": engine, "maxBuilders": pinned}
+    def run_check(self, branch, engine=None, runs=None):
+        saved = {"engineBranch": engine}
         done = [subprocess.CompletedProcess([], c, stdout="", stderr=e) for c, e in runs or ()]
         spawn = {"side_effect": done} if runs else {"return_value": mock.Mock(returncode=0)}
         with mock.patch.object(health, "setting", side_effect=saved.get), mock.patch.object(health.gitfiles, "out", return_value=branch + "\n"), \
-                mock.patch.object(health, "default_builders", return_value=default), \
                 mock.patch.object(subprocess, "run", **spawn):
             return quiet(health._check_install_settings)
 
@@ -1048,34 +1047,42 @@ class InstallSettings(HealthBase):
         self.assertIn("on staging", out)
         self.assertIn("engineBranch", out)
 
-    def test_a_pinned_builder_limit_below_the_default_is_named(self):
-        result, out = self.run_check("main", pinned=1)
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("pinned at 1", out)
-        self.assertIn("default is 4", out)
-
-    def test_main_an_engine_branch_and_an_unpinned_limit_print_nothing(self):
-        for branch, pinned, engine, default in (("main", None, None, 4), ("main", 4, None, 4), ("main", 3, None, 2), ("staging", None, "staging", 4)):
-            with self.subTest(branch=branch, pinned=pinned, engine=engine):
-                self.assertNotIn("[INFO]", self.run_check(branch, pinned, engine, default)[1])
+    def test_main_and_an_engine_branch_print_nothing(self):
+        for branch, engine in (("main", None), ("staging", "staging")):
+            with self.subTest(branch=branch, engine=engine):
+                self.assertNotIn("[INFO]", self.run_check(branch, engine)[1])
 
 
 class ValidationTurnAdvice(HealthBase):
-    def advise(self, waited, load, left, pinned=None, default=1, turns=1):
+    def advise(self, waited, load, left, pin=None, fixed=True, note=""):
         at = health.time.strftime("%Y-%m-%dT%H:%M:%SZ", health.time.gmtime())
-        rows = [{"check": "validation", "at": at, "waited": waited, "load": load}, {"check": "validation", "at": "2000-01-01T00:00:00Z", "waited": 99999, "load": load}]
+        old = {"check": "validation", "at": "2000-01-01T00:00:00Z", "waited": 99999, "load": load}
+        rows = [{"check": "validation", "at": at, "waited": waited, "load": load}, old]
         points = {"remaining": int(left * 100), "limit": 100} if left is not None else {}
-        with mock.patch.object(health.os, "cpu_count", return_value=8), mock.patch("lib.gh_budget.points_reading", return_value=points), \
-                mock.patch("lib.agent_loop.run_log_rows", return_value=rows), mock.patch("lib.agent_loop.pinned_turns", return_value=pinned), \
-                mock.patch("lib.agent_loop.default_turns", return_value=default), mock.patch("lib.agent_loop.turns", return_value=turns):
+        pins = lambda name: pin if name == "validationTurns" else None  # noqa: E731
+        with mock.patch.object(health.os, "cpu_count", return_value=8), \
+                mock.patch("lib.gh_budget.points_reading", return_value=points), \
+                mock.patch("lib.agent_loop.run_log_rows", return_value=rows), \
+                mock.patch("lib.agent_loop.pin_of", side_effect=pins), \
+                mock.patch("lib.agent_loop.is_fixed", return_value=fixed), \
+                mock.patch("lib.agent_loop.limit_note", return_value=note), \
+                mock.patch("lib.agent_loop.ceiling", return_value=4):
             return quiet(health._advise_validation_turns)[1]
 
-    def test_waits_with_room_suggest_one_more_turn_and_a_loaded_or_spent_machine_one_fewer(self):
+    def test_a_pin_is_reviewed_by_what_the_room_shows(self):
+        adjusted = (0, 2.0, 0.9, 1, False, "validationTurns is pinned at 1 and 2 is used")
         for case, args, expected in (
-                ("room", (1200, 2.0, 0.9), "waited 20 minutes"), ("room, one turn more", (1200, 2.0, 0.9, 2, 1, 2), "validationTurns to 3"),
-                ("loaded", (0, 20.0, 0.9, 3, 1), "above 8 cores; set it to 2"), ("spent", (0, 2.0, 0.3, 3, 1), "30% of this hour's points left; set it to 2"),
-                ("short waits", (600, 2.0, 0.9), ""), ("load high while waiting", (1200, 9.0, 0.9), ""), ("budget half spent", (1200, 2.0, 0.4), ""),
-                ("pin at the default", (0, 20.0, 0.3, 1, 1), ""), ("moderate", (0, 4.0, 0.9, 3, 1), "")):
+                ("fixed, room", (1200, 2.0, 0.9, 2), "had room for more"),
+                ("fixed, room, one more", (1200, 2.0, 0.9, 3), "set it to 4"),
+                ("fixed, loaded", (0, 20.0, 0.9, 3), "above 8 cores; set it to 2"),
+                ("fixed, spent", (0, 2.0, 0.3, 3), "30% of this hour's points left; set it to 2"),
+                ("adjusted pin", adjusted, "pinned at 1 and 2 is used"),
+                ("unpinned", (1200, 2.0, 0.9), ""), ("short waits", (600, 2.0, 0.9, 2), ""),
+                ("load high while waiting", (1200, 9.0, 0.9, 2), "set it to 1"),
+                ("budget half spent", (1200, 2.0, 0.4, 1), ""),
+                ("pin at the ceiling", (1200, 2.0, 0.9, 4), ""),
+                ("pin of one is not lowered", (0, 20.0, 0.3, 1), ""),
+                ("moderate", (0, 4.0, 0.9, 3), "")):
             with self.subTest(case):
                 out = self.advise(*args)
                 self.assertIn(expected, out)

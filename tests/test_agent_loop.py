@@ -315,10 +315,11 @@ class TestValidationTurns(unittest.TestCase):
 
 
 class TestTurnCount(unittest.TestCase):
-    """#1714: one turn under 16 cores or 16 GB, else the smaller of cores and GB over 8, at most 4."""
+    """The ceiling is the smaller of cores over 3 and GB over 5, from 1 to 4."""
 
     def test_the_turns_follow_the_cores_and_the_memory(self):
-        for cores, gb, expected in ((8, 8, 1), (15, 64, 1), (64, 15, 1), (16, 16, 2), (24, 64, 3), (64, 24, 3), (32, 32, 4), (128, 512, 4)):
+        rows = ((8, 8, 1), (10, 16, 3), (15, 64, 4), (64, 15, 3), (2, 64, 1), (128, 512, 4))
+        for cores, gb, expected in rows:
             with self.subTest(cores=cores, gb=gb), mock.patch.object(agent_loop.os, "cpu_count", return_value=cores), \
                     mock.patch.object(agent_loop.os, "sysconf", side_effect={"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": gb * 2**18}.get):
                 self.assertEqual(expected, agent_loop.default_turns())
@@ -341,7 +342,10 @@ class TestTurnGrowth(unittest.TestCase):
         for target, name, value in ((agent_loop.os, "getloadavg", load), (agent_loop.os, "cpu_count", mock.Mock(return_value=8)),
                                     (health_machine, "memory_pressure", pressure), (agent_loop.time, "monotonic", clock)):
             self.enterContext(mock.patch.object(target, name, value))
-        self.assertEqual(1, agent_loop.turns())
+        self.enterContext(mock.patch.object(agent_loop.local_config, "default_builders",
+                                            return_value=5))
+        note = lambda: agent_loop.limit_note("maxBuilders")  # noqa: E731
+        self.assertEqual((1, 3), (agent_loop.turns(), agent_loop.builders()))  # a pin
         calm = agent_loop._tune(None)
         clock.return_value += agent_loop.GROW_AFTER - 1
         calm = agent_loop._tune(calm)
@@ -350,14 +354,25 @@ class TestTurnGrowth(unittest.TestCase):
             clock.return_value += agent_loop.GROW_AFTER
             calm = agent_loop._tune(calm)
             self.assertEqual(expected, agent_loop.turns())
+        self.assertEqual(5, agent_loop.builders())  # the pin rose to the ceiling
+        self.assertIn("pinned at 3 and 5 is used this run because of the machine having", note())
         load.return_value = (9.0, 0, 0)
         self.assertIs(False, agent_loop._tune(calm))
-        self.assertEqual(2, agent_loop.turns())
+        self.assertEqual((2, 4), (agent_loop.turns(), agent_loop.builders()))
+        self.assertIn("because of the load was above the core count", note())
         self.assertIs(False, agent_loop._tune(False))  # one step for the whole overload
         self.assertEqual(2, agent_loop.turns())
         load.return_value, pressure.return_value = (1.0, 0, 0), (2, "", 0)  # memory pressure at warning
         agent_loop._tune(None)
         self.assertEqual(1, agent_loop.turns())
+        spent, said = {"remaining": 10, "limit": 100}, []  # under half the points: said once
+        with mock.patch("lib.gh_budget.points_reading", return_value=spent):
+            agent_loop._tune(None, lambda line, **_: said.append(line))
+        self.assertIn("GitHub budget", "".join(said))
+        fixed = {"maxBuilders": 3, "fixedLimits": ["maxBuilders"]}  # used as it stands
+        agent_loop.setting.side_effect = fixed.get
+        self.assertEqual(3, agent_loop.builders())
+        self.assertIn("pinned at 3 and fixed", note())
 
 
 class TestValidationCommand(unittest.TestCase):

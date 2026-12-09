@@ -79,7 +79,8 @@ SETTING_LINES = {
     "dailyRepoChanges": "Lets the daily job fast-forward and commit in adopted repos and file their repair stories",
     "designFile": "Your own design file, linked as ~/.claude/DESIGN.md",
     "engineBranch": "Makes this install a maintainer of OliverCode, whose stories start from and land on this branch",
-    "maxBuilders": "How many builder sessions run at once on this machine",
+    "fixedLimits": "Pinned limits (maxBuilders, validationTurns) a run may not adjust",
+    "maxBuilders": "How many builders run at once on this machine; unset, it sizes itself",
     "maxHelpers": "How many helpers one chat runs at once",
     "otherDeviceOwners": "GitHub accounts whose repos belong on another device, so cloning one here is refused",
     "otherDeviceRepos": "Repos that belong on another device, so cloning one here is refused",
@@ -90,7 +91,7 @@ SETTING_LINES = {
     "skillsRoot": "Your personal skills folder, which health checks",
     "standing": "Your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking",
     "timeZone": "The time zone that times print in",
-    "validationTurns": "How many validations run at once on this machine, from 1 to 4",
+    "validationTurns": "How many validations run at once, from 1 to 4; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
 }

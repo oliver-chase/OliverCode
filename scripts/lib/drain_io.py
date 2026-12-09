@@ -363,8 +363,8 @@ class Io:
         return cmd_dispatch.live_claim(self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
-        """The most builders this run may hold: --parallel N, else the machine-wide limit."""
-        return self.parallel or local_config.max_builders()
+        """The most builders this run may hold: --parallel N, else the machine limit."""
+        return self.parallel or agent_loop.builders()
 
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N, else the machine limit less what other repos' runs

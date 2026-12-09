@@ -38,7 +38,7 @@ REAL_LOCAL_FILE = LOCAL_FILE
 DEFAULTS: dict = {
     "addAllowRules": True, "allowOutside": [], "clearToolCaches": [], "dailyCapDollars": 100,
     "dailyRepoChanges": False,
-    "designFile": None, "engineBranch": None, "maxBuilders": None,
+    "designFile": None, "engineBranch": None, "fixedLimits": [], "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
     "skillsRoot": None, "standing": [], "timeZone": "local", "validationTurns": None, "voiceFile": None, "watchRoots": None,

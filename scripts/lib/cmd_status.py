@@ -458,7 +458,8 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     if total := sum(held.values()):
         lines.append("Validation turns, the last hour: " + ", ".join(f"{kind} {100 * sec // total}%" for kind, sec in sorted(held.items(), key=lambda kv: -kv[1]))
                      + f" of the held seconds. Longest wait {max(row.get('waited', 0) for row in hour)} seconds.")
-    return lines + [next_line(ready, slug)] + warnings
+    notes = [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]
+    return lines + [next_line(ready, slug)] + notes + warnings
 
 
 def run_log() -> list[dict]:
@@ -1107,6 +1108,8 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]
     lines += ["", "## What is still open", *_open_lines(record, facts, boards, queued)]
     lines += ["", "## Speed and cost", "", *_speed_lines(record, log, mine, start, end)]
+    if notes := [n for name in agent_loop.LIMITS if (n := agent_loop.limit_note(name))]:
+        lines += ["", "## Limits", "", *(f"- {n}" for n in notes)]
     lines += ["", "## What changed on the computer", ""]
     stated = [f"- {_sentence(_safe(line))}" for line in record.get("computer") or []]
     if changes is None:

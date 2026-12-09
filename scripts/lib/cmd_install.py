@@ -53,6 +53,10 @@ def _backups(path: Path) -> list[Path]:
 INSTALL_RECORD = ".olivercode-install.json"
 
 # The first install's closing text: how work runs, the first steps and the habits that keep it cheap, in 20 lines at most (#972, #991).
+LIMITS_LINE = (
+    "OliverCode sizes its builders and validation turns to this computer and saves no number.\n"
+    "To pin one, set maxBuilders or validationTurns in olivercode.local.json; "
+    "add its name to fixedLimits to keep it as set.")
 INTRODUCTION = """How OliverCode works
   You work in one thread and say what you want. """ + cmd_guide.HOW_WORK_RUNS[0] + """
   `olivercode drain REPO` builds a story in one fresh headless Claude session, and the runner validates it and lands it for you.
@@ -81,6 +85,8 @@ def closing_lines() -> str:
     steps = "\n".join(f"  {step}" for step in cmd_guide.status_steps())
     return f"""Follow a run from a terminal (`olivercode guide status` prints these steps again)
 {steps}
+
+{LIMITS_LINE}
 
 Walk through the rest of setup: say "set up OliverCode" in Claude Code, and the olivercode-adoption skill takes you through it."""
 

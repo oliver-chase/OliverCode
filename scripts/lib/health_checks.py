@@ -19,7 +19,9 @@ from pathlib import Path
 from lib import failure_log, gitfiles, placement, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
-from lib.local_config import OC_ROOT, default_builders, design_file, setting, BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, has_backlog_config, backlog_config
+from lib.local_config import OC_ROOT, design_file, setting
+from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG
+from lib.local_config import has_backlog_config, backlog_config
 
 from lib.health_topology import _check_maintainer
 from lib.skill_links import broken_links, link_states
@@ -293,18 +295,15 @@ def _check_clean_clone_suite(record: Path | None = None, now: float | None = Non
 
 
 def _check_install_settings() -> tuple[int, int, int]:
-    """Two INFO lines for settings that hold a drain back: an install on a branch other
-    than main with no engineBranch, and a maxBuilders pinned below the machine's default. Neither
-    fails health, since a branch or a pin can be deliberate; each line names the setting to change.
+    """One INFO line for a setting that holds a drain back: an install on a branch other
+    than main with no engineBranch. It does not fail health, since a branch can be
+    deliberate; the line names the setting to change.
     A maintainer then gets one canary landing check: the quick gates and a short test sample, so a
     computer that cannot land says so in a minute. A failure is an INFO line naming the test, the
     likely cause and the story to file, and health stays clean."""
     here = gitfiles.out(OC_ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
     if here and here not in ("main", "HEAD") and not setting("engineBranch"):
         print(f"  [INFO] this install is on {here} and engineBranch is not set, so a drain of the engine repo lands only from main; set engineBranch in olivercode.local.json to the branch a maintainer lands on")
-    saved, best = setting("maxBuilders"), min(default_builders(), 4)
-    if isinstance(saved, int) and not isinstance(saved, bool) and 1 <= saved < best:
-        print(f"  [INFO] maxBuilders is pinned at {saved} in olivercode.local.json and this computer's default is {best}; clearing the setting restores the default")
     if not setting("engineBranch"):
         return 0, 0, 0
     return _check_maintainer(_canary_landing())
@@ -344,22 +343,41 @@ def _check_health_settings() -> tuple[int, int, int]:
 
 
 def _advise_validation_turns() -> None:
-    """One INFO line (#2581) from the last 7 days of validation rows in the run log and the hour's GitHub points: more turns when validations waited 20 minutes
-    in all while the load stayed under the core count and over half the points are left, or one fewer for a pinned validationTurns above the default when the
-    load stayed over the core count or under half the points are left. Nothing prints otherwise."""
+    """INFO lines for each pinned limit, validationTurns and maxBuilders. A pin a run
+    adjusted says the pin, the number used, why and how to fix it. A fixed pin says,
+    from the last 7 days of validation rows and the hour's GitHub points, that the
+    machine had room for one more (validations waited 20 minutes in all, the load
+    stayed under the core count, over half the points left) or was overloaded (the
+    load stayed over the core count or under half the points left), and the number
+    to set. Nothing prints for an unpinned limit."""
     from lib import agent_loop, gh_budget  # noqa: PLC0415
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7 * 86400))
-    rows = [r for r in agent_loop.run_log_rows() if r.get("check") == "validation" and str(r.get("at", "")) >= since]
-    loads, cores = [r["load"] for r in rows if isinstance(r.get("load"), (int, float))], os.cpu_count() or 1
+    day = time.time() - 7 * 86400
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(day))
+    rows = [r for r in agent_loop.run_log_rows()
+            if r.get("check") == "validation" and str(r.get("at", "")) >= since]
+    loads = [r["load"] for r in rows if isinstance(r.get("load"), (int, float))]
+    cores = os.cpu_count() or 1
     points = gh_budget.points_reading()
     left = points["remaining"] / points["limit"] if points.get("limit") else None
-    pinned, waited = agent_loop.pinned_turns(), sum(r.get("waited") or 0 for r in rows)
-    if pinned and pinned > agent_loop.default_turns() and (loads and min(loads) > cores or left is not None and left < 0.5):
-        why = f"the load stayed above {cores} cores" if loads and min(loads) > cores else f"GitHub has {left:.0%} of this hour's points left"
-        print(f"  [INFO] validationTurns is {pinned} in olivercode.local.json and {why}; set it to {pinned - 1}")
-    elif waited >= 1200 and loads and max(loads) < cores and left is not None and left > 0.5 and (pinned or agent_loop.turns()) < 4:
-        print(f"  [INFO] validations waited {waited // 60} minutes for a turn in the last 7 days and the load stayed under {cores} cores; "
-              f"set validationTurns to {(pinned or agent_loop.turns()) + 1} in olivercode.local.json")
+    waited = sum(r.get("waited") or 0 for r in rows)
+    over = bool(loads) and min(loads) > cores
+    spent = left is not None and left < 0.5
+    roomy = bool(loads) and max(loads) < cores and left is not None and left > 0.5
+    for name in agent_loop.LIMITS:
+        pin = agent_loop.pin_of(name)
+        head = f"  [INFO] {name} is pinned at {pin} and fixed, and the machine"
+        if pin is None:
+            continue
+        if not agent_loop.is_fixed(name):
+            if note := agent_loop.limit_note(name):
+                print(f"  [INFO] {note}")
+        elif pin > 1 and (over or spent):
+            why = (f"the load stayed above {cores} cores" if over
+                   else f"GitHub has {left:.0%} of this hour's points left")
+            print(f"{head} was overloaded: {why}; set it to {pin - 1}")
+        elif waited >= 1200 and roomy and pin < agent_loop.ceiling(name):
+            print(f"{head} had room for more: validations waited {waited // 60} minutes "
+                  f"in 7 days and the load stayed under {cores} cores; set it to {pin + 1}")
 
 
 def _check_error_epic(repos: list[tuple[str, Path]]) -> tuple[int, int, int]:
