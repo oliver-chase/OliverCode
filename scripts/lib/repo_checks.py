@@ -118,6 +118,10 @@ def quality(dir_: str) -> int:
         if rel.endswith(".py") and _syntax_error(Path(dir_) / rel):
             print(f"  [FAIL] syntax error in {dir_}/{rel}")
             issues += 1
+    from lib import quality_checks
+    for where in quality_checks.hardcoded_main(dir_, files):
+        print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
+        issues += 1
     lib, tests = Path(dir_) / "scripts" / "lib", Path(dir_) / "tests"
     if lib.is_dir() and tests.is_dir():
         corpus = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(tests.glob("*.py")))

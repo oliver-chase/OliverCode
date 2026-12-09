@@ -13,6 +13,7 @@ Accepted: oversized skills/audit/scripts/sweep.py:1 - one sweep whose kinds shar
 Accepted: one-caller skills/audit/scripts/sweep.py - _can_fail, test_rows, _sites, _passes, call_rows, head_rows, moved_from and near_copies are named steps of one sweep and its gate, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/sweep_rows.py - _helpers, _calls_helper, call_shape_rows, config_rows and weak_test_rows are named steps of one rows call, kept apart so no function grows past reading
 Accepted: one-caller scripts/lib/repo_checks.py - _added_lines, _py_spans, _braced_spans and _style_rows are named steps of staged_style, kept apart so no function grows past the 40-line limit the gate enforces
+Accepted: one-caller scripts/lib/quality_checks.py - hardcoded_main is the quality gate's one source pattern check, kept in its own module because health_standards.py is at its line limit (#2604)
 Accepted: one-caller scripts/lib/placement_gate.py - scratch_violation sits beside violation and repo_create_violation, the library half of its guard, tested on its own
 Accepted: one-caller skills/audit/scripts/fleet_check.py - run_validation, title_case, names_the_repo, voice_configured, voice_findings and board_drift are named steps of one fleet check, kept apart so no function grows past reading
 Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup_section, needs_setup, setup_finding and staged_scan are named steps of one portability scan, kept apart so no function grows past reading

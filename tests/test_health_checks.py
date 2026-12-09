@@ -688,6 +688,16 @@ class StaleWorktreeHook(HealthBase):
         with mock.patch("lib.placement.worktrees", return_value=[]), mock.patch.object(health_standards, "OC_ROOT", self.repo):
             self.assertEqual((1, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
 
+    def test_a_staging_install_is_compared_with_origin_staging(self):
+        git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")
+        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+            self.assertIn("origin/staging", health_standards.stale_hook(self.wt))
+            self.assertIn("origin/staging", health_standards.stale_hook_text(self.wt, "why"))
+            self.assertEqual([], health_standards.hook_drift(self.repo))
+            with mock.patch("lib.placement.worktrees", return_value=[]), \
+                    mock.patch.object(health_standards, "OC_ROOT", self.repo):
+                self.assertEqual((1, 0, 0), quiet(health_standards._check_worktree_hooks)[0])
+
     def test_a_checkout_without_gates_or_without_origin_main_says_nothing(self):
         plain = scratch_repo(self.root / "plain", branch="main")
         (plain / "README.md").write_text("x\n")

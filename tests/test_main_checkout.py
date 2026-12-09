@@ -12,7 +12,7 @@ from _support import REPO_ROOT, git
 
 import sys
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
-from lib import main_checkout, placement  # noqa: E402
+from lib import main_checkout, maintain, placement  # noqa: E402
 
 
 class TestMainCheckout(Base):
@@ -63,6 +63,8 @@ class TestMainCheckout(Base):
             self.assertEqual("", refused(".claude-optimization/memory/state/current_state.md"))
             self.assertIn("git worktree add", refused(".claude-optimization/tracked.md"))
             self.assertIn("git worktree add", refused("a.txt"))
+            with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+                self.assertIn("origin/staging", refused("a.txt"))
 
     def test_a_clean_checkout_reports_no_drift(self):
         self.assertEqual([], main_checkout.drift(self.repo()))
@@ -113,6 +115,12 @@ class TestMainCheckout(Base):
         self._origin_moves_on(work)  # main moves on, staging does not
         with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
             self.assertEqual("", main_checkout.stale_refusal(work))
+            self.assertEqual("", main_checkout.ahead_refusal(work))  # on staging and level with it
+            self.assertEqual([], maintain.check_main_checkout(False, work))  # no drift naming main
+            (work / "a.txt").write_text("b\n")
+            git(work, "commit", "-qam", "local")
+            self.assertIn("origin/staging lacks", main_checkout.ahead_refusal(work))
+            git(work, "reset", "-q", "--hard", "origin/staging")
             git(work, "checkout", "-q", "-b", "side")
             line = main_checkout.stale_refusal(work)
         self.assertEqual("", line)  # side is level with staging, so nothing trails it

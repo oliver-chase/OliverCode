@@ -340,14 +340,16 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     root = root or OC_ROOT
     fetched = gitfiles.run(root, "fetch", "-q", "origin", timeout=60)
     failed = [Problem("checkout", f"{root}: git fetch failed: {fetched.stderr.strip()[:200]}", fixable=True, unread=True)] if fetched.returncode else []
-    behind, state = main_checkout_lag(root)
+    branch = agent_loop.default_branch(root)
+    behind, state = main_checkout_lag(root, branch=branch)
     from lib import main_checkout
     drifted = failed + [Problem("checkout", line) for line in main_checkout.drift(root)]
     if not behind or state != "clean":  # drift names edited, off-main and diverged lag, and an unread lag counts 0 behind
         return drifted
-    problem = Problem("checkout", f"{root} is {behind} commit(s) behind origin/main and clean", fixable=True)
+    problem = Problem("checkout", f"{root} is {behind} commit(s) behind origin/{branch} and clean",
+                      fixable=True)
     if fix:
-        problem.fixed = fast_forward(root)[2]
+        problem.fixed = fast_forward(root, branch=branch)[2]
     return [problem, *drifted]
 
 
@@ -729,8 +731,10 @@ def _hooks_step(problems: list[Problem]) -> str:
     places = [p.text.partition(" runs commit hooks")[0] for p in problems if p.step == "hooks" and not p.unread]
     if not places:
         return ""
-    return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than origin/main: {', '.join(places)}. "
-            "Rebase each with `git -C \"<path>\" rebase origin/main`, then run `olivercode worktree fix \"<path>\"` on each")
+    base = f"origin/{agent_loop.default_branch(OC_ROOT)}"
+    return (f"maintain hooks: {len(places)} worktree(s) run commit hooks older than {base}: "
+            f"{', '.join(places)}. Rebase each with `git -C \"<path>\" rebase {base}`, "
+            "then run `olivercode worktree fix \"<path>\"` on each")
 
 
 RESTART_STEP = "maintain restart:"

@@ -49,8 +49,15 @@ GATE_SOURCES = (".githooks", "core/hooks", "scripts/build-hooks.py", "core/templ
                 "core/templates/project/pre-push", "core/templates/project/commit-msg")
 
 
-def stale_hook(path: Path, base: str = "origin/main") -> str:
-    """Why a worktree's commit hooks predate `base`, or "" when they are current or the worktree has no gates (#902)."""
+def install_base(path: Path) -> str:
+    """The ref the install's branch lands on, such as origin/staging, never a literal main."""
+    from lib import agent_loop
+    return f"origin/{agent_loop.default_branch(path)}"
+
+
+def stale_hook(path: Path, base: str | None = None) -> str:
+    """Why a worktree's hooks predate `base` (default: the install's branch), or "" if current."""
+    base = base or install_base(path)
     if not repo_gates.has_gates(path):
         return ""
     fork = gitfiles.run(path, "merge-base", "HEAD", base, timeout=30)
@@ -63,14 +70,15 @@ def stale_hook(path: Path, base: str = "origin/main") -> str:
 
 
 def stale_worktree_hooks(worktrees) -> list[tuple[str, str]]:
-    """(path, why) for each worktree whose commit hooks predate origin/main (#902)."""
+    """(path, why) for each worktree whose commit hooks predate the install's branch."""
     return [(wt.path, why) for wt in worktrees if (why := stale_hook(wt.path))]
 
 
 def stale_hook_text(path, why: str) -> str:
     """The one line that names a stale worktree and its fix, shared by `olivercode health` and `olivercode maintain` (#1499)."""
-    return (f"{path} runs commit hooks older than origin/main ({why}). Rebase it with "
-            f"`git -C \"{path}\" rebase origin/main`, then run `olivercode worktree fix \"{path}\"`. "
+    base = install_base(path)
+    return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
+            f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
             "Once it is merged, `olivercode clean --apply` removes it")
 
 
@@ -81,11 +89,12 @@ def _check_worktree_hooks() -> tuple[int, ...]:
     stale = stale_worktree_hooks(placement.worktrees())
     print("\nWorktree hooks:")
     if not stale:
-        if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", "origin/main", timeout=30).returncode:
+        base = install_base(OC_ROOT)
+        if gitfiles.run(OC_ROOT, "rev-parse", "--verify", "-q", base, timeout=30).returncode:
             # with no origin/main every merge-base fails, so no worktree is named stale and nothing was compared (#1886)
-            print("  [WARN] origin/main is not in this checkout, so commit hooks were not compared with it")
+            print(f"  [WARN] {base} is not in this checkout, so hooks were not compared with it")
             return 0, 0, 0, 1
-        print("  [OK] every worktree's commit hooks are current with origin/main")
+        print(f"  [OK] every worktree's commit hooks are current with {base}")
         return 1, 0, 0
     for path, why in stale:
         print(f"  [WARN] {stale_hook_text(path, why)}")
@@ -95,10 +104,12 @@ def _check_worktree_hooks() -> tuple[int, ...]:
 COMMIT_HOOKS = ("pre-commit", "pre-push", "commit-msg")
 
 
-def hook_drift(repo: Path, ref: str = "origin/main") -> list[str]:
+def hook_drift(repo: Path, ref: str | None = None) -> list[str]:
     """One line for each commit hook that `ref` holds and the checkout deleted or edits, or that a checkout behind `ref` left
     different (#1753). The hook or its core/templates source is compared, so uncommitted edits and a stale checkout both show.
     A commit on this branch that `ref` lacks is named as committed, not as a stale checkout (#1886)."""
+    ref = ref or install_base(repo)
+
     def git_code(*args: str) -> int:
         return gitfiles.run(repo, *args, timeout=30).returncode
 

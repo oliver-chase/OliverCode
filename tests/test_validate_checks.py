@@ -51,6 +51,9 @@ class CheckRepo(ScratchCheck):
             ("notes.md", "Status: SUPERSEDED\n\nOld text.\n", "notes.md"),  # a file that marks itself historical
             ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
             ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module a test names only as a bare word (#2388)
+            # a hardcoded main, found by lib.quality_checks.hardcoded_main
+            ("scripts/lib/maintain.py", 'gitfiles.run(r, "rev-parse", "origin/main")\n',
+             "scripts/lib/maintain.py:1 reads git for main"),
         )
         for rel, text, named in cases:
             with self.subTest(rel=rel):

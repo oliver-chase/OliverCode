@@ -71,23 +71,29 @@ def reason(data: dict) -> str:
                 continue
             from lib import placement
             worktree = placement.config().worktrees / f"{root.name}-N"
-            return (f"Refused: {root.name}'s main checkout holds only landed work. Run `git worktree add -b story/N {worktree} origin/main` to work in a worktree, "
-                    "then `olivercode land WORKTREE STORY` to put the commit on origin/main.")
+            base = f"origin/{agent_loop.default_branch(root)}"
+            return (f"Refused: {root.name}'s main checkout holds only landed work. "
+                    f"Run `git worktree add -b story/N {worktree} {base}` to work in a worktree, "
+                    f"then `olivercode land WORKTREE STORY` to put the commit on {base}.")
     return ""
 
 
 def ahead_refusal(root: Path) -> str:
     """The commits a checkout holds that origin/main lacks, each with its author, and the one command that moves them to a branch;
     empty when it holds none. The SessionStart check, `olivercode health`, `update` and `complete_story` all say this (#785)."""
-    if (gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=30).stdout or "").strip() != "main":  # a worktree's story branch is ahead by design (#785)
+    head = gitfiles.run(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=30).stdout or ""
+    if head.strip() != agent_loop.default_branch(root):  # a story branch is ahead by design
         return ""
     commits = update_state.ahead_commits(root)
     if not commits:
         return ""
     behind = int(gitfiles.run(root, "rev-list", "--count", f"HEAD..{update_state.upstream(root)}", timeout=30).stdout.strip() or 0)
     diverged = f" and trails it by {behind}, so a merged fix cannot reach it and the old hooks keep running (#823)" if behind else ""
-    return (f"{root.name} holds {len(commits)} commit(s) that origin/main lacks{diverged}: {'; '.join(commits)}. "
-            f"Run `{update_state.ahead_fix(root)}` to move them to a local branch and leave the checkout level with origin/main")
+    up = update_state.upstream(root)
+    held = "; ".join(commits)
+    return (f"{root.name} holds {len(commits)} commit(s) that {up} lacks{diverged}: {held}. "
+            f"Run `{update_state.ahead_fix(root)}` to move them to a local branch "
+            f"and leave the checkout level with {up}")
 
 
 def stale_refusal(root: Path) -> str:
