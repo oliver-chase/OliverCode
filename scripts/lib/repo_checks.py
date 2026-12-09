@@ -3,6 +3,7 @@
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
     repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
+    repo_checks.py style DIR      # the pre-commit gate: added lines past docs/LIMITS.json
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
 Each exits 1 on a failure. The checks run in-process, so a repo of hundreds of files costs one git call and one Python start.
@@ -11,9 +12,12 @@ Each exits 1 on a failure. The checks run in-process, so a repo of hundreds of f
 from __future__ import annotations
 
 import ast
+import io
+import json
 import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a script, scripts/lib is on the path, not scripts/
@@ -129,6 +133,96 @@ def quality(dir_: str) -> int:
     print("=== validate: code quality passed ===")
     return 0
 
+STYLE_SUFFIXES = (".py", ".sh", ".ts", ".tsx")
+STORY_REF = re.compile(r"#\d+")
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+BRACED_FUNCTION = re.compile(
+    r"^(\s*)(?:(?:export\s+)?(?:async\s+)?function\s+(\w+)|(\w+)\s*\(\)\s*\{)")
+COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*|^\s*(?:/\*|\*).*")}
+
+
+def _added_lines(root: str) -> dict[str, set[int]]:
+    """The line numbers each staged code file adds, read from the staged diff."""
+    diff = gitfiles.out(
+        Path(root), "-c", "core.quotepath=false", "diff", "--cached", "-U0", "--no-renames",
+        "--diff-filter=ACMT", "--", *(f"*{s}" for s in STYLE_SUFFIXES))
+    added: dict[str, set[int]] = {}
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            current = added.setdefault(line[6:], set())
+        elif current is not None and (hunk := HUNK.match(line)):
+            start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            current.update(range(start, start + count))
+    return added
+
+
+def _py_spans(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
+    """(line, text) of each comment and docstring line, and (first, last, name) of each function."""
+    try:
+        tree = ast.parse(text)
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        comments = [(t.start[0], t.string) for t in tokens if t.type == tokenize.COMMENT]
+    except (SyntaxError, tokenize.TokenError):
+        return [], []
+    lines, functions = text.splitlines(), []
+    for node in ast.walk(tree):
+        is_function = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if is_function:
+            functions.append((node.lineno, node.end_lineno, node.name))
+        has_doc = is_function or isinstance(node, (ast.Module, ast.ClassDef))
+        if has_doc and ast.get_docstring(node):
+            doc = node.body[0]
+            comments += [(n, lines[n - 1]) for n in range(doc.lineno, doc.end_lineno + 1)]
+    return comments, functions
+
+
+def _braced_spans(text: str, rel: str) -> tuple[list[tuple[int, str]], list[tuple[int, int, str]]]:
+    """The same for a shell or TypeScript file.
+
+    shortcut: a function ends at the first closing brace at its own indent, so upgrade
+    when a code style misses one."""
+    lines, comments, functions = text.splitlines(), [], []
+    marker = COMMENT_MARK[".sh" if rel.endswith(".sh") else ".ts"]
+    for n, line in enumerate(lines, 1):
+        if found := marker.search(line):
+            comments.append((n, found.group()))
+        if head := BRACED_FUNCTION.match(line):
+            close = f"{head.group(1)}}}"
+            end = next((m for m in range(n + 1, len(lines) + 1) if lines[m - 1] == close), n)
+            functions.append((n, end, head.group(2) or head.group(3)))
+    return comments, functions
+
+
+def _style_rows(rel: str, text: str, added: set[int], width: int, length: int) -> list[str]:
+    spans = _py_spans if rel.endswith(".py") else lambda t: _braced_spans(t, rel)
+    comments, functions = spans(text)
+    rows = [f"{rel}:{n} line is {len(line)} wide (lineWidth {width} in docs/LIMITS.json)"
+            for n, line in enumerate(text.splitlines(), 1) if n in added and len(line) > width]
+    rows += [f"{rel}:{n} comment names a story ({STORY_REF.search(c).group()}), "
+             "and code comments hold no story numbers"
+             for n, c in comments if n in added and STORY_REF.search(c)]
+    return rows + [
+        f"{rel}:{first} function {name} is {last - first + 1} lines "
+        f"(functionLines {length} in docs/LIMITS.json)"
+        for first, last, name in functions
+        if last - first + 1 > length and any(first <= n <= last for n in added)]
+
+
+def staged_style(root: str) -> int:
+    """Block a commit whose added lines name a story, run wide or end a long function."""
+    try:
+        limits = json.loads((Path(root) / "docs" / "LIMITS.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        limits = {}
+    width, length = limits.get("lineWidth", 100), limits.get("functionLines", 40)
+    found = [row for rel, added in _added_lines(root).items()
+             for row in _style_rows(rel, gitfiles.out(Path(root), "show", f":{rel}"), added,
+                                    width, length)]
+    for row in found:
+        print(f"  BLOCKED: {row}")
+    return 1 if found else 0
+
 
 def legacy(dir_: str) -> int:
     """Read-only: list each code line that serves a replaced version, then the count. Exit 1 when any is listed."""
@@ -157,8 +251,9 @@ def legacy(dir_: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy"):
-        return {"bloat": bloat, "quality": quality, "legacy": legacy}[argv[0]](argv[1])
+    if len(argv) == 2 and argv[0] in ("bloat", "quality", "legacy", "style"):
+        checks = {"bloat": bloat, "quality": quality, "legacy": legacy, "style": staged_style}
+        return checks[argv[0]](argv[1])
     print(__doc__.strip())
     return 2
 

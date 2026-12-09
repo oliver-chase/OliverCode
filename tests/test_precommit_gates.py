@@ -192,6 +192,35 @@ class TestPublicHook(GateHarness):
     def test_each_gate_input_gets_its_verdict(self):
         self.each_verdict(PUBLIC)
 
+    def test_added_code_past_the_lean_baseline_is_refused_and_old_code_passes(self):
+        body = "def long():\n" + "    x = 1\n" * 41
+        old = "# see (#12)\n" + "y = '" + "a" * 100 + "'\n" + body
+        rows = [
+            ({"a.py": "x = 1  # fixed in #2102\n"}, "a.py:1 comment names a story"),
+            ({"a.py": 'def f():\n    """Why (#7)."""\n'}, "a.py:2 comment names a story"),
+            ({"a.sh": "echo hi  # see #7\n"}, "a.sh:1 comment names a story"),
+            ({"a.ts": "const a = 1; // see (#7)\n"}, "a.ts:1 comment names a story"),
+            ({"a.py": "y = '" + "a" * 100 + "'\n"}, "a.py:1 line is 106 wide (lineWidth 100"),
+            ({"a.py": body}, "a.py:1 function long is 42 lines (functionLines 40"),
+            ({"a.sh": "run() {\n" + "  true\n" * 41 + "}\n"}, "a.sh:1 function run is 43 lines"),
+            ({"a.py": old}, ""),
+        ]
+        for files, words in rows:
+            with self.subTest(words=words):
+                self.tearDown()
+                self.setUp()
+                home = self.tmp / ".git" / "home"
+                (home / ".claude").mkdir(parents=True)
+                (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
+                for rel, text in files.items():
+                    self.stage(rel, text)
+                if not words:
+                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
+                    self.stage("a.py", old + "z = 1\n")
+                    self.assertAllowed(HOME=str(home))
+                else:
+                    self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
+
     def test_a_private_repo_named_like_sample_data_blocks_only_under_a_real_owner(self):
         config = self.tmp / "local.json"
         config.write_text(json.dumps({"repoRoot": str(self.tmp / "none"), "privateRepos": {"widgets": str(self.tmp / "w")}}))
