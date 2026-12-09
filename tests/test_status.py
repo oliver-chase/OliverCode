@@ -154,6 +154,15 @@ class TestRunReport(unittest.TestCase):  # #1662
         return cmd_status.build_report(record or self.record(), self.log() if log is None else log, boards or self.boards(),
                                        [] if queued is None else queued, [] if changes is None else changes)
 
+    def test_the_owner_queue_groups_by_kind_in_a_section_under_4000_bytes_and_a_short_queue_lists_each_item(self):  # #2593
+        story = [{"id": n, "step": f"After-landing step pending for story #{n}: read it in the story", "created": f"2026-12-01T09:{n:02}:00"} for n in range(1, 14)]
+        kinds = [{"id": 100 + 2 * n + i, "step": f"Check area {n}: decide the next step", "created": "2026-12-02T09:00:00"} for n in range(60) for i in range(2)]
+        section = self.report(queued=story + kinds).split("## Where we need you")[1].split("## What is still open")[0]
+        self.assertLess(len(section.encode()), 4000)
+        self.assertIn("- 13 open questions of kind After-landing-step-pending-for-story-#N, the oldest #1: After-landing step pending for story #1: read it in the story.", section)
+        self.assertTrue(section.rstrip().endswith(cmd_status.QUEUE_POINTER))
+        self.assertIn("- Question 1: Pick a price. Recommendation: unknown.", self.report(queued=[{"id": 1, "step": "Pick a price"}]))
+
     def test_it_is_narrow_and_holds_no_secret_or_email_address(self):
         address = "someone" + chr(64) + "example.com"
         secret = "gh" + "p_" + "a1" * 18

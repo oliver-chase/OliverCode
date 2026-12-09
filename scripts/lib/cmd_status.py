@@ -946,20 +946,33 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
     return lines
 
 
+QUEUE_BYTES = 4000  # shortcut: the question lines are cut to fit this size and the owner summary lists the rest, when to upgrade: when the gated lines group too (#2593)
+QUEUE_POINTER = "- Every open question, with its full text: `olivercode owner summary`."
+
+
 def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | None) -> list[str]:
     """What waits on the owner: the queued questions, the owner-gated stories the run skipped and a release allowed at the start. Each says what waits on it
-    and a recommendation, or that either is unknown."""
-    lines = []
-    if queued is None:
-        lines.append("- Queued questions: unknown, because the owner queue could not be read.")
+    and a recommendation, or that either is unknown. Questions of one kind share a line once there are two of a kind (#2593)."""
+    questions = ["- Queued questions: unknown, because the owner queue could not be read."] if queued is None else []
+    groups: dict[str, list[dict]] = {}
     for item in queued or []:
+        groups.setdefault(cmd_owner.kind(item), []).append(item)
+    for group in groups.values():
+        if len(group) > 1:  # one line for a kind: how many, the oldest and the one command that answers them all (#2593)
+            oldest = min(group, key=lambda i: (str(i.get("created") or ""), i["id"]))
+            kind = cmd_owner.kind(oldest)
+            questions.append(f"- {len(group)} open questions of kind {kind}, the oldest #{oldest['id']}: {_sentence(_safe(oldest.get('step'), 120))} "
+                             f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
+            continue
+        item = group[0]
         key = re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))
         story = f"story #{item['story']}" + (f" in {key[1]}" if key else "") if item.get("story") else ""
         waits = story or _safe(item.get("after"))
         advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
         tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
         waited = f" Waits on it: {_sentence(waits or 'unknown')}" if waits or item.get("recommend") else ""
-        lines.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} Recommendation: {_sentence(advice)}{waited}{tab}")  # the question leads (#2358)
+        questions.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} Recommendation: {_sentence(advice)}{waited}{tab}")  # the question leads (#2358)
+    lines = []
     for repo in record["repos"]:
         slug = repo["slug"]
         issues = boards[slug][0]
@@ -978,7 +991,16 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
                      "Whether it is ready is unverified. Recommendation: unknown.")
     if any(facts.get(r["slug"]) is None for r in record["repos"]):
         lines.append("- Skipped owner-gated stories: unknown, because the run log could not be read.")
-    return lines or [REPORT_NOTHING]
+    if any(len(group) > 1 for group in groups.values()):
+        room = QUEUE_BYTES - sum(len(line.encode()) + 1 for line in [*lines, QUEUE_POINTER])
+        kept = []
+        for line in questions:
+            room -= len(line.encode()) + 1
+            if room < 0:
+                break
+            kept.append(line)
+        return [*kept, *lines, QUEUE_POINTER]
+    return [*questions, *lines] or [REPORT_NOTHING]
 
 
 def _open_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | None) -> list[str]:

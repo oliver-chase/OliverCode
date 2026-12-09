@@ -51,6 +51,7 @@ class TestOwnerQueue(unittest.TestCase):
         self.assertIn("maintain-branches: 3 open. One answer closes them all: olivercode owner done maintain-branches", cmd_owner.summary())
         self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
         self.assertEqual(["Backlog"] * 3, [i["answer"] for i in cmd_owner.items() if i.get("step", "").startswith("maintain branches:")])
+        self.assertEqual("After-landing-step-pending-for-story-#N", cmd_owner.kind({"step": "After-landing step pending for story #7: read it"}))  # #2593
         self.assertEqual(1, quiet(cmd_owner.command_owner, ["done", "maintain-branches", "--answer", "Backlog"])[0])
         self.assertEqual(0, quiet(cmd_owner.command_owner, ["done", str(first["id"])])[0])
         self.assertEqual("Owner queue: 0 open, 4 added and 4 done in the last seven days. Nothing waits on you.", cmd_owner.summary())  # an empty queue is one line

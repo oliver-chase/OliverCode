@@ -139,8 +139,9 @@ def open_items() -> list[dict]:
 
 
 def kind(item: dict) -> str:
-    """The label before the first colon, e.g. "maintain branches:" is maintain-branches. The owner names a kind in `done KIND` and in standing rules."""
-    return str(item.get("step", "")).split(":")[0].replace(" ", "-")
+    """The label before the first colon, e.g. "maintain branches:" is maintain-branches, and a story number in it is #N, so every story's
+    "After-landing step pending for story #7:" is one kind. The owner names a kind in `done KIND` and in standing rules (#2593)."""
+    return re.sub(r"#\d+", "#N", str(item.get("step", "")).split(":")[0].replace(" ", "-"))
 
 
 def _show(item: dict) -> str:
@@ -164,7 +165,6 @@ def summary() -> str:
     groups: dict[str, list[dict]] = {}
     for i in open_now:
         groups.setdefault(kind(i), []).append(i)
-    # shortcut: a kind is the label before the first colon, so each story question is its own kind, when to upgrade: a queue field that names the kind.
     blocks = [f"{k}: {len(v)} open. One answer closes them all: olivercode owner done {k} --answer \"WORD\"\n" + "\n".join(_show(i) for i in v)
               for k, v in groups.items()]
     return "\n".join([head, *blocks])
