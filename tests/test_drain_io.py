@@ -223,7 +223,7 @@ class TestRealIo(unittest.TestCase):
             pushed.append(git(worktree, "rev-parse", "HEAD").stdout.strip())
             git(self.repo, "update-ref", "refs/remotes/origin/main", pushed[0])
             return True, "RESULT pushed"
-        self.io.land, self.io.close_by_script = land, lambda *a, **k: (True, "")
+        self.io.land, self.io.close_by_script, self.io.checkout_blocker = land, lambda *a, **k: (True, ""), lambda: ""
         self.assertEqual((True, "RESULT pushed"), drain_story.land_and_close(self.io, wt, 7))
         self.assertEqual(1, len(pushed))
         self.assertEqual(pushed[0], git(self.repo, "rev-parse", "origin/main").stdout.strip())

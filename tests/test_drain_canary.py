@@ -104,6 +104,9 @@ class CanaryIo(cmd_drain.Io):
     def clear_leftovers(self):
         return []  # nothing on this computer is removed
 
+    def checkout_blocker(self):
+        return ""  # the installed checkout takes a landing, whatever branch it is on or main holds (#2572)
+
     def board_cards(self):
         return {@STORY@: {"status": "Ready", "size": "XS"}}
 
