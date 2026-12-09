@@ -20,6 +20,7 @@ whether that hold was taken and the held seconds of an ended run; a run that die
 (`held_seconds` is None).
 A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
 background, which prints nothing until the run queues a question for the owner or ends. With no argument the module is the run's own process.
+`cap DOLLARS` raises the cap of the run in progress.
 """
 
 from __future__ import annotations
@@ -85,6 +86,15 @@ def read() -> dict:
 
 def write(record: dict) -> None:
     failure_log.write_private(record_path(), json.dumps(record))
+
+
+def adopt_cap(record: dict) -> None:
+    """Take in the cap and its changes as `cap_change` last wrote them.
+    The run rewrites its record at each look, so a cap written elsewhere would be lost.
+    shortcut: a cap written between this read and the run's next write is lost,
+    upgrade to a file only the run writes, as `stop` is."""
+    written = read()
+    record.update({key: written[key] for key in ("cap", "caps") if key in written})
 
 
 def reap(now: float, io=None) -> dict:
@@ -270,6 +280,29 @@ def stop(io=None) -> int:
     return 0
 
 
+def cap_change(amount: float, io=None) -> int:
+    """Raise the run's spending cap to `amount` dollars; the run takes it in at its next look.
+    Refused when no run is going, when it reached its cap, or when amount is not above the spend."""
+    io = io or Io()
+    with failure_log.locked(record_path()):  # the check and the write are one step, as in `start`
+        if not (record := active(io.now())):
+            print("No heads down run is in progress.")
+            return 1
+        if record["cap_reached"]:
+            print(f"Refused: the run reached its cap of ${record['cap']:.2f} and is ending.")
+            return 1
+        if amount <= record["spent"]:
+            print(f"Refused: the run has spent ${record['spent']:.2f}, so the cap must be higher.")
+            return 1
+        # the cap the run started with is the first entry, once a cap is raised
+        record.setdefault("caps", [{"cap": record["cap"], "at": record["start"]}])
+        record["cap"] = amount
+        record["caps"].append({"cap": amount, "at": io.now()})
+        write(record)
+    print(f"The run's spending cap is now ${amount:.2f} ({cmd_status.PRICE_NOTE}).")
+    return 0
+
+
 def read_spend(record: dict, counted: set) -> None:
     """Add to the record's total each builder and reader row written since the start, for a repo in scope or naming none, that `counted` does not hold yet.
     The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
@@ -289,6 +322,7 @@ def read_spend(record: dict, counted: set) -> None:
 def check_end(io, record: dict, counted: set) -> None:
     """Read the spend, then note why the run is ending once the cap, a stop or the time is met. The first of them stays the reason, and `cap_reached` records
     the cap whenever it is reached. At the cap each drain's end time is set to now."""
+    adopt_cap(record)
     read_spend(record, counted)
     if not record["cap_reached"] and record["spent"] >= record["cap"]:
         record["cap_reached"] = True
@@ -321,6 +355,7 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
     with failure_log.locked(record_path()):
         if any(unjudged(io, record, repo, offered) for repo in record["repos"]):
             return False
+        adopt_cap(record)
         record["answers_closed"] = True
         write(record)
     return True
@@ -619,6 +654,10 @@ def main(argv: list[str], io=None) -> int:
         code = run(io)
         io.clean()  # after the report, so the record and the report never wait on the cleanup
         return code
+    # a plain amount only: a sign or an exponent is no cap
+    if argv[:1] == ["cap"] and len(argv) == 2 and argv[1].replace(".", "", 1).isdigit():
+        if 0 < (amount := float(argv[1])) <= cmd_drain.MOST:
+            return cap_change(amount, io=io)
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
         values, repos = parsed
@@ -631,7 +670,8 @@ def main(argv: list[str], io=None) -> int:
                 return start(repos, numbers.get("hours"), numbers.get("cap", CAP), values.get("--goal", ""), io=io)
             if not repos:
                 return follow(int(numbers.get("after", 0)), io)
-    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS] [--goal "TEXT"] | follow [--after ID]')
+    print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS]'
+          ' [--goal "TEXT"] | follow [--after ID] | cap DOLLARS')
     return 2
 
 

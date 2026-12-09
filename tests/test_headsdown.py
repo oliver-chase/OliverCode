@@ -599,6 +599,38 @@ class TestHeadsDownCap(HeadsDownCase):
         self.assertEqual(["a", "b"], io.started())
         self.assertEqual((105.0, False, cmd_headsdown.CAP_REACHED), (record["spent"], record["partial"], record["why"]))
 
+    def test_a_cap_raised_during_a_run_lets_it_go_on_past_the_old_cap(self):
+        def spend(io):
+            cost_row(30)
+            return True
+
+        def raise_cap(io):
+            self.assertEqual(0, quiet(cmd_headsdown.main, ["cap", "100"], io)[0])
+            return True
+
+        def more(io):
+            cost_row(40)  # 70 in all, past the first cap of 50
+            return True
+
+        io = FakeDrains({"a": [(1, 0)]}, ticks=[spend, raise_cap, more])
+        record = self.run_it(io, repos=self.repos[:1], cap=50.0, hours=5)
+        self.assertEqual((70.0, 100.0, False, cmd_headsdown.ALL_DONE),
+                         (record["spent"], record["cap"], record["cap_reached"], record["why"]))
+        text = cmd_status.report_path().read_text()  # the report lists each cap and when it was set
+        self.assertRegex(text, r"The spending cap was \$50\.00 from .+, then \$100\.00 from .+\.")
+
+    def test_a_cap_below_the_spend_or_with_no_run_is_refused_and_names_the_spend(self):
+        self.assertEqual(1, quiet(cmd_headsdown.cap_change, 10.0, FakeDrains())[0])  # no run
+        io = FakeDrains()
+        self.start(io, repos=self.repos[:1], cap=100.0, hours=5)
+        cmd_headsdown.write({**cmd_headsdown.read(), "spent": 60.0})
+        code, out = quiet(cmd_headsdown.cap_change, 50.0, io)
+        self.assertEqual((1, True, 100.0), (code, "$60.00" in out, cmd_headsdown.read()["cap"]))
+        code, out = quiet(cmd_headsdown.cap_change, 60.0, io)  # equal to the spend is refused too
+        self.assertEqual((1, True), (code, "must be higher" in out))
+        cmd_headsdown.write({**cmd_headsdown.read(), "cap_reached": True})
+        self.assertEqual(1, quiet(cmd_headsdown.cap_change, 200.0, io)[0])
+
     def test_a_cost_written_as_a_drain_ends_stops_its_restart(self):
         def last_round(io):
             cost_row(12)
@@ -642,8 +674,10 @@ class TestHeadsDownPhrase(HeadsDownCase):
             self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
 
     def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
-        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"], ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
-                     ["follow", self.repos[0]], ["follow", "--after", "x"], ["follow", "--hours", "1"]):
+        for argv in (["stop"], ["start", self.repos[0], "--hours", "0"],
+                     ["start", self.repos[0], "--cap", "nan"], ["start", self.repos[0], "--hours"],
+                     ["follow", self.repos[0]], ["follow", "--after", "x"],
+                     ["follow", "--hours", "1"], ["cap", "0"]):
             code, out = quiet(cmd_headsdown.main, argv, FakeDrains())
             self.assertEqual((2, True), (code, "Usage:" in out), argv)
         self.assertEqual({}, cmd_headsdown.read())
