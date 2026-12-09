@@ -220,6 +220,20 @@ class TestValidationTurns(unittest.TestCase):
                 _, said = quiet(agent_loop.validate_code, self.repo)
         self.assertIn("The load is above the core count. Busiest: Chrome 190%; OliverCode's own processes are not among them.", said)
 
+    def test_a_long_hold_queues_one_owner_line_naming_outside_load_or_the_drain_itself(self):
+        rows = [("python3", 400.0, True), ("Chrome", 190.0, False), ("mdworker", 80.0, False), ("Zoom", 60.0, False), ("kernel", 5.0, False)]
+        for load, expect in ((9.0, "Chrome 190%, mdworker 80%, Zoom 60%"), (4.0, "OliverCode's own validations make most")):
+            release, lines, self.now = self.hold(), [], 0.0
+            with self.subTest(load=load), mock.patch.object(agent_loop.os, "getloadavg", return_value=(load, 0, 0)), \
+                    mock.patch.object(agent_loop.os, "cpu_count", return_value=4), mock.patch.object(agent_loop, "processes", return_value=rows), \
+                    mock.patch.object(agent_loop, "HOLD_NOTICE", 300), mock.patch.object(agent_loop.cmd_owner, "close_key") as closed, \
+                    mock.patch.object(agent_loop.cmd_owner, "add", side_effect=lambda *a, **k: lines.append(a[1])):
+                with self.clock(lambda: release() if self.now >= 500 else None), agent_loop.turn(lambda *a, **k: None):
+                    pass
+                self.assertEqual(1, len(lines))
+                self.assertIn(expect, lines[0])
+                closed.assert_called_once()
+
     def test_two_turns_run_together_and_the_third_waits_holding_one_each(self):
         with mock.patch.object(agent_loop, "turns", return_value=2):
             first = self.hold()

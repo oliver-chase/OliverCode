@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
+from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, usage_sessions, validated
 from lib.local_config import OC_ROOT, setting
 from lib.validate_gates import PROGRESS
 
@@ -132,6 +132,8 @@ TESTS_RAN = re.compile(r"^\s*Ran (\d+) tests across", re.M)
 
 TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, so a validation started inside it takes no turn
 TURN_PAUSE = 1  # seconds between a waiting run's tries
+HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
+HOLD_KEY = "validation-hold"
 
 
 def turns() -> int:
@@ -177,8 +179,9 @@ def busiest() -> str:
 def turn(say=print):
     """Hold one of this computer's validation turns, a lock file in the OliverCode home, while the block runs. Yields (the seconds it waited,
     the environment the validation runs in). While every turn is held it says so once and tries each file again, without blocking, until one is free.
-    The system frees a turn when its holder dies. A run inside another validation, or with no home to write, takes none."""
+    After HOLD_NOTICE seconds it adds one owner-queue line, closed when the turn comes free. The system frees a turn when its holder dies. A run inside another validation, or with no home to write, takes none."""
     held = began = None
+    told = False
     if TURN_MARK not in os.environ:
         try:
             folder = failure_log.home() / "validate-turns"
@@ -188,9 +191,19 @@ def turn(say=print):
                     began = time.monotonic()
                     load = f" The load is above the core count. Busiest: {busiest()}." if os.getloadavg()[0] > (os.cpu_count() or 1) else ""
                     say(f"Validation is waiting: every validation turn on this computer is held.{load}", flush=True)
+                if not told and time.monotonic() - began >= HOLD_NOTICE:
+                    told = True
+                    rows, load, cores = processes(), os.getloadavg()[0], os.cpu_count() or 1
+                    if load - sum(cpu for _, cpu, own in rows if own) / 100 <= cores:  # the drain's own validations are most of the load
+                        why = "OliverCode's own validations make most of it, so nothing needs closing."
+                    else:
+                        why = "Close what you can of the busiest outside processes: " + ", ".join(f"{n} {c:.0f}%" for n, c, _ in sorted((r for r in rows if not r[2]), key=lambda r: -r[1])[:3]) + "."
+                    cmd_owner.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY)
                 time.sleep(TURN_PAUSE)
         except OSError:
             pass
+    if told:
+        cmd_owner.close_key(HOLD_KEY, "the validation turn came free")  # the next hold queues a new line
     try:
         yield 0.0 if began is None else time.monotonic() - began, {**os.environ, TURN_MARK: "1"}
     finally:
