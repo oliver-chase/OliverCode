@@ -120,7 +120,8 @@ class Io:
 
     unread = ""  # why the last board read failed, empty when it did not
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old
-    hold_since, hold_cause, hold_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT
+    hold_since, hold_cause, load_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT
+    slot_since, slot_total, slot_who = None, 0.0, ""  # when every builder slot went to other repos' runs, the seconds that took in all, and whose runs
     last_start = float("-inf")  # the monotonic clock at this run's last builder start
     base_output = ""  # the whole output of the latest failed base check
 
@@ -128,6 +129,8 @@ class Io:
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
         self.resumed: dict[int, str] = {}  # story number -> the resume note for a branch an earlier session left
         self.base_failed: dict[str, str] = {}  # origin commit -> the failing line of its base check this run, so one broken base costs one validation
+        self.base_held: dict[int, str] = {}  # story number -> the base's failing line that held it, for the run report
+        self.began = failure_log.stamp()  # the run log's validation rows from now on are this run's
         self.fetched: set[int] = set()  # stories whose origin fetch this run already made, so a story costs one fetch
         self.claim_start: dict[int, float] = {}  # story number -> when this run claimed it, never refreshed
         self.claimed_at: dict[int, float] = {}  # story number -> when its claim comment was last posted, so a long build refreshes it
@@ -219,6 +222,7 @@ class Io:
                 return ""
             if not fresh and validated.is_validated(validated.working_tree(wt)):  # land recorded a full pass for this tree, so nothing is learned by running it again
                 print(f"Base validation: the recorded pass for origin/{self.branch()}'s tree was used.")
+                self.base_held.clear()
                 return ""
             why = f"to compare it with #{story}'s failed validation" if story else "before any new builder starts"
             print(f"Validating the base, origin/{self.branch()}, {why}.")
@@ -235,6 +239,8 @@ class Io:
                 detail = f": {line} (whole output: {saved})"
             if code:
                 self.base_failed[commit] = line
+            else:
+                self.base_held.clear()  # a base that passes holds nothing, so a recovered run reports no base hold
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
         finally:
@@ -366,6 +372,7 @@ class Io:
         reads below warning. Pressure that cannot be read counts as normal."""
         free = self.parallel or max(0, self.limit() - run_lock.building_elsewhere(self.slug))
         if not held:
+            self.note_slot_hold(free < 1)
             return min(free, 1)
         from lib.health_machine import LOW, memory_pressure
         rest = os.getloadavg()[0] - sum(cpu for _, cpu, own in agent_loop.processes() if own) / 100
@@ -374,6 +381,28 @@ class Io:
         self.note_load_hold(busy, rest)
         return min(free, held + 1 if room else held)
 
+    def note_slot_hold(self, held: bool) -> None:
+        """Add the time every builder slot goes to other repos' runs to slot_total, and keep whose runs they are."""
+        now = time.monotonic()
+        if held and self.slot_since is None:
+            self.slot_since = now
+            self.slot_who = ", ".join(sorted({str(rec.get("who")) for f in run_lock.path(self.slug).parent.glob("*.json")
+                                              if f.name != run_lock.path(self.slug).name and (rec := failure_log.read_json(f)).get("building")}))
+        elif not held and self.slot_since is not None:
+            self.slot_total, self.slot_since = self.slot_total + now - self.slot_since, None
+
+    @property
+    def hold_told(self) -> str:
+        """What the run report says held this run for more than HOLD_REPORT seconds: the load, a failing base, the builder slots and the validation turns."""
+        slot = self.slot_total + (time.monotonic() - self.slot_since if self.slot_since is not None else 0)
+        turns = [row["waited"] for row in agent_loop.run_log_rows() if row.get("check") == "validation" and row.get("slug") == self.slug  # one story's own wait, never added to another's
+                 and row.get("at", "") >= self.began and row.get("waited", 0) >= HOLD_REPORT]
+        base = (f"Stories {', '.join(f'#{n}' for n in self.base_held)} are held because the base branch fails validation: {list(self.base_held.values())[-1]}. "
+                f"{'Story ' + ', '.join(f'#{n}' for n in self.fixes) + ' fixes it' if self.fixes else 'A fix to the base clears it'}, and the held stories build once the base passes.") if self.base_held else ""
+        return " ".join(filter(None, (self.load_told, base,
+                                      f"Every builder slot was held by {self.slot_who or 'other runs'} for {int(slot // 60)} minutes." if slot >= HOLD_REPORT else "",
+                                      f"{len(turns)} built {'story' if len(turns) == 1 else 'stories'} waited over {HOLD_REPORT // 60} minutes for a validation turn, the longest {int(max(turns) // 60)} minutes, behind other validations." if turns else "")))
+
     def note_load_hold(self, busy: bool, rest: float) -> None:
         """Say once, with its cause, that a start waits for the load, and keep the cause when the hold passes HOLD_REPORT seconds for the run report."""
         if not busy:
@@ -381,8 +410,8 @@ class Io:
         elif self.hold_since is None:
             self.hold_since, self.hold_cause = time.monotonic(), agent_loop.busiest()
             print(f"Holding new builders: the load less OliverCode's own processes is {rest:.1f}, above the core count. Busiest: {self.hold_cause}.", flush=True)
-        elif not self.hold_told and time.monotonic() - self.hold_since >= HOLD_REPORT:
-            self.hold_told = f"A start was held for load for {HOLD_REPORT // 60} minutes. Busiest: {self.hold_cause}."
+        elif not self.load_told and time.monotonic() - self.hold_since >= HOLD_REPORT:
+            self.load_told = f"A start was held for load for {HOLD_REPORT // 60} minutes. Busiest: {self.hold_cause}."
 
     def free_space(self) -> int | None:
         """The free bytes on the disk that holds the repo's worktrees, or None when it cannot be read."""
@@ -567,6 +596,8 @@ class Io:
             raise CommandGone(gone)
         line = failing_line(tail)
         if self.fixes.get(n) != line and self.base_failure(fresh=True, story=n) == line:
+            if n:
+                self.base_held[n] = line
             raise BaseFails(line)
 
     def policy_stop(self, n: int, worktree: Path) -> dict | None:

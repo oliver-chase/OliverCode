@@ -86,9 +86,13 @@ class TestRealIo(unittest.TestCase):
                 self.base(validate)
             self.assertEqual([start, "(validating)", ended], [c.args[0] for c in out.call_args_list])
         self.io.base_failed.clear()  # the failures above were of this same commit
+        self.io.base_held[5] = "FAIL: gate"
         _, said = quiet(self.base, lambda wt: self.fail("validated again"), recorded=True)
+        self.assertEqual({}, self.io.base_held)  # #2590: a recorded pass clears the hold the report names
         self.assertEqual("Base validation: the recorded pass for origin/main's tree was used.\n", said)
+        self.io.base_held[5] = "FAIL: gate"
         _, said = quiet(self.base, lambda wt: (0, "ok"), fresh=True, story=7)
+        self.assertEqual("", self.io.hold_told)  # #2590: a passing base clears it, so a recovered run adds no base section
         self.assertIn("Validating the base, origin/main, to compare it with #7's failed validation.\n", said)
 
     def test_a_timeout_is_rerun_once_and_two_read_as_unknown(self):

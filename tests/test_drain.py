@@ -439,6 +439,22 @@ class DrainCase(Patched):
             self.assertIn("Chrome 190%, mds 40%, builder 5%; OliverCode's own processes are among them", io_out.getvalue())
             self.assertEqual(1, io_out.getvalue().count("Holding"))
             self.assertIn("held for load for 10 minutes", io.hold_told)
+            self.assertNotIn("base branch", io.hold_told)  # #2590: a run with nothing held names no base, slot or turn
+            with mock.patch.object(cmd_drain.time, "monotonic", side_effect=[100.0, 100.0 + 2 * drain_io.HOLD_REPORT]), \
+                    mock.patch.object(drain_io.run_lock, "path", return_value=Path("/nonexistent/o.json")):
+                io.note_slot_hold(True)  # the start, then the stop, of a hold add up in slot_total
+                io.note_slot_hold(False)
+            io.slot_who, io.fixes = "o/other", {9: "FAIL: no module"}
+            with mock.patch.object(io, "base_failure", return_value="FAIL: no module"):
+                for n in (5, 6):
+                    with self.assertRaises(drain_io.BaseFails):
+                        io.blame("FAIL: no module", n)  # a story the base's failing line holds is named in the report
+            row = {"check": "validation", "slug": "o/r", "at": "9999-01-01T00:00:00Z", "waited": 2 * drain_io.HOLD_REPORT}
+            short = {**row, "waited": drain_io.HOLD_REPORT - 1}  # waits that each stay short add up to no line
+            with mock.patch.object(drain_io.agent_loop, "run_log_rows", return_value=[row, {**row, "slug": "o/else"}, short, short]):
+                told = io.hold_told
+            for part in ("#5, #6", "FAIL: no module", "Story #9 fixes it", "held by o/other for 20 minutes", "1 built story waited over 10 minutes", "longest 20 minutes"):
+                self.assertIn(part, told)
         for own, allowed in ((True, 2), (False, 1)):  # #2422: OliverCode's own validations leave the load, outside load still holds
             with self.subTest(own=own), mock.patch.object(cmd_drain.os, "getloadavg", return_value=((os.cpu_count() or 1) + 5.0, 0, 0)), \
                     mock.patch.object(cmd_drain.agent_loop, "processes", return_value=[("python3", 900.0, own)]), \
@@ -813,8 +829,8 @@ class DrainCase(Patched):
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
-    capacity, note_load_hold, parallel = drain_io.Io.capacity, drain_io.Io.note_load_hold, None
-    hold_since, hold_cause, hold_told = None, "", ""
+    capacity, note_load_hold, note_slot_hold, parallel = drain_io.Io.capacity, drain_io.Io.note_load_hold, drain_io.Io.note_slot_hold, None
+    hold_since, hold_cause, load_told, slot_since, slot_total, slot_who = None, "", "", None, 0.0, ""
 
     def __init__(self, issues):
         super().__init__(issues)
