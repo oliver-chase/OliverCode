@@ -106,6 +106,14 @@ class TestFindings(unittest.TestCase):
         (self.root / "_archive" / "app-backup-1106").mkdir(parents=True)
         self.assertEqual([], placement.findings(self.cfg))
 
+    def test_reading_findings_gives_each_run_folder_the_never_index_marker(self):
+        folders = [self.cfg.worktrees, self.root / placement.LEGACY_WORKTREES, Path(os.environ["OLIVERCODE_HOME"])]
+        for folder in folders:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / placement.NEVER_INDEX).unlink(missing_ok=True)  # the home is shared, so an earlier test may have marked it
+        placement.findings(self.cfg)
+        self.assertTrue(all((f / placement.NEVER_INDEX).is_file() for f in folders))
+
     def test_a_worktree_is_reported_unless_it_sits_in_a_worktree_folder(self):
         repo = scratch_repo(self.root / "app")
         git(repo, "commit", "--allow-empty", "-q", "-m", "x")

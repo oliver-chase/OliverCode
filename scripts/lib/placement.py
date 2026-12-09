@@ -3,7 +3,7 @@
 `olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
 the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
 and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
-`<repoRoot>/_worktrees.noindex`, which Spotlight skips, and backups in `<repoRoot>/_archive`.
+`<repoRoot>/_worktrees.noindex`, which holds Spotlight's never-index marker, and backups in `<repoRoot>/_archive`.
 Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
 
 `health`, `place` and the session-start hook read findings from here, placement_gate.py holds
@@ -24,7 +24,7 @@ from urllib.parse import quote
 
 from lib import gh_budget, open_issues, repo_gates
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
-from lib import gitfiles, repo_state
+from lib import failure_log, gitfiles, repo_state
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
@@ -34,7 +34,7 @@ SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__py
 STORY_BRANCH = re.compile(r"story/(\d+)")
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 MAX_DEPTH = 3
-WORKTREES = "_worktrees.noindex"  # Spotlight indexes no folder whose name ends in .noindex, so a run's writes cost it nothing
+WORKTREES, NEVER_INDEX = "_worktrees.noindex", ".metadata_never_index"  # Spotlight skips a folder holding the marker; macOS 27 indexes a .noindex name anyway
 LEGACY_WORKTREES = "_worktrees"
 
 
@@ -78,11 +78,7 @@ def work_dir() -> Path:
 
 
 def inside(path: Path, parent: Path) -> bool:
-    try:
-        path.resolve().relative_to(parent.resolve())
-        return True
-    except ValueError:
-        return False
+    return path.resolve().is_relative_to(parent.resolve())
 
 
 # Folders a sync service mirrors and can evict when the disk fills, which takes a repo's working files away.
@@ -157,16 +153,10 @@ def checkouts(base: Path):
 def linked_worktrees(cfg: Config) -> list[tuple[Path, Path]]:
     """(worktree, owning repo) for every linked worktree git knows about, wherever it sits (including /tmp)."""
     found = []
-    if not cfg.root.is_dir():
-        return found
-    for repo in sorted(cfg.root.iterdir()):
+    for repo in sorted(cfg.root.iterdir()) if cfg.root.is_dir() else []:
         if repo.name.startswith("_") or not (repo / ".git").is_dir():
             continue
-        try:
-            out = gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=30).stdout
-        except OSError:
-            continue
-        for line in out.splitlines():
+        for line in gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=30).stdout.splitlines():
             if line.startswith("worktree "):
                 path = Path(line[9:])
                 if path.name == ".git.nosync":  # git names the main checkout after a protected repo's git folder
@@ -185,6 +175,9 @@ def belongs_to_other_device(name: str, slug: str | None) -> bool:
 def findings(cfg: Config | None = None) -> list[Finding]:
     """Everything out of place: repos and worktrees outside the root, worktrees outside the worktree folders, backups and broken links."""
     cfg = cfg or config()
+    for folder in (marked := [f for f in [*worktree_folders(cfg), failure_log.home_path()] if f.is_dir() and not (f / NEVER_INDEX).exists()]):
+        (folder / NEVER_INDEX).touch()  # health, place, maintain and the session check all read findings, so each run folder is marked here
+    print(f"added Spotlight's never-index marker to {', '.join(map(str, marked))}", file=sys.stderr) if marked else None
     out: list[Finding] = []
     seen: set[Path] = set()
     for base in cfg.watch:
@@ -294,16 +287,13 @@ def _read_worktrees(cfg: Config) -> list[Worktree]:
         if repo.resolve() in seen or not repo.is_dir():
             continue
         seen.add(repo.resolve())
-        try:
-            dirty = uncommitted(repo)
-            default = _default_ref(repo)  # the engineBranch for an OliverCode checkout, else origin's HEAD
-            merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
-            common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
-            branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
-            story = STORY_BRANCH.fullmatch(branch.stdout.strip())
-            merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
-        except OSError:
-            continue
+        dirty = uncommitted(repo)
+        default = _default_ref(repo)  # the engineBranch for an OliverCode checkout, else origin's HEAD
+        merged = gitfiles.run(repo, "merge-base", "--is-ancestor", "HEAD", default, timeout=30).returncode == 0
+        common = gitfiles.run(repo, "rev-parse", "--git-common-dir", timeout=30)
+        branch = gitfiles.run(repo, "branch", "--show-current", timeout=30)
+        story = STORY_BRANCH.fullmatch(branch.stdout.strip())
+        merged = merged or bool(story and landing_sha(repo, default, story.group(1)))  # a landed story is a new squashed commit, never an ancestor
         if dirty is None or common.returncode or branch.returncode:
             continue  # an unread status or branch looks clean and unclaimed, so `clean` would remove the worktree
         found.append(Worktree(repo, branch.stdout.strip(), dirty, merged, Path(common.stdout.strip()).resolve().parent))
@@ -337,9 +327,8 @@ def _last_touched(wt: Worktree) -> float:
     found = gitfiles.run(wt.path, "rev-parse", "--git-dir", timeout=30)
     if found.returncode:
         return 0.0  # without the index's age an active worktree looks idle
-    gitdir = found.stdout.strip()
     stamps = []
-    for path in (wt.path, wt.path / ".git", wt.path / gitdir / "index"):
+    for path in (wt.path, wt.path / ".git", wt.path / found.stdout.strip() / "index"):
         try:
             stamps.append(path.stat().st_mtime)
         except OSError:
@@ -350,10 +339,8 @@ def _last_touched(wt: Worktree) -> float:
 def _claimed(number: str) -> bool:
     """True while a dispatch claim on this story number is younger than CLAIM_HOURS, in any repo. The claims are written by cmd_dispatch."""
     from log_action import CLAIM_HOURS  # noqa: PLC0415 -- log_action reaches this module at import, so a top import is circular
-    claims = gh_budget.read_claims()
     now = time.time()
-    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600
-               for key, v in claims.items())
+    return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in gh_budget.read_claims().items())
 
 
 def _runs_olivercode(path: Path) -> bool:
