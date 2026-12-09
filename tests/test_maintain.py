@@ -134,6 +134,18 @@ class TestMemory(Base):
             maintain.check_memory()
         self.assertEqual(1, report.call_count)
 
+    def test_the_daily_health_run_skips_its_gate_and_test_runs_while_a_run_builds(self):
+        for building in (False, True):
+            with self.subTest(building=building):
+                names = [n for n in dir(cmd_health) if n.startswith("_check_")]
+                others = {n: mock.Mock(return_value=(0, 0, 0)) for n in names}
+                if building:
+                    maintain.run_lock.acquire("o/app", "heads down", time.time())
+                with mock.patch.multiple(cmd_health, **others):
+                    _, out = quiet(maintain.check_health)
+                self.assertEqual(not building, others["_check_install_settings"].called)
+                self.assertEqual(building, "run builds in o/app" in out)
+
 
 class TestPullRequests(Base):
     """The daily job gives each open pull request of a backlog repo one owner line, and closes it once the pull request settles (#1805)."""

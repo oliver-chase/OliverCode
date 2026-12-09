@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
+from lib import gh_budget
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config
 from lib.local_config import OC_ROOT, claude_dir
@@ -356,7 +357,18 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     from lib.cmd_health import command_health
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    now = time.time()
+    runs = gh_budget.home() / "runs"
+    building = [r.stem.replace("__", "/") for r in sorted(runs.glob("*.json"))
+                if not run_lock.dead_reason(failure_log.read_json(r), now)]
+    skip = contextlib.nullcontext()
+    if building:  # the landing check's gates and tests would take the builders' cores
+        # shortcut: health has no canary switch, so swap the check; add one for a 2nd caller
+        from unittest import mock
+        skip = mock.patch("lib.cmd_health._check_install_settings", return_value=(0, 0, 0))
+        names = ", ".join(building)
+        print(f"maintain: health's gate and test runs skipped while a run builds in {names}")
+    with contextlib.redirect_stdout(out), skip:
         code = command_health(daily_run=True)
     printed = [l.strip() for l in out.getvalue().splitlines()]
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
