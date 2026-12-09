@@ -433,9 +433,10 @@ def story_say(say, session: str):
 
 
 def reset_time(said: str, now: float | None = None) -> int | None:
-    """The epoch seconds a usage-limit message names as its reset, or None when it names none that can be read: an epoch after `|`, else the
-    next moment after `now` that matches the time, or the date and time, after `resets`, in the zone in brackets."""
-    if epoch := RESET_EPOCH.search(said):
+    """The epoch seconds a usage-limit message names as its reset, or None when it names none that can be read: an epoch after `|` that is
+    after `now`, else the next moment after `now` that matches the time, or the date and time, after `resets`, in the zone in brackets."""
+    now = time.time() if now is None else now
+    if (epoch := RESET_EPOCH.search(said)) and int(epoch[1]) > now:  # a past epoch beside a clock time is stale
         return int(epoch[1])
     if not (found := RESET_AT.search(said)):
         return None
@@ -447,7 +448,7 @@ def reset_time(said: str, now: float | None = None) -> int | None:
     elif found["minute"] is None:  # a bare number is no time
         return None
     try:
-        today = datetime.fromtimestamp(time.time() if now is None else now, ZoneInfo(found["zone"].strip()))
+        today = datetime.fromtimestamp(now, ZoneInfo(found["zone"].strip()))
         at = today.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if not found["month"]:
             return int((at if at > today else at + timedelta(days=1)).timestamp())

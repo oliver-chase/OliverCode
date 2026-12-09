@@ -437,7 +437,7 @@ class TestExitOne(unittest.TestCase):
 
 NY = ZoneInfo("America/New_York")
 NOON = datetime(2026, 11, 29, 12, 0, tzinfo=NY).timestamp()  # the moment a reset is read at
-LIMITS = ("Claude AI usage limit reached|1700000000",
+LIMITS = ("Claude AI usage limit reached|4000000000",
           "5-hour limit reached ∙ resets 3am (America/Los_Angeles)",
           "You've hit your session limit · resets 3:45pm (America/New_York)",
           "You’ve hit your weekly limit · resets Dec 4 at 1pm (America/New_York)",
@@ -484,7 +484,7 @@ class TestUsageLimit(unittest.TestCase):
                 self.assertNotIn("reader_failed", out)
                 self.assertIn("usage limit reached, so nothing is pushed", out["reason"])
         run = Scripted(reply("built"), {**reply("", code=1), "stderr": LIMITS[0]})
-        self.assertEqual(1700000000, self.loop(run)["reset"])
+        self.assertEqual(4000000000, self.loop(run)["reset"])
 
     def test_another_failure_is_handled_as_any_failed_call(self):
         for message in NOT_LIMITS:
@@ -503,8 +503,9 @@ class TestUsageLimit(unittest.TestCase):
 
     def test_a_reset_is_read_as_the_next_such_moment_in_its_zone(self):
         for message, expected in (
-                ("Claude AI usage limit reached|1700000000", 1700000000),
+                ("Claude AI usage limit reached|4000000000", 4000000000),
                 ("resets 3:45pm (America/New_York)", datetime(2026, 11, 29, 15, 45, tzinfo=NY)),
+                ("usage limit reached|1764447300\nresets 3:45pm (America/New_York)", datetime(2026, 11, 29, 15, 45, tzinfo=NY)),  # a stale epoch
                 ("resets 9am (America/New_York)", datetime(2026, 11, 30, 9, 0, tzinfo=NY)),  # already past today
                 ("resets 12am (America/New_York)", datetime(2026, 11, 30, 0, 0, tzinfo=NY)),
                 ("resets at 18:30 (UTC)", datetime(2026, 11, 29, 18, 30, tzinfo=timezone.utc)),
@@ -517,7 +518,8 @@ class TestUsageLimit(unittest.TestCase):
 
     def test_a_reset_that_is_missing_or_cannot_be_read_is_none(self):
         for message in ("You've hit your Sonnet limit", "resets 3pm", "resets 3pm (Mars/Olympus)", "resets 3pm (../x)", "resets 25pm (UTC)",
-                        "resets 25:00 (UTC)", "resets 3 (UTC)", "resets Foo 4 at 1pm (UTC)", "resets Nov 31 at 1pm (UTC)", "resets soon (UTC)"):
+                        "resets 25:00 (UTC)", "resets 3 (UTC)", "resets Foo 4 at 1pm (UTC)", "resets Nov 31 at 1pm (UTC)", "resets soon (UTC)",
+                        "usage limit reached|1764447300"):
             with self.subTest(message=message):
                 self.assertIsNone(agent_loop.reset_time(message, NOON))
                 self.assertEqual({"usage_limit": True}, agent_loop.usage_limit(reply(f"Weekly limit reached. {message}", code=1)))
