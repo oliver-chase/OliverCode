@@ -10,6 +10,7 @@ Usage:
     findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected [--priority P1] [--blocker TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812
     findings.py LEDGER report --session S                  # one Findings table in one priority order
+    findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
@@ -266,6 +267,41 @@ def report(led, session):
     lines += [_unproven_row(f) for f in unproven]
     seen = {f["lens"] for f in order + unproven}
     lines += [row for lens, row in _clean_rows(led["target"], led["chunks"]).items() if lens not in seen]
+    return "\n".join(lines)
+
+
+def _owner_held(target):
+    """The owner-held kinds in the target's backlog config, which a verifier leaves to the owner."""
+    config = Path(target) / "docs" / "backlog-config.json"
+    cfg = json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
+    if not cfg.get("ownerHeld"):
+        raise Refused(f"no ownerHeld list in {config}. Fix: name the owner-held kinds there")
+    return cfg["ownerHeld"]
+
+
+def brief(led, session, epic):
+    """The verifier's brief, given to each fresh reader with its claim and code: the repeat rule
+    with the epic's issue range, the owner-held kinds, the reading-only rule and each finding's
+    state."""
+    _owner(led, session)
+    if not str(epic).isdigit():
+        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
+    held = _owner_held(led["target"])
+    issues = sorted(f["issue"] for f in led["findings"] if f["issue"])
+    span = f"#{issues[0]} to #{issues[-1]}" if issues else "none filed yet"
+    lines = [
+        f"Repeat rule: a claim that repeats a finding filed under epic #{epic} (issues {span}),",
+        "or listed below, is a repeat. Drop it and name the issue or finding it repeats.",
+        f"Owner-held kinds: {', '.join(held)}. A claim of one of these kinds is the owner's call:",
+        "mark it unproven and name the owner decision as its blocker.",
+        "Reading-only rule: a claim from reading alone is unproven until its evidence is rerun.",
+        "Read only: no edits, tests or mutations.",
+        "Filed and kept list:",
+    ]
+    for f in led["findings"]:
+        status = (f["verdict"] or {}).get("status", "no verdict")
+        state = f"filed #{f['issue']}" if f["issue"] else f"not filed, {status}"
+        lines.append(f"- {f['id']} {state}: {_cell(f['defect'])}")
     return "\n".join(lines)
 
 
@@ -569,12 +605,78 @@ def report_full(led, session, prose, target):
     return "\n\n".join(f"## {i}. {title}\n\n{text}" for i, (title, text) in enumerate(sections, 1))
 
 
+def _report_cli(path, led, opts, flags):
+    """The report: the verifier's brief, the full report, or the Findings table."""
+    session = opts.get("session", "")
+    if "--brief" in flags:
+        print(brief(led, session, opts.get("epic", "")))
+        return 0
+    if "--full" in flags:
+        prose_path = opts.get("prose", "")
+        if not Path(prose_path).exists():
+            keys = ", ".join((*PROSE, *LENSES))
+            raise Refused(f"no prose file {prose_path!r}. Fix: write the prose as JSON"
+                          f" with the keys {keys}")
+        prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
+        t0 = time.perf_counter()
+        print(report_full(led, session, prose, opts.get("target") or led["target"]))
+        issues = {f["issue"] for f in led["findings"] if f["issue"]}
+        # the audit's last step: the ledger leaves with its printed report,
+        # so the next start is clean
+        Path(path).unlink()
+        # on stderr, so the report on stdout stays clean for check_report.py
+        print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
+              f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
+        return 0
+    print(report(led, session))
+    return 0
+
+
+def _ledger_cmd(path, led, cmd, opts, flags):
+    """The commands that change the ledger; main saves it after each one runs."""
+    if cmd == "add":
+        items = [opts]
+        if "from" in opts:
+            items = json.loads(Path(opts["from"]).read_text(encoding="utf-8"))
+        ids = [add(led, opts.get("chunk", ""), item) for item in items]
+        print(" ".join(ids))
+    elif cmd == "done":
+        done(led, opts.get("chunk", ""))
+        print(f"chunk {opts.get('chunk')} done")
+    elif cmd == "cross":
+        merges, checks = cross(led, opts.get("session", ""))
+        for old, new in merges:
+            print(f"merged {old} into {new}")
+        for c in checks:
+            print(c)
+        print(f"cross pass: {len(merges)} merged, {len(led['findings'])} findings, "
+              f"{len(checks)} rule check(s)")
+    elif cmd == "verdict":
+        fid = verdict(led, opts.get("session", ""), opts.get("id", ""), opts.get("reader", ""),
+                      opts.get("status", ""), opts.get("priority", ""), opts.get("blocker", ""))
+        print(f"{fid} {opts['status']}")
+    elif cmd == "file":
+        fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"))
+        print(f"{fid} filed as #{str(opts.get('issue')).lstrip('#')}")
+    elif cmd == "verdicts":
+        t0 = time.perf_counter()
+        counts, remembered = verdicts(led, opts.get("session", ""), opts.get("from", ""),
+                                      opts.get("claims", ""))
+        print(f"verdicts: {sum(counts.values())} lines, {counts['confirmed']} confirmed, "
+              f"{counts['unproven']} unproven, {counts['rejected']} rejected "
+              f"({remembered} remembered), "
+              f"{time.perf_counter() - t0:.2f}s")
+    elif cmd == "stories":
+        stories(path, led, opts.get("session", ""), opts.get("epic", ""),
+                dry_run="--dry-run" in flags)
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
-    flags = {a for a in rest if a in ("--dry-run", "--full")}  # switches take no value, so they come out before the pairs
+    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief")}  # switches: no value
     rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
@@ -583,51 +685,12 @@ def main(argv):
             print(f"ledger started at {path}")
             return 0
         led = load(path)
-        if cmd == "add":
-            items = json.loads(Path(opts["from"]).read_text(encoding="utf-8")) if "from" in opts else [opts]
-            ids = [add(led, opts.get("chunk", ""), item) for item in items]
-            print(" ".join(ids))
-        elif cmd == "done":
-            done(led, opts.get("chunk", ""))
-            print(f"chunk {opts.get('chunk')} done")
-        elif cmd == "cross":
-            merges, checks = cross(led, opts.get("session", ""))
-            for old, new in merges:
-                print(f"merged {old} into {new}")
-            for c in checks:
-                print(c)
-            print(f"cross pass: {len(merges)} merged, {len(led['findings'])} findings, {len(checks)} rule check(s)")
-        elif cmd == "verdict":
-            fid = verdict(led, opts.get("session", ""), opts.get("id", ""), opts.get("reader", ""), opts.get("status", ""),
-                          opts.get("priority", ""), opts.get("blocker", ""))
-            print(f"{fid} {opts['status']}")
-        elif cmd == "file":
-            print(f"{file_issue(led, opts.get('session', ''), opts.get('id', ''), opts.get('issue', '0'))} filed as #{str(opts.get('issue')).lstrip('#')}")
-        elif cmd == "verdicts":
-            t0 = time.perf_counter()
-            counts, remembered = verdicts(led, opts.get("session", ""), opts.get("from", ""), opts.get("claims", ""))
-            print(f"verdicts: {sum(counts.values())} lines, {counts['confirmed']} confirmed, {counts['unproven']} unproven, "
-                  f"{counts['rejected']} rejected ({remembered} remembered), {time.perf_counter() - t0:.2f}s")
-        elif cmd == "stories":
-            stories(path, led, opts.get("session", ""), opts.get("epic", ""), dry_run="--dry-run" in flags)
-        elif cmd == "report" and "--full" in flags:
-            prose_path = opts.get("prose", "")
-            if not Path(prose_path).exists():
-                raise Refused(f"no prose file {prose_path!r}. Fix: write the owner's prose to a JSON file with the keys {', '.join((*PROSE, *LENSES))}")
-            prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
-            t0 = time.perf_counter()
-            print(report_full(led, opts.get("session", ""), prose, opts.get("target") or led["target"]))
-            issues = {f["issue"] for f in led["findings"] if f["issue"]}
-            Path(path).unlink()  # the audit's last step: the ledger leaves with its printed report, so the next start is clean
-            # on stderr, so the report on stdout stays clean for check_report.py
-            print(f"report: {len(led['findings'])} findings, {len(issues)} issues, {time.perf_counter() - t0:.2f}s", file=sys.stderr)
-            return 0
-        elif cmd == "report":
-            print(report(led, opts.get("session", "")))
-            return 0
-        else:
+        if cmd == "report":
+            return _report_cli(path, led, opts, flags)
+        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories"):
             print(__doc__.strip())
             return 2
+        _ledger_cmd(path, led, cmd, opts, flags)
         save(path, led)
         return 0
     except Refused as e:

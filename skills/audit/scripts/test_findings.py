@@ -162,6 +162,27 @@ class OneReport(Base):
             self.assertRegex(body, "(?i)" + rx)
         self.assertEqual(check_report.rows_without_issue(table.splitlines()), [])
 
+    def test_brief_states_the_repeat_rule_owner_held_kinds_reading_only_rule_and_filed_list(self):
+        target = Path(self.tmp.name) / "repo"
+        (target / "docs").mkdir(parents=True)
+        config = target / "docs" / "backlog-config.json"
+        config.write_text(json.dumps({"ownerHeld": ["release", "deleting"]}), encoding="utf-8")
+        self.led["target"] = str(target)
+        findings.add(self.led, "skills", item())
+        findings.add(self.led, "scripts", item(where="k.py:1", defect="leak"))
+        self.cross_all()
+        confirm(self.led, "F1")
+        findings.verdict(self.led, "lead", "F2", "fresh-reader", "unproven", blocker="no run")
+        findings.file_issue(self.led, "lead", "F1", 910)
+        findings.save(self.path, self.led)
+        code, out = self.run_cli("report", "--brief", "--session", "lead", "--epic", "2561")
+        self.assertEqual(code, 0)
+        self.assertIn("filed under epic #2561 (issues #910 to #910)", out)
+        self.assertIn("Owner-held kinds: release, deleting", out)
+        self.assertIn("reading alone is unproven", out)
+        self.assertIn("- F1 filed #910: wrong count", out)
+        self.assertIn("- F2 not filed, unproven: leak", out)
+
 
 class Verdicts(Base):
     def crossed(self, n=1):

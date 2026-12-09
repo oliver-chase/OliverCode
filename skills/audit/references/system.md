@@ -56,4 +56,5 @@ Build a ledger first: one row per finding and per "Simplify" item, each with its
 
 A chunked audit runs its ledger through these commands, none with a model call. Each prints its counts and seconds.
 
+- `python3 $OC/skills/audit/scripts/findings.py LEDGER report --brief --session S --epic N`: prints the verifier's brief that each fresh reader gets with its claim: the repeat rule with the epic's issue range, the owner-held kinds, the reading-only rule and the filed list
 - `python3 $OC/skills/audit/scripts/findings.py LEDGER verdicts --from FILE --claims DIR --session S`: reads `ID | status | P | what I ran | smallest fix` lines, where each ID carries its batch (`B2-R1`), with each claim in `DIR/ID.txt`, and records each verdict from a fresh reader. Run it once per wave, with that wave's verdicts in one FILE, before the next wave starts

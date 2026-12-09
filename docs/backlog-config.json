@@ -44,5 +44,6 @@
       }
     }
   },
-  "closeGateFromIssue": 1291
+  "closeGateFromIssue": 1291,
+  "ownerHeld": ["release", "permission", "spending", "deleting", "public change", "account change", "outside write"]
 }
