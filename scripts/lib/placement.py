@@ -3,7 +3,7 @@
 `olivercode.local.json` names the root (`repoRoot`, default the folder that holds OliverCode),
 the folders to scan for strays (`watchRoots`, default ~/Developer, ~/Desktop and ~/Documents)
 and the checkouts allowed to stay elsewhere (`allowOutside`). Worktrees live in
-`<repoRoot>/_worktrees.noindex`, which holds Spotlight's never-index marker, and backups in `<repoRoot>/_archive`.
+`<repoRoot>/_worktrees.noindex` and backups in `<repoRoot>/_archive`.
 Older worktrees in `<repoRoot>/_worktrees` stay found until maintain moves them.
 
 `health`, `place` and the session-start hook read findings from here, placement_gate.py holds
@@ -24,7 +24,7 @@ from urllib.parse import quote
 
 from lib import gh_budget, open_issues, repo_gates
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
-from lib import failure_log, gitfiles, repo_state
+from lib import gitfiles, repo_state
 
 sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
@@ -34,7 +34,7 @@ SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__py
 STORY_BRANCH = re.compile(r"story/(\d+)")
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 MAX_DEPTH = 3
-WORKTREES, NEVER_INDEX = "_worktrees.noindex", ".metadata_never_index"  # Spotlight skips a folder holding the marker; macOS 27 indexes a .noindex name anyway
+WORKTREES = "_worktrees.noindex"
 LEGACY_WORKTREES = "_worktrees"
 
 
@@ -175,9 +175,6 @@ def belongs_to_other_device(name: str, slug: str | None) -> bool:
 def findings(cfg: Config | None = None) -> list[Finding]:
     """Everything out of place: repos and worktrees outside the root, worktrees outside the worktree folders, backups and broken links."""
     cfg = cfg or config()
-    for folder in (marked := [f for f in [*worktree_folders(cfg), failure_log.home_path()] if f.is_dir() and not (f / NEVER_INDEX).exists()]):
-        (folder / NEVER_INDEX).touch()  # health, place, maintain and the session check all read findings, so each run folder is marked here
-    print(f"added Spotlight's never-index marker to {', '.join(map(str, marked))}", file=sys.stderr) if marked else None
     out: list[Finding] = []
     seen: set[Path] = set()
     for base in cfg.watch:

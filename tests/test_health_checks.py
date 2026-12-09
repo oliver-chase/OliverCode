@@ -18,6 +18,7 @@ from _support import clean_compact_env, gh_auth_answer, git, load_script, scratc
 
 health = load_script("scripts/lib/health_checks.py", "health_checks")
 from lib import backlog_setup, cmd_fleet, cmd_repo, gh_budget, health_chat, health_machine, health_standards, health_topology, run_scope  # noqa: E402
+from lib import placement  # noqa: E402
 from lib.limits import LIMITS_FILE  # noqa: E402
 
 # The install advice is per platform (lib/cli.py PYTHON_FIX): Homebrew on macOS, apt on Linux.
@@ -914,6 +915,23 @@ class TempFolder(HealthBase):
         (self.root / "big").write_bytes(b"x" * 10)
         with mock.patch.object(run_scope, "TEMP_BYTES", 5):
             self.assertEqual((0, 0, 0, 1), quiet(health._check_temp_folder, str(self.root))[0])
+
+
+class Spotlight(HealthBase):
+    def test_a_found_probe_warns_with_the_fix_and_is_removed_either_way(self):
+        for found in (True, False):
+            found_run = lambda cmd, **kw: subprocess.CompletedProcess(
+                cmd, 0, stdout=cmd[-1] if found else "")
+            with self.subTest(found=found), \
+                    mock.patch.object(sys, "platform", "darwin"), \
+                    mock.patch.object(health, "SPOTLIGHT_WAIT", 0), \
+                    mock.patch.object(placement, "config",
+                                      return_value=mock.Mock(worktrees=self.root)), \
+                    mock.patch.object(subprocess, "run", found_run):
+                out = quiet(health._check_temp_folder)[1]
+                self.assertEqual(
+                    ([], found),
+                    (list(self.root.iterdir()), "Search Privacy" in out))
 
 
 class TestMemoryAndVersion(unittest.TestCase):

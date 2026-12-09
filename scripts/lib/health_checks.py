@@ -13,9 +13,10 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
-from lib import failure_log, gitfiles, run_scope
+from lib import failure_log, gitfiles, placement, run_scope
 from lib.local_config import claude_dir as _claude_dir
 from lib.limits import read_limits
 from lib.local_config import OC_ROOT, default_builders, design_file, setting, BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, has_backlog_config, backlog_config
@@ -430,6 +431,9 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
     return 1, 0, 0
 
 
+SPOTLIGHT_WAIT = 30  # seconds a probe file has to appear in Spotlight
+
+
 def _check_temp_folder(*bases: str) -> tuple[int, ...]:
     """The entries and bytes of /tmp, which holds the run folders, and of the user temp folder, one line each with its most common name prefixes.
     Over run_scope's TEMP_ENTRIES or TEMP_BYTES a line warns. `bases` names other folders to read (#1617, #1638)."""
@@ -446,6 +450,21 @@ def _check_temp_folder(*bases: str) -> tuple[int, ...]:
                   "old run folders and old test leftovers, and the other entries are yours to clear")
         else:
             print(f"  [OK] {text}")
+    if not bases and sys.platform == "darwin" and (tree := placement.config().worktrees).is_dir():
+        # Spotlight finding a probe file here means it indexes the run folders and adds load
+        probe, end = tree / f"oc-spotlight-probe-{uuid.uuid4().hex}", time.time() + SPOTLIGHT_WAIT
+        probe.touch()
+        try:
+            ask = ["mdfind", "-onlyin", str(tree), "-name", probe.name]
+            while not (hit := subprocess.run(ask, capture_output=True, text=True).stdout.strip()) \
+                    and time.time() < end:
+                time.sleep(1)
+        finally:
+            probe.unlink(missing_ok=True)
+        if hit:
+            warned += 1
+            print(f"  [WARN] Spotlight indexes {tree}. In System Settings, Spotlight, "
+                  "Search Privacy, add the Developer folder")
     return len(folders) - warned, 0, 0, warned
 
 
