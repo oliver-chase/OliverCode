@@ -80,9 +80,10 @@ def _reuses_pass(wt: Path, log) -> bool:
 
 def link_venv(main: Path, wt: Path) -> bool:
     """Link the main checkout's .venv and node_modules into a new worktree so validation finds the repo's interpreter (#752) and
-    dependencies (#1294). Returns True when it linked either. A repo without a folder, or a worktree that already has one, is left alone."""
+    dependencies (#1294), and the node_modules of each package folder one level down (#2564). Returns True when it linked any. A repo without a folder, or a worktree that already has one, is left alone."""
     linked = False
-    for name in (".venv", "node_modules"):
+    nested = sorted(f"{d.name}/node_modules" for d in wt.iterdir() if (d / "package.json").is_file() and (main / d.name / "node_modules").is_dir()) if wt.is_dir() else []
+    for name in (".venv", "node_modules", *nested):
         source, target = main / name, wt / name
         if not source.is_dir() or target.exists() or target.is_symlink():
             continue
