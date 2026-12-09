@@ -49,19 +49,25 @@ def validation_rows():
     return [row for row in map(json.loads, agent_loop.run_log_lines()) if row.get("check") == "validation"]
 
 
-class Base(unittest.TestCase):
+class Plain(unittest.TestCase):
+    """The landing's patches and paths, with no repository, for decision tests."""
     def setUp(self):
         self.root = temp_dir(self, resolve=True)
         p = mock.patch.dict(os.environ, git_env(OLIVERCODE_HOME=str(self.root / "home")), clear=True); p.start(); self.addCleanup(p.stop)
-        for name in ("origin.git", "seed", "main", "wt"):
-            shutil.copytree(self._template / name, self.root / name, symlinks=True)
         self.main, self.wt = self.root / "main", self.root / "wt"
-        git(self.main, "remote", "set-url", "origin", str(self.root / "origin.git"))
-        git(self.main, "worktree", "repair", str(self.wt))
         p = mock.patch.object(cmd_land, "OC_ROOT", self.main); p.start(); self.addCleanup(p.stop)
         self.body = ""  # the story's body, read over REST: no Files area, so the scope check stays out of these landing tests (#1073)
         p = mock.patch.object(cmd_land, "story_body", side_effect=lambda wt, story: self.body); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(cmd_land, "_story_comment"); self.comment = p.start(); self.addCleanup(p.stop)
+
+
+class Base(Plain):
+    def setUp(self):
+        super().setUp()
+        for name in ("origin.git", "main", "wt"):  # no test reads seed
+            shutil.copytree(self._template / name, self.root / name, symlinks=True)
+        git(self.main, "remote", "set-url", "origin", str(self.root / "origin.git"))
+        git(self.main, "worktree", "repair", str(self.wt))
 
     def land(self):
         return quiet(cmd_land.command_land, [str(self.wt), "9"])
@@ -134,16 +140,6 @@ class TestLandResumes(Base):
             out = self.blocked()
         self.assertIn(f"already running (pid {os.getpid()})", out)
         self.assertIn("land-main-9.log", out)
-
-    def test_only_one_of_several_simultaneous_claims_wins(self):
-        lock = self.root / "race.lock"
-        code = ("import sys; sys.path.insert(0, %r); from pathlib import Path; from lib import cmd_land\n"
-                "with cmd_land._claim(Path(%r)) as held: print(held or 'won', flush=True); sys.stdin.read()" % (str(REPO_ROOT / "scripts"), str(lock)))
-        procs = [subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(6)]
-        results = [p.stdout.readline().strip() for p in procs]  # each claimer holds until its stdin closes
-        for p in procs:
-            p.communicate()
-        self.assertEqual(1, results.count("won"), results)
 
     def test_a_lock_file_no_process_holds_does_not_block_a_land(self):
         logs = self.root / "home" / "land"
@@ -283,14 +279,6 @@ class TestLand(Base):
                 self.assertNotIn(folder, git(wt, "status", "--porcelain").stdout)
                 git(wt, "add", "-A")
                 self.assertNotIn(folder, git(wt, "diff", "--cached", "--name-only").stdout)
-
-    def test_an_existing_node_modules_is_left_alone(self):  # the table test above asserts the link
-        main = self.root / "nmain"
-        (main / "node_modules").mkdir(parents=True)
-        own = self.root / "nwt2"
-        (own / "node_modules").mkdir(parents=True)
-        self.assertFalse(cmd_land.link_venv(main, own))
-        self.assertFalse((own / "node_modules").is_symlink())
 
     def test_a_package_folder_one_level_down_gets_its_node_modules_linked_and_ignored(self):
         main, wt = self.root / "pmain", self._repo_with_gitignore("pwt", "node_modules\n")
@@ -1677,7 +1665,7 @@ class TestSharedSkip(CommitCheck):
 
 
 class TestStoryReads(Base):
-    """The REST read, the comment post and the repo slug run for real here; the landing tests above replace them (#1073)."""
+    """The repo slug, read from origin or the backlog config, runs for real here."""
 
     def test_the_slug_comes_from_the_origin_remote(self):
         git(self.main, "remote", "set-url", "origin", "https://github.com/acme/widgets.git")
@@ -1688,6 +1676,33 @@ class TestStoryReads(Base):
         (self.main / "docs").mkdir(exist_ok=True)
         (self.main / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "acme", "repoName": "gadgets"}))
         self.assertEqual("acme/gadgets", REAL_STORY_SLUG(self.wt))
+
+
+class TestLandDecisions(Plain):
+    """Decisions that read no repository: claims, the venv link, the REST read and the size goal."""
+
+    def test_only_one_of_several_simultaneous_claims_wins(self):
+        lock = self.root / "race.lock"
+        code = ("import sys; sys.path.insert(0, %r); from pathlib import Path\n"
+                "from lib import cmd_land\n"
+                "with cmd_land._claim(Path(%r)) as held: "
+                "print(held or 'won', flush=True); sys.stdin.read()"
+                % (str(REPO_ROOT / "scripts"), str(lock)))
+        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        procs = [subprocess.Popen([sys.executable, "-c", code], **pipes) for _ in range(6)]
+        # each claimer holds until its stdin closes
+        results = [p.stdout.readline().strip() for p in procs]
+        for p in procs:
+            p.communicate()
+        self.assertEqual(1, results.count("won"), results)
+
+    def test_an_existing_node_modules_is_left_alone(self):  # the table test above asserts the link
+        main = self.root / "nmain"
+        (main / "node_modules").mkdir(parents=True)
+        own = self.root / "nwt2"
+        (own / "node_modules").mkdir(parents=True)
+        self.assertFalse(cmd_land.link_venv(main, own))
+        self.assertFalse((own / "node_modules").is_symlink())
 
     def test_the_body_is_read_over_rest_with_a_null_body_read_as_empty(self):
         with mock.patch.object(cmd_land, "_story_slug", return_value="acme/widgets"), \

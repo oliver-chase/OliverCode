@@ -405,6 +405,10 @@ class TestPersonalAddresses(PersonalAddressCases):
         git(self.tmp, "config", "user.email", MINE)
         self.assertAllowed(OLIVERCODE_SCAN_TREE="1")
 
+
+class TestSharedAddressPattern(unittest.TestCase):
+    """A check that reads two files and no repository, so it copies no template."""
+
     def test_the_hooks_share_the_audits_safe_address_pattern(self):
         audit = (REPO_ROOT / "skills/audit/scripts/portability.py").read_text()
         safe = re.search(r'SAFE_EMAIL = re\.compile\(r"([^"]+)"', audit).group(1)
