@@ -196,6 +196,13 @@ class TestOwnerAnswer(HeadsDownCase):
             self.assertEqual(0, answer(item, "Nine\ndollars.")[0])
         self.assertEqual(("done", "Nine dollars."), (cmd_owner.items()[0]["status"], cmd_owner.items()[0]["answer"]))
 
+    def test_a_step_whose_fix_is_a_command_reads_it_as_its_recommendation_unless_it_has_one(self):
+        cmd_owner.add("maintain", "maintain branches: a setting is off. Fix: `git config a b`")
+        cmd_owner.add("s1", "Pick a price. Fix: `later`", extra={"recommend": "Ten."})
+        cmd_owner.add("s1", "Pick a colour")
+        recs = [i.get("recommend") for i in cmd_owner.items()]
+        self.assertEqual(["git config a b", "Ten.", None], recs)
+
     def test_the_run_judges_an_answered_story_between_drains_and_starts_its_repo_again(self):
         def answered(io_):
             answer(ask())

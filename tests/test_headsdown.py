@@ -680,12 +680,14 @@ class TestHeadsDownPhrase(HeadsDownCase):
     def test_a_start_takes_a_time_a_cap_both_or_neither(self):  # #1659
         for said, hours, cap in (([], None, None), (["--hours", "2"], 2, None),
                                  (["--cap", "5"], None, 5.0),
-                                 (["--cap", "5", "--hours", "2"], 2, 5.0)):
+                                 (["--cap", "5", "--hours", "2"], 2, 5.0),
+                                 (["--autonomous"], None, None)):
             cmd_headsdown.record_path().unlink(missing_ok=True)
             io_ = FakeDrains()
             self.assertEqual(0, quiet(cmd_headsdown.main, ["start", *self.repos, *said], io_)[0], said)
             record = cmd_headsdown.read()
-            self.assertEqual((hours and record["start"] + hours * 3600, cap), (record["until"], record["cap"]), said)
+            expect = (hours and record["start"] + hours * 3600, cap, "--autonomous" in said)
+            self.assertEqual(expect, (record["until"], record["cap"], record["autonomous"]), said)
 
     def test_a_wrong_call_prints_the_use_and_starts_nothing(self):
         for argv in (["stop"], ["start", self.repos[0], "--hours", "0"],
@@ -760,6 +762,31 @@ class TestFollow(HeadsDownCase):
         self.assertIn("stopped without ending: its process", self.follow(io_))
         code, out = quiet(cmd_headsdown.main, ["follow", "--after", "0"], io_)  # #2075: an id of 0 is accepted
         self.assertEqual((0, "stopped without ending: its process" in out), (code, True), out)
+
+
+class TestAutonomous(HeadsDownCase):
+    def test_an_autonomous_run_answers_recommended_questions_and_leaves_the_rest_open(self):
+        self.start(FakeDrains(), autonomous=True)
+        question = "Story #8 needs your decision: should it still delete a.txt?"
+        scope = cmd_owner.add("headsdown", question,
+                              extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."})
+        owner = ask(recommend="Allow it once.")
+        bare = cmd_owner.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
+                             extra={"key": "groom:o/a#9", "story": 9})
+        fix = cmd_owner.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
+        cmd_headsdown.answer_own({**cmd_headsdown.read(), "autonomous": False})
+        self.assertEqual([scope["id"], owner["id"], bare["id"], fix["id"]],
+                         [i["id"] for i in cmd_owner.open_items()])  # off unless the flag is given
+        record = cmd_headsdown.read()
+        cmd_headsdown.answer_own(record)
+        open_ids = [i["id"] for i in cmd_owner.open_items()]
+        self.assertEqual([owner["id"], bare["id"]], open_ids)  # owner-only items stay open
+        self.assertEqual([(scope["id"], "Keep it."), (fix["id"], "git config a b")],
+                         [(a["id"], a["answer"]) for a in record["answered"]])
+        boards = {r["slug"]: ([], "") for r in record["repos"]}
+        record["ended"] = record["start"] + 60
+        report = cmd_status.build_report(record, None, boards, [], [])
+        self.assertIn("- Answered itself: " + question + " Recommendation given: Keep it.", report)
 
 
 if __name__ == "__main__":

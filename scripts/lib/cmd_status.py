@@ -930,7 +930,9 @@ def _record_lines(repo: dict) -> list[str]:
 
 
 def _did_lines(record: dict, facts: dict) -> list[str]:
-    lines = []
+    # the questions the run answered with their recommendations
+    lines = [f"- Answered itself: {_sentence(_safe(a['step']))} Recommendation given: "
+             f"{_sentence(_safe(a['answer']))}" for a in record.get("answered", [])]
     for repo in record["repos"]:
         found = facts.get(repo["slug"])
         lines += ["", f"### {repo['slug']}"]

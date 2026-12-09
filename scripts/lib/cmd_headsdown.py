@@ -18,15 +18,18 @@ After that, `main` backs up and clears the worktrees the run left (`command_clea
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
 (`held_seconds` is None).
-A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`, `--goal`, any or none, then `follow` in the
-background, which prints nothing until the run queues a question for the owner or ends. With no argument the module is the run's own process.
-`cap DOLLARS` raises the cap of the run in progress.
+A chat the owner says heads down in calls this module: `start REPO...`, with `--hours`, `--cap`,
+`--goal`, `--autonomous`, any or none, then `follow` in the background, which prints nothing until
+the run queues a question for the owner or ends. With no argument the module is the run's own
+process. `cap DOLLARS` raises the cap of the run in progress. With `--autonomous` the run answers
+each open owner item that has a recommendation with it, unless the item is owner-only.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +43,9 @@ from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
 CAP = 100.0  # US dollars at API prices, a plain drain's cap; a heads down run has none unless named
+# a settle question names its owner category in brackets
+OWNER_ONLY = re.compile(r"\((%s)\)" % "|".join(
+    map(re.escape, re.split(r", | or ", settle_stopped.OWNER_CATEGORIES))))
 CHECK_SECONDS = 15  # between two looks at the drains and the spend, which is read at least every minute
 RETRY_SECONDS = 3600  # between two tries after a usage limit that named no usable reset (#1681)
 MOST_TRIES = 6  # such tries before the run gives the limit up
@@ -239,7 +245,7 @@ class Io:
 
 
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
-          goal: str = "", io=None) -> int:
+          goal: str = "", io=None, autonomous: bool = False) -> int:
     """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. A start while a run is in progress is refused and names it.
     An accepted start closes the open unmet-goal lines of earlier runs."""
     io = io or Io()
@@ -258,6 +264,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)
         record = {"beat": now, "start": now, "until": until, "ended": None, "why": "", "goal": goal,
+                  "autonomous": autonomous,
                   "cap": cap, "spent": 0.0, "partial": False, "cap_reached": False, "limit": None, "waits": [], "repos": list(scope.values())}
         log = failure_log.home() / "logs"
         log.mkdir(mode=0o700, exist_ok=True)
@@ -272,8 +279,9 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             cmd_owner.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     held = f"a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE})" if cap else "no spending cap"
+    own = " It answers open items with their recommendations." if autonomous else ""
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
-          f"Log: {out.name}. {sleep}")
+          f"Log: {out.name}. {sleep}{own}")
     return 0
 
 
@@ -330,8 +338,10 @@ def read_spend(record: dict, counted: set) -> None:
 
 def check_end(io, record: dict, counted: set) -> None:
     """Read the spend, then note why the run is ending once the cap, a stop or the time is met. The first of them stays the reason, and `cap_reached` records
-    the cap whenever it is reached. At the cap each drain's end time is set to now."""
+    the cap whenever it is reached. At the cap each drain's end time is set to now. Each look
+    also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
     adopt_cap(record)
+    answer_own(record)
     read_spend(record, counted)
     if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:
         record["cap_reached"] = True
@@ -549,6 +559,25 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
             repo.setdefault("relaunched", []).extend(again)
 
 
+def answerable(record: dict, item: dict) -> bool:
+    """True when an autonomous run answers this open owner item with its recommendation.
+    It is not so when the item is owner-only or its recommendation holds a secret."""
+    return bool(record.get("autonomous") and item.get("recommend")
+                and not OWNER_ONLY.search(str(item.get("step", "")))
+                and not cmd_owner.holds_secret(item["recommend"]))
+
+
+def answer_own(record: dict) -> None:
+    """Close each open item `answerable` names with its recommendation, through the owner queue."""
+    for item in cmd_owner.open_items():
+        if answerable(record, item):
+            cmd_owner.close(item["id"], "answered by its recommendation: an autonomous run",
+                            answer=item["recommend"])
+            record.setdefault("answered", []).append(
+                {"id": item["id"], "step": item["step"], "answer": item["recommend"]})
+            print(f"Answered question #{item['id']} with its recommendation: {item['recommend']}")
+
+
 def run(io=None) -> int:
     """The run's own process: look at each repo until every one is done, then record the end."""
     io = io or Io()
@@ -637,7 +666,9 @@ def follow(after: int = 0, io=None) -> int:
     while True:
         record = reap(io.now(), io)
         over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
-        new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after and cmd_status._epoch(i["created"]) >= int(start)]
+        new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after
+               and cmd_status._epoch(i["created"]) >= int(start)
+               and not answerable(record, i)]  # the run answers these itself
         if new or over:
             break
         io.sleep(CHECK_SECONDS)
@@ -667,6 +698,9 @@ def main(argv: list[str], io=None) -> int:
     if argv[:1] == ["cap"] and len(argv) == 2 and argv[1].replace(".", "", 1).isdigit():
         if 0 < (amount := float(argv[1])) <= cmd_drain.MOST:
             return cap_change(amount, io=io)
+    # a switch takes no value, so it is set aside before the values are read
+    autonomous = argv[0] == "start" and "--autonomous" in argv
+    argv = [a for a in argv if not (autonomous and a == "--autonomous")]
     takes = {"start": {"--hours", "--cap", "--goal"}, "follow": {"--after"}}
     if parsed := argv[0] in takes and cli.flags(argv[1:], takes[argv[0]]):
         values, repos = parsed
@@ -677,11 +711,11 @@ def main(argv: list[str], io=None) -> int:
         if all((0 <= number <= cmd_drain.MOST) if name == "after" else (0 < number <= cmd_drain.MOST) for name, number in numbers.items()):  # also refuses nan; an id may be 0
             if argv[0] == "start":
                 return start(repos, numbers.get("hours"), numbers.get("cap"),
-                             values.get("--goal", ""), io=io)
+                             values.get("--goal", ""), io=io, autonomous=autonomous)
             if not repos:
                 return follow(int(numbers.get("after", 0)), io)
     print('Usage: python3 -m lib.cmd_headsdown start REPO... [--hours H] [--cap DOLLARS]'
-          ' [--goal "TEXT"] | follow [--after ID] | cap DOLLARS')
+          ' [--goal "TEXT"] [--autonomous] | follow [--after ID] | cap DOLLARS')
     return 2
 
 

@@ -62,12 +62,21 @@ def _append(item: dict) -> None:
         fh.write(json.dumps(item) + "\n")
 
 
+_FIX = re.compile(r"Fix: `?([^`]+?)`?\.?\s*$")  # the command a step's trailing `Fix:` names
+
+
 def items() -> list[dict]:
-    """The latest line per id, in id order. A done line keeps the step, command and error of the line it closes."""
+    """The latest line per id, in id order. A done line keeps the step, command and error of the
+    line it closes. A step with no recommendation takes the command its `Fix:` names as its
+    recommendation, so the owner and an autonomous run read the same fix."""
     latest: dict[int, dict] = {}
     for line in _lines():
         latest[line["id"]] = {**latest.get(line["id"], {}), **line}
-    return [latest[i] for i in sorted(latest)]
+    out = [latest[i] for i in sorted(latest)]
+    for item in out:
+        if not item.get("recommend") and (fix := _FIX.search(str(item.get("step", "")))):
+            item["recommend"] = fix.group(1)
+    return out
 
 
 # A password, key, token or one-time code written into a field, or a card number, which no agent ever types or stores (#635). The
