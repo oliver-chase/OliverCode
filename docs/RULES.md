@@ -55,6 +55,31 @@ The owner works in one thread. `olivercode drain REPO` builds each story in one 
 
 A step only the owner can take (a sign-up, a payment, a key, a one-time code) is prepared to its final screen: the agent opens the page in the signed-in browser, fills every field that is not a secret or payment detail, stops where only the secret and submit remain and queues it with `olivercode owner add --tab URL --after TEXT`. When the owner says it is done, `olivercode owner done ID` prints the check to run and the work that waited on it. Agents never type a password, card number or code.
 
+## History rewrite
+
+A rewrite changes the hash of every commit it moves, so it strands whatever names the old hashes. Only the owner runs one, and the owner approves each force-push. Keep the steps in this order, and log the old and new head of each ref on the rewrite's story.
+
+Before the rewrite:
+
+1. Start no drain (`olivercode drain REPO`) on the repo until step 9 is done. A story whose builder entry names a commit on the branch being rewritten gets its close checked in step 8.
+2. Land or discard each open `story/N` branch (`git worktree list` shows them). A branch holding commits the rewritten branch lacks would bring the old history back.
+3. Record each branch's head and tree: `git rev-parse main` and `git rev-parse main^{tree}`.
+4. Rewrite in a clone so the main checkout that every session shares stays unchanged, and run the repo's validation on the rewritten tree.
+
+The rewrite:
+
+5. Check the tree. The rewritten head's tree must equal the tree from step 3. An author-only rewrite keeps the tree, so a passing `olivercode validated check NEW_SHA` still holds. A rewrite that changes file content needs a new passing validation first.
+6. Push each rewritten ref with a lease on its old head, one ref at a time: `ALLOW_FORCE_PUSH=1 git push --force-with-lease=main:OLD_SHA origin main`. The pre-push Gate 1 refuses the push without `ALLOW_FORCE_PUSH=1`, and the permission policy asks the owner before any lease push.
+7. Check the remote: `git ls-remote origin main` must print NEW_SHA, and its tree must equal step 3's tree.
+
+A GitHub ruleset on the default branch can refuse step 6. Rulesets are a GitHub setting that no OliverCode code creates or reads. Only the owner's account can change one, so the owner switches the rule off for the push and back on after it, and the rewrite's story records both times. A builder never changes a ruleset.
+
+After the rewrite:
+
+8. Close checks read the builder entries. `complete_story.py` refuses a story whose builder entry names a commit that is not on origin's default branch, with "is not on main; push it first". A story still open after a rewrite gets its new hash logged: `python3 scripts/log_action.py --config CONFIG --story N --role builder --agent-from-commit --commit NEW_SHA --files COUNT --result "..."`. The old entry keeps its old hash, and `log_action.py` cannot replace it, so the owner edits that entry's Commit line on GitHub, or the story waits. An epic whose builder entries name old hashes is checked the same way when it closes.
+9. Each computer that holds a clone runs `git fetch origin`, then `git reset --mixed origin/main` on its main, after `git status` shows no uncommitted change. `--mixed` keeps the files, which match the new tree from step 5. A main checkout is shared by every session, and `reset_guard.py` refuses `--hard` in one, so `--mixed` is the form to use there. Each open worktree gets the same fetch and reset once step 2 is done.
+10. Commit hashes in old comments and in each close comment's `Live:` line go stale. They stay as written, and the rewrite's story maps each old hash to its new one so a reader can follow it.
+
 ## Project structure
 
 These rules apply to every repo under `<fleet-root>/*` (`docs/CONTRACT.md`). Every repo has `README.md`, `CLAUDE.md` (the only agent-rules file), `docs/repo-structure-contract.md` and a `docs/backlog-config.json` that names its one GitHub Project, which `skills/backlog/SKILL.md` governs. Every commit message carries a story reference such as `(#53)`. Every behavior change updates or adds tests, and every story has at least one negative-path assertion.
