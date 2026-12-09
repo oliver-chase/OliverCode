@@ -128,15 +128,15 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
     cwd = Path(data.get("cwd") or ".")
     found: list[tuple[str, str]] = []
     if command:
-        if "commit" in command:
-            _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
-        if "git" in command and not any(k == "deny" for k, _ in found):
+        # No raw-text prefilter here: each guard below parses the shell line itself, so a verb
+        # split by quoting still reaches it.
+        _deny(found, "commit_guard", cwd, commit_guard.reason, command, cwd)
+        if not any(k == "deny" for k, _ in found):
             _deny(found, "archived_guard", cwd, archived_guard.reason, command, cwd)
         transcript = str(data.get("transcript_path") or "")  # a scratch-named file the owner's latest message names is a deliverable
         _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd,
               lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
-        if "reset" in command:
-            _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
+        _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
     _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)

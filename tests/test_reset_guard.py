@@ -38,7 +38,10 @@ class TestResetGuard(unittest.TestCase):
         self.assertIn("uncommitted", reset_guard.reason("echo x && git reset --hard HEAD", self.wt))
 
     def test_keywords_and_shortened_flags_are_read(self):
-        for command in ("git reset --har", "if true; then git reset --hard; fi", "! git reset --hard", "for f in a; do git reset --hard; done"):
+        # A verb split by quoting (git "re""set" --hard) still reaches the guard.
+        commands = ("git reset --har", "if true; then git reset --hard; fi", "! git reset --hard",
+                    "for f in a; do git reset --hard; done", 'git "re""set" --hard')
+        for command in commands:
             self.assertIn("main checkout", reset_guard.reason(command, self.main), command)
 
     def test_other_resets_and_other_commands_are_allowed(self):

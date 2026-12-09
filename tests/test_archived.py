@@ -156,9 +156,11 @@ class TestTheGuard(FakeGh):
         return archived_guard.reason(command, Path(cwd or self.tmp))
 
     def test_commit_and_push_are_denied_in_an_archived_or_deleted_checkout(self):
+        # A verb split by quoting (git "com""mit" -m x) still reaches the guard.
         for command in (f"git -C {self.old} commit -m x", f"git -C {self.old} push origin main",
                         f"cd {self.old} && git add -A && git commit -m x", f"cd {self.old} && git push",
-                        f"bash -c 'cd {self.old} && git push'"):
+                        f"bash -c 'cd {self.old} && git push'",
+                        f'git -C {self.old} "com""mit" -m x'):
             why = self.deny(command)
             self.assertIn("old-app is archived on GitHub", why, command)
             self.assertIn("Do not commit, push or change anything", why)

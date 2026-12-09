@@ -20,8 +20,8 @@ from lib import repo_gates, repo_state  # noqa: E402
 
 
 def reason(command: str, cwd: Path) -> str:
-    if "git" not in command or not ("commit" in command or "push" in command):
-        return ""
+    # No raw-text prefilter here: _commits parses the shell line itself, so a verb split by
+    # quoting still reaches it.
     for where, _keys, _env, _args in commit_guard._commits(command, cwd, verbs=("commit", "push")):
         root = repo_gates.repo_root(where)
         state = repo_state.archived(root) if root else None
