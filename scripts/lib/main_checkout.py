@@ -9,7 +9,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from lib import update_state
+from lib import agent_loop, update_state
 from lib.local_config import OC_ROOT, private_repos
 from lib import gitfiles
 
@@ -91,12 +91,13 @@ def stale_refusal(root: Path) -> str:
     from lib import maintain
     if (root / ".git").is_file():  # a story worktree sits off main by design and is never the installed checkout
         return ""
-    behind, state = maintain.main_checkout_lag(root)
+    branch = agent_loop.default_branch(root)  # the install's own branch: staging for an engineBranch owner (#2599)
+    behind, state = maintain.main_checkout_lag(root, branch=branch)
     if not behind or state in ("clean", "unknown", "diverged"):
         return ""
-    head = f"{root.name} trails origin/main by {behind} commit(s) and is {state}, so it cannot fast-forward and the merged fixes are not live. "
+    head = f"{root.name} trails origin/{branch} by {behind} commit(s) and is {state}, so it cannot fast-forward and the merged fixes are not live. "
     if state == "off main":
-        return head + f"Run `git -C {root} checkout main`, then `olivercode update`"
+        return head + f"Run `git -C {root} checkout {branch}`, then `olivercode update`"
     return head + "Commit the edits to a branch or discard them, then run `olivercode update`"
 
 

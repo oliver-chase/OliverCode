@@ -98,6 +98,17 @@ class TestMainCheckout(Base):
         self.assertIn("olivercode update", line)
         self.assertEqual([line], main_checkout.drift(work))
 
+    def test_a_checkout_on_its_engine_branch_is_judged_against_that_branch(self):
+        work = self.repo()
+        git(work, "push", "-q", "origin", "main:staging")
+        git(work, "checkout", "-q", "-B", "staging", "origin/staging")
+        self._origin_moves_on(work)  # main moves on, staging does not
+        with mock.patch("lib.main_checkout.agent_loop.default_branch", return_value="staging"):
+            self.assertEqual("", main_checkout.stale_refusal(work))
+            git(work, "checkout", "-q", "-b", "side")
+            line = main_checkout.stale_refusal(work)
+        self.assertEqual("", line)  # side is level with staging, so nothing trails it
+
     def test_a_checkout_off_main_behind_origin_names_the_checkout_command(self):
         work = self.repo()
         self._origin_moves_on(work)
