@@ -81,7 +81,9 @@ with open(path + ".lock", "w") as lock:
             out = "\\n".join(json.dumps(c["body"]) for c in comments)
         else:
             out = json.dumps([comments] if slurp else comments)
-    json.dump(state, open(path, "w"))
+    with open(path + ".tmp", "w") as tmp:  # written whole, then renamed over the state file, so a reader never sees it half-written
+        json.dump(state, tmp)
+    os.replace(path + ".tmp", path)
 if out is None:
     sys.exit("fake gh: no answer for " + " ".join(args))
 print(out)
@@ -168,11 +170,8 @@ class World:
 
     def settled(self) -> bool:
         """The verdict is in: the story is closed, or a landing ended with a result other than pushed."""
-        try:
-            if self.closed():
-                return True
-        except ValueError:
-            return False  # the fake gh is mid-write, and the next look reads it whole
+        if self.closed():
+            return True
         return any(line.startswith("RESULT ") and not line.startswith("RESULT pushed") for log in self.home.glob("land/land-*.log") for line in log.read_text().splitlines())
 
     def run(self, mode: str) -> tuple[float, str]:
