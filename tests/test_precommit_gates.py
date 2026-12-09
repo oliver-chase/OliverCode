@@ -516,13 +516,20 @@ class TestTreeScan(GateHarness):
         self.stage("a.txt", "a\n")
         git(self.tmp, "commit", "-q", "--no-verify", "-m", "a")
         base = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
-        git(self.tmp, "update-ref", "refs/remotes/origin/HEAD", base)
+        git(self.tmp, "update-ref", "refs/remotes/origin/main", base)
         git(self.tmp, "checkout", "-q", "-b", "story/1")
         self.assertEqual(validated.scan_base(self.tmp), "")  # no pass on record for the base
         validated.record(self.tmp, git(self.tmp, "rev-parse", f"{base}^{{tree}}").stdout.strip())
         self.assertEqual(validated.scan_base(self.tmp), base)
         git(self.tmp, "checkout", "-q", "-b", "other")
         self.assertEqual(validated.scan_base(self.tmp), "")  # outside a landing
+        git(self.tmp, "checkout", "-q", "story/1")
+        git(self.tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "b")
+        git(self.tmp, "update-ref", "refs/remotes/origin/staging", base)
+        head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+        git(self.tmp, "update-ref", "refs/remotes/origin/main", head)
+        with mock.patch("lib.agent_loop.default_branch", return_value="staging"):
+            self.assertEqual(validated.scan_base(self.tmp), base)  # the engine branch, not main
 
 
 OWNER = "zorbian" + "quill"  # a made-up author, joined at runtime

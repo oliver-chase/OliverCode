@@ -102,10 +102,12 @@ def check(root: Path, sha: str) -> int:
 
 
 def scan_base(root: Path) -> str:
-    """The merge base of a story branch and origin's default branch when its tree has a recent passing record, else ''."""
+    """The merge base of a story branch and its start branch if that tree passed, else ''."""
+    from lib import agent_loop  # shortcut: late, agent_loop imports this; fix on split
     if not gitfiles.out(root, "branch", "--show-current").strip().startswith("story/"):
         return ""
-    base = gitfiles.out(root, "merge-base", "HEAD", "refs/remotes/origin/HEAD").strip()
+    start = agent_loop.default_branch(root)
+    base = gitfiles.out(root, "merge-base", "HEAD", f"refs/remotes/origin/{start}").strip()
     tree = gitfiles.out(root, "rev-parse", f"{base}^{{tree}}").strip() if base else ""
     return base if tree and is_validated(tree) else ""
 
