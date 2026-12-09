@@ -81,6 +81,19 @@ run_smoke_tests() {
   echo "=== validate: smoke tests passed ==="
 }
 
+print_help() {
+  echo "Usage: bash scripts/validate.sh [OPTIONS]"
+  echo ""
+  echo "Options:"
+  echo "  (no args)              Run all gates, checks and tests in parallel"
+  echo "                         OLIVERCODE_VALIDATE_TIMEOUT, GATES (default: cores-load, ≥1),"
+  echo "                         JOBS control parallelism"
+  echo "  --tree                 Same as no args (gates scan entire tree)"
+  echo "  --gate NAME            Run one gate alone: ${GATES[*]}"
+  echo "  --check-repo <dir>     Run the bloat and code quality checks on another checkout"
+  echo "  --help                 Show this help"
+}
+
 # The gates that share no state, in the order their output is replayed. Each is `bash validate.sh --gate NAME`.
 GATES=(precommit bloat quality refs docs limits smoke)
 
@@ -113,20 +126,7 @@ main() {
 
   case "$mode" in
     --help|-h)
-      echo "Usage: bash scripts/validate.sh [OPTIONS]"
-      echo ""
-      echo "Options:"
-      echo "  (no args)              Run pre-commit gates, reference integrity, bloat,"
-      echo "                         code quality, the docs and size limit checks, smoke tests (tests/ and the"
-      echo "                         skills' own script tests, if present), in"
-      echo "                         parallel, printing each gate as it starts and finishes"
-      echo "                         OLIVERCODE_VALIDATE_TIMEOUT (seconds) is the run's budget and"
-      echo "                         OLIVERCODE_VALIDATE_GATES caps the gates at once (default: cores);"
-      echo "                         OLIVERCODE_VALIDATE_JOBS sets the smoke test parallelism"
-      echo "  --tree                 Same as no args (the pre-commit gates always scan every tracked file)"
-      echo "  --gate NAME            Run one gate alone: ${GATES[*]}"
-      echo "  --check-repo <dir>     Run the bloat and code quality checks on another checkout"
-      echo "  --help                 Show this help"
+      print_help
       ;;
     --gate)
       run_gate "${2:-}"
