@@ -1,6 +1,6 @@
 # The cut pass
 
-Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with or without OliverCode's backlog. It reports and files; it removes nothing unless the owner says "audit and fix". It loads `lenses.md` lens 5 for test necessity and the protections rule. A cut never removes a feature that has evidence of use. It runs beside the sweep and the leftovers check, which find dead code, old versions and unused parts.
+Runs on "do a cut", "what can we cut" or "audit for cuts", in any git repo, with or without OliverCode's backlog. It reports and files; it removes nothing unless the owner says "audit and fix". It loads `lenses.md` lens 5 for test necessity and the protections rule. A cut never removes a feature that has evidence of use. It runs beside the sweep and the leftovers check, which find dead code, old versions and unused parts. Files a story changes already meet the lean code baseline (see `docs/RULES.md` Lean code baseline), so the cut pass finds remaining breaches in files no open story touches.
 
 1. **Start size.** Run `olivercode limits check --root DIR` and count the tests. Open the report with both numbers.
 2. **Four usage checks.** Count the evidence a person can check, never a guess.

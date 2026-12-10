@@ -22,6 +22,8 @@ A generated report or cache is ignored and never tracked. Downstream repos inher
 
 One lean code baseline, in `docs/LIMITS.json`, measures every repo the audit reads: comments and docstrings at 3 lines in 100, no story or issue number in code, lines at 100 characters, functions at 40 lines, files at 400 lines, no more test lines than code lines, and no markdown document over 10 KB. `python3 $OC/skills/audit/scripts/cut_measure.py --style REPO` prints one row per measure with its figure, its limit and the files that break it. A repo built before the baseline has its breaches filed as rewrite stories of one or two files each, sized XS or S, whose scenarios require every existing test to keep passing and every used feature to stay (`skills/audit/references/cut.md`).
 
+Every file a story changes must meet the lean code baseline where the change touches it. When a file grows beyond any limit while being changed, the story shrinks it in the same commit, keeping every test passing and every used feature. A file built to the baseline needs no later trimming: the baseline is enforced as each story changes the file.
+
 ## Execution
 
 Every non-trivial change in every repo follows this sequence without being asked. A typo fix needs no spec.
