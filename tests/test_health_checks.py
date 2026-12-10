@@ -1116,12 +1116,36 @@ class GitIdentity(HealthBase):
 
     def test_the_identity_is_set(self):
         config = self.git_config("Alice", "alice@example.com")
+        mock_result = mock.MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "alice\n"
         with mock.patch.object(health.gitfiles, "out", side_effect=config), \
-                mock.patch.object(subprocess, "run") as mock_run:
+                mock.patch.object(subprocess, "run", return_value=mock_result) as mock_run:
             result, out = quiet(health._check_git_identity)
         self.assertEqual((0, 0, 0), result)
         self.assertNotIn("[INFO]", out)
-        mock_run.assert_not_called()
+        mock_run.assert_called_once()
+
+    def test_git_name_mismatch_with_github_account(self):
+        config = self.git_config("Alice", "alice@example.com")
+        mock_result = mock.MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "bob\n"
+        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
+                mock.patch.object(subprocess, "run", return_value=mock_result):
+            result, out = quiet(health._check_git_identity)
+        self.assertEqual((0, 0, 0), result)
+        self.assertIn("[INFO]", out)
+        self.assertIn("git user.name is 'Alice'", out)
+        self.assertIn("signed-in GitHub account is 'bob'", out)
+
+    def test_gh_command_fails(self):
+        config = self.git_config("Alice", "alice@example.com")
+        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
+                mock.patch.object(subprocess, "run", side_effect=FileNotFoundError()):
+            result, out = quiet(health._check_git_identity)
+        self.assertEqual((0, 0, 0), result)
+        self.assertNotIn("[INFO]", out)
 
 
 class ErrorEpic(HealthBase):

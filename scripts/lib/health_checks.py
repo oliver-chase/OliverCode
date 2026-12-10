@@ -513,7 +513,7 @@ def _check_temp_folder(*bases: str) -> tuple[int, ...]:
 
 
 def _check_git_identity() -> tuple[int, int, int]:
-    """The git user.name and user.email must be set, else commits fall back to the OS account name.
+    """The git user.name and user.email must be set, and the name should match GitHub.
 
     Reads only the OliverCode checkout's identity, not each managed repo's local user.name.
     shortcut: OliverCode identity only, upgrade to check managed repos if needed.
@@ -524,4 +524,25 @@ def _check_git_identity() -> tuple[int, int, int]:
     if not git_name or not git_email:
         print("  [INFO] commits will fall back to the operating-system account name; "
               "set both git config user.name and user.email")
+        return 0, 0, 0
+
+    github_login = None
+    try:
+        result = subprocess.run(
+            ["gh", "api", "user", "--jq", ".login"],
+            capture_output=True, text=True, timeout=5)
+        if result.returncode == 0:
+            github_login = result.stdout.strip()
+    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+        pass
+
+    if github_login is None:
+        return 0, 0, 0
+
+    if git_name.lower() != github_login.lower():
+        msg = (f"  [INFO] git user.name is '{git_name}' but the signed-in GitHub "
+               f"account is '{github_login}'; set git config user.name to match")
+        print(msg)
+        return 0, 0, 0
+
     return 0, 0, 0
