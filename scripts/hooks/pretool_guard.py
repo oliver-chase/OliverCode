@@ -35,7 +35,9 @@ from lib import failure_log, local_config, main_checkout, policy  # noqa: E402
 # silent for longer.
 HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
-SUITE = re.compile(r"\bunittest\s+discover\b|(?:^|[\s/])validate\.sh\b")
+# validate.sh run as a command: first, after ; & | or (, or as a shell's script; naming it is fine
+SUITE = re.compile(r"\bunittest\s+discover\b"
+                   r"|(?:^|[;&|(]\s*|\b(?:ba|z)?sh\s+)(?:\w+=\S*\s+)*(?:\S*/)?validate\.sh\b")
 # test files a builder's smoke_runner call may name; more is the suite by another name
 SMOKE_MAX = 12
 

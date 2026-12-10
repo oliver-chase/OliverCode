@@ -154,7 +154,9 @@ class TestAgentDefaultModel(unittest.TestCase):
         many = smoke + " ".join(f"tests/test_{n}.py" for n in range(13))
         few = smoke + "tests/test_drain.py tests/test_land.py"
         cases = [("python3 -m unittest discover -s tests", True),
-                 ("bash scripts/validate.sh", True),
+                 ("bash scripts/validate.sh", True), ("./scripts/validate.sh", True),
+                 ("cd x && scripts/validate.sh", True), ("A=1 scripts/validate.sh", True),
+                 ("git add scripts/validate.sh", False), ("grep -n q scripts/validate.sh", False),
                  (many, True), (few, False), ("git status", False)]
         headless = {failure_log.HEADLESS_ENV: "1"}
         for command, refused in cases:
