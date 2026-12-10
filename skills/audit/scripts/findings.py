@@ -551,13 +551,24 @@ def _summary(label, n, filed, grouped, dry_run, t0, unit="findings"):
     print(f"{label}: {n} {verb}, {grouped} {unit}, {time.perf_counter() - t0:.2f}s")
 
 
+def _extract_files_from_text(text):
+    """Extract file paths from text that look like filenames with known extensions."""
+    exts = "py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|sh|bash|rb|go|rs|java|cpp|c|h|hpp"
+    pattern = rf'[a-zA-Z_][\w\-./]*\.(?:{exts})'
+    return set(re.findall(pattern, text))
+
+
 def _check(led, config, repo, text, cur, files, title, target, lens=None):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises."""
-    new = [f for f in files if not (Path(led["target"]) / f).exists()]
-    text.write_text(body(target, cur, files, new=new, lens=lens), encoding="utf-8")
+    fix_files = set()
+    for f in cur:
+        fix_files.update(_extract_files_from_text(f["fix"]))
+    all_files = list(dict.fromkeys(files + sorted(fix_files - set(files))))
+    new = [f for f in all_files if not (Path(led["target"]) / f).exists()]
+    text.write_text(body(target, cur, all_files, new=new, lens=lens), encoding="utf-8")
     near = _near(text, title, led["target"])
     if near:
-        text.write_text(body(target, cur, files, near, new, lens=lens), encoding="utf-8")
+        text.write_text(body(target, cur, all_files, near, new, lens=lens), encoding="utf-8")
     _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text),
            "--title", title, "--new"], f"{title}: story format", led["target"])
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text),

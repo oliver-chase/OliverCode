@@ -482,6 +482,30 @@ class Pipeline(Base):
         self.assertIn("Creates: scripts/new.py", new)
         self.assertIn("Blocked by: none.", new)
 
+    def test_a_fix_names_a_new_file_in_text_that_does_not_exist(self):
+        (self.target / "skills").mkdir()
+        (self.target / "skills" / "a.md").write_text("# a\n")
+        fix = "Move code to scripts/lib/new_part.py"
+        findings.add(self.led, "skills",
+                     item(where="skills/a.md:1", fix=fix, defect="move to new file"))
+        for c in self.led["chunks"]:
+            findings.done(self.led, c)
+        findings.cross(self.led, "lead")
+        for f in self.led["findings"]:
+            confirm(self.led, f["id"])
+        findings.save(self.path, self.led)
+        checks, posted, guards = [], [], []
+        run_fn = story_check_run(checks, posted, guards, {}, fake_run([]))
+        with mock.patch.object(findings, "run", run_fn):
+            code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        story = next(b for b in posted if "Files area:" in b)
+        self.assertIn("Files area: skills/a.md, scripts/lib/new_part.py",
+                      story)
+        self.assertIn("Creates: scripts/lib/new_part.py", story)
+        self.assertIn("Fit: no existing file fits scripts/lib/new_part.py, "
+                      "so the fix adds that file.", story)
+
     def filed_report_prose(self):
         """Two findings filed as issues 900 and 901 and saved; returns the report's prose."""
         self.judged("skills/a.md:1", "scripts/b.py:2")
