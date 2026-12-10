@@ -475,7 +475,8 @@ def _check_state_folder(home: Path | None = None, limits: dict | None = None, hi
     return 1, 0, 0
 
 
-SPOTLIGHT_WAIT = 30  # seconds a probe file has to appear in Spotlight
+# shortcut: 3 s may miss a slow index, upgrade to an mdutil check if clean runs are wrong
+SPOTLIGHT_WAIT = 3  # seconds a probe file has to appear in Spotlight
 
 
 def _check_temp_folder(*bases: str) -> tuple[int, ...]:
