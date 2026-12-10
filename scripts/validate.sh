@@ -73,7 +73,6 @@ run_code_quality() {
 
 run_smoke_tests() {
   # Skipped when tests/ does not exist. Tests build their own fixtures, so they pass identically everywhere.
-  # Python-only: smoke tests run through scripts/lib/smoke_runner.py, so no node --test block is kept.
   [[ -d "${REPO_ROOT}/tests" ]] || return 0
   echo "=== validate: running smoke tests ==="
   # Each test module runs in its own process, several at a time (scripts/lib/smoke_runner.py), with failures replayed in full.
