@@ -359,20 +359,23 @@ def _size_pri(cur):
 
 
 def body(epic, cur, files, near=(), new=()):
-    """The story body. `near` holds the open stories that share a file with it, which it names and is blocked by; `new` the files it creates."""
+    """The story body. `near` names the open stories sharing a file, as Related, not blockers.
+    `new` names the files it creates."""
     pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
                    f"    When the builder applies the fix\n    Then {_clean(f['fix'])}\n\n" for f in cur)
     nums = ", ".join(f"#{n}" for n in near)
-    checked = (f"the open-story check at filing names {nums} on the same files, so this story is blocked by them" if near
-               else "the open-story check at filing finds none that covers it")
+    checked = (f"the open-story check at filing names {nums} on the same files, as related"
+               if near else "the open-story check at filing finds none that covers it")
+    related = f"Related: {nums} (Files area overlaps)\n" if near else ""
     fit = (f"Fit: no existing file fits {', '.join(new)}, so the fix adds {'that file' if len(new) == 1 else 'those files'}." if new
            else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
     creates = f"Creates: {', '.join(new)}\n" if new else ""
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
-            f"Epic: #{epic}\nBlocked by: {nums + '.' if near else 'none.'}\nPriority: {pri}. Size: {size}. Work type: Story.\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\n{related}"
+            f"Priority: {pri}. Size: {size}. Work type: Story.\n\n"
             f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
             f"{checked}. second opinion skipped: the verifier's run is the second reading.\n\n"
             f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
@@ -400,7 +403,7 @@ def _gate(cmd, what, cwd):
 
 def _near(text, title, cwd):
     """The open stories that share a file with a body, read from the format check's `MISSING Open story #N` lines, so the body
-    can name and block on them. A check that cannot run gives none here, and the gate after it reports why."""
+    can name them as related. A check that cannot run gives none; the gate after it says why."""
     try:
         out = run([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"], cwd=cwd).stdout
     except OSError:

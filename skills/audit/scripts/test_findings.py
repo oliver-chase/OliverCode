@@ -359,7 +359,7 @@ class Pipeline(Base):
         self.assertIn("not linked to #1", out)
         self.assertNotIn("board refused", out)
 
-    def test_a_finding_on_an_open_stories_file_blocks_on_it_and_a_new_file_is_created(self):
+    def test_a_finding_on_an_open_stories_file_relates_to_it_and_a_new_file_is_created(self):
         (self.target / "skills").mkdir()
         (self.target / "skills" / "a.md").write_text("# a\n")
         self.judged("skills/a.md:1", "scripts/new.py:2")
@@ -383,7 +383,8 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))  # the first check named the overlap
         skill = next(b for b in posted if "Files area: skills/a.md" in b)
-        self.assertIn("Blocked by: #77.", skill)
+        self.assertIn("Blocked by: none.", skill)
+        self.assertIn("Related: #77 (Files area overlaps)", skill)
         self.assertIn("the open-story check at filing names #77", skill)
         new = next(b for b in posted if "Files area: scripts/new.py" in b)
         self.assertIn("Creates: scripts/new.py", new)
