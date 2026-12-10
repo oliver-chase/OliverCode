@@ -286,10 +286,12 @@ class TestPublicHook(GateHarness):
         git(self.tmp, "checkout", "-q", story)
         git(self.tmp, "merge", "-q", "--no-commit", "--no-ff", "staging")
         self.assertAllowed(HOME=str(home))
-        self.write("a.py", "x = 1\n" + wide)
+        self.write("a.py", "x = 1\n" + wide * 3)
         git(self.tmp, "add", "a.py")
         out = self.assertBlocked("merge resolution", HOME=str(home)).stdout
         self.assertIn("BLOCKED: a.py:2 line is 156 wide", out)
+        for n in (3, 4):  # one refusal names every wide line, not only the first
+            self.assertIn(f"a.py:{n} line is 156 wide", out)
 
     def test_a_private_repo_named_like_sample_data_blocks_only_under_a_real_owner(self):
         config = self.tmp / "local.json"

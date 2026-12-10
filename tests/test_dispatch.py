@@ -75,6 +75,8 @@ class TestFileExcerpts(unittest.TestCase):
         repo = self.make_repo()
         (repo / "docs").mkdir()
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
+        sizes = '{"lineWidth": 100, "functionLines": 40}'
+        (repo / "docs" / "LIMITS.json").write_text(sizes, encoding="utf-8")
         body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py"
         out = cmd_dispatch.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
@@ -85,6 +87,8 @@ class TestFileExcerpts(unittest.TestCase):
                "(cap 80, twice functionLines in docs/LIMITS.json)")
         self.assertIn(row, out)
         self.assertLess(out.index(row), out.index("Code the story names"))
+        self.assertIn("lineWidth 100, functionLines 40", out)
+        self.assertIn("repo_checks.py style .`", out)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
         with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:

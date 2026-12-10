@@ -6,6 +6,7 @@ import ast
 import datetime
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -65,8 +66,7 @@ def comment_section(comments: list[dict]) -> str:
 
 def check_rule(body: str) -> str:
     """The builder's rule for the story's Check before landing: whole validation is the runner's, a targeted check is the builder's. '' when the story names none."""
-    m = CHECK_SECTION.search(body or "")
-    if not m:
+    if not (m := CHECK_SECTION.search(body or "")):
         return ""
     return WHOLE_RULE if WHOLE_SUITE.search(m.group(1)) else TARGETED_RULE
 
@@ -147,11 +147,9 @@ def modules(created: list[str], repo) -> list[str]:
 
 
 def file_excerpts(body: str, repo) -> str:
-    """The Files area's long functions, then the named functions with their callers,
-    bounded to EXCERPT_CHARS. Then the docs/SYSTEM-MAP.md row of each folder the Files area
-    sits in, at most MAP_ROWS. '' when none of these applies."""
-    repo, parts, long, total = Path(repo), [], [], 0
-    cap = 2 * limits.read_limits(repo).get("functionLines", 40)
+    """The brief's repo facts: long and named functions, map rows and size limits, or ''."""
+    repo, parts, long, total, out = Path(repo), [], [], 0, ""
+    cap = 2 * (declared := limits.read_limits(repo)).get("functionLines", 40)
     for rel in intake.files_area(body):
         if not rel.endswith(".py"):
             continue
@@ -170,7 +168,6 @@ def file_excerpts(body: str, repo) -> str:
             part = f"{rel}: {name}\n```python\n{source}\n```" + shown
             parts.append(part)
             total += len(part)
-    out = ""
     for part in parts:
         if len(out) + len(part) > EXCERPT_CHARS:
             break
@@ -181,6 +178,9 @@ def file_excerpts(body: str, repo) -> str:
         sections.append(f"Code the story names:\n\n{out}")
     if rows:
         sections.append("The docs/SYSTEM-MAP.md rows of the folders the story names:\n" + "\n".join(rows) + "\n")
+    if sizes := [f"{k} {declared[k]}" for k in ("lineWidth", "functionLines") if k in declared]:
+        sections.append(f"Limits in docs/LIMITS.json: {', '.join(sizes)}. Before a commit, "
+                        f"stage, then run `python3 {shlex.quote(repo_checks.__file__)} style .`\n")
     return "\n".join(sections)
 
 
