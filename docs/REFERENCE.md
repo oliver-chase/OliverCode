@@ -42,6 +42,7 @@ What `dailyRepoChanges` turns on, and what runs either way, is in `docs/CONTRACT
 - **links**: a dangling `~/.claude` rule or skill link is re-pointed by `install`
 - **worktrees**: the record of a worktree with no folder is pruned, and an idle worktree in the older `_worktrees` folder moves to `_worktrees.noindex`
 - **branches**: a merged local branch is deleted with `git branch -d`. In a repo whose backlog config names its origin, a story or backup branch is left to the tidy
+- **stashes**: a stash that adds nothing to the base branch is saved to a bundle in `backups/stashes` of the OliverCode home and dropped. One with other work stays, and your owner queue names its files once
 - **tidy**: the worktree, local branch and origin branch of a closed story are saved to a bundle in `~/.olivercode/backups` and removed, and the story gets a comment. Another merged or landed clean worktree is removed, and another origin branch whose changes main holds is deleted. A worktree with uncommitted changes stays for you
 - **icloud**: git files that iCloud evicted are downloaded
 - **copies**: a byte-identical numbered sync copy is deleted, and an older one moves to `_archive/stray-copies`. A newer copy stays for you

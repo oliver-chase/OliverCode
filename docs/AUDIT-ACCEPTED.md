@@ -103,3 +103,7 @@ Accepted: one-caller scripts/lib/maintain.py - check_temporary is one step of th
 Accepted: one-caller scripts/lib/validated.py - the story puts only_drain_landings in validated.py, beside the pass record it reads, apart from its one caller in drain_io.py
 Accepted: oversized scripts/lib/smoke_runner.py:1 - olivercode sync-hooks copies this one stdlib-only file into other repos, so the slot pool cannot move to a second module (#2817)
 Accepted: similar scripts/lib/smoke_runner.py - busy_cores reads the load and repo_checks._lines counts newlines; they share only a try/except shape (#2817)
+
+## Stash step (#2785)
+
+Accepted: one-caller scripts/lib/maintain.py - check_stashes is one maintain step beside check_branches and check_icloud, each called only by _run

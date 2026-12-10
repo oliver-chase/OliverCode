@@ -782,6 +782,24 @@ class TestResumeWorktree(unittest.TestCase):
         cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
         self.assertEqual(mine, git(self.wt, "rev-parse", "HEAD").stdout)
 
+    def test_a_stash_that_does_not_reapply_moves_to_a_story_branch_the_land_log_names(self):
+        cmd_land.add_worktree(self.repo, self.wt, "5")
+        (self.wt / "done.txt").write_text("unsaved\n")
+        git(self.wt, "add", "done.txt")
+        (self.repo / "done.txt").write_text("theirs\n")
+        git(self.repo, "add", "done.txt")
+        git(self.repo, "commit", "-q", "-m", "Theirs")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        _, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        (kept,) = git(self.repo, "branch", "--list", "stash/story-5-*",
+                      "--format=%(refname:short)").stdout.split()
+        self.assertIn(kept, note)
+        self.assertEqual("unsaved", git(self.repo, "show", f"{kept}:done.txt").stdout.strip())
+        self.assertEqual("", git(self.repo, "stash", "list").stdout)
+        log = io.StringIO()
+        cmd_land.land(self.wt, "5", log, None)
+        self.assertIn(kept, log.getvalue())
+
     def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
         cmd_land.add_worktree(self.repo, self.wt, "5")
         (self.wt / "f.txt").write_text("mine\n")

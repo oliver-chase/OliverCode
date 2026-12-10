@@ -37,7 +37,7 @@ IN_USE_STEP = "in use"  # worktrees kept while something uses them: named in the
 UNCOUNTED = {TEMP_STEP, STORAGE_STEP, HELD_STEP, IN_USE_STEP}
 REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the report names and no owner queue line asks about; repair is repo_repair's
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
-STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
+STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "outsiders", "pull requests", "queues", "gaps", "state",
@@ -176,6 +176,55 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
         stale = [n for n in stale if n not in waiting and not theirs(n)]
         if stale:
             found.append(Problem("branches", f"{repo.name}: {len(stale)} unmerged branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree: {', '.join(sorted(stale)[:4])}"))
+    return found
+
+
+def drop_stash(repo: Path, sha: str) -> bool:
+    """Drop the stash at commit SHA, found by commit since each new stash renumbers the rest."""
+    held = gitfiles.run(repo, "stash", "list", "--format=%H", timeout=60).stdout.split()
+    return sha in held and gitfiles.run(repo, "stash", "drop", "-q",
+                                        f"stash@{{{held.index(sha)}}}", timeout=60).returncode == 0
+
+
+def check_stashes(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """A stash that adds nothing to the base branch is clutter, and with --fix it is saved to a
+    bundle and dropped. One that holds other work is named for the owner and stays.
+    shortcut: merge-tree --merge-base needs git 2.40, so an older git keeps every stash;
+    upgrade when a machine on an older git piles them up."""
+    found = []
+    for repo in _repos(cfg):
+        if (base := _base_ref(repo)) is None:
+            continue
+        tree = gitfiles.out(repo, "rev-parse", f"{base}^{{tree}}", timeout=60).split() or [None]
+        held = set(gitfiles.out(repo, "ls-tree", "-r", base, timeout=60).splitlines())
+        listed = gitfiles.out(repo, "stash", "list", "--format=%H %gs", timeout=60).splitlines()
+        for sha, _, subject in (line.partition(" ") for line in listed):
+            name = f"{repo.name}: stash {sha[:8]} ({subject})"
+            # the working and staged changes each merge into base, and ^3 holds the untracked files
+            merged = [gitfiles.out(repo, "merge-tree", "--write-tree", f"--merge-base={sha}^1",
+                                   base, side, timeout=60).split()[:1]
+                      for side in (sha, f"{sha}^2")]
+            untracked = gitfiles.out(repo, "ls-tree", "-r", f"{sha}^3", timeout=60).splitlines()
+            if merged != [tree, tree] or not held.issuperset(untracked):
+                files = gitfiles.out(repo, "stash", "show", "--include-untracked",
+                                     "--name-only", sha, timeout=60).splitlines()
+                more = f" and {len(files) - 10} more" if len(files) > 10 else ""
+                found.append(Problem("stashes", f"{name} holds changes not on {base}: "
+                                                f"{', '.join(files[:10])}{more}"))
+                continue
+            problem = Problem("stashes", f"{name} adds nothing to {base}", fixable=True)
+            if fix:
+                ref = f"refs/olivercode/stash/{sha}"  # a bundle takes refs, not bare commits
+                folder = failure_log.home() / "backups" / "stashes"
+                bundle = folder / f"{repo.name}-{sha[:12]}.bundle"
+                bundle.parent.mkdir(parents=True, exist_ok=True)
+                gitfiles.run(repo, "update-ref", ref, sha, timeout=60)
+                made = gitfiles.run(repo, "bundle", "create", str(bundle), ref, "--not", base,
+                                    timeout=60)
+                gitfiles.run(repo, "update-ref", "-d", ref, timeout=60)
+                problem.fixed = made.returncode == 0 and drop_stash(repo, sha)
+                problem.removed = f"{name}, saved to {bundle}" if problem.fixed else ""
+            found.append(problem)
     return found
 
 
@@ -735,7 +784,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
     from lib import health_machine
     before = health_machine.memory_pressure() if fix and fleet is None else None
-    always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
+    always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
+              *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),

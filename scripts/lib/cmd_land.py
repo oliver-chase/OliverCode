@@ -232,11 +232,22 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
     note = RESUME_NOTE.format(n=n)
     if gitfiles.run(wt, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0:
         return problems, note
+    stashes = ("stash", "list", "--format=%H %gs")
+    before = gitfiles.run(wt, *stashes).stdout.splitlines()
     if gitfiles.run(wt, "rebase", "--autostash", base).returncode:
         gitfiles.run(wt, "rebase", "--abort")
         note += f" The branch conflicts with {base}, so it was left where it was and not rebased. {MERGE_NOTE.format(base=base, n=n)}"
     else:
         note += f" The branch was rebased onto {base}."
+    for line in gitfiles.run(wt, *stashes).stdout.splitlines():
+        sha, _, subject = line.partition(" ")
+        if line in before or subject != "autostash":  # git keeps one that did not reapply
+            continue
+        kept = f"stash/story-{n}-{sha[:8]}"
+        if gitfiles.run(wt, "branch", kept, sha).returncode == 0:
+            maintain.drop_stash(wt, sha)
+            note += (f" Uncommitted changes did not reapply, so they are saved on branch {kept} "
+                     "and the conflicted files hold both sides.")
     return problems, note
 
 
@@ -443,6 +454,9 @@ def unplanned(wt: Path, since: str, body: str) -> str:
 def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
     """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
     body is the story's body, None when it could not be read."""
+    for kept in gitfiles.run(wt, "branch", "--list", f"stash/story-{story}-*",
+                             "--format=%(refname:short)").stdout.split():
+        log.write(f"Uncommitted work that did not reapply is saved on branch {kept}.\n")
     word, why = refusal(wt)
     if word:
         log.write(why + "\n")

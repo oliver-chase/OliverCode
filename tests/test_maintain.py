@@ -536,6 +536,30 @@ class TestClosedStorySweep(Base):
         self.assertTrue(self.tree("app", "story/7").exists())
 
 
+class TestStashes(Base):
+    def test_a_landed_stash_is_bundled_and_dropped_and_one_with_other_work_is_named_once(self):
+        repo = committed_repo(self.root / "app")
+        git(repo, "branch", "-M", "main")
+        (repo / "a.txt").write_text("landed")
+        git(repo, "stash", "push", "-q", "-m", "done")
+        (repo / "a.txt").write_text("landed")
+        git(repo, "commit", "-q", "-am", "the same change")
+        (repo / "new.txt").write_text("only here")
+        git(repo, "stash", "push", "-q", "-u", "-m", "open")
+        git(repo, "update-ref", "refs/remotes/origin/main", "main")
+        kept, landed = git(repo, "stash", "list", "--format=%H").stdout.split()
+        found = maintain.check_stashes(self.cfg, False)
+        self.assertEqual([False, True], [p.fixable for p in found])
+        for _ in range(2):
+            quiet(maintain.report, maintain.check_stashes(self.cfg, True), True)
+        self.assertEqual([kept], git(repo, "stash", "list", "--format=%H").stdout.split())
+        bundle = self.home / "backups" / "stashes" / f"app-{landed[:12]}.bundle"
+        self.assertIn(landed, git(repo, "bundle", "list-heads", str(bundle)).stdout)
+        (line,) = [i["step"] for i in cmd_owner.open_items()]
+        for part in ("app", kept[:8], "new.txt"):
+            self.assertIn(part, line)
+
+
 class TestIcloud(Base):
     def test_evicted_git_files_are_downloaded(self):
         repo = self.root / "app"
