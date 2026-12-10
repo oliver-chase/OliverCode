@@ -10,8 +10,10 @@ from unittest import mock
 
 import check_report
 import findings
+import findings_report
+import findings_stories
 
-sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
+sys.path.insert(0, str(findings_stories.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
 
 
@@ -164,7 +166,7 @@ class OneCoordinator(Base):
         self.assertRefused(findings.file_issue, self.led, "chunk-session", "F1", 900)
         confirm(self.led, "F1")
         findings.file_issue(self.led, "lead", "F1", "#900")
-        self.assertRefused(findings.report, self.led, "chunk-session")
+        self.assertRefused(findings_report.report, self.led, "chunk-session")
 
     def test_filing_waits_for_the_cross_pass(self):
         findings.add(self.led, "skills", item())
@@ -220,12 +222,12 @@ class OneReport(Base):
         findings.add(self.led, "skills", item(priority="P2", lens="Voice", defect="fragment"))
         findings.add(self.led, "scripts", item(priority="P0", where="k.py:1", defect="leak | a\nb"))
         self.cross_all()
-        self.assertRefused(findings.report, self.led, "lead")
+        self.assertRefused(findings_report.report, self.led, "lead")
         confirm(self.led, "F1", "P2")
         confirm(self.led, "F2", "P0")
         findings.file_issue(self.led, "lead", "F1", 910)
         findings.file_issue(self.led, "lead", "F2", 911)
-        table = findings.report(self.led, "lead")
+        table = findings_report.report(self.led, "lead")
         rows = table.splitlines()[2:]
         self.assertIn("| P0 | F2 |", rows[0])
         self.assertIn("| P2 | F1 |", rows[1])
@@ -267,7 +269,7 @@ class Verdicts(Base):
     def test_an_unjudged_or_unconfirmed_finding_is_not_filed_or_reported(self):
         self.crossed()
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
-        self.assertRefused(findings.report, self.led, "lead")
+        self.assertRefused(findings_report.report, self.led, "lead")
 
     def test_the_writer_of_a_finding_cannot_judge_it(self):
         findings.add(self.led, "skills", item(author="ann"))
@@ -282,7 +284,7 @@ class Verdicts(Base):
         findings.verdict(self.led, "lead", "F1", "reader", "unproven", blocker="needs the prod log")
         self.assertIsNone(self.led["findings"][0]["priority"])
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
-        table = findings.report(self.led, "lead")
+        table = findings_report.report(self.led, "lead")
         self.assertIn("Unproven, no priority", table)
         self.assertIn("needs the prod log", table)
         self.assertEqual(check_report.rows_without_issue(table.splitlines()), [])
@@ -292,7 +294,7 @@ class Verdicts(Base):
         findings.verdict(self.led, "lead", "F1", "reader", "rejected")
         confirm(self.led, "F2")
         findings.file_issue(self.led, "lead", "F2", 901)
-        self.assertNotIn("F1", findings.report(self.led, "lead"))
+        self.assertNotIn("F1", findings_report.report(self.led, "lead"))
 
     def test_a_confirmed_finding_needs_a_priority_and_a_known_status(self):
         self.crossed()
@@ -363,22 +365,26 @@ class Pipeline(Base):
         self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
     def test_group_is_one_story_per_folder_at_most_five_files_and_a_split_alone(self):
-        two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
+        two_folders = findings_stories.group(
+            [fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
         self.assertEqual(len(two_folders), 2)
-        split = findings.group([dict(fnd("F1", "skills/a.md:1"), fix="split a.md into two files"), fnd("F2", "skills/b.md:2"),
-                                fnd("F3", "skills/c.md:3")])
+        split = findings_stories.group([dict(fnd("F1", "skills/a.md:1"),
+                                             fix="split a.md into two files"),
+                                        fnd("F2", "skills/b.md:2"), fnd("F3", "skills/c.md:3")])
         self.assertEqual([[f["id"] for f in cur] for cur, _ in split], [["F1"], ["F2", "F3"]])
-        six = findings.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
+        six = findings_stories.group([fnd(f"F{i}", f"skills/f{i}.md:1") for i in range(1, 7)])
         self.assertEqual([len(files) for _, files in six], [5, 1])
-        other_lens = findings.group([fnd("F1", "skills/a.md:1"), dict(fnd("F2", "skills/b.md:2"), lens="leftovers")])
+        other_lens = findings_stories.group(
+            [fnd("F1", "skills/a.md:1"), dict(fnd("F2", "skills/b.md:2"), lens="leftovers")])
         self.assertEqual(len(other_lens), 2)
-        safety = findings.group([dict(fnd("F1", "skills/a.md:1"), priority="P0")]
+        safety = findings_stories.group([dict(fnd("F1", "skills/a.md:1"), priority="P0")]
                                 + [fnd(f"F{i}", "skills/a.md:1") for i in range(2, 7)])
         self.assertEqual([[f["id"] for f in cur] for cur, _ in safety],
                          [["F1"], ["F2", "F3", "F4", "F5", "F6"]])
         four = [fnd(f"F{i}", "skills/a.md:1") for i in range(1, 5)]
-        self.assertIn("Size: M.", findings.body(1, four, ["skills/a.md"]))
-        text = findings.body(1, [dict(fnd("F1", "skills/a.md:1"), defect="see <name> at Line 17")], ["skills/a.md"])
+        self.assertIn("Size: M.", findings_stories.body(1, four, ["skills/a.md"]))
+        text = findings_stories.body(
+            1, [dict(fnd("F1", "skills/a.md:1"), defect="see <name> at Line 17")], ["skills/a.md"])
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
         self.assertNotIn("closed stories", text)
@@ -409,7 +415,7 @@ class Pipeline(Base):
         files = "\t".join(f"a/f{i}.py" for i in range(7))
         style = f"style\tfunction length\t9\t5\t{files}\nstyle\tcomment share\t50%\t10%\tb/g.py\n"
         with mock.patch.object(findings, "run", fake_run([], style=style)):
-            groups = findings.style_groups("repo", {"a/f0.py|function length": 101})
+            groups = findings_stories.style_groups("repo", {"a/f0.py|function length": 101})
         self.assertEqual(sorted(len(g) for g in groups), [1, 1, 5])
         a_group = next(g for g in groups if g[0]["where"][0].startswith("a/"))
         self.assertIn("function length", a_group[0]["defect"])
@@ -616,7 +622,7 @@ class Flagged(unittest.TestCase):
     def test_flagged_skips_debt_header_and_debt_rows_for_sweep(self):
         sweep_out = ("unused-def  a.py:1  not used\norphan  b.py:2  orphaned\n"
                      "debt:\ndebt  c.py:3  shortcut: reason\n")
-        rows = findings._flagged("sweep.py", sweep_out)
+        rows = findings_report._flagged("sweep.py", sweep_out)
         self.assertEqual(len(rows), 2)
         self.assertNotIn("debt:", rows)
         for row in rows:
@@ -624,7 +630,7 @@ class Flagged(unittest.TestCase):
 
     def test_flagged_filters_flagged_test_rows_for_cut_measure(self):
         cut_out = "test\tt.py\t9\t1\t1\t0\t0\t3\ncommit\tabc\t1\ntest\tx.py\t5\t0\t0\t0\t0\t1\n"
-        rows = findings._flagged("cut_measure.py", cut_out)
+        rows = findings_report._flagged("cut_measure.py", cut_out)
         self.assertEqual(len(rows), 1)
         self.assertIn("test\tt.py\t9\t1\t1\t0\t0\t3", rows)
 

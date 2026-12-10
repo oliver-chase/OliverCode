@@ -80,3 +80,8 @@ Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a confi
 Accepted: oversized tests/test_drain_io.py:1 - the story's Fit adds no file, and a split would make the commit gate read its moved lines as new, over the width and story-number rules (#2722)
 Accepted: oversized tests/test_gh_budget.py:1 - the same: one isolated base serves its budget, hook and replay tests, and a split adds files (#2722)
 Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so main stays within the 40-line limit and a test can see it is skipped (#2655)
+
+## Split findings.py (#2708)
+
+Accepted: one-caller skills/audit/scripts/findings_report.py - _owner_held, _findings_lines_full, _board_and_coverage, _git_commit and _record_data are named steps of brief, report_full and _save_record, moved whole from findings.py so each file stays under 400 lines
+Accepted: one-caller skills/audit/scripts/findings_stories.py - _near, _epic_for, _file, _preflight, _check, _batch and _extract_files_from_text are named steps of filing, moved whole from findings.py so each file stays under 400 lines
