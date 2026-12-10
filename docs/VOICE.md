@@ -13,6 +13,8 @@ This applies to everything written for a person: chat replies, emails, notes, do
 
 ## How to apply it
 
+- Decide each choice from the evidence unless it is a release, spending, an account change, a permanent deletion or an outside write, act on it, and tell the owner in one or two sentences what you chose and why
+- For those kinds of choice, or a change to how a function behaves for the owner, bring the owner your recommendation, the evidence, the effect on the owner and what you will do on a yes, and never ask which option to pick
 - Separate what happened, what it means and what should happen next, and let the weight of the finding decide how much each part gets. Never force three sentences onto a small fact
 - Never force an insight the data does not support. "No post results yet" and "one reading so far" are honest. A single reading is never a trend
 - Give an instruction only where the reader would not know what to do, and then name the action and the control
