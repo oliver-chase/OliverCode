@@ -50,7 +50,7 @@ Give each reader this brief, one reader per batch from `python3 $OC/skills/audit
 
 ## Filing
 
-Build a ledger first: one row per finding and per "Simplify" item, each with its issue number, before the report goes out. The epic states `Size goal: at most N lines` and the order of the stories. One epic named for the result, such as "Every job has one home". One story per boundary that can land on its own: a security fix, a set of deletions, one merge of skills, the docs, the voice, the tests. Each holds at most 5 files and names the open stories that share one (`SKILL.md` step 6). Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go.
+Build a ledger first: one row per finding and per "Simplify" item (each cut), each with its issue number, before the report goes out. One epic named for the result, such as "Every job has one home", that lists the cut stories and carries no bare line figure. File each cut as a story that names the files and callers, describes the behavior that must keep working, and gives a re-runnable command that shows the state before and after the cut. One story per cut, or bundle small cuts of one kind into one story. Each holds at most 5 files and names the open stories that share one (`SKILL.md` step 6). Order them so deletions land before the docs and voice work that would otherwise rewrite text about to go. The audit posts the size reached against the goal as a comment on the epic.
 
 ## Chunked commands
 
