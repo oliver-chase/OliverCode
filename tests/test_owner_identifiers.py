@@ -25,57 +25,73 @@ SHOP = gate_config(configGlobs=["shop/*.json"])
 
 
 def row(staged, blocks=(), user=(), author=None, remote=None, committed=None, absent=()):
-    """One case: who committed (`user` sets the git identity, `author` adds a commit by someone else), the
-    origin, files committed first, files staged, and the `file:line` the gate must name (none means it passes)."""
+    """One hook run: who committed (`user` sets the git identity, `author` adds a commit by someone
+    else), the origin, files committed first, files staged, and the `file:line` the gate must name
+    (none means it passes).
+    A staged file that no entry of `blocks` names must not be named."""
     return dict(staged=staged, blocks=blocks, user=user, author=author, remote=remote, committed=committed or {}, absent=absent)
 
 
+# Cases that share an identity, origin and committed files are staged together, one file each.
 TABLE = [
-    row({"skills/demo/SKILL.md": f"intro\nowned by {FAKE.capitalize()} today\n"}, ["skills/demo/SKILL.md:2"], absent=[FAKE]),
-    *[row({"docs/who.md": prose + "\n"}, ["docs/who.md:1"], user=["Zorbquill Kesh-Vantrel <anon@example.invalid>"])
-      for prose in ("by Zorbquill Kesh-Vantrel.", "by Zorbquill Kesh Vantrel", "by zorbquill kesh\u2019vantrel")],
-    row({"docs/who.md": "written by Jos\u00e9 Garc\u00eda Vantrel\n"}, ["docs/who.md:1"], user=["Jos\u00e9 Garc\u00eda-Vantrel <anon@example.invalid>"]),
-    row({"docs/guide.md": f"{FAKE}\n", "tests/test_x.py": f"# {FAKE}\n"}, ["docs/guide.md:1", "tests/test_x.py:1"]),
     # The full name and an email local part count, a single name word does not, and matching is on whole words in any case.
-    row({"a.txt": f"{NAME} wrote this\n"}, ["a.txt:1"]),
-    row({"c.txt": "Vantrel wrote this\n"}),
+    # The built-in local folders and the gate's own config pass.
+    row({"skills/demo/SKILL.md": f"intro\nowned by {FAKE.capitalize()} today\n",
+         "docs/guide.md": f"{FAKE}\n", "tests/test_x.py": f"# {FAKE}\n",
+         "full.txt": f"{NAME} wrote this\n", "word.txt": "Vantrel wrote this\n",
+         "other.txt": f"{FAKE}ish and un{FAKE} are other words\n", "caps.txt": FAKE.upper() + "\n",
+         "scratch/n.txt": f"{FAKE}\n", ".secrets/k.txt": f"{FAKE}\n",
+         "docs/backlog-config.json": f"{FAKE}\n",
+         CONFIG: gate_config(localDataReasons={FAKE: "the owner"})},
+        ["skills/demo/SKILL.md:2", "docs/guide.md:1", "tests/test_x.py:1", "full.txt:1",
+         "caps.txt:1"], absent=[FAKE]),
+    row({f"docs/who{n}.md": prose + "\n" for n, prose in enumerate(
+            ("by Zorbquill Kesh-Vantrel.", "by Zorbquill Kesh Vantrel",
+             "by zorbquill kesh’vantrel"))},
+        [f"docs/who{n}.md:1" for n in range(3)],
+        user=["Zorbquill Kesh-Vantrel <anon@example.invalid>"]),
+    row({"docs/who.md": "written by José García Vantrel\n"}, ["docs/who.md:1"],
+        user=["José García-Vantrel <anon@example.invalid>"]),
     row({"b.txt": "quillomarr\n"}, ["b.txt:1"], author="Ola Pen <quillomarr@example.invalid>"),
-    row({"a.txt": f"{FAKE}ish and un{FAKE} are other words\n"}),
-    row({"a.txt": FAKE.upper() + "\n"}, ["a.txt:1"]),
     # The remote owner counts, and the project may name its own remote path, package and spaced repo name.
     row({"a.txt": "see acme-widgets here\n"}, ["a.txt:1"], remote="git@github.com:acme-widgets/repo.git"),
     row({"package.json": '{"name": "@acme-widgets/widget-core"}\n',
-         "README.md": "npm i github:acme-widgets/widget-lib and import @acme-widgets/widget-core\n"},
+         "README.md": "npm i github:acme-widgets/widget-lib and import @acme-widgets/widget-core\n",
+         "staff.md": "github:acme-widgets/widget-lib is maintained by acme-widgets staff\n"},
+        ["staff.md:1"],
         remote="https://github.com/acme-widgets/widget-lib.git"),
-    row({"README.md": "github:acme-widgets/widget-lib is maintained by acme-widgets staff\n"}, ["README.md:1"],
-        remote="https://github.com/acme-widgets/widget-lib.git"),
-    *[row({"README.md": text}, blocks, author="Widget Library <wl@example.invalid>",
-          remote="https://github.com/acme-widgets/widget-library.git")
-      for text, blocks in (("The widget library docs live here.\n", ()), ("Ask acme-widgets about the widget library.\n", ["README.md:1"]))],
+    row({"README.md": "The widget library docs live here.\n",
+         "ask.md": "Ask acme-widgets about the widget library.\n"},
+        ["ask.md:1"], author="Widget Library <wl@example.invalid>",
+        remote="https://github.com/acme-widgets/widget-library.git"),
     row({"docs/who.md": f"by {NAME}\n"}, ["docs/who.md:1"], remote=f"https://github.com/{FAKE}/{FAKE}.git"),
     # An author name of ordinary words blocks only the phrase.
-    *[row({"a.txt": text}, blocks, author="Scratch Person <sp@example.invalid>")
-      for text, blocks in (("Each person reads the scratch file.\n", ()), ("Written by Scratch Person.\n", ["a.txt:1"]))],
-    # Local data passes: a committed glob, the built-in folders and the gate's own config; a file outside still blocks.
-    row({"fixtures/data.json": f'{{"who": "{FAKE}"}}\n'}, committed={CONFIG: gate_config(localData=["fixtures/*"])}),
-    row({path: f"{FAKE}\n" for path in ("scratch/n.txt", ".secrets/k.txt", "docs/backlog-config.json")}),
-    row({CONFIG: gate_config(localDataReasons={FAKE: "the owner"})}),
-    row({"fixtures/data.json": f"{FAKE}\n", "src/app.py": f"# {FAKE}\n"}, ["src/app.py:1"],
-        committed={CONFIG: gate_config(localData=["fixtures/*"])}, absent=["fixtures/data.json:"]),
+    row({"a.txt": "Each person reads the scratch file.\n",
+         "b.txt": "Written by Scratch Person.\n"}, ["b.txt:1"],
+        author="Scratch Person <sp@example.invalid>"),
+    # A committed local-data glob passes its files; a file outside still blocks.
+    row({"fixtures/data.json": f'{{"who": "{FAKE}"}}\n', "src/app.py": f"# {FAKE}\n"},
+        ["src/app.py:1"],
+        committed={CONFIG: gate_config(localData=["fixtures/*"])}),
     # Account keys in a config glob count; numeric, hex and role values and a regex character do not switch anything off.
-    row({"README.txt": "welcome to alphawidgets\n"}, ["README.txt:1"],
-        committed={CONFIG: SHOP, "shop/config.json": '{"accountName": "alphawidgets", "shopName": "betastore"}\n'}),
-    *[row({"README.txt": text}, blocks, committed={CONFIG: SHOP, "shop/config.json": '{"shopName": "Acme Prints", "other": "plainvalue"}\n'})
-      for text, blocks in (("welcome to acme prints\n", ["README.txt:1"]), ("the word plainvalue is fine\n", ()))],
+    row({"alpha.txt": "welcome to alphawidgets\n", "prints.txt": "welcome to acme prints\n",
+         "plain.txt": "the word plainvalue is fine\n",
+         "name.txt": f"by {NAME}\n", "colors.txt": "colors #00ff88 id 1234567 write to support\n"},
+        ["alpha.txt:1", "prints.txt:1", "name.txt:1"],
+        committed={CONFIG: SHOP,
+                   "shop/a.json": '{"accountName": "alphawidgets", "shopName": "betastore"}\n',
+                   "shop/b.json": '{"shopName": "Acme Prints", "other": "plainvalue"}\n',
+                   "shop/c.json": '{"shopName": "Studio (Etsy"}\n',
+                   "shop/d.json": '{"brandColor": "#00ff88", "shopId": "1234567", '
+                                  '"ownerMail": "support"}\n'}),
     row({"README.txt": "by ace2024\n"}, ["README.txt:1"], user=["Ace2024 Vantrel <anon@example.invalid>"],
         committed={CONFIG: SHOP, "shop/config.json": '{"shopName": "ace2024"}\n'}),
-    row({"README.txt": f"by {NAME}\n"}, ["README.txt:1"], committed={CONFIG: SHOP, "shop/config.json": '{"shopName": "Studio (Etsy"}\n'}),
-    row({"README.txt": "colors #00ff88 id 1234567 write to support\n"},
-        committed={CONFIG: SHOP, "shop/config.json": '{"brandColor": "#00ff88", "shopId": "1234567", "ownerMail": "support"}\n'}),
     # Generic and Anthropic session authors add no words (#133).
-    row({"a.txt": "Claude dependabot github anthropic noreply\n"},
-        user=["Claude <noreply@anthropic.com>", "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>"]),
-    row({"a.txt": "A session tracker. Run olivercode conform here.\n"}, user=["claude-session <noreply@anthropic.com>"]),
+    row({"a.txt": "Claude dependabot github anthropic noreply\n",
+         "b.txt": "A session tracker. Run olivercode conform here.\n"},
+        user=["Claude <noreply@anthropic.com>",
+              "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+              "claude-session <noreply@anthropic.com>"]),
 ]
 
 
@@ -116,7 +132,10 @@ class TestIdentifiersOliverCodeHook(IdentifierSetup, GateHarness):
                     self.stage(rel, body)
                 out = (self.assertBlocked("owner identifier") if case["blocks"] else self.assertAllowed()).stdout
                 for word in case["blocks"]:
-                    self.assertIn(word, out)
+                    self.assertIn(f"  {word} names the owner", out)
+                for rel in case["staged"]:
+                    if not any(word.startswith(f"{rel}:") for word in case["blocks"]):
+                        self.assertNotIn(f"  {rel}:", out)
                 for word in case["absent"]:
                     self.assertNotIn(word, out.lower())
 

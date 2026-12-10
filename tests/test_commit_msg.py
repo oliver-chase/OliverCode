@@ -46,8 +46,9 @@ TABLE = [
      ["names no story", "names another repo", "3 blocking findings"]),
     # STORY-REF-1: a reference is a standalone # and a positive number.
     ("Add a feature", {}, 1, ["names no story", "1 blocking finding", "!findings"]),
-    *[(m, {}, 1, ["names no story"]) for m in ("Fix 5#3", "Fix a#53", "Fix x#53b", "Entity &#39; here",
-                                                "Use colour #123abc", "Fix the # sign", "Fix #0", "Fix (#000)")],
+    # One message holds every near miss, so any one of them read as a reference lets it through.
+    ("Fix 5#3\nFix a#53\nFix x#53b\nEntity &#39; here\nUse colour #123abc\n"
+     "Fix the # sign\nFix #0\nFix (#000)", {}, 1, ["names no story"]),
     *[(m, {}, 0, []) for m in ("Fix (#53)", "Fix org/repo#53", "Fix #53.", "Fix #53, #54", "Add a feature\n\nStory: #53", "#53 fix")],
     # A revert or autosquash is exempt only when it names a commit that exists, and still needs a test for its code.
     (f'Revert "{FIRST}"\n\nThis reverts commit {{sha}}.', {}, 0, []),
@@ -69,17 +70,23 @@ TABLE = [
         "co-authored-by: Jane Doe <jane@example.invalid>", "Co-Authored-By: Claude")],
     # A code change needs a test change or a stated reason. A check script under scripts/ is its own test, and a
     # deleted test or code under docs/ is not a test.
-    *[("Add a tool (#5)", {rel: "x\n"}, 1, ["no test"]) for rel in ("tool.py", "run.sh", "app.swift", "bin/tool", "scripts/build.mjs", "docs/tools/helper.py")],
+    # The hook lists the first five code files, so six files take two rows.
+    *[("Add a tool (#5)", dict.fromkeys(rels, "x\n"), 1, ["no test", *rels])
+      for rels in (("tool.py", "run.sh", "app.swift"),
+                   ("bin/tool", "scripts/build.mjs", "docs/tools/helper.py"))],
     ("Add a tool (#5)\n\nNo test: a constant with no behavior", TOOL, 0, []),
     ("Change the tool (#5)", {**TOOL, "tests/test_tool.py": "import tool\n"}, 0, []),
     ("Add a tool (#5)", {**TOOL, "tests/test_old.py": None}, 1, ["no test"]),
     # A rewrite that removes more code lines than it adds needs no test; one that adds as many as it removes does.
     ("Shrink the tool (#5)", {"old.py": "x = 1\n"}, 0, []),
     ("Rewrite the tool (#5)", {"old.py": "x = 1\ny = 3\nz = 3\n"}, 1, ["no test"]),
-    *[("Docs only (#5)", {rel: "x\n"}, 0, []) for rel in ("docs/guide.md", "data.csv", "page.html", "LICENSE", "scripts/live-check.mjs")],
+    ("Docs only (#5)", dict.fromkeys(
+        ("docs/guide.md", "data.csv", "page.html", "LICENSE", "scripts/live-check.mjs"), "x\n"),
+     0, []),
     # VOICE-1 warns and never blocks, and only in a repo with docs/VOICE.md.
-    *[(m, VOICE, 0, ["WARNING", "voice", "!BLOCKED"]) for m in (
-        "Work (#5)\n\n- did a thing.", "Use the cache rather than the API (#5)", "Work (#5)\n\nIt is a guide, not a rule.")],
+    ("Use the cache rather than the API (#5)\n\n- did a thing.\nIt is a guide, not a rule.",
+     VOICE, 0, ["WARNING", "voice", "rather than the API", "- did a thing.", "a guide, not a rule",
+                "!BLOCKED"]),
     ("Work (#5)\n\n- did a thing\n\nA full sentence ends with a period.", VOICE, 0, ["!WARNING"]),
     ("Use the cache rather than the API (#5)", {}, 0, ["!voice"]),
     # Every blocking finding prints together before the commit is refused.
@@ -94,6 +101,7 @@ class CommitMsgCase(unittest.TestCase):
         shutil.copytree(self._template, self.repo, symlinks=True)
 
     def stage(self, files):
+        written = []
         for rel, text in files.items():
             if rel == MERGE:
                 (self.repo / ".git" / MERGE).write_text(git(self.repo, "rev-parse", "HEAD").stdout)
@@ -102,7 +110,9 @@ class CommitMsgCase(unittest.TestCase):
             else:
                 (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 (self.repo / rel).write_text(text)
-                git(self.repo, "add", rel)
+                written.append(rel)
+        if written:
+            git(self.repo, "add", *written)
 
     def hook(self, *args, **env):
         """Run the installed hook as git does; a refusal the test wants is not the owner's log."""
@@ -133,8 +143,9 @@ class TestCommitMsg(CommitMsgCase):
                 self.assertEqual(code, got, out)
                 for word in words:
                     (self.assertNotIn if word.startswith("!") else self.assertIn)(word.lstrip("!"), out)
-                git(self.repo, "reset", "-q", "--hard")
-                git(self.repo, "clean", "-fdq", "-e", ".githooks")
+                if files:  # a row that stages nothing leaves the repo as it found it
+                    git(self.repo, "reset", "-q", "--hard")
+                    git(self.repo, "clean", "-fdq", "-e", ".githooks")
 
     def test_a_real_commit_exits_with_the_hooks_verdict_and_the_initial_commit_is_exempt(self):
         self.assertEqual(1, self.commit("Add a feature").returncode)

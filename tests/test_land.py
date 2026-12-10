@@ -103,7 +103,8 @@ class TestLandResumes(Base):
     """A land resumes after an interruption, keeps retrying while main moves, and runs once per story and repo (#784)."""
 
     def test_a_land_retries_past_four_attempts_and_names_the_reason_when_the_budget_ends(self):
-        clock, readings, budget = [0], [], 12  # each push ends one second after the last; the clock reads at every push
+        # Each push ends one second after the last, and the clock reads at every push.
+        clock, readings, budget = [0], [], cmd_land.TRIES + 2
         real = cmd_land._run
         def moving(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push"):
@@ -209,16 +210,16 @@ class TestLandSquash(Base):
         self.assertEqual("", git(self.wt, "status", "--porcelain").stdout)
 
     def test_a_lone_commit_gains_the_story_number_unless_its_subject_ends_in_it(self):  # #1819, #2424
-        for n, (message, landed) in enumerate((("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."), ("Add d (#90)", "Add d (#9)"),
-                                               ("Story #9: add e\n\nWhy.", "Story #9: add e (#9)\n\nWhy."), ("Add f (#9)\n\nWhy.", "Add f (#9)\n\nWhy."))):
+        for message, landed in (
+                ("Add c\n\nWhy it is so.", "Add c (#9)\n\nWhy it is so."),
+                ("Add d (#90)", "Add d (#9)"),
+                ("Story #9: add e\n\nWhy.", "Story #9: add e (#9)\n\nWhy."),
+                ("Add f (#9)\n\nWhy.", "Add f (#9)\n\nWhy.")):
             with self.subTest(message):
-                wt = self.root / f"lone{n}"
-                git(self.main, "fetch", "-q", "origin")
-                git(self.main, "worktree", "add", "-q", "-b", f"story/lone{n}", str(wt), "origin/main")
-                git(wt, "commit", "-q", "--allow-empty", "-m", message)
-                code, out = quiet(cmd_land.command_land, [str(wt), "9"])
-                self.assertEqual(0, code, out)
-                self.assertEqual(landed, git(self.root / "origin.git", "log", "-1", "--format=%B", "main").stdout.strip())
+                git(self.wt, "reset", "-q", "--hard", "origin/main")
+                git(self.wt, "commit", "-q", "--allow-empty", "-m", message)
+                self.assertTrue(cmd_land.squash(self.wt, "9", io.StringIO()))
+                self.assertEqual(landed, git(self.wt, "log", "-1", "--format=%B").stdout.strip())
 
 
 class TestLandStack(Base):
@@ -1513,11 +1514,19 @@ class TestMovedWithRenamedModule(MoveBase):
 class CommitCheck(Base):
     def commits(self, before, after):
         """The refusal of a commit that writes the files of `after` over a base holding those of `before`."""
-        git(self.wt, "reset", "-q", "--hard", "origin/main"); git(self.wt, "clean", "-qfd")
-        for files, message in ((before, "base"), (after, "change")):
-            for path, text in files.items():
-                self.put(path, text)
-            git(self.wt, "add", "."); git(self.wt, "commit", "-q", "--allow-empty", "-m", f"{message} (#9)")
+        def data(text):
+            return b"data %d\n%s\n" % (len(text.encode()), text.encode())
+
+        stream = b""
+        for files, message, start in ((before, "base", b"from refs/remotes/origin/main\n"),
+                                      (after, "change", b"")):
+            stream += (b"commit refs/heads/story/9\ncommitter T <t@example.invalid> 0 +0000\n"
+                       + data(f"{message} (#9)") + start)
+            stream += b"".join(f"M 100644 inline {path}\n".encode() + data(text)
+                               for path, text in files.items())
+        # both commits in one git process, and only git's objects move: the check reads no work file
+        subprocess.run(["git", "-C", str(self.wt), "fast-import", "--quiet", "--force"],
+                       input=stream, env=git_env(), check=True, capture_output=True)
         return land_gate.weakening(self.wt, "HEAD~1", "")[0]
 
 
@@ -1595,9 +1604,20 @@ class TestSkipFollowsAReExport(CommitCheck):
             "two files are module B": ({}, {"extra/new.py": ""}),
             "the commit adds a second module B": ({"extra/new.py": "def have():\n    return False\n"}, {}),
         }
+        # The cases that differ in the test file alone share one commit, each in its own test file,
+        # so each is refused by name.
+        alone = {name: case for name, case in cases.items() if {*case[0], *case[1]} <= {SUITE}}
+        paths = {name: f"tests/test_gate{n}.py" for n, name in enumerate(alone)}
+        libs = {path: text for path, text in REPO.items() if path != SUITE}
+        bases = {paths[name]: base.get(SUITE, REPO[SUITE]) for name, (_, base) in alone.items()}
+        changes = {paths[name]: change.get(SUITE, NEW_SUITE) for name, (change, _) in alone.items()}
+        refused = self.commits({**libs, **bases}, {"lib/old.py": "", **changes})
         for difference, (after, before) in cases.items():
             with self.subTest(difference):
-                self.assertIn("adds a skip", self.check(after, before))
+                if difference in alone:
+                    self.assertRegex(refused, rf"{paths[difference]}:\d+ adds a skip")
+                else:
+                    self.assertIn("adds a skip", self.check(after, before))
 
 
 OR = "|" + "| true"
@@ -1620,6 +1640,15 @@ class TestStopGuards(CommitCheck):
     def script(self, after, before="exit 0\n", path=SCRIPT):
         return self.commits({path: before}, {path: after})
 
+    def assertEachRefused(self, cases):
+        """One commit writes each case to its own validation script, and each must be refused."""
+        paths = {name: f"case{n}/validate.sh" for n, name in enumerate(cases)}
+        refused = self.commits(dict.fromkeys(paths.values(), "exit 0\n"),
+                               {paths[name]: text for name, text in cases.items()})
+        for name, path in paths.items():
+            with self.subTest(name):
+                self.assertRegex(refused, rf"{path}:\d+ adds ")
+
     def test_three_stop_functions_land(self):
         self.assertEqual("", self.script(GUARDS))
 
@@ -1634,9 +1663,10 @@ class TestStopGuards(CommitCheck):
             "a call to a stop function below": SHELL + _stop(kill, "later") + _stop(kill, opener="later() {"),
             "a shebang and no suffix": SHELL + _stop(kill),
         }
-        for form, text in cases.items():
-            with self.subTest(form):
-                self.assertEqual("", self.script(text, path=".githooks/pre-commit" if "suffix" in form else SCRIPT))
+        # one commit holds every form, and a refusal names the script it refuses
+        files = {".githooks/pre-commit" if "suffix" in form else f"case{n}/validate.sh": text
+                 for n, (form, text) in enumerate(cases.items())}
+        self.assertEqual("", self.commits(dict.fromkeys(files, "exit 0\n"), files))
 
     def test_anything_else_in_or_after_the_function_is_refused(self):
         guard = f'kill -9 "$1" {QUIET}'
@@ -1655,9 +1685,7 @@ class TestStopGuards(CommitCheck):
         cases["another opener"] = _stop(guard, opener="function stop {")
         cases["a call to a function that is none"] = _stop(guard, "other") + _stop(guard, "echo", opener="other() {")
         cases["a carriage return"] = _stop(guard) + "echo\r\n"
-        for difference, text in cases.items():
-            with self.subTest(difference):
-                self.assertIn("adds " + "|" + "| true", self.script(SHELL + text))
+        self.assertEachRefused({difference: SHELL + text for difference, text in cases.items()})
 
     def test_only_a_shell_validation_script_outside_test_and_workflow_folders_counts(self):
         for path, text in (("tests/validate.sh", GUARDS), (".github/workflows/validate.sh", GUARDS), ("scripts/validate.py", "\n" + FREEZE),
@@ -1672,16 +1700,14 @@ class TestStopGuards(CommitCheck):
         self.assertEqual(2, refused.count("adds"), refused)
 
     def test_a_function_joined_to_the_line_before_is_refused(self):
-        for above in ("echo \\", "echo |", "echo |&", "echo &&", f"echo {'|' * 2}", "echo # then", "echo |\n\n# why"):
-            with self.subTest(above):
-                self.assertIn("adds", self.script(f"{SHELL}{above}\n{FREEZE}"))
+        aboves = ("echo \\", "echo |", "echo |&", "echo &&", f"echo {'|' * 2}", "echo # then",
+                  "echo |\n\n# why")
+        self.assertEachRefused({above: f"{SHELL}{above}\n{FREEZE}" for above in aboves})
 
     def test_a_redefined_name_is_refused(self):
         extra = ["kill() { :; }", "function pgrep { :; }", "  sleep () { :; }", "alias true=false", "alias -g a=b 'local'=c", "freeze() { :; }",
                  "function freeze { :; }", "alias freeze=:", "if x; then kill\\\n() { :; }; fi"]
-        for line in extra:
-            with self.subTest(line):
-                self.assertIn("adds", self.script(GUARDS + line + "\n"))
+        self.assertEachRefused({line: GUARDS + line + "\n" for line in extra})
 
     def test_a_guard_that_stops_qualifying_is_refused_without_an_added_line(self):
         held = SHELL + _stop(f'kill -9 "$1" {QUIET}', "sleep 1")

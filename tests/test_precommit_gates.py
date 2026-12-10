@@ -157,13 +157,11 @@ NOTES = {"notes.txt": "Plain notes.\n"}
 SUITE = '{"checks": [{"name": "doc rule", "files": ["docs/*.md", "research/*.md"], "command": "bash %s"}]}\n'
 PII_EXEMPT = {"docs/PII-GATE.json": '{"exempt": ["fixtures/*"], "reasons": {"fixtures/*": "sample data"}}\n'}
 HOME_PATH = 'P = "/Users/' + 'sample/work"\n'
+ARCHIVES = ["draft.bak", "draft.tmp", "draft.swp", "draft.swo", "draft.md~"]
 # (written, committed, staged, exit code, words): the public hook's archive, repo-local, suite-check and PII gates.
 PUBLIC = [
-    ({}, {}, {"draft.bak": "x\n"}, 1, ["BLOCKED: draft.bak"]),
-    ({}, {}, {"draft.tmp": "x\n"}, 1, ["BLOCKED: draft.tmp"]),
-    ({}, {}, {"draft.swp": "x\n"}, 1, ["BLOCKED: draft.swp"]),
-    ({}, {}, {"draft.swo": "x\n"}, 1, ["BLOCKED: draft.swo"]),
-    ({}, {}, {"draft.md~": "x\n"}, 1, ["BLOCKED: draft.md~"]),
+    # Rows with one verdict are staged together, and the gate names each file.
+    ({}, {}, dict.fromkeys(ARCHIVES, "x\n"), 1, [f"  {name}\n" for name in ARCHIVES]),
     ({}, {}, {"notes.bak.md": "x\n", "swap.txt": "x\n"}, 0, []),
     ({"check.sh": "#!/usr/bin/env bash\ngrep -q TODO \"$@\" && exit 1; exit 0\n"}, {},
      {"docs/SUITE-CHECKS.json": SUITE % "check.sh", "research/notes.md": "TODO fill this in\n"}, 1, ["suite check doc rule failed"]),
@@ -174,12 +172,14 @@ PUBLIC = [
     ({}, PII_EXEMPT, {"fixtures/home.py": HOME_PATH}, 0, []),
     ({}, PII_EXEMPT, {"other.py": HOME_PATH}, 1, []),
     ({}, {}, {**PII_EXEMPT, "fixtures/home.py": HOME_PATH}, 1, []),
-    ({}, {}, {"a.py": 'P = "/Users/' + 'jane.doe2/work"\n'}, 1, []),
-    ({}, {}, {"a.py": 'HOME_DIR = "/Users/' + 'jane"\n'}, 1, []),
-    ({}, {}, {"docs/mockup-notes.md": "Reach me at jane" + "@example.org\n"}, 1, []),
     ({}, {}, {".githooks/pre-commit": "# an address such as git@github.com is explained here\n"}, 0, []),
     # Removing a fixture home folder joins its neighbours into an address, which the shared search has to find too.
-    ({}, {}, {"tests/join.txt": "a@a.b" + "/home/x/\n"}, 1, ["BLOCKED: tests/join.txt"]),
+    ({}, {}, {"a.py": 'P = "/Users/' + 'jane.doe2/work"\n',
+              "b.py": 'HOME_DIR = "/Users/' + 'jane"\n',
+              "docs/mockup-notes.md": "Reach me at jane" + "@example.org\n",
+              "tests/join.txt": "a@a.b" + "/home/x/\n"},
+     1, [f"BLOCKED: {name} " for name in ("a.py", "b.py", "docs/mockup-notes.md",
+                                          "tests/join.txt")]),
 ]
 
 
@@ -203,47 +203,52 @@ class TestPublicHook(GateHarness):
         body = "def long():\n" + "    x = 1\n" * 41
         over = "def long():\n" + "    x = 1\n" * 81
         old = "# see (#12)\n" + "y = '" + "a" * 100 + "'\n" + body
+        # One run holds every file with one outcome, and the hook names each refused line.
         rows = [
-            ({"a.py": "x = 1  # fixed in #2102\n"}, "a.py:1 comment names a story"),
-            ({"a.py": 'def f():\n    """Why (#7)."""\n'}, "a.py:2 comment names a story"),
-            ({"a.sh": "echo hi  # see #7\n"}, "a.sh:1 comment names a story"),
-            ({"a.ts": "const a = 1; // see (#7)\n"}, "a.ts:1 comment names a story"),
-            ({"a.py": "y = '" + "a" * 100 + "'\n"}, "a.py:1 line is 106 wide (lineWidth 100"),
+            ({"a.py": "x = 1  # fixed in #2102\n", "b.py": 'def f():\n    """Why (#7)."""\n',
+              "a.sh": "echo hi  # see #7\n", "a.ts": "const a = 1; // see (#7)\n",
+              "c.py": "y = '" + "a" * 100 + "'\n", "d.py": over},
+             ["a.py:1 comment names a story", "b.py:2 comment names a story",
+              "a.sh:1 comment names a story", "a.ts:1 comment names a story",
+              "c.py:1 line is 106 wide (lineWidth 100",
+              "d.py:1 function long is 82 lines (functionLines 40 in docs/LIMITS.json, "
+              "over the 80-line cap)"]),
             # Between functionLines and twice it, a function is noted and not refused.
-            ({"a.py": body}, "NOTE: a.py:1 function long is 42 lines, over functionLines 40"),
-            ({"a.sh": "run() {\n" + "  true\n" * 41 + "}\n"},
-             "NOTE: a.sh:1 function run is 43 lines, over functionLines 40"),
-            ({"a.py": over}, "a.py:1 function long is 82 lines (functionLines 40 in "
-                             "docs/LIMITS.json, over the 80-line cap)"),
-            ({"a.py": old}, ""),
+            ({"a.py": body, "a.sh": "run() {\n" + "  true\n" * 41 + "}\n"},
+             ["NOTE: a.py:1 function long is 42 lines, over functionLines 40",
+              "NOTE: a.sh:1 function run is 43 lines, over functionLines 40"]),
+            ({"a.py": old}, []),
             # a # or // inside a quoted string is no comment
-            ({"a.sh": 'echo "see #123 in log"\n'}, None),
-            ({"a.sh": 'echo "a"#123\n'}, None),
-            ({"a.ts": "const a = 'https://x.com/#45';\n"}, None),
+            ({"a.sh": 'echo "see #123 in log"\n', "b.sh": 'echo "a"#123\n',
+              "a.ts": "const a = 'https://x.com/#45';\n"}, None),
         ]
         for files, words in rows:
-            with self.subTest(words=words):
+            with self.subTest(files=sorted(files)):
                 self.tearDown()
                 self.setUp()
                 home = self.tmp / ".git" / "home"
                 (home / ".claude").mkdir(parents=True)
                 (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
                 for rel, text in files.items():
-                    self.stage(rel, text)
+                    self.write(rel, text)
+                git(self.tmp, "add", *files)
                 if words is None:
                     self.assertAllowed(HOME=str(home))
                 elif not words:
                     git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
                     self.stage("a.py", old + "z = 1\n")
                     self.assertAllowed(HOME=str(home))
-                elif words.startswith("NOTE: "):
-                    self.assertIn(words, self.assertAllowed(HOME=str(home)).stdout)
                 else:
-                    self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
-                    # The lean-baseline check logs under its own gate name, not the Archive files
-                    # gate whose body it runs in.
-                    gate = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[2]
-                    self.assertEqual("Code style", gate)
+                    note = words[0].startswith("NOTE: ")
+                    check = self.assertAllowed if note else self.assertBlocked
+                    out = check(HOME=str(home)).stdout
+                    for word in words:
+                        self.assertIn(word, out)
+                    if not note:
+                        # The lean-baseline check logs under its own gate name,
+                        # not the Archive files gate whose body it runs in.
+                        gate = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[2]
+                        self.assertEqual("Code style", gate)
 
     def test_a_storys_long_function_line_lets_it_pass_past_the_80_line_cap(self):
         git(self.tmp, "checkout", "-q", "-b", "story/9")
@@ -351,28 +356,37 @@ class PersonalAddressCases(GateHarness):
 
 class TestPersonalAddresses(PersonalAddressCases):
     def test_no_exemption_covers_a_history_address(self):
+        paths = ("notes/who.txt", "tests/who.py", ".gitignore")
+
+        def names_each(out):
+            for path in paths:
+                self.assertIn(f"BLOCKED: {path}:1 holds a personal address", out)
+
         for config_first in (False, True):
-            for path in ("notes/who.txt", "tests/who.py", ".gitignore"):
-                with self.subTest(path, config_first=config_first):
-                    self.tearDown()
-                    self.setUp()
-                    self.past(f"Ada <{THEIRS}>")
-                    self.stage("docs/PII-GATE.json", EXEMPT)
-                    if config_first:
-                        git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
-                    self.stage(path, f"contact {THEIRS.upper()}\n")
-                    code, out = self.commit()
-                    self.assertNotEqual(0, code, out)
-                    self.assertIn(f"BLOCKED: {path}:1 holds a personal address", out)
-                    self.assertSilentOn(out)
-                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "slipped")
-                    scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
-                    self.assertIn(f"BLOCKED: {path}:1 holds a personal address", scan.stdout)
-                    self.assertSilentOn(scan.stdout + scan.stderr)
-                    head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
-                    self.assertAllowed(OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=head)  # nothing changed since the passed base
-                    base = git(self.tmp, "rev-parse", "HEAD~1").stdout.strip()
-                    self.assertBlocked("changed since base", OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=base)
+            with self.subTest(config_first=config_first):
+                self.tearDown()
+                self.setUp()
+                self.past(f"Ada <{THEIRS}>")
+                self.stage("docs/PII-GATE.json", EXEMPT)
+                if config_first:
+                    git(self.tmp, "commit", "-q", "--no-verify", "-m", "config")
+                for path in paths:
+                    self.write(path, f"contact {THEIRS.upper()}\n")
+                git(self.tmp, "add", *paths)
+                code, out = self.commit()
+                self.assertNotEqual(0, code, out)
+                names_each(out)
+                self.assertSilentOn(out)
+                git(self.tmp, "commit", "-q", "--no-verify", "-m", "slipped")
+                scan = self.assertBlocked("tree scan", OLIVERCODE_SCAN_TREE="1")
+                names_each(scan.stdout)
+                self.assertSilentOn(scan.stdout + scan.stderr)
+                head = git(self.tmp, "rev-parse", "HEAD").stdout.strip()
+                # nothing changed since the passed base
+                self.assertAllowed(OLIVERCODE_SCAN_TREE="1", OLIVERCODE_SCAN_BASE=head)
+                base = git(self.tmp, "rev-parse", "HEAD~1").stdout.strip()
+                self.assertBlocked("changed since base", OLIVERCODE_SCAN_TREE="1",
+                                   OLIVERCODE_SCAN_BASE=base)
 
     def test_the_address_in_user_email_is_searched_for_before_any_commit_uses_it(self):
         self.stage("docs/PII-GATE.json", EXEMPT)
@@ -677,13 +691,14 @@ class SharedSearchCases:
 
     def test_a_failed_search_reads_every_text_file(self):
         shared = 'case "$*" in *" -- ./"*) {} exit 2 ;; esac\nexec REAL "$@"\n'
-        failures = {
-            "cannot start": {"xargs": "exit 127\n"},
-            "exits 2": {"grep": shared.format("")},
-            "names a file, then exits 2": {"grep": shared.format("echo ./clean.txt;")},
-        }
-        for failure, bodies in failures.items():
-            for gate in self.GATES:
+        # Every gate searches through one function, so each gate meets the failure that names a
+        # wrong file, and one gate each of the others.
+        failures = [("cannot start", {"xargs": "exit 127\n"}, self.GATES[:1]),
+                    ("exits 2", {"grep": shared.format("")}, self.GATES[:1]),
+                    ("names a file, then exits 2",
+                     {"grep": shared.format("echo ./clean.txt;")}, self.GATES)]
+        for failure, bodies, gates in failures:
+            for gate in gates:
                 value, words = BLOCKED_VALUES[gate]
                 with self.subTest(failure, gate=gate):
                     self.tearDown()
