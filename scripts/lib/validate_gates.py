@@ -64,7 +64,9 @@ def default_timeout() -> float:
 
 def default_max_gates() -> int:
     """How many gates run at once: OLIVERCODE_VALIDATE_GATES, or the cores less the one-minute load, rounded down, at least 1; a load under 1 takes none."""
-    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES", (os.cpu_count() or 1) - (_load() if _load() >= 1 else 0))))
+    import smoke_runner
+    return max(1, int(_number("OLIVERCODE_VALIDATE_GATES",
+                               (os.cpu_count() or 1) - smoke_runner.busy_cores())))
 
 
 def _kill(proc: subprocess.Popen) -> None:

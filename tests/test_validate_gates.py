@@ -102,8 +102,13 @@ class ParallelGates(unittest.TestCase):
         self.assertIn("stalled gate 'later'", out)
 
     def test_the_gate_cap_defaults_to_the_free_cores(self):
-        for env, load, want in (("", 0.3, 8), ("", 0.9, 8), ("", 5.7, 2), ("", 19.0, 1), ("0.5", 0.0, 1), ("3", 19.0, 3)):  # a cap under one runs one gate
-            with self.subTest(env=env, load=load), mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env}), mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", return_value=(load, 0, 0)):
+        cases = [("", 0.3, 8), ("", 0.9, 8), ("", 5.7, 3), ("", 19.0, 1),
+                 ("0.5", 0.0, 1), ("3", 19.0, 3)]  # a cap under one runs one gate
+        for env, load, want in cases:
+            env_patch = mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_GATES": env})
+            cpu_patch = mock.patch("os.cpu_count", return_value=8)
+            load_patch = mock.patch("os.getloadavg", return_value=(load, 0, 0))
+            with self.subTest(env=env, load=load), env_patch, cpu_patch, load_patch:
                 self.assertEqual(want, validate_gates.default_max_gates())
 
     def test_validate_sh_lists_each_gate_once_and_rejects_an_unknown_gate(self):
