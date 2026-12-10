@@ -221,6 +221,17 @@ class TestPublicHook(GateHarness):
                 else:
                     self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
 
+    def test_a_broken_claude_symlink_does_not_fall_back_to_a_relative_style_check(self):
+        # A readlink failure must not resolve to "." and pick up an unrelated repo_checks.py
+        # that happens to sit at that relative path in the repo being committed.
+        self.write("scripts/lib/repo_checks.py", "import sys\nsys.exit(1)\n")
+        home = self.tmp / ".git" / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / "CLAUDE.md").write_text("not a link\n")
+        self.stage("a.py", "x = 1\n")
+        out = self.assertAllowed(HOME=str(home)).stdout
+        self.assertIn("Code style was not checked", out)
+
     def test_a_merge_is_judged_on_the_lines_its_resolution_adds(self):
         # The other parent's wide line passes the merge; a wide line the resolution adds is refused.
         home = self.tmp / ".git" / "home"

@@ -25,8 +25,10 @@ fi
 if [ "${OLIVERCODE_SCAN_TREE:-}" != 1 ] && [ -z "${OLIVERCODE_SCAN_BASE:-}" ]; then
   STYLE_CHECKS="$REPO_ROOT/scripts/lib/repo_checks.py"
   if [ ! -f "$REPO_ROOT/scripts/olivercode" ]; then
-    STYLE_HOME="$(dirname "$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)")"
-    STYLE_CHECKS="$STYLE_HOME/scripts/lib/repo_checks.py"
+    STYLE_LINK="$(readlink "$HOME/.claude/CLAUDE.md" 2>/dev/null || true)"
+    # An empty link means no installed framework, not the current directory: dirname "" is
+    # "." and would send $STYLE_CHECKS to a path relative to wherever the hook runs from.
+    STYLE_CHECKS="${STYLE_LINK:+$(dirname "$STYLE_LINK")/scripts/lib/repo_checks.py}"
   fi
   if command -v python3 >/dev/null 2>&1 && [ -f "$STYLE_CHECKS" ]; then
     python3 "$STYLE_CHECKS" style "$REPO_ROOT" || {
