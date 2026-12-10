@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -155,8 +156,11 @@ class TestMemory(Base):
 class TestPullRequests(Base):
     """The daily job gives each open pull request of a backlog repo one owner line, and closes it once the pull request settles (#1805)."""
 
-    def pull(self, number, author="me"):
-        return {"number": number, "user": {"login": author}, "html_url": f"https://github.com/o/r/pull/{number}"}
+    def pull(self, number, author="me", age=8, ref="feature"):
+        updated = datetime.now(timezone.utc) - timedelta(days=age)
+        url = f"https://github.com/o/r/pull/{number}"
+        return {"number": number, "user": {"login": author}, "html_url": url, "head": {"ref": ref},
+                "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
     @contextlib.contextmanager
     def backlog_repo(self, rows):
@@ -202,11 +206,35 @@ class TestPullRequests(Base):
             self.daily(fix=True)
         self.assertEqual([], self.lines())
 
+    def test_a_fresh_pull_request_is_neither_filed_nor_listed(self):
+        rows = [self.pull(12, author="dependabot[bot]", age=6), self.pull(13, age=6)]
+        with self.backlog_repo(rows), mock.patch.object(maintain.intake, "file_story") as filed, \
+                mock.patch.object(maintain.intake, "gh_api") as gh:
+            self.daily(fix=True)
+        self.assertEqual([], self.lines())
+        filed.assert_not_called()
+        gh.assert_not_called()
+
+    def test_an_idle_bot_pull_request_gets_one_story_and_a_comment_until_one_is_open(self):
+        story = {40: {"title": "Land or close the idle pull request o/r#12", "body": ""}}
+        with self.backlog_repo([self.pull(12, author="dependabot[bot]")]), \
+                mock.patch.object(maintain.intake, "file_story", return_value=40) as filed, \
+                mock.patch.object(maintain.intake, "gh_api") as gh:
+            with mock.patch.object(maintain.intake, "open_stories", return_value={}):
+                self.daily(fix=True)
+            with mock.patch.object(maintain.intake, "open_stories", return_value=story):
+                self.daily(fix=True)
+        filed.assert_called_once()
+        self.assertIn("o/r#12", filed.call_args.args[2])
+        gh.assert_called_once_with(["-X", "POST", "repos/o/r/issues/12/comments", "-f",
+                                   "body=Filed #40 to land or close this pull request."])
+        self.assertEqual([], self.lines())
+
     def test_a_failed_read_is_one_problem_and_closes_no_pull_request_line(self):
         with self.backlog_repo([self.pull(12)]):
             self.daily()
         with self.backlog_repo(None):
-            [problem] = maintain.check_pull_requests(self.cfg)
+            [problem] = maintain.check_pull_requests(self.cfg, False)
             self.daily(fix=True)
         self.assertTrue(problem.unread)
         self.assertIn("were not checked", problem.text)

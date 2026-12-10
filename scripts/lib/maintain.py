@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
@@ -620,22 +620,70 @@ def swept_repos(cfg: placement.Config) -> set[Path]:
     return {placement.main_checkout(r) or r.resolve() for r, _, s in _backlog_repos(cfg) if s}
 
 
-def check_pull_requests(cfg: placement.Config) -> list[Problem]:
-    """Each open pull request of each repo with a backlog config that names the checkout's origin, one problem each. It only reads: nothing is
-    merged or closed."""
+# an open pull request with no update this long is acted on by the daily job
+STALE_PULL = timedelta(days=7)
+
+
+def _idle_story(slug: str, repo: Path, pr: dict, ref: str, fix: bool) -> Problem | None:
+    """The problem for an idle pull request OliverCode or a bot opened: a story to land or close it,
+    filed with `fix` and commented on the pull request. None when an open story already names it.
+    A failed read of the open stories is unread."""
+    try:
+        opened = intake.open_stories(slug)
+    except RuntimeError as error:
+        return Problem("pull requests", f"{ref} was not checked for a story: {error}", unread=True)
+    named = rf"{re.escape(ref)}(?!\d)"
+    if any(re.search(named, f"{s.get('title')} {s.get('body')}") for s in opened.values()):
+        return None
+    if not fix:
+        return Problem("pull requests", f"{ref} would have a story filed to land or close it "
+                                        "(run with --fix)", fixable=True)
+    body = f"{ref} has had no update for over 7 days: {pr.get('html_url')}\n\n"
+    body += "Land it if its commits belong on main, otherwise close it, and say so here."
+    fields = {"priority": "P2", "size": "S", **intake.story_card(local_config.backlog_config(repo))}
+    title = f"Land or close the idle pull request {ref}"
+    number = intake.file_story(slug, repo, title, body, intake.gh_api, status="Backlog",
+                               fields=fields)
+    if not number:
+        return Problem("pull requests", f"{ref}: the story to land or close it could not be filed",
+                       fixable=True)
+    comments = f"repos/{slug}/issues/{pr['number']}/comments"
+    note = f"Filed #{number} to land or close this pull request."
+    intake.gh_api(["-X", "POST", comments, "-f", f"body={note}"])
+    return Problem("pull requests", f"{ref}: filed #{number} to land or close it",
+                   fixable=True, fixed=True)
+
+
+def check_pull_requests(cfg: placement.Config, fix: bool) -> list[Problem]:
+    """Each open pull request with no update for 7 days, of each repo with a backlog config that
+    names the checkout's origin. An idle one that OliverCode or a bot opened gets a story to land
+    or close it (_idle_story). A person's gets one owner line that recommends. Nothing is merged
+    or closed."""
     from lib import outsiders
-    found: list[Problem] = []
+    now, found = datetime.now(timezone.utc), []
     for repo, board, slug in _backlog_repos(cfg):
         if slug is None:
-            found.append(Problem("pull requests", f"the open pull requests of {repo.name} were not checked: {board}", unread=True))
+            found.append(Problem("pull requests",
+                                 f"the open pull requests of {repo.name} were not checked: {board}",
+                                 unread=True))
             continue
         pulls = outsiders.rest_rows(f"repos/{slug}/pulls?state=open&per_page=100")
         if pulls is None:
-            found.append(Problem("pull requests", f"the open pull requests of {slug} were not checked: GitHub is held or the read failed", unread=True))
+            why = "GitHub is held or the read failed"
+            found.append(Problem("pull requests", f"the open pull requests of {slug} were not "
+                                                  f"checked: {why}", unread=True))
         for pr in pulls or []:
-            ref = f"{slug}#{pr['number']}"
-            who = (pr.get("user") or {}).get("login") or "unknown"
-            found.append(Problem("pull requests", f"{ref} is an open pull request by {who}: {pr.get('html_url')}"))
+            if now - datetime.fromisoformat(pr["updated_at"].replace("Z", "+00:00")) <= STALE_PULL:
+                continue
+            ref, who = f"{slug}#{pr['number']}", (pr.get("user") or {}).get("login") or "unknown"
+            head = str((pr.get("head") or {}).get("ref", ""))
+            if who.endswith("[bot]") or head.startswith("story/"):
+                if problem := _idle_story(slug, repo, pr, ref, fix):
+                    found.append(problem)
+            else:
+                verb = "close" if pr.get("draft") else "review"
+                reason = f"{ref} by {who} has had no update for over 7 days, so recommend {verb}"
+                found.append(Problem("pull requests", f"{reason}: {pr.get('html_url')}"))
     return found
 
 
@@ -790,7 +838,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
     machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
                *check_epics(cfg, fix), *check_outsiders(fix),
-               *check_pull_requests(cfg), *check_queues(fix), *check_suite(fix, daily=daily), *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
+               *check_pull_requests(cfg, fix), *check_queues(fix), *check_suite(fix, daily=daily),
+               *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
     if fix and fleet is None:
