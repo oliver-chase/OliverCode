@@ -697,6 +697,36 @@ def report_full(led, session, prose, target):
                        in enumerate(sections, 1))
 
 
+def _git_commit(cwd):
+    """The current commit hash of the target."""
+    try:
+        r = run(["git", "rev-parse", "HEAD"], cwd=cwd)
+        return r.stdout.strip() if r.returncode == 0 else "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _record_data(led, target):
+    """Save run metadata: date, commit, line count, counts by lens/priority."""
+    total_lines = sum(1 for f in led["findings"] for _ in f["where"])
+    counts = {}
+    for f in led["findings"]:
+        key = (f["lens"], f["priority"])
+        counts[key] = counts.get(key, 0) + 1
+    counts_by_lens = {f"{lens}:{pri}": c for (lens, pri), c in counts.items()}
+    return {"date": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "commit": _git_commit(target), "line_count": total_lines,
+            "counts": counts_by_lens}
+
+
+def _save_record(path, led, target):
+    """Save a dated record of the audit run alongside the ledger."""
+    record_path = Path(path).parent / "runs" / f"{time.strftime('%Y-%m-%d-%H%M%S')}-record.json"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record = _record_data(led, target)
+    record_path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+
+
 def _report_cli(path, led, opts, flags):
     """The report: the verifier's brief, the full report, or the Findings table."""
     session = opts.get("session", "")
@@ -711,7 +741,9 @@ def _report_cli(path, led, opts, flags):
                           f" with the keys {keys}")
         prose = json.loads(Path(prose_path).read_text(encoding="utf-8"))
         t0 = time.perf_counter()
-        print(report_full(led, session, prose, opts.get("target") or led["target"]))
+        target = opts.get("target") or led["target"]
+        print(report_full(led, session, prose, target))
+        _save_record(path, led, target)
         issues = {f["issue"] for f in led["findings"] if f["issue"]}
         if "--final" in flags:
             Path(path).unlink()

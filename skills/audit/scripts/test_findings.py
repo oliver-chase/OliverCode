@@ -479,6 +479,33 @@ class Pipeline(Base):
         self.assertIn("goal", out)
         self.assertIn("accuracy", out)
 
+    def test_report_saves_a_dated_record_with_metadata(self):
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        for n, f in zip((900, 901), self.led["findings"]):
+            findings.file_issue(self.led, "lead", f["id"], n)
+        findings.save(self.path, self.led)
+        prose = {k: f"{k.capitalize()}: text."
+                 for k in (*findings.PROSE, *check_report.LENSES)}
+        prose["read and unknown"] = "Unknown: nothing.\nCodified: none."
+        prose_file = Path(self.tmp.name) / "prose.json"
+        prose_file.write_text(json.dumps(prose))
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None},
+                  {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
+        with mock.patch.object(findings, "run", fake_run([], issues)):
+            code, out = self.run_cli("report", "--full", "--session", "lead",
+                                     "--prose", str(prose_file))
+        self.assertEqual(code, 0, out)
+        record_dir = Path(self.path).parent / "runs"
+        self.assertTrue(record_dir.exists())
+        records = list(record_dir.glob("*-record.json"))
+        self.assertEqual(len(records), 1)
+        record = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertIn("date", record)
+        self.assertIn("commit", record)
+        self.assertIn("line_count", record)
+        self.assertIn("counts", record)
+        self.assertEqual(record["line_count"], 2)
+
     def test_report_passes_the_check_once_prose_is_complete_and_refuses_lens_rows_left_out(self):
         prose = self.filed_report_prose()
         prose_file = Path(self.tmp.name) / "prose.json"

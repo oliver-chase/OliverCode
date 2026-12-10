@@ -51,7 +51,7 @@ The whole-target, skills, docs, changes and leftovers routes also load `referenc
 
 ## A chunked audit
 
-An audit split across sessions stays one audit, run through `python3 $OC/skills/audit/scripts/findings.py` on one ledger, `~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json` (owner and repo from the target's `docs/backlog-config.json`). The ledger stays outside the repo, and the `report --full` that prints the report removes it.
+An audit split across sessions stays one audit, run through `python3 $OC/skills/audit/scripts/findings.py` on one ledger, `~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json` (owner and repo from the target's `docs/backlog-config.json`). The ledger stays outside the repo, and after the `report --full` that prints the report, a dated record of that run is saved in `~/.olivercode/audits/<owner>__<repo>/runs/` with the commit, line count, and counts by lens and priority, so audits can be compared.
 
 - **One coordinator.** The session that starts the audit runs `python3 $OC/skills/audit/scripts/findings.py LEDGER start --target T --coordinator <its session> --chunks a,b,c` and owns it to the final report. It alone runs `cross`, `file` and `report`, and it is the only session that files issues
 - **One ledger and one scale.** Each chunk session records every finding with `python3 $OC/skills/audit/scripts/findings.py LEDGER add --chunk C` in the one schema (lens, priority, `file:line`, defect, evidence, fix and, when a rule is broken, `--rule`), then runs `done --chunk C`. Ids run F1, F2 across all chunks and every priority is P0, P1 or P2
