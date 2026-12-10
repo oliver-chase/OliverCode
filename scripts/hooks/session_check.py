@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code SessionStart hook: tells the session, once, what would silently fail here.
+"""Claude Code SessionStart hook: tells the session what would silently fail here.
 
 `olivercode health` only sees OliverCode and its private repos, and only when someone runs it.
 This runs in every session, in whatever folder it starts, and names these gaps:

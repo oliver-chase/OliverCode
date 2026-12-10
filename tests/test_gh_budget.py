@@ -13,7 +13,7 @@ from unittest import mock
 from _support import REPO_ROOT, recorded_writes, run_hook, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_ghreplay, gh_budget, gh_cost  # noqa: E402
+from lib import cmd_ghreplay, failure_log, gh_budget, gh_cost  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "hooks"))
 import gh_guard  # noqa: E402
@@ -297,6 +297,13 @@ class TestHooks(Isolated):
             out = self.hook(GUARD, {"tool_input": {"command": "gh issue comment 6 -b hi"}})
         self.assertEqual("deny", out["permissionDecision"])
         self.assertIn("writes in the last hour", out["permissionDecisionReason"])
+
+    def test_a_crash_past_every_guard_exits_zero_and_is_noted(self):  # F14
+        env = {**os.environ, "OLIVERCODE_HOME": str(self.home)}
+        ran = run_hook(WATCH, {"tool_input": {"command": 5}}, env=env)
+        self.assertEqual((0, ""), (ran.returncode, ran.stdout))
+        self.assertIn("gh_watch failed open", ran.stderr)
+        self.assertIn("hook-crash", [entry[2] for entry in failure_log.entries()])
 
     def test_the_share_setting_holds_a_headless_session_and_not_the_owners(self):
         close = {"tool_input": {"command": "gh issue close 5"}}

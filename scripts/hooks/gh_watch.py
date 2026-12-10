@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import gh_budget, gh_cost  # noqa: E402
 from gh_guard import count_writes, segments, uses_gh  # noqa: E402
+from session_check import failed_open  # noqa: E402
 
 
 # Programs that only move between folders or read and print text, with the shell words that join them.
@@ -129,5 +130,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception:  # noqa: BLE001 -- fail open
+    except Exception as exc:  # noqa: BLE001 -- fail open with a stderr note (docs/RULES.md)
+        failed_open("gh_watch", exc)
         raise SystemExit(0)

@@ -106,7 +106,13 @@ COMMANDS = [
     ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
     ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
-    ("olivercode land WORKTREE STORY [--session SESSION_ID]", "Land a story's worktree on main: rebase on the default branch, validate (twice at most), push HEAD to the default branch (4 tries), then fast-forward a clean main checkout and delete the story's worktree, local branch and remote branch. Work that does not land stays in its worktree with no pushed branch. The log is ~/.olivercode/land/land-REPO-N.log and ends RESULT pushed SHA, or a refusal word such as dirty-worktree, no-validate or cut-grew"),
+    ("olivercode land WORKTREE STORY [--session SESSION_ID]",
+     "Land a story's worktree on main: rebase on the default branch, validate (twice at most),"
+     " push HEAD to the default branch (4 tries, then a paused retry for up to 10 minutes "
+     "while main keeps moving), then fast-forward a clean main checkout and delete the story's"
+     " worktree, local branch and remote branch. Work that does not land stays in its worktree"
+     " with no pushed branch. The log is ~/.olivercode/land/land-REPO-N.log and ends RESULT "
+     "pushed SHA, or a refusal word such as dirty-worktree, no-validate or cut-grew"),
     ("olivercode promote", "Move the owner's staging branch to main: with no drain running, no open P0 story, every changed file read by the audit, the tracked lines within the open epic's size goal, CI passed on staging's head and main an ancestor of staging, rehearse a main user's update, validate staging's head once, and tag main's old head archive/main-DATE and fast-forward main to it so every story keeps its commit, then label each story it carries on-main. A failed rehearsal or validation, or a validation over 300 seconds, a wait for a turn not counted, leaves main, staging and every label as they were"),
     ("olivercode guide [NAME | tour | skills | design]", "Print how work runs, the first steps, every command grouped by the job it does and every skill with the phrases that load it. With NAME, say what that command, gate, guard, scheduled job or skill does and where it lives. tour lists every feature and setting, skills the phrases that load each skill and design how to link your design file"),
 ]

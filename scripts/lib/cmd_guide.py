@@ -1,4 +1,5 @@
-"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does, one plain line each, in the order of the README table.
+"""`olivercode guide`: how work runs, the first steps and every command grouped by the job it does,
+one plain line each, in COMMAND_SETS's own order and grouping.
 
 `olivercode guide NAME` says what one command, gate, guard, scheduled job or skill does and where it lives, read from the launcher's command table, docs/GATES.md,
 the hooks' own docstrings and the skills' own descriptions, so it cannot drift from them. `olivercode guide tour` lists all of

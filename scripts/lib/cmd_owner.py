@@ -10,7 +10,6 @@ remain, what happens after submit and how to check the result. A secret in any f
 With `--answer` that line keeps the owner's answer, and the story a heads down run's question is about is judged once more.
 Daily maintenance closes its own lines once it no longer reports them.
 `summary` prints the open steps grouped by kind, and `done KIND --answer TEXT` answers every open step of a kind at once. `done ID|KIND --always ACTION` also writes a standing rule that applies ACTION to that kind.
-Standard library only.
 """
 
 from __future__ import annotations

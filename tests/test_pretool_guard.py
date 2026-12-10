@@ -71,7 +71,9 @@ class TestDispatch(unittest.TestCase):
 
     def test_a_broken_guard_is_logged_as_a_hook_crash_and_does_not_hide_the_others_or_block(self):
         home = temp_dir(self)
-        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": str(home / "failures.log")}))
+        log = str(home / "failures.log")
+        env = {"OLIVERCODE_HOME": str(home), "OLIVERCODE_FAILURE_LOG": log}
+        self.enterContext(mock.patch.dict(os.environ, env))
         with quiet_guards(commit_guard__reason=RuntimeError("bug"), placement_guard__reason="Repos live under /x."):
             self.assertEqual("deny", run_main(BASH)["permissionDecision"])
         self.assertIn("hook-crash", [entry[2] for entry in failure_log.entries()])
@@ -114,9 +116,17 @@ class TestDispatch(unittest.TestCase):
                 self.assertEqual(allowed, not pretool.verdicts(payload), pretool.verdicts(payload))
 
     def test_a_plain_command_prints_nothing_and_garbage_input_exits_zero(self):
-        for stdin in ('{"tool_input": {"command": "ls"}, "cwd": "/tmp"}', "not json", "[]", ""):
-            ran = subprocess.run([sys.executable, str(SCRIPT)], input=stdin, capture_output=True, text=True)
+        log = temp_dir(self) / "failures.log"
+        keys = ("OLIVERCODE_HOME", "OLIVERCODE_FAILURE_LOG")
+        env = {**os.environ, **dict(zip(keys, (str(log.parent), str(log))))}
+        plain = '{"tool_input": {"command": "ls"}, "cwd": "/tmp"}'
+        crash = '{"tool_input": "x"}'  # crashes past every guard (F14)
+        for stdin in (plain, "not json", "[]", "", crash):
+            ran = subprocess.run([sys.executable, str(SCRIPT)], input=stdin, env=env,
+                                 capture_output=True, text=True)
             self.assertEqual((0, ""), (ran.returncode, ran.stdout), stdin)
+        self.assertIn("pretool_guard failed open", ran.stderr)
+        self.assertIn("hook-crash", log.read_text())
 
 
 AGENT = {"tool_name": "Agent", "tool_input": {"prompt": "read", "subagent_type": "general-purpose"}, "cwd": "/tmp"}

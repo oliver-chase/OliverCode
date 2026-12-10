@@ -56,9 +56,11 @@ def slowest_modules(root: Path) -> list[str]:
 
 
 def validation_budget(root: Path, cfg: dict, counted: list[int]) -> tuple[float, str]:
-    """(budget, where it came from) for ROOT: the backlog config's validationBudgetSeconds, else 1.25 times the usual time rounded up to 10 and
-    kept between 60 and 300, else 300. Every reader of the budget calls this. The usual time is kept in bug-seen.json under "usual": the lower of
-    the recorded one and the median of the newest USUAL_RUNS counted validations, so it only tightens; None until a record or USUAL_RUNS counted validations."""
+    """(budget, where it came from) for ROOT: the backlog config's validationBudgetSeconds, else a
+    margin over the usual time, rounded up and kept between VALIDATION_FLOOR and VALIDATION_BUDGET,
+    else VALIDATION_BUDGET. slow_validation calls this. The usual time is kept in bug-seen.json
+    under "usual": the lower of the recorded one and the median of the newest USUAL_RUNS counted
+    validations, so it only tightens; None until a record or USUAL_RUNS counted validations."""
     budget = cfg.get("validationBudgetSeconds")
     if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0:
         return budget, "validationBudgetSeconds in the backlog config"
@@ -77,9 +79,10 @@ def validation_budget(root: Path, cfg: dict, counted: list[int]) -> tuple[float,
 
 
 def slow_validation(root: Path, rows: list[dict]) -> dict | None:
-    """{"repo", "times", "budget", "budget_from", "slowest"} when each of ROOT's newest 3 counted drain validations ran past its budget, else None.
-    `times` are those 3, oldest first, `budget_from` is validation_budget's source and `slowest` is slowest_modules.
-    It reads ROWS (the run log) and the repo's files, and it makes no model call."""
+    """{"repo", "times", "budget", "budget_from", "slowest"} when each of ROOT's newest SLOW_RUNS
+    counted drain validations ran past its budget, else None. `times` are those SLOW_RUNS, oldest
+    first, `budget_from` is validation_budget's source and `slowest` is slowest_modules. It reads
+    ROWS (the run log) and the repo's files, and it makes no model call."""
     try:
         cfg = backlog_config(root)
     except (OSError, ValueError):

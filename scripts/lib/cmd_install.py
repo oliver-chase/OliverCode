@@ -625,7 +625,9 @@ def _maintainer(oc_root: Path) -> bool:
 
 
 def command_install(oc_root: Path, maintainer: bool = False) -> int:
-    """Activate this checkout: symlink CLAUDE.md, the voice and every skill into ~/.claude.
+    """Activate this checkout: symlink CLAUDE.md, the voice, the design file and every skill into
+    ~/.claude, build the hooks, write the launcher, set the settings and scheduled jobs and set
+    core.hooksPath in this checkout.
 
     This is the step that makes the rules load in every session from any directory.
     Never destructive: a real file or any other link at a target path, a dangling one or
