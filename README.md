@@ -57,6 +57,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | [`docs/GATES.md`](docs/GATES.md) | Gate list and enforcement scope |
 | [`docs/VOICE.md`](docs/VOICE.md) | Writing rules |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design standard for visual work |
+| [`docs/STYLE.md`](docs/STYLE.md) | Lean code style |
 | [`docs/AUDIT-ACCEPTED.md`](docs/AUDIT-ACCEPTED.md) | Audit findings the owner accepted |
 | [`docs/SYSTEM-MAP.md`](docs/SYSTEM-MAP.md) | Map of each folder and the tests that guard it |
 | [`docs/SHARING.md`](docs/SHARING.md) | Whether the repository can be shared |

@@ -551,7 +551,10 @@ def reader_for(builder: str) -> str:
 
 
 BLOAT = ("an assertion on text no code prints", "a test that repeats another test's guard", "an assertion that pins prose and not behavior",
-         "a parameter only a test passes", "a test in another module's file", "a block copied from another function")  # the six patterns the audit confirmed most
+         "a parameter only a test passes", "a test in another module's file",
+         "a block copied from another function",  # the six above the audit confirmed most
+         "a wrapper that returns one call", "a helper with one caller",
+         "a docstring that repeats the function name", "a story number in code")  # docs/STYLE.md
 REVIEW_BRIEF = ("You are a fresh reader. You get the story, the diff and the test output below, and you may read and search the worktree. Check that the diff does what the "
                 "story's scenarios say, "
                 "breaks nothing and keeps the builder rules on simplicity, callers, tests, "

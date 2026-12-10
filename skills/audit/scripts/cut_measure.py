@@ -14,9 +14,12 @@ Prints tab-separated rows:
 repeated: lines of 25+ characters used again after their first use. text_only: tests whose only calls are self.assert* checks
 and compare a string literal. doc_reading: tests that name a .md file. longest: lines of the longest test.
 module: test lines that cover a module (from overlap.py --map, summed over test files) against its code lines.
-style    measure, figure, limit, files that break it -- comment share, story numbers in code, line width, function length,
-         file length and test share (against docs/LIMITS.json), each over every tracked Python file, then markdown bytes
-         (over every tracked .md file).
+style    measure, figure, limit, files that break it -- comment share, story numbers in code, line
+         width, function length, file length and test share (against docs/LIMITS.json), each over
+         every tracked Python file, then markdown bytes (over every tracked .md file), then the
+         docs/STYLE.md density figures over the tracked Python and Rust files outside tests:
+         function count, lines per function, one-statement functions, wrappers that only return one
+         call, defined names called once and function docstring lines.
 OUT lists every function in scripts/lib and scripts/hooks as `ran`, `not run` or `kept` (install, uninstall, watch, guide, telemetry), one `status<TAB>file:line<TAB>name` row each.
 Tests: python3 -m unittest test_cut_measure   (from this scripts/ folder)
 """
@@ -123,15 +126,6 @@ def comment_lines(source):
     return doc + sum(1 for l in source.splitlines() if l.strip().startswith("#"))
 
 
-def function_lengths(source):
-    """Line count (end - start + 1) of every function in a Python file's text; [] when it does not parse."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return []
-    return [n.end_lineno - n.lineno + 1 for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-
-
 def style_limits(repo):
     """The lean code baseline in docs/LIMITS.json, or {} when it is missing, unreadable or not an object."""
     text = read(repo, LIMITS_FILE)
@@ -144,16 +138,9 @@ def style_limits(repo):
     return data if isinstance(data, dict) else {}
 
 
-def style_rows(repo):
+def baseline_rows(limits, py, source, lines, total_lines):
     """(measure, figure, limit, files that break it) against docs/LIMITS.json: comment share, story numbers in code,
-    line width, function length and file length over every tracked Python file, then test share (test lines against
-    the same-named source file's) and markdown bytes over every tracked .md file."""
-    limits = style_limits(repo)
-    py = sorted(f for f in tracked(repo) if f.endswith(".py"))
-    source = {f: read(repo, f) for f in py}
-    lines = {f: s.splitlines() for f, s in source.items()}
-    total_lines = sum(len(l) for l in lines.values()) or 1
-
+    line width and function length, each over every tracked Python file."""
     comment = {f: comment_lines(s) for f, s in source.items()}
     comment_limit = limits.get("commentShare", 1)
     over_comment = sorted(f for f in py if lines[f] and comment[f] / len(lines[f]) > comment_limit)
@@ -168,9 +155,15 @@ def style_rows(repo):
     width_row = ("line width", sum(wide.values()), width, sorted(f for f, n in wide.items() if n))
 
     flen = limits.get("functionLines", 40)
-    long_funcs = {f: sum(1 for n in function_lengths(source[f]) if n > flen) for f in py}
+    long_funcs = {f: sum(1 for fn in py_density(source[f])[0] if fn[1] > flen) for f in py}
     func_row = ("function length", sum(long_funcs.values()), flen, sorted(f for f, n in long_funcs.items() if n))
+    return [comment_row, number_row, width_row, func_row]
 
+
+def size_rows(repo, limits, py, lines):
+    """(measure, figure, limit, files that break it) against docs/LIMITS.json: file length and test
+    share (test lines against the same-named source file's) over every tracked Python file, then
+    markdown bytes over every tracked .md file."""
     file_limit = limits.get("fileLines", 400)
     over_files = sorted(f for f in py if len(lines[f]) > file_limit)
     file_row = ("file length", f"{len(over_files)}/{len(py)}", file_limit, over_files)
@@ -189,8 +182,89 @@ def style_rows(repo):
     doc_limit = limits.get("docBytes", 10240)
     over_docs = sorted(f for f, n in md.items() if n > doc_limit)
     doc_row = ("markdown bytes", f"{sum(md.values()) // 1024}KB", f"{doc_limit // 1024}KB", over_docs)
+    return [file_row, test_row, doc_row]
 
-    return [comment_row, number_row, width_row, func_row, file_row, test_row, doc_row]
+
+def py_density(source):
+    """(functions, called names) of a Python file; a function is (name, lines, one statement,
+    only returns a call, docstring lines)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return [], []
+    funcs, calls = [], []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            calls.append(getattr(n.func, "id", getattr(n.func, "attr", None)))
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        documented = ast.get_docstring(n) is not None
+        body = n.body[documented:]
+        one = len(body) == 1
+        wrapper = one and isinstance(body[0], ast.Return) and isinstance(body[0].value, ast.Call)
+        doc = n.body[0].end_lineno - n.body[0].lineno + 1 if documented else 0
+        funcs.append((n.name, n.end_lineno - n.lineno + 1, one, wrapper, doc))
+    return funcs, calls
+
+
+RUST_FN = re.compile(r"^((?:[ \t]*(?:///.*\n|#\[[^\]]*\][ \t]*\n?))*)"  # doc lines and attributes
+                     r"[ \t]*(?:pub(?:\([^)]*\))?\s+)?"
+                     r"(?:(?:const|async|unsafe|extern(?:\s+\"[^\"]*\")?)\s+)*"
+                     r"\bfn\s+(\w+)(?:\[[^\]]*\]|[^{;\[])*\{", re.M)
+RUST_CALL = re.compile(r"(?<!fn )\b([A-Za-z_]\w*)\s*\(")
+
+
+def rust_density(source):
+    """py_density for a Rust file, each body found by counting braces.
+
+    shortcut: a brace inside a string or char literal is counted, upgrade if a real file
+    trips it."""
+    funcs = []
+    for m in RUST_FN.finditer(source):
+        end, depth = m.end(), 1
+        while depth and end < len(source):
+            depth += {"{": 1, "}": -1}.get(source[end], 0)
+            end += 1
+        body = [l.strip() for l in source[m.end():end - 1].splitlines()
+                if l.strip() and not l.strip().startswith("//")]
+        one = len(body) == 1
+        wrapper = one and bool(re.fullmatch(r"(return\s+)?[\w:.]+\([^()]*\)\??;?", body[0]))
+        lines = source[m.end(1):end].count("\n") + 1
+        doc = sum(l.lstrip().startswith("///") for l in m[1].splitlines())
+        funcs.append((m[2], lines, one, wrapper, doc))
+    return funcs, RUST_CALL.findall(source)
+
+
+def density_rows(repo):
+    """The docs/STYLE.md figures over the tracked Python and Rust files outside tests. They have no
+    limit and no breaking files, since docs/LIMITS.json sets none."""
+    funcs, calls = [], collections.Counter()
+    for f in tracked(repo):
+        if f.endswith((".py", ".rs")) and not is_test(f):
+            found, called = (py_density if f.endswith(".py") else rust_density)(read(repo, f))
+            funcs += found
+            calls.update(called)
+    names, lengths, one, wrappers, docs = zip(*funcs) if funcs else ((),) * 5
+    once = sum(calls[n] == 1 for n in set(names))
+    figures = {"function count": len(funcs),
+               "lines per function": round(sum(lengths) / max(len(funcs), 1), 1),
+               "one-statement functions": sum(one),
+               "wrappers that only return one call": sum(wrappers),
+               "names called once": f"{once}/{len(set(names))}",
+               "docstring lines": sum(docs)}
+    return [(name, figure, "", []) for name, figure in figures.items()]
+
+
+def style_rows(repo):
+    """(measure, figure, limit, files that break it): the docs/LIMITS.json baseline rows, then the
+    docs/STYLE.md density rows."""
+    limits = style_limits(repo)
+    py = sorted(f for f in tracked(repo) if f.endswith(".py"))
+    source = {f: read(repo, f) for f in py}
+    lines = {f: s.splitlines() for f, s in source.items()}
+    total_lines = sum(len(l) for l in lines.values()) or 1
+    rows = baseline_rows(limits, py, source, lines, total_lines)
+    return rows + size_rows(repo, limits, py, lines) + density_rows(repo)
 
 
 def alike(x, y):

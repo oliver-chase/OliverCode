@@ -46,6 +46,7 @@ Every claim is checked against the code, and the code wins.
 - Data bloat: a file per day, week or run, or a readings file that never rolls up (skill-creation rule 14)
 - Size: a file over 400 lines outside tests, tests or docs that outweigh the code they cover, a module with one consumer, two files that merge, a custom script a standard tool replaces, a config file that restates defaults. Each is a finding with its lines
 - **An abstraction with one caller.** A helper, class, option or layer with one caller that removes no repeated lines is a finding, named with the lines inlining it removes
+- **Density.** Read each module against `$OC/docs/STYLE.md` and ask whether it does the same job in fewer lines. Name each one-caller helper, each pass-through wrapper that only returns one call, each docstring that repeats its function's name and each handler for a case that cannot happen. `python3 $OC/skills/audit/scripts/cut_measure.py --style <target>` gives the repo-wide figures
 - **Protections are never cut.** A finding that would delete trust-boundary validation, data-loss error handling, a security check or an accessibility attribute is dropped as a protection and never filed
 - **Shortcuts are decisions.** A comment `shortcut: <limit>, <when to upgrade>` is a recorded decision. `python3 $OC/skills/audit/scripts/sweep.py` lists it in a debt section, and this lens does not report it as over-engineering
 

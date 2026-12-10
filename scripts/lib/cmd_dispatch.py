@@ -34,7 +34,8 @@ HEADLESS_RULES = """Builder rules:
 - A scenario that changes a message or a document or removes code is proven by a command's real output, such as a search that finds no trace, so write no test for it. A story that only deletes, merges or audits adds no test, and its report needs only that search plus the passing suite. Write a test only for logic a later change could break
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
-- Land lean. Avoid: {bloat}. The reader names each added line that matches\n{check}- Report the branch and the commits
+- Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
+{check}- Report the branch and the commits
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
 WHOLE_SUITE = re.compile(r"scripts/validate\.sh|unittest\s+discover|unittest(?:\s+-\w+)*\s*[`\n]|\bpytest(?:\s+-\w+)*\s*[`\n]|\b(?:npm|yarn|make)\s+test\b")

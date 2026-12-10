@@ -97,7 +97,7 @@ class TestBriefRules(unittest.TestCase):
     def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
         brief = cmd_dispatch.headless_brief(77, STORY)
         for phrase in ("a line starting `Run output:` with the real output of the story's own test run",
-                       "Never use `gh issue` or `gh project`"):
+                       "Never use `gh issue` or `gh project`", "Land lean, per $OC/docs/STYLE.md"):
             self.assertIn(phrase, brief)
         self.assertNotIn("/comments", brief)
 
