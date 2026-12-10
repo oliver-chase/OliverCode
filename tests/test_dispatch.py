@@ -65,7 +65,7 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "scripts").mkdir(exist_ok=True)
         (repo / "scripts" / "thing.py").write_text("def build_thing(x):\n    return x + 1\n\n\ndef other():\n    return 0\n", encoding="utf-8")
         (repo / "scripts" / "user.py").write_text("from thing import build_thing\n\nvalue = build_thing(2)\n", encoding="utf-8")
-        long_one = "def long_one():\n" + "".join(f"    x{i} = {i}\n" for i in range(41))
+        long_one = "def long_one():\n" + "".join(f"    x{i} = {i}\n" for i in range(81))
         (repo / "scripts" / "long.py").write_text(long_one, encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "fixture")
@@ -81,7 +81,8 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("scripts/user.py:3", out)
         self.assertNotIn("def other", out)
         self.assertIn("| scripts | The helper scripts |", out)  # the folder's map row beside the code (#2450)
-        row = "scripts/long.py: long_one is 42 lines (functionLines 40 in docs/LIMITS.json)"
+        row = ("scripts/long.py: long_one is 82 lines "
+               "(cap 80, twice functionLines in docs/LIMITS.json)")
         self.assertIn(row, out)
         self.assertLess(out.index(row), out.index("Code the story names"))
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)

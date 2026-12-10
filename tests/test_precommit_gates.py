@@ -201,6 +201,7 @@ class TestPublicHook(GateHarness):
 
     def test_added_code_past_the_lean_baseline_is_refused_and_old_code_passes(self):
         body = "def long():\n" + "    x = 1\n" * 41
+        over = "def long():\n" + "    x = 1\n" * 81
         old = "# see (#12)\n" + "y = '" + "a" * 100 + "'\n" + body
         rows = [
             ({"a.py": "x = 1  # fixed in #2102\n"}, "a.py:1 comment names a story"),
@@ -208,8 +209,12 @@ class TestPublicHook(GateHarness):
             ({"a.sh": "echo hi  # see #7\n"}, "a.sh:1 comment names a story"),
             ({"a.ts": "const a = 1; // see (#7)\n"}, "a.ts:1 comment names a story"),
             ({"a.py": "y = '" + "a" * 100 + "'\n"}, "a.py:1 line is 106 wide (lineWidth 100"),
-            ({"a.py": body}, "a.py:1 function long is 42 lines (functionLines 40"),
-            ({"a.sh": "run() {\n" + "  true\n" * 41 + "}\n"}, "a.sh:1 function run is 43 lines"),
+            # Between functionLines and twice it, a function is noted and not refused.
+            ({"a.py": body}, "NOTE: a.py:1 function long is 42 lines, over functionLines 40"),
+            ({"a.sh": "run() {\n" + "  true\n" * 41 + "}\n"},
+             "NOTE: a.sh:1 function run is 43 lines, over functionLines 40"),
+            ({"a.py": over}, "a.py:1 function long is 82 lines (functionLines 40 in "
+                             "docs/LIMITS.json, over the 80-line cap)"),
             ({"a.py": old}, ""),
         ]
         for files, words in rows:
@@ -225,12 +230,35 @@ class TestPublicHook(GateHarness):
                     git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
                     self.stage("a.py", old + "z = 1\n")
                     self.assertAllowed(HOME=str(home))
+                elif words.startswith("NOTE: "):
+                    self.assertIn(words, self.assertAllowed(HOME=str(home)).stdout)
                 else:
                     self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
                     # The lean-baseline check logs under its own gate name, not the Archive files
                     # gate whose body it runs in.
                     gate = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[2]
                     self.assertEqual("Code style", gate)
+
+    def test_a_storys_long_function_line_lets_it_pass_past_the_80_line_cap(self):
+        git(self.tmp, "checkout", "-q", "-b", "story/9")
+        self.write("docs/backlog-config.json", json.dumps({"repoOwner": "o", "repoName": "r"}))
+        path = self.path_without("gh")
+        gh = Path(path) / "gh"
+        line = "Long function: long, about 90 lines, because it does one job."
+        gh.write_text(f"#!/bin/sh\necho '{line}'\n")
+        gh.chmod(0o755)
+        home = self.tmp / ".git" / "home"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
+        self.stage("a.py", "def long():\n" + "    x = 1\n" * 81)
+        out = self.assertAllowed(HOME=str(home), PATH=path).stdout
+        self.assertIn("NOTE: a.py:1 function long is 82 lines", out)
+        self.stage("a.py", "def long():\n" + "    x = 1\n" * 91)  # past its declared 90
+        self.assertBlocked(HOME=str(home), PATH=path)
+        gh.write_text("#!/bin/sh\n")  # a later story declares nothing
+        self.write("docs/LIMITS.json",  # a landed story's record covers a later edit
+                   json.dumps({"longFunctions": {"long": {"lines": 100}}}))
+        self.assertAllowed(HOME=str(home), PATH=path)
 
     def test_a_broken_claude_symlink_does_not_fall_back_to_a_relative_style_check(self):
         # A readlink failure must not resolve to "." and pick up an unrelated repo_checks.py

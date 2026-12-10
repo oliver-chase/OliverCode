@@ -20,7 +20,8 @@ Kinds:
     pinned-literal  a test string equal to a constant of a module the test imports (not gated)
     stale-name  an olivercode command in a doc or docstring that scripts/olivercode does not dispatch, or a backticked repo path no tracked file ends with (not gated)
     repeat-call, raw-subprocess, fixed-branch, direct-config-read, example-drift, absent-text, untested-refusal  see sweep_rows.py (not gated)
-    debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, printed in its own section and never a candidate
+    debt         a `shortcut: <limit>, <when to upgrade>` comment in non-test code, or a long
+                 function docs/LIMITS.json records with its reason; own section, never a candidate
 Every row is a candidate for a reader to judge: a hook entry point or a CLI
 handler is named by a string the sweep cannot see. It edits nothing and exits 0 on a finished run.
 Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
@@ -29,6 +30,7 @@ Tests: python3 -m unittest test_sweep   (from this scripts/ folder)
 import ast
 import collections
 import io
+import json
 import re
 import subprocess
 import sys
@@ -427,6 +429,10 @@ def _file_rows(rel, text, files, words):
     rows.extend(_orphan_rows(rel, text, files))
     if Path(rel).suffix in CODE and not is_test(rel):
         rows.extend(_size_debt_rows(rel, text))
+    if rel == "docs/LIMITS.json":
+        rows.extend(("debt", rel, f"long function {name}, about {row['lines']} lines, "
+                     f"because {row['because']}")
+                    for name, row in json.loads(text[rel]).get("longFunctions", {}).items())
     return rows
 
 

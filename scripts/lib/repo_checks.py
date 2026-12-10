@@ -211,7 +211,10 @@ def _braced_spans(text: str, rel: str) -> tuple[list[tuple[int, str]], list[tupl
     return comments, functions
 
 
-def _style_rows(rel: str, text: str, added: set[int], width: int, length: int) -> list[str]:
+def _style_rows(rel: str, text: str, added: set[int], width: int,
+                length: int) -> tuple[list[str], list[tuple[str, int, str, int]]]:
+    """(rows that block for a wide line or a story-naming comment, (file, first line, name, length)
+    of each function over functionLines that an added line touches)."""
     spans = _py_spans if rel.endswith(".py") else lambda t: _braced_spans(t, rel)
     comments, functions = spans(text)
     rows = [f"{rel}:{n} line is {len(line)} wide (lineWidth {width} in docs/LIMITS.json)"
@@ -219,26 +222,47 @@ def _style_rows(rel: str, text: str, added: set[int], width: int, length: int) -
     rows += [f"{rel}:{n} comment names a story ({STORY_REF.search(c).group()}), "
              "and code comments hold no story numbers"
              for n, c in comments if n in added and STORY_REF.search(c)]
-    return rows + [
-        f"{rel}:{first} function {name} is {last - first + 1} lines "
-        f"(functionLines {length} in docs/LIMITS.json)"
-        for first, last, name in functions
-        if last - first + 1 > length and any(first <= n <= last for n in added)]
+    long_funcs = [(rel, first, name, last - first + 1) for first, last, name in functions
+                  if last - first + 1 > length and any(first <= n <= last for n in added)]
+    return rows, long_funcs
 
 
 def staged_style(root: str) -> int:
-    """Block a commit whose added lines name a story, run wide or end a long function."""
+    """Block a commit whose added lines name a story, run wide, or end a function past twice
+    functionLines that nothing declares. Note one merely past functionLines."""
     try:
-        limits = json.loads((Path(root) / "docs" / "LIMITS.json").read_text(encoding="utf-8"))
+        cfg = json.loads((Path(root) / "docs" / "LIMITS.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        limits = {}
-    width, length = limits.get("lineWidth", 100), limits.get("functionLines", 40)
-    found = [row for rel, added in _added_lines(root).items()
-             for row in _style_rows(rel, gitfiles.out(Path(root), "show", f":{rel}"), added,
-                                    width, length)]
-    for row in found:
+        cfg = {}
+    width, length = cfg.get("lineWidth", 100), cfg.get("functionLines", 40)
+    cap, blocked, long_funcs = length * 2, [], []
+    for rel, added in _added_lines(root).items():
+        text = gitfiles.out(Path(root), "show", f":{rel}")
+        rows, funcs = _style_rows(rel, text, added, width, length)
+        blocked += rows
+        long_funcs += funcs
+    declared = {}  # {function name: the lines it may run to}
+    if any(n > cap for *_, n in long_funcs):
+        from lib import cmd_land, limits  # noqa: PLC0415 -- only a function past the cap needs them
+        recorded = limits.read_limits(Path(root)).get("longFunctions", {})
+        declared = {name: row["lines"] for name, row in recorded.items()}
+        # a story that cannot be read declares nothing, so its long function still blocks
+        branch = gitfiles.out(Path(root), "branch", "--show-current").strip()
+        story = re.fullmatch(r"story/(\d+)", branch)
+        body = cmd_land.story_body(Path(root), story[1]) if story else None
+        declared.update((name, int(n.replace(",", "")))
+                        for name, n, _ in limits.LONG_FUNCTION.findall(body or ""))
+    for rel, first, name, n in long_funcs:
+        where = f"{rel}:{first} function {name} is {n} lines"
+        if n > max(cap, declared.get(name, 0)):
+            blocked.append(f"{where} (functionLines {length} in docs/LIMITS.json, "
+                           f"over the {cap}-line cap)")
+        else:
+            print(f"  NOTE: {where}, over functionLines {length} in docs/LIMITS.json: "
+                  "one job done well is reviewed, not split for length alone.")
+    for row in blocked:
         print(f"  BLOCKED: {row}")
-    return 1 if found else 0
+    return 1 if blocked else 0
 
 
 def legacy(dir_: str) -> int:

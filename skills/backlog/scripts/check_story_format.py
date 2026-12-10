@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from lib import backlog_setup, intake  # noqa: E402  the origin slug and the open-stories read; intake is also the land gate's Removes reader
+# the origin slug and the open-stories read; intake is also the land gate's Removes reader
+from lib import backlog_setup, intake, limits  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 
 STORY_SENTENCE = re.compile(r"\bAs (?:the|an?)\s+[^,\n]+?,?\s+I want\s+.+?,\s*so that\s+\S", re.I | re.S)
@@ -339,6 +340,12 @@ def main(argv=None):
         return 2
     problems = check_body(body, line_numbers=True, files=True, root=root, fit=True, title=args.title, new=args.new)
     problems += name_problems(body, slug, root)
+    for start, reads, form in (("Adds:", limits.ADDS, "Adds: about N lines"),
+                               ("Long function:", limits.LONG_FUNCTION,
+                                "Long function: NAME, about N lines, because REASON")):
+        problems += [(f'"{start}" line "{line.strip()}" is not in the form the gates read',
+                      f"write it as `{form}`") for line in body.splitlines()
+                     if re.match(rf"\W*{start}", line, re.I) and not reads.match(line)]
     if not args.offline and kind_of(body) == "Story":
         try:
             stories = open_stories(root, slug)

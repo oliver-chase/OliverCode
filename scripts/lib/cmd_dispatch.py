@@ -90,8 +90,9 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
 EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
-LONG_NOTE = ("Functions in the Files area over the limit. A commit that adds a line inside one "
-             "is refused until it is at or under the limit, so split it before you write:\n")
+LONG_NOTE = ("Functions in the Files area over the cap. A commit that adds a line inside one is "
+             "refused unless the function is at or under the cap or the story's `Long function:` "
+             "line allows its length:\n")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -150,7 +151,7 @@ def file_excerpts(body: str, repo) -> str:
     bounded to EXCERPT_CHARS. Then the docs/SYSTEM-MAP.md row of each folder the Files area
     sits in, at most MAP_ROWS. '' when none of these applies."""
     repo, parts, long, total = Path(repo), [], [], 0
-    limit = limits.read_limits(repo).get("functionLines", 40)
+    cap = 2 * limits.read_limits(repo).get("functionLines", 40)
     for rel in intake.files_area(body):
         if not rel.endswith(".py"):
             continue
@@ -158,9 +159,9 @@ def file_excerpts(body: str, repo) -> str:
             spans = repo_checks._py_spans((repo / rel).read_text(encoding="utf-8"))[1]
         except (OSError, ValueError):
             spans = []
-        note = f"(functionLines {limit} in docs/LIMITS.json)"
+        note = f"(cap {cap}, twice functionLines in docs/LIMITS.json)"
         long += [f"{rel}: {name} is {last - first + 1} lines {note}"
-                 for first, last, name in spans if last - first + 1 > limit]
+                 for first, last, name in spans if last - first + 1 > cap]
         for name, source in _functions(repo / rel, body):
             if total > EXCERPT_CHARS:  # the budget is full, so no further grep for callers
                 continue

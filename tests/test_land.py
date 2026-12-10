@@ -18,7 +18,9 @@ from unittest import mock
 from _support import REPO_ROOT, access, git, git_env, load_script, quiet, recorded_writes, scratch_repo, temp_dir
 
 load_script("scripts/olivercode", "olivercode_launcher")
-from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake, land_gate, usage_sessions, validated  # noqa: E402
+from lib import agent_loop, cmd_land, cmd_owner, cmd_status, drain_io, intake  # noqa: E402
+from lib import land_gate, limits  # noqa: E402
+from lib import usage_sessions, validated  # noqa: E402
 
 REAL_STORY_BODY, REAL_STORY_COMMENT, REAL_STORY_SLUG = cmd_land.story_body, cmd_land._story_comment, cmd_land._story_slug  # the Base class patches these, so keep the real ones (#1073)
 
@@ -127,8 +129,11 @@ class TestLandResumes(Base):
                 log.write("remote: Permission to push denied\n")
                 return False
             return real(wt, log, *cmd, env=env)
+        git(self.wt, "commit", "-q", "--allow-empty", "-m", "Second (#9)")
+        head = git(self.wt, "rev-parse", "HEAD").stdout
         with mock.patch.object(cmd_land, "_run", refuse), mock.patch.object(cmd_land, "PAUSE", 0):
             out = self.blocked()
+        self.assertEqual(head, git(self.wt, "rev-parse", "HEAD").stdout)
         self.assertEqual(1, len(calls))
         self.assertIn("RESULT push-failed", out)
         self.assertIn("Permission to push denied", (self.root / "home" / "land" / "land-main-9.log").read_text())
@@ -240,6 +245,20 @@ class TestLandStack(Base):
         self.assertEqual(1, record.call_count)
         self.assertEqual(heads, [git(w, "rev-parse", "HEAD").stdout.strip() for w in (self.wt, other)])  # the stories' worktrees are untouched
         self.assertNotIn("land-stack", git(self.main, "worktree", "list").stdout)
+
+    def test_the_recorded_tree_is_the_one_the_storys_own_land_pushes(self):
+        self.put("docs/LIMITS.json", json.dumps({"limit": 100}))
+        self.push()
+        self.body = "Adds: about 5 lines"
+        self.put("d.txt", "d\n")
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
+        (ok, _), _, record = self.stacked([(self.wt, "9"), (self.second(), "1")])
+        self.assertTrue(ok)
+        self.landed()
+        self.assertEqual(record.call_args_list[0].args[1],
+                         git(self.main, "rev-parse", "origin/main^{tree}").stdout.strip())
+        pushed = git(self.main, "show", "origin/main:docs/LIMITS.json").stdout
+        self.assertEqual(101, json.loads(pushed)["limit"])
 
     def test_a_failed_stack_records_nothing(self):
         other = self.second()
@@ -943,6 +962,55 @@ class TestCutStoryGrowth(Base):
                     self.assertIn("grow.txt (+3)", refused)
         git(self.wt, "rm", "-q", "grow.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#2118)")
         self.assertEqual("", cmd_land.growth(self.wt, base, "Deletes: old.py grow.txt"))
+
+
+class TestStorySizeGate(Base):
+    """A story's net lines measure against its `Adds:` line, none without one, and the ceiling
+    follows what lands."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.wt, "reset", "-q", "--hard", "origin/main")
+        self.put("docs/LIMITS.json", json.dumps({"limit": 100}))
+        self.push()
+
+    def ceiling(self) -> dict:
+        return json.loads(git(self.main, "show", "origin/main:docs/LIMITS.json").stdout)
+
+    def commit(self, text: str):
+        self.put("new.py", text)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Change (#9)")
+
+    def test_growth_past_the_declared_lines_is_refused(self):
+        self.commit("a\nb\nc\n")
+        adds = "adds 3 net line(s) outside tests and "
+        for line, reason in (("", adds + "its story has no `Adds: about N lines` line"),
+                             ("Adds: about 2 lines", adds + "1 over its `Adds: about 2 lines`"),
+                             ("Adds: about 3 lines", "")):
+            with self.subTest(line=line):
+                refused = cmd_land.growth(self.wt, "origin/main", line)
+                self.assertIn(reason, refused)
+                self.assertEqual(not reason, not refused)
+
+    def test_a_landing_raises_the_ceiling_by_its_lines(self):
+        self.body = ("Files area: new.py\nCreates: new.py\nAdds: about 5 lines\n"
+                     "Long function: f, about 90 lines, because one pass.")
+        self.commit("a\nb\nc\n")
+        self.landed()
+        self.assertEqual(103, self.ceiling()["limit"])
+        self.assertEqual({"f": {"lines": 90, "because": "one pass."}},
+                         self.ceiling()["longFunctions"])
+        git(self.main, "worktree", "add", "-q", "-b", "again", str(self.wt), "origin/main")
+        self.landed()  # nothing ahead now, so main's own commit and its ceiling stay
+        self.assertEqual(103, self.ceiling()["limit"])
+
+    def test_a_landed_cut_drops_the_ceiling_to_the_measured_size(self):
+        self.body = "Files area: a.txt"
+        git(self.wt, "rm", "-q", "a.txt"); git(self.wt, "commit", "-q", "-m", "Cut (#9)")
+        self.landed()
+        git(self.main, "merge", "-q", "--ff-only", "origin/main")
+        self.assertEqual(limits.line_totals(self.main)[0], self.ceiling()["limit"])
+        self.assertLess(self.ceiling()["limit"], 100)
 
 
 class TestUnplannedFile(Base):

@@ -5,7 +5,9 @@ checkout when that is clean and prints how far behind an edited or diverged one 
 with `RESULT pushed SHA`, `RESULT rebase-conflict`, `RESULT validate-failed`, `RESULT
 squash-failed` (the commits could not be squashed), `RESULT dirty-worktree` (uncommitted files),
 `RESULT no-validate` (no validation command), `RESULT cut-grew` (a Deletes story whose commits
-grow the files it names), `RESULT unplanned-file` (an added file no Creates line names, other than
+grow the files it names, or, where docs/LIMITS.json holds a ceiling, a story whose net lines pass
+its `Adds: about N lines` line, or grow without one), `RESULT unplanned-file` (an added file no
+Creates line names, other than
 the test file of a created module), `RESULT unproven-test` (an added test that passes on the base,
 unless a `Pins behavior: file::test` line names it), `RESULT push-failed` (the push failed while
 main stood still) or `RESULT main-kept-moving` (a land keeps retrying with a short pause for ten
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import json
 import math
 import os
@@ -377,16 +380,18 @@ CUT_LINE = re.compile(r"^\W*Deletes:[ \t]*(?!(?:none|nothing)\b)\S", re.I | re.M
 
 
 def growth(wt: Path, since: str, body: str) -> str:
-    """The refusal of a story whose commits grow the files its Deletes line names, or ""."""
+    """The refusal of a story whose commits grow the files its Deletes line names, or the code
+    past the size it declares, or ""."""
     cut = CUT_LINE.search(body or "")
+    size = limits.size_refusal(wt, since, body)
     if not cut:
-        return ""
+        return size
     named = body[cut.start():].split("\n", 1)[0]
     rows = [line.split("\t") for line in gitfiles.run(wt, "diff", "--no-renames", "--numstat", since, "HEAD").stdout.splitlines()]
     rows = [(int(a), int(d), p) for a, d, p in rows if a.isdigit() and d.isdigit() and p in named]
     net = sum(a - d for a, d, _ in rows)
     if net <= 0:
-        return ""
+        return size
     grew = ", ".join(f"{p} (+{a - d})" for a, d, p in rows if a > d)
     return f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
 
@@ -402,7 +407,8 @@ def unplanned(wt: Path, since: str, body: str) -> str:
 
 
 def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
-    """Run the landing recipe in wt, writing to log. Returns (result word, short sha). body is the story's body, None when it could not be read."""
+    """Run the landing recipe in wt, writing to log. Returns (result word, short sha).
+    body is the story's body, None when it could not be read."""
     word, why = refusal(wt)
     if word:
         log.write(why + "\n")
@@ -412,59 +418,23 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
         log.write(f"linked the dependency folders of {main} into {wt}\n")
     base = agent_loop.default_branch(wt)
     if body is None:
-        log.write(f"Refused: story #{story} could not be read over REST, so its Files area is unknown and nothing landed.\n")
+        log.write(f"Refused: story #{story} could not be read over REST, so its Files area is "
+                  "unknown and nothing landed.\n")
         return "scope-unchecked", ""
-    area = intake.files_area(body)
-    deadline, attempt, told = time.monotonic() + BUDGET, 0, set()
-    head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()  # the branch's own commits, put back when the squashed commit conflicts (#1585)
-
-    def rebased() -> bool:
-        """Squash and rebase on the fetched base and check the commit. True when its tree has a pass on record. Raises _Stop on a refusal."""
-        if not squash(wt, story, log):
-            raise _Stop("squash-failed")
-        if not _run(wt, log, "git", "rebase", f"origin/{base}"):
-            _run(wt, log, "git", "rebase", "--abort")
-            _run(wt, log, "git", "reset", "-q", "--keep", head)
-            raise _Stop("rebase-conflict")
-        # a file outside the Files area is named and still lands: refusing it made every restart repeat the edit, and the reader judges it (#1073)
-        outside = [p for p in gitfiles.run(wt, "diff", "--name-only", "--no-renames", f"origin/{base}", "HEAD").stdout.splitlines()
-                   if area and not intake.in_area(p, area)]
-        if outside:
-            names = ", ".join(outside)
-            log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area ({', '.join(area)}).\n")
-            _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. The Files area is {', '.join(area)}.", told, log)
-        refused, gone = land_gate.weakening(wt, f"origin/{base}", body)
-        if refused:
-            log.write(refused + "\n")
-            raise _Stop("weakened-test")
-        grown = growth(wt, f"origin/{base}", body)
-        if grown:
-            log.write(grown + "\n")
-            raise _Stop("cut-grew")
-        extra = area and unplanned(wt, f"origin/{base}", body)
-        if extra:
-            log.write(extra + "\n")
-            raise _Stop("unplanned-file")
-        weak = unproven(wt, f"origin/{base}", body)
-        if weak:
-            log.write(weak + "\n")
-            raise _Stop("unproven-test")
-        if gone:
-            names = ", ".join(gone)
-            log.write(f"Removed tests that story #{story} names: {names}.\n")
-            _story_comment(wt, story, f"This commit removes the tests the story names: {names}.", told, log)
-        tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
-        passed = validated.recorded_pass(tree) if tree else None  # a pass on record for this tree stands; a rebase that changed it has none (#910)
-        if passed:
-            log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses that record and does not validate again\n")
-        return bool(passed)
+    # the branch's own commits, put back when nothing is pushed
+    head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
+    rebased = functools.partial(_rebased, wt, story, body, head, base, set(), log)
+    deadline, attempt = time.monotonic() + BUDGET, 0
+    word = "main-kept-moving"
 
     def waited(seconds: float) -> bool:
-        """After a wait for a turn, validate what the base holds now, and leave the wait out of the retry budget."""
+        """After a wait for a turn, validate what the base holds now, and leave the wait out of
+        the retry budget."""
         nonlocal deadline
         deadline += seconds
         _run(wt, log, "git", "fetch", "-q", "origin")
-        return not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD") and rebased()
+        moved = not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD")
+        return moved and rebased()
 
     while attempt < TRIES or time.monotonic() < deadline:
         if attempt >= TRIES:
@@ -475,22 +445,72 @@ def land(wt: Path, story: str, log, body: str | None) -> tuple[str, str]:
         _run(wt, log, "git", "fetch", "-q", "origin")
         try:
             if not rebased() and not _validates(wt, log, after_wait=waited):
-                _run(wt, log, "git", "reset", "-q", "--keep", head)  # the branch's own commits, not the one squashed commit
-                return "validate-failed", ""
+                word = "validate-failed"
+                break
         except _Stop as stop:
-            _run(wt, log, "git", "reset", "-q", "--keep", head)
-            return stop.args[0], ""
+            word = stop.args[0]
+            break
         _run(wt, log, "git", "fetch", "-q", "origin")
         if not _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
             continue
-        if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env={**os.environ, "ALLOW_BRANCH_PUSH": "1"}):  # land pushes only its own landing branch, which may be the owner's engineBranch (#1293)
+        # land pushes only its own landing branch, which may be the owner's engineBranch
+        env = {**os.environ, "ALLOW_BRANCH_PUSH": "1"}
+        if _run(wt, log, "git", "push", "origin", f"HEAD:{base}", env=env):
             sha = gitfiles.run(wt, "rev-parse", "--short", "HEAD").stdout.strip()
             pending_step(wt, story, body, log)
             return "pushed", sha
         _run(wt, log, "git", "fetch", "-q", "origin")
         if _run(wt, log, "git", "merge-base", "--is-ancestor", f"origin/{base}", "HEAD"):
-            return "push-failed", ""  # main did not move, so the push error in the log is the reason (#851)
-    return "main-kept-moving", ""
+            word = "push-failed"  # main did not move, so the push error in the log is the reason
+            break
+    # the branch's own commits, so a later land does not move the ceiling a second time
+    _run(wt, log, "git", "reset", "-q", "--keep", head)
+    return word, ""
+
+
+def _rebased(wt: Path, story: str, body: str, head: str, base: str, told: set[str], log) -> bool:
+    """Squash and rebase on the fetched base and check the commit. True when its tree has a pass
+    on record. Raises _Stop on a refusal."""
+    # an earlier try's ceiling move would conflict with the one main now holds
+    gitfiles.run(wt, "reset", "-q", "--keep", head)
+    if not squash(wt, story, log):
+        raise _Stop("squash-failed")
+    if not _run(wt, log, "git", "rebase", f"origin/{base}"):
+        _run(wt, log, "git", "rebase", "--abort")
+        _run(wt, log, "git", "reset", "-q", "--keep", head)
+        raise _Stop("rebase-conflict")
+    area, since = intake.files_area(body), f"origin/{base}"
+    # a file outside the Files area is named and still lands: refusing it made every restart
+    # repeat the edit, and the reader judges it
+    changed = gitfiles.run(wt, "diff", "--name-only", "--no-renames", since, "HEAD").stdout
+    outside = [p for p in changed.splitlines() if area and not intake.in_area(p, area)]
+    if outside:
+        names = ", ".join(outside)
+        log.write(f"Note: this commit changes {names}, outside story #{story}'s Files area "
+                  f"({', '.join(area)}).\n")
+        _story_comment(wt, story, f"This commit changes files outside the Files area: {names}. "
+                       f"The Files area is {', '.join(area)}.", told, log)
+    refused, gone = land_gate.weakening(wt, since, body)
+    for word, check in (("weakened-test", lambda: refused),
+                        ("cut-grew", lambda: growth(wt, since, body)),
+                        ("unplanned-file", lambda: area and unplanned(wt, since, body)),
+                        ("unproven-test", lambda: unproven(wt, since, body))):
+        if text := check():
+            log.write(text + "\n")
+            raise _Stop(word)
+    limits.follow_ceiling(wt, since, body)
+    if gone:
+        names = ", ".join(gone)
+        log.write(f"Removed tests that story #{story} names: {names}.\n")
+        _story_comment(wt, story, f"This commit removes the tests the story names: {names}.",
+                       told, log)
+    tree = gitfiles.run(wt, "rev-parse", "HEAD^{tree}").stdout.strip()
+    passed = validated.recorded_pass(tree) if tree else None
+    # a pass on record for this tree stands; a rebase that changed it has none
+    if passed:
+        log.write(f"--- tree {tree[:12]} passed validation at {passed['time']}, so land reuses "
+                  "that record and does not validate again\n")
+    return bool(passed)
 
 
 def stack(items: list[tuple[Path, str]]) -> bool:
@@ -513,10 +533,13 @@ def stack(items: list[tuple[Path, str]]) -> bool:
             for wt, story in items:
                 first = gitfiles.run(wt, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
                 head = gitfiles.run(wt, "rev-parse", "HEAD").stdout.strip()
+                before = gitfiles.run(scratch, "rev-parse", "HEAD").stdout.strip()
                 if not first or not head or gitfiles.run(scratch, "cherry-pick", f"{first}..{head}").returncode:
                     gitfiles.run(scratch, "cherry-pick", "--abort")
                     print(f"Story #{story} does not stack on the others, so it lands alone.")
                     continue
+                # the tree this story's own land will make
+                limits.follow_ceiling(scratch, before, story_body(wt, story) or "")
                 trees.append(gitfiles.run(scratch, "rev-parse", "HEAD^{tree}").stdout.strip())
             if len(trees) < 2:
                 return False
