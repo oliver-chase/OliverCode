@@ -68,7 +68,7 @@ def _rise(points: list, what: str, floor: float | None, words, newest: int, ran:
                 f"{sum(v > then for v in newer)} of the {newest} above the earlier median")
     if not worse or score < RISE_SCORE:
         return None
-    first, last = (cmd_status._minute(at) for at in (new[0][0], new[-1][0]))
+    first, last = (cmd_status.minute(at) for at in (new[0][0], new[-1][0]))
     return score, f"{said}. The {newest} {ran} from {first} to {last}."
 
 
@@ -80,7 +80,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
     """Every comparison the kept run-log ROWS hold, those of each repo and size first, then each repo's clean test runs. Each is {"repo", "size" ('' for test
     runs), "what", "floor" (None for first-time passes), "words" (a figure in words), "points": [(landing time, figure, story)], "newest" (how many of them are
     compared with those before) and "needed" (the fewest a comparison takes)}."""
-    rows = [r for r in rows if cmd_status._epoch(r.get("at"))]
+    rows = [r for r in rows if cmd_status.epoch(r.get("at"))]
     tagged = cmd_status.tag_repos(rows)
     stories = [s for s in cmd_status.usage_stories(tagged) if s["whole"] and not s["chat"]]
     found = []
@@ -99,7 +99,7 @@ def figure_series(rows: list[dict]) -> list[dict]:
     for repo in sorted({s["repo"] for s in stories}):
         folders = sorted({str(r["repo"]) for heading, r in tagged if heading == repo and r.get("repo")})
         add(repo, "", "test run", RISE_TEST_SECONDS, lambda v: f"{v:g} seconds",
-            [(cmd_status._epoch(at), seconds, story) for folder in folders
+            [(cmd_status.epoch(at), seconds, story) for folder in folders
              for seconds, at, story in bug_speed.counted_validations(rows, folder, slugs.get(repo, ""), timed=True)])
     return found
 

@@ -76,11 +76,13 @@ def stop_note(data: dict) -> str:
         if not first_shown(marker):
             continue
         if item.get("slowdown"):
-            lines.append(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {cmd_status._text(item.get('step'), 700)}")
+            lines.append("Tell the user the figures and the proposed fix of this confirmed "
+                         f"slowdown: {cmd_status.text(item.get('step'), 700)}")
             continue
         reason = str(item.get("step") or "").removeprefix(f"Story #{item['story']} waits on you: ")
-        named = f'"{cmd_status._text(title)}"' if title else "(title not read)"
-        lines.append(f"Tell the owner the drain handed back story #{item['story']} {named}. Stop reason: {cmd_status._text(reason, 300)}")
+        named = f'"{cmd_status.text(title)}"' if title else "(title not read)"
+        lines.append(f"Tell the owner the drain handed back story #{item['story']} {named}. "
+                     f"Stop reason: {cmd_status.text(reason, 300)}")
     return "\n".join(lines)
 
 
@@ -125,7 +127,7 @@ def digest(data: dict) -> str:
     from lib import slowdowns, usage_sessions
     rows, since = cmd_status.kept_rows(), time.time() - 86400
     recent = [(repo, r) for repo, r in cmd_status.tag_repos(rows)
-              if cmd_status._epoch(r.get("at")) >= since]
+              if cmd_status.epoch(r.get("at")) >= since]
     ended = Counter(s for *_, s in {(repo, r.get("story"), r.get("stage")) for repo, r in recent})
     yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
     state = failure_log.read_json(shown.with_name("spend-day.json"))  # read on before spend_line
@@ -137,10 +139,10 @@ def digest(data: dict) -> str:
     if waiting:
         oldest, kinds = waiting[0], Counter(map(cmd_owner.kind, waiting)).most_common(3)
         age = (datetime.now().astimezone() - datetime.fromisoformat(oldest["created"])).days
-        named = ", ".join(f"{n} {cmd_status._text(kind, 60)}" for kind, n in kinds)
+        named = ", ".join(f"{n} {cmd_status.text(kind, 60)}" for kind, n in kinds)
         lines = [f"{len(waiting)} open decisions, the largest kinds {named}; the oldest, "
                  f"#{oldest['id']}, is {age} days old, recommendation: "
-                 f"{cmd_status._text(oldest.get('recommend') or 'none', 200)}"]
+                 f"{cmd_status.text(oldest.get('recommend') or 'none', 200)}"]
     lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
     if waiting or slow:
         stops = Counter(cmd_status.stop_kind(str(r.get("reason", "")))

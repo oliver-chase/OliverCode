@@ -61,7 +61,7 @@ def runner_alive() -> bool:
         return False
 
 
-def _epoch(value) -> float:
+def epoch(value) -> float:
     """A run-log row's time in epoch seconds, or 0 for a row that has none (older rows carry no time)."""
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
@@ -160,8 +160,8 @@ def story_stage(n: str, claim_at: float, log: list[dict]) -> tuple[str, str | No
     stages = [r for r in _story_rows(log, f"story-{n}") if r.get("stage")]
     if not stages:
         return "claimed", None, claim_at, claim_at
-    began = _epoch(stages[0]["at"]) if stages[0]["stage"] == "claimed" else claim_at
-    return stages[-1]["stage"], stages[-1].get("repo"), _epoch(stages[-1]["at"]), began
+    began = epoch(stages[0]["at"]) if stages[0]["stage"] == "claimed" else claim_at
+    return stages[-1]["stage"], stages[-1].get("repo"), epoch(stages[-1]["at"]), began
 
 
 def building_line(n: str, slug: str, claim_at: float, log: list[dict], now: float) -> str:
@@ -194,8 +194,10 @@ def landings(log: list[dict]) -> list[dict]:
         done = rows[-1]
         took = {**dict.fromkeys(STAGES, 0), **_stage_seconds(rows)}
         first = next(r for r in rows if r.get("stage"))
-        found.append({"story": story, "repo": done.get("repo", ""), "at": _epoch(done.get("at")), "build": took["building"], "check": took["validating"],
-                      "land": took["landing"], "total": _epoch(done.get("at")) - _epoch(first.get("at")), "cost": _cost(rows), "tokens": _tokens(rows)})
+        found.append({"story": story, "repo": done.get("repo", ""), "at": epoch(done.get("at")),
+            "build": took["building"], "check": took["validating"], "land": took["landing"],
+            "total": epoch(done.get("at")) - epoch(first.get("at")), "cost": _cost(rows),
+            "tokens": _tokens(rows)})
     return sorted(found, key=lambda f: f["at"], reverse=True)
 
 
@@ -208,7 +210,8 @@ def landing_detail(row: dict) -> str:
 
 def landing_line(row: dict, label: str) -> str:
     """'Last landed: #5 in r at 2026-11-22 04:17 EST. Building took ...', the landing's time in the owner's zone."""
-    return f"{label}: #{_number(row)} in {row['repo']} at {_minute(row['at'])}. " + landing_detail(row)
+    return (f"{label}: #{_number(row)} in {row['repo']} at {minute(row['at'])}. "
+            + landing_detail(row))
 
 
 CAP_NEXT = "Next: ask the owner before another drain starts."
@@ -225,7 +228,9 @@ def run_end_line(row: dict) -> str:
     """'Last run of o/r ended 2026-01-02 03:04 EST: 3 stories landed, 1 stopped.' from a drain's run-end row. It names the row's slug, or its repo
     for a row written before run-end rows carried a slug."""
     name = row.get("slug") or row.get("repo")
-    return f"Last run of {name} ended {_minute(_epoch(row.get('at')))}: {row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} landed, {row.get('stopped', 0)} stopped."
+    return (f"Last run of {name} ended {minute(epoch(row.get('at')))}: "
+            f"{row.get('landed', 0)} {'story' if row.get('landed', 0) == 1 else 'stories'} "
+            f"landed, {row.get('stopped', 0)} stopped.")
 
 
 def run_total(rows: list[dict]) -> dict:
@@ -256,7 +261,7 @@ def watch_line(row: dict, log: list[dict]) -> str:
     counts the runs in LOG that restarted into it and is followed by the stories its run skipped. LOG ends at a run-end ROW."""
     if row["stage"] == "run-end":
         return run_end_line(run_total(run_rows(log, row.get("repo")))) + skip_text(row) + cap_text(row)
-    stamp = local_config.local_time(_epoch(row.get("at")) or time.time(), "%H:%M %Z")
+    stamp = local_config.local_time(epoch(row.get("at")) or time.time(), "%H:%M %Z")
     n = _number(row)
     if row["stage"] == "landed":
         done = next((f for f in landings(log) if f["story"] == row["story"] and f["repo"] == row.get("repo")), None)
@@ -425,7 +430,8 @@ def building_block(now: float, claims: dict, log: list[dict], alive: bool, holde
     for key, mine in sorted(claims.items()):
         repo, _, n = key.rpartition("#")
         rows = own_rows(log, n, repo)
-        progress = max([float(mine.get("at", 0))] + [_epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])  # a reader's round is spend only
+        progress = max([float(mine.get("at", 0))]  # a reader's round is spend only
+                       + [epoch(r.get("at")) for r in rows if r["story"] == f"story-{n}"])
         if not alive:
             clears = datetime.fromtimestamp(float(mine.get("at", 0)) + log_action.CLAIM_HOURS * 3600, timezone.utc)
             lines.append(f"#{n} is claimed but nothing is building. The claim clears by itself at {local_config.local_time(clears)}.")
@@ -452,7 +458,8 @@ def activity(now: float, claims: dict, log: list[dict], alive: bool, ready: str 
     lines += [landing_line(row, "Last landed" if i == 0 else "Landed before that") for i, row in enumerate(done)] or ["Last landed: none recorded yet."]
     lines += last_run(mine, slug)
     held: dict[str, int] = {}
-    hour = [row for row in log if row.get("check") == "validation" and "holder" in row and _epoch(row.get("at")) > now - 3600]
+    hour = [row for row in log if row.get("check") == "validation" and "holder" in row
+            and epoch(row.get("at")) > now - 3600]
     for row in hour:
         held[row["holder"]] = held.get(row["holder"], 0) + row.get("seconds", 0)
     if total := sum(held.values()):
@@ -498,7 +505,7 @@ def _rows(lines: list[str]) -> list[dict]:
     return [row for row in agent_loop.json_objects(lines) if "check" not in row]
 
 
-def _text(value, limit: int | None = 160) -> str:
+def text(value, limit: int | None = 160) -> str:
     """VALUE on one line, cut to LIMIT characters with an ellipsis. A LIMIT of None is no cut."""
     flat = " ".join(str(value or "").split())
     return flat if limit is None or len(flat) <= limit else flat[: limit - 3] + "..."
@@ -576,7 +583,8 @@ def usage_stories(tagged: list[tuple[str, dict]]) -> list[dict]:
         # a resumed row continues a session its earlier row already counts
         sessions = [str(r.get("story")).endswith("-review") for r in mine if "round" in r and "stage" not in r and not r.get("resumed")]
         calls, used, gaps = _session_totals(mine)
-        found.append({"repo": repo, "story": key[1], "at": _epoch(row.get("at")), "commit": row.get("commit"), "whole": "claimed" in stages,
+        found.append({"repo": repo, "story": key[1], "at": epoch(row.get("at")),
+                      "commit": row.get("commit"), "whole": "claimed" in stages,
                       "chat": any(intake.runner(r) != "drain" for r in mine), "build": sessions.count(False), "review": sessions.count(True),
                       "checked": "validating" in stages, "first": stages.count("claimed") == 1 and stages.count("validating") == 1 and "stopped" not in stages,
                       "stages": _stage_seconds(mine), "size": next((r.get("size") for r in reversed(mine) if r.get("stage") == "claimed"), None),
@@ -593,7 +601,7 @@ def stop_kind(reason: str) -> str:
         if found := re.search(pattern, reason):
             return found.expand(kind)
     first = re.sub(r"^Drain (?:blocked|stopped for the owner): ", "", (reason.strip().splitlines() or [""])[0])
-    return _text(re.split(r"[.:,] ", first)[0], 80) or "no reason recorded"
+    return text(re.split(r"[.:,] ", first)[0], 80) or "no reason recorded"
 
 
 def usage_stops(tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
@@ -699,7 +707,7 @@ def _day(at: float) -> str:
     return local_config.local_time(at, "%Y-%m-%d")
 
 
-def _minute(at: float) -> str:
+def minute(at: float) -> str:
     return local_config.local_time(at, "%Y-%m-%d %H:%M %Z")
 
 
@@ -755,14 +763,15 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
     # shortcut: a call is logged when it ends, so one still running counts as a chat; note each session at its start when a window is read during a run.
     calls = [r for r in rows if "round" in r and "stage" not in r and intake.runner(r) == "drain"]
     logged = {r["session"] for r in calls if r.get("session")}
-    since = min((_epoch(r.get("at")) for r in calls if r.get("session") and _epoch(r.get("at"))), default=None)
-    first = min((_epoch(r.get("at")) for r in rows if _epoch(r.get("at"))), default=None)
+    since = min((epoch(r.get("at")) for r in calls if r.get("session") and epoch(r.get("at"))),
+                default=None)
+    first = min((epoch(r.get("at")) for r in rows if epoch(r.get("at"))), default=None)
     seen, transcripts, chat_first, failed = usage_sessions.split_in(windows, logged, repo_of)
     found = []
     for (start, end), read in zip(windows, seen):
         split = {repo["slug"]: _blank() for repo in repos}
         unnamed = _blank(tuple(KINDS.values()))
-        mine = [r for r in calls if start <= _epoch(r.get("at")) < end]
+        mine = [r for r in calls if start <= epoch(r.get("at")) < end]
         timed = set()
         for row in mine if first is not None and end > first else []:
             slug = row.get("slug")
@@ -781,7 +790,8 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
             part["tokens"].append(None if row.get("usage_unknown") else _tokens([row]) or None)
             part["dollars"].append(row.get("cost_usd"))
         if since is None or start < since:
-            why = f"the run log records session ids only from {_minute(since)}" if since else "the run log records no session id"
+            why = (f"the run log records session ids only from {minute(since)}" if since
+                   else "the run log records no session id")
         elif any(not r.get("session") and _tokens([r]) for r in mine):
             why = "a call in this window recorded tokens with no session id, so it cannot be told from a chat"
         else:
@@ -791,7 +801,8 @@ def window_split(windows: list[tuple[float, float]], repos: list[dict], rows: li
                 split[slug]["chats"] = chats
             for row in rows:  # a chat landing names its session, so a transcript that is gone is known to be missing
                 slug = row.get("slug") or folders.get(str(row.get("repo")))
-                if (intake.runner(row) != "drain" and row.get("session") and slug in split and start <= _epoch(row.get("at")) < end
+                if (intake.runner(row) != "drain" and row.get("session") and slug in split
+                        and start <= epoch(row.get("at")) < end
                         and row["session"] not in transcripts):
                     for measure in MEASURES:
                         split[slug]["chats"][measure].append(None)
@@ -857,8 +868,9 @@ def secret_shapes() -> list[re.Pattern]:
 
 
 def _safe(value, limit: int | None = 160) -> str:
-    """VALUE as _text gives it, for text a person or a tool wrote: an email address is left out, and so is the whole of a value that looks like it holds a
-    secret. Both are checked before the cut, so no part of one slips through."""
+    """VALUE as text gives it, for text a person or a tool wrote: an email address is left
+    out, and so is the whole of a value that looks like it holds a secret. Both are checked
+    before the cut, so no part of one slips through."""
     flat = " ".join(str(value or "").split())
     try:
         shapes = secret_shapes()
@@ -866,7 +878,7 @@ def _safe(value, limit: int | None = 160) -> str:
         return "(left out, since the secret patterns could not be read)"
     if cmd_owner.holds_secret(flat) or any(shape.search(flat) for shape in shapes):
         return "(left out, since it looks like it holds a secret)"
-    return _text(EMAIL.sub("(email left out)", flat), limit)
+    return text(EMAIL.sub("(email left out)", flat), limit)
 
 
 def _sentence(text: str) -> str:
@@ -903,7 +915,7 @@ def maintenance_changes(start: float, end: float) -> list[str]:
     inside, found = False, []
     for line in lines:
         if head := re.match(r"OliverCode maintain (\S+) \(", line):
-            inside = int(start) <= _epoch(head[1]) <= end
+            inside = int(start) <= epoch(head[1]) <= end
         elif inside and (fixed := re.match(r"  \[FIXED\] (.+)", line)):
             found.append(fixed[1])
     return list(dict.fromkeys(found))
@@ -951,7 +963,9 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
         if found is None:
             lines.append("- Landed stories: unknown, because the run log could not be read.")
         else:
-            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed" else f"- Closed #{_number(r)}: {_text(r.get('reason')) or 'it had already landed'}." for r in found["done"]]
+            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed"
+                else f"- Closed #{_number(r)}: {text(r.get('reason')) or 'it had already landed'}."
+                for r in found["done"]]
             if not found["done"]:
                 lines.append("- The run log names no landed story.")
             if repo.get("landed", 0) > len(found["done"]):
@@ -1068,23 +1082,25 @@ def _speed_lines(record: dict, log: list[dict] | None, mine: dict, start: float,
         cap = f"a cap of ${record['cap']:.2f}" if record["cap"] else "no cap"
         lines.append(f"Recorded spend: {spent}, with {cap}.")
     if len(caps := record.get("caps", [])) > 1:  # each cap the owner set, and when
-        history = ", then ".join(f"${c['cap']:.2f} from {_minute(c['at'])}" for c in caps)
+        history = ", then ".join(f"${c['cap']:.2f} from {minute(c['at'])}" for c in caps)
         lines.append(f"The spending cap was {history}.")
     if log is None:
         return lines + ["The split and the earlier period: unknown, because the run log could not be read."]
     before = start - (end - start)
-    unknown, since = coverage(before, start, min((_epoch(r.get("at")) for r in log if _epoch(r.get("at"))), default=None), "run log")
-    periods = [("This run", int(start), end + 1, ""), (f"The same length of time before it, from {_minute(before)}", before, int(start), unknown)]
+    earliest = min((epoch(r.get("at")) for r in log if epoch(r.get("at"))), default=None)
+    unknown, since = coverage(before, start, earliest, "run log")
+    periods = [("This run", int(start), end + 1, ""),
+        (f"The same length of time before it, from {minute(before)}", before, int(start), unknown)]
 
     def figures(slugs: list[str], first: float, last: float, why: str) -> list[str]:
         if why:
             return [f"- Figures: {why}"]
-        rows = [r for slug in slugs for r in mine[slug] if first <= _epoch(r.get("at")) < last]
+        rows = [r for slug in slugs for r in mine[slug] if first <= epoch(r.get("at")) < last]
         if not rows:
             return ["- Figures: unknown, no row is recorded in this period."]
         tagged = [(slug, r) for slug in slugs for r in mine[slug]]
         stories = [s for s in usage_stories(tagged) if first <= s["at"] < last]
-        stops = [r for _, r in usage_stops(tagged) if first <= _epoch(r.get("at")) < last]
+        stops = [r for _, r in usage_stops(tagged) if first <= epoch(r.get("at")) < last]
         return [f"- {line}" for line in repo_figures(rows, stories, stops, since if first == before else "")]
 
     splits = window_split([(first, last) for _, first, last, _ in periods], record["repos"], log, record)
@@ -1115,14 +1131,15 @@ def build_report(record: dict, log: list[dict] | None, boards: dict, queued: lis
     # only the drains' rows: a story built in a chat during the run is not the run's work
     mine = {repo["slug"]: [r for r in log or [] if intake.runner(r) == "drain"
                            and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
-    facts = {slug: None if log is None else _run_facts([r for r in rows if int(start) <= _epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
+    facts = {slug: None if log is None else _run_facts(
+    [r for r in rows if int(start) <= epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
     lines = ["# Heads down run report", ""]
     if live := cmd_headsdown.active(time.time()):
         if live.get("start") > start:
-            lines.append(f"A heads down run is in progress, started {_minute(live['start'])}.")
+            lines.append(f"A heads down run is in progress, started {minute(live['start'])}.")
             lines.append("")
     why = record.get("why", "")
-    lines.append(f"The run started {_minute(start)} and ended {_minute(end)}. {why}".rstrip())
+    lines.append(f"The run started {minute(start)} and ended {minute(end)}. {why}".rstrip())
     lines.append(_goal_line(record))
     lines += ["", "## What we did", *_did_lines(record, facts)]
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]

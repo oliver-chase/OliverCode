@@ -371,7 +371,8 @@ def read_spend(record: dict, counted: set) -> None:
     The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
     scope = {"", *(repo["slug"] for repo in record["repos"])}
     for row in _rows():
-        if "round" not in row or row.get("slug", "") not in scope or cmd_status._epoch(row.get("at")) < int(record["start"]):
+        if ("round" not in row or row.get("slug", "") not in scope
+                or cmd_status.epoch(row.get("at")) < int(record["start"])):
             continue
         if (key := json.dumps(row, sort_keys=True)) in counted:
             continue
@@ -732,7 +733,7 @@ def follow(after: int = 0, io=None) -> int:
         record = reap(io.now(), io)
         over = run_lock.dead_reason(record, io.now(), io.alive)  # read before the queue, and the process writes its report before it exits
         new = [i for i in cmd_owner.open_items() if i["session"] == "headsdown" and i["id"] > after
-               and cmd_status._epoch(i["created"]) >= int(start)
+               and cmd_status.epoch(i["created"]) >= int(start)
                and not answerable(record, i)]  # the run answers these itself
         if new or over:
             break

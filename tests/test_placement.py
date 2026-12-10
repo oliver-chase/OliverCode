@@ -131,7 +131,8 @@ class TestFindings(unittest.TestCase):
     def test_a_worktree_the_clean_removes_leaves_the_shared_list(self):
         gone, kept = (mock.Mock(path=Path("/x") / n, merged=True, dirty=n == "kept", common=Path("/x")) for n in ("gone", "kept"))
         with mock.patch.object(placement, "_read_worktrees", return_value=[gone, kept]), \
-                mock.patch.object(placement, "_runs_olivercode", return_value=False), mock.patch.object(placement, "held_reason", return_value=""), \
+                mock.patch.object(placement, "runs_olivercode", return_value=False), \
+                mock.patch.object(placement, "held_reason", return_value=""), \
                 mock.patch.object(placement.gitfiles, "run", return_value=mock.Mock(returncode=0)), \
                 placement.one_reading():
             placement.clean(self.cfg, apply=True)

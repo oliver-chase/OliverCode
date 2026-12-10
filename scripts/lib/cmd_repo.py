@@ -451,7 +451,7 @@ def back_up_abandoned(apply: bool) -> list[str]:
         story = placement.STORY_BRANCH.fullmatch(wt.branch or "")
         if not story or wt.dirty is None or not (wt.dirty or not wt.merged):
             continue
-        if placement._runs_olivercode(wt.path) or placement.held_reason(wt):
+        if placement.runs_olivercode(wt.path) or placement.held_reason(wt):
             continue
         n, slug = story.group(1), repo_state.origin(wt.common, timeout=30)
         if slug and int(n) in run_lock.active(slug).get("building", []):  # the lock records ints
@@ -460,7 +460,7 @@ def back_up_abandoned(apply: bool) -> list[str]:
             rows = open_issues.fetch(slug) if slug else None
             open_by_repo[slug] = None if rows is None else {str(r["number"]) for r in rows}
         closed = open_by_repo[slug] is not None and n not in open_by_repo[slug]
-        if closed or time.time() - placement._last_touched(wt) >= ABANDONED_DAYS * 86400:
+        if closed or time.time() - placement.last_touched(wt) >= ABANDONED_DAYS * 86400:
             lines.append(_back_up(wt, n) if apply else
                          f"SAVE   {wt.path} (story #{n} closed or idle; run with --apply)")
     return lines

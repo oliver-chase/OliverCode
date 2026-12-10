@@ -214,7 +214,8 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
     for row in rise["rows"]:
         mine.setdefault(str(row.get("story", "")).removesuffix("-review"), []).append(row)
     rows = [r for p in before + new for r in mine.get(p[2], [])]
-    start = min([p[0] for p in before + new] + [at for r in rows if (at := cmd_status._epoch(r.get("at")))])
+    start = min([p[0] for p in before + new]
+                + [at for r in rows if (at := cmd_status.epoch(r.get("at")))])
     _, ref, note = landing(root)
     commits = landed_commits(root, ref, start - 3600) if ref else None
     if commits is None:
@@ -225,7 +226,7 @@ def slowdown_task(root: Path, rise: dict) -> str | None:
         sessions = [r for r in at_rows if "round" in r and "stage" not in r]
         used = sorted({str(r["model"]) for r in sessions if r.get("model")})
         stops = [str(r["stop"]) for r in sessions if r.get("stop") and r["stop"] not in cmd_status.CLEAN_STOPS]
-        stops += [cmd_status._text(r.get("reason")) for r in at_rows if r.get("stage") == "stopped"]
+        stops += [cmd_status.text(r.get("reason")) for r in at_rows if r.get("stage") == "stopped"]
         engine = sorted({str(r["commit"])[:12] for r in at_rows if r.get("commit")})
         figure = series["words"](point[1]) if series["floor"] is not None else "passed first time" if point[1] else "did not pass first time"
         own = [f"  landed {line}" for subject, _, line in commits if f"(#{number})" in subject]

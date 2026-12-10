@@ -312,7 +312,7 @@ class TestTidy(Base):
         trees = [W(a, "m", False, True, a), W(b, "m", False, True, b), W(c, "d", True, True, c)]
         with mock.patch.object(placement, "worktrees", return_value=trees), mock.patch.object(placement, "clean", return_value=[]), \
                 mock.patch.object(placement, "held_reason", side_effect=lambda wt: "used in the last 2 hours, so a builder may still be working in it" if wt.path == a else ""), \
-                mock.patch.object(placement, "_runs_olivercode", side_effect=lambda p: p == b):
+                mock.patch.object(placement, "runs_olivercode", side_effect=lambda p: p == b):
             for _ in range(2):
                 quiet(maintain.report, maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none"), True)
         open_steps = [i["step"] for i in cmd_owner.items() if i["status"] == "open"]

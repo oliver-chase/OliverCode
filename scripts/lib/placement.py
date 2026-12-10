@@ -242,7 +242,7 @@ def landing_sha(repo: Path, ref: str, n: str | int, *since: str) -> str:
 def remove_landed(path: Path) -> bool:
     """Remove a worktree whose story just landed unless it holds a change or OliverCode runs from it. git keeps one that changed since."""
     common = gitfiles.run(path, "rev-parse", "--git-common-dir", timeout=30)
-    if common.returncode or uncommitted(path) is not False or _runs_olivercode(path):
+    if common.returncode or uncommitted(path) is not False or runs_olivercode(path):
         return False
     owner = (path / common.stdout.strip()).resolve().parent
     return gitfiles.run(owner, "worktree", "remove", str(path), timeout=30).returncode == 0
@@ -311,7 +311,7 @@ def held_reason(wt: Worktree) -> str:
     story = STORY_BRANCH.fullmatch(wt.branch or "")
     if story and _claimed(story.group(1)):
         return f"a dispatch claim holds story #{story.group(1)}"
-    touched = _last_touched(wt)
+    touched = last_touched(wt)
     if not touched:
         return "its folder cannot be read"
     if time.time() - touched < FRESH_HOURS * 3600:
@@ -319,7 +319,7 @@ def held_reason(wt: Worktree) -> str:
     return ""
 
 
-def _last_touched(wt: Worktree) -> float:
+def last_touched(wt: Worktree) -> float:
     """The newest change time of the folder, its .git file and the index git keeps for it. Any git command a builder runs
     rewrites that index, so an idle worktree shows its age and an active one shows it. 0 when none of them can be read."""
     found = gitfiles.run(wt.path, "rev-parse", "--git-dir", timeout=30)
@@ -341,7 +341,7 @@ def _claimed(number: str) -> bool:
     return any(key.endswith(f"#{number}") and isinstance(v, dict) and now - float(v.get("at", 0)) < CLAIM_HOURS * 3600 for key, v in gh_budget.read_claims().items())
 
 
-def _runs_olivercode(path: Path) -> bool:
+def runs_olivercode(path: Path) -> bool:
     """True when PATH holds the running code or the target of the installed CLAUDE.md link, so removing it breaks the install."""
     return inside(OC_ROOT, path) or inside(claude_dir() / "CLAUDE.md", path)
 
@@ -352,7 +352,7 @@ def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
     cfg = cfg or config()
     lines = []
     for wt in list(worktrees(cfg)):
-        if _runs_olivercode(wt.path):
+        if runs_olivercode(wt.path):
             lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
         elif wt.dirty:
             lines.append(f"KEEP   {wt.path} (uncommitted changes)")
@@ -382,7 +382,7 @@ def reclaim(cfg: Config | None = None) -> list[str]:
     lines = []
     for wt in list(worktrees(cfg or config())):
         story = STORY_BRANCH.fullmatch(wt.branch)
-        if not story or wt.dirty or _runs_olivercode(wt.path) or held_reason(wt):
+        if not story or wt.dirty or runs_olivercode(wt.path) or held_reason(wt):
             continue
         if wt.common not in opened:
             slug = repo_state.origin(wt.common, timeout=30)

@@ -103,7 +103,8 @@ def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {}
     for row in agent_loop.run_log_rows():
         story = re.fullmatch(r"story-(\d+)", str(row.get("story")))
-        if (story and row.get("stage") == "stopped" and intake.runner(row) == "drain" and cmd_status._epoch(row.get("at")) >= int(since)
+        if (story and row.get("stage") == "stopped" and intake.runner(row) == "drain"
+                and cmd_status.epoch(row.get("at")) >= int(since)
                 and (row["slug"] == repo["slug"] if row.get("slug") else row.get("repo") == repo["name"])):
             found.setdefault(int(story[1]), []).append(row)
     return found
@@ -113,7 +114,9 @@ def answers(repo: dict, since: float) -> dict[int, dict]:
     found = {}
     for item in cmd_owner.items():
         key = QUESTION_KEY.fullmatch(str(item.get("key")))
-        if key and key[1] == repo["slug"] and item.get("answer") and item["id"] not in repo.get("answers", []) and cmd_status._epoch(item.get("closed")) >= int(since):
+        if (key and key[1] == repo["slug"] and item.get("answer")
+                and item["id"] not in repo.get("answers", [])
+                and cmd_status.epoch(item.get("closed")) >= int(since)):
             found[int(key[2])] = item
     return found
 

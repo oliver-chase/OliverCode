@@ -108,7 +108,8 @@ def check_worktrees(cfg: placement.Config, fix: bool) -> list[Problem]:
             continue
         problem = Problem("worktrees", f"{wt.path} sits where Spotlight indexes it", fixable=True)
         slug = repo_state.origin(wt.common, timeout=30)
-        if fix and not placement._runs_olivercode(wt.path) and not placement.held_reason(wt) and not (slug and run_lock.active(slug)):
+        if (fix and not placement.runs_olivercode(wt.path) and not placement.held_reason(wt)
+                and not (slug and run_lock.active(slug))):
             cfg.worktrees.mkdir(parents=True, exist_ok=True)
             dest = cfg.worktrees / wt.path.name
             if gitfiles.run(wt.common, "worktree", "move", str(wt.path), str(dest), timeout=60).returncode == 0:
@@ -454,7 +455,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     for wt in trees:
         if str(wt.path) in gone:
             continue
-        if placement._runs_olivercode(wt.path):  # the running checkout is never named: the daily tidy asks nothing about it
+        if placement.runs_olivercode(wt.path):  # the daily tidy never names the running checkout
             continue
         if wt.dirty:
             why, owner = "uncommitted changes", True
