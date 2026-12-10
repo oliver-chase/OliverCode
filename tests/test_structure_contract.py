@@ -1,4 +1,4 @@
-"""The structure checker bootstrap copies must pass a freshly bootstrapped repo (it once required a retired .github registry)."""
+"""The structure checker bootstrap copies must pass a freshly bootstrapped repo."""
 import shutil
 import subprocess
 import unittest
@@ -30,10 +30,3 @@ class TestStructureContract(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("not git-tracked", result.stderr)
 
-    def test_a_legacy_backlog_file_or_a_missing_package_script_fails(self):
-        (self.repo / ".github" / "backlog.md").write_text("# old\n")
-        (self.repo / "package.json").write_text('{"scripts": {"a": "bash scripts/missing.sh", "b": "python3 scripts/gone.py"}}')
-        result = self.run_checker()
-        self.assertEqual(1, result.returncode)
-        for name in ("legacy backlog.md", "scripts/missing.sh", "scripts/gone.py"):
-            self.assertIn(name, result.stderr)

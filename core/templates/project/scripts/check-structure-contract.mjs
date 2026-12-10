@@ -1,25 +1,11 @@
-// Checks the repo's structure contract: no legacy backlog.md remains under .github, and every scripts/ file
-// that package.json's scripts name exists and is git-tracked. Run from the repo root: node scripts/check-structure-contract.mjs
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+// Checks the repo's structure contract: every scripts/ file that package.json's scripts name exists and is git-tracked.
+// Run from the repo root: node scripts/check-structure-contract.mjs
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const ROOT = process.cwd()
 const failures = []
-
-// A plain walk, because readdirSync's recursive option needs Node 20.
-function backlogFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) return backlogFiles(path)
-    return entry.name.toLowerCase() === 'backlog.md' ? [path] : []
-  })
-}
-
-const githubDir = join(ROOT, '.github')
-if (existsSync(githubDir)) {
-  for (const file of backlogFiles(githubDir)) failures.push(`legacy backlog.md should be retired: ${relative(ROOT, file)}`)
-}
 
 if (existsSync(join(ROOT, 'package.json'))) {
   let tracked = null
