@@ -159,6 +159,10 @@ class TestRealIo(unittest.TestCase):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
                 self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
+        grew = mock.patch.object(drain_io.cmd_land.limits, "size_refusal", return_value="Refused.")
+        with self.subTest("a small growth the drain declares at landing"), grew:
+            sessions, out = self.read_commit(TWO_TESTS)
+            self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
 
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):

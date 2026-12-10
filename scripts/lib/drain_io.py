@@ -557,8 +557,12 @@ class Io:
             body = cmd_land.story_body(worktree, str(n))  # read as the landing reads it, so a line added during the build counts
             body = issue.get("body") or "" if body is None else body
             area = intake.files_area(body)
-            for word, refusal in (("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]), ("cut-grew", lambda: cmd_land.growth(worktree, since, body)),
-                                  ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)), ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
+            for word, refusal in (
+                    ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
+                    ("cut-grew", lambda: "" if cmd_land.small_growth(worktree, body)
+                     else cmd_land.growth(worktree, since, body)),
+                    ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)),
+                    ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):
                 if text := refusal():
                     return f"{word}\n\n{text}"
             return ""

@@ -18,9 +18,12 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from lib import agent_loop, backlog_setup, cli, cmd_dispatch, drain_io, failure_log, gh_budget, intake, run_lock, run_scope, storage
+from lib import agent_loop, backlog_setup, cli, cmd_dispatch, cmd_land, drain_io, failure_log
+from lib import gh_budget, intake, run_lock, run_scope, storage
 from lib.drain_io import REFUSED, START_GAP, Io
-from lib.drain_story import AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish, land_batch, limit_stop, past_end, put_back, restart_hold, work_story
+from lib.drain_story import (AGAIN, WAYS_OUT, CloseRefused, at_cap, close_held, finish,
+                             limit_stop, past_end, put_back, restart_hold, work_story)
+from lib.drain_story import land_batch as land_each
 from lib.open_issues import owner_gated, priority, rank
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config, has_backlog_config
 from lib import placement
@@ -191,6 +194,22 @@ def releasing(run):
             for n in [n for n in io.claimed_at if n not in state.get("waiting", ())]:
                 attempt(lambda: io.release(n))
     return ended
+
+
+def land_batch(io, batch: list, say=print) -> list:
+    """Land the batch, then once more each story refused only for a small undeclared growth."""
+    rows = land_each(io, batch, say)
+    for at, ((issue, status, note), (_, wt)) in enumerate(zip(rows, batch)):
+        if status != "failed" or "RESULT cut-grew" not in note:
+            continue
+        if net := cmd_land.small_growth(wt, issue.get("body") or ""):
+            n, line = issue["number"], f"Adds: about {net} lines"
+            io.declare(n, [line])
+            io.comment(n, f"The drain added `{line}` to this story, since its reviewed commit "
+                          f"adds {net} net line(s) outside tests that no line declared. "
+                          "Landing it again.")
+            rows[at] = land_each(io, [(issue, wt)], say)[0]
+    return rows
 
 
 @releasing
