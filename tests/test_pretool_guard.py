@@ -138,3 +138,20 @@ class TestAgentDefaultModel(unittest.TestCase):
                 self.assertEqual((kind, "Held."), (out["permissionDecision"], out["permissionDecisionReason"]))
                 self.assertNotIn("updatedInput", out)
 
+
+    def test_a_builder_full_suite_run_is_refused_and_a_few_test_files_pass(self):
+        smoke = "python3 scripts/lib/smoke_runner.py . "
+        many = smoke + " ".join(f"tests/test_{n}.py" for n in range(13))
+        few = smoke + "tests/test_drain.py tests/test_land.py"
+        cases = [("python3 -m unittest discover -s tests", True),
+                 ("bash scripts/validate.sh", True),
+                 (many, True), (few, False), ("git status", False)]
+        headless = {failure_log.HEADLESS_ENV: "1"}
+        for command, refused in cases:
+            with self.subTest(command=command[:40]), mock.patch.dict(os.environ, headless):
+                self.assertEqual(refused, bool(pretool.suite_reason(command)))
+        # the owner's own session runs anything
+        with mock.patch.dict(os.environ, {failure_log.HEADLESS_ENV: ""}):
+            self.assertEqual("", pretool.suite_reason("bash scripts/validate.sh"))
+        # its refusals are logged as a guard, never as a commit gate
+        self.assertIn("suite_guard", pretool.policy.NON_COMMIT_GATES)

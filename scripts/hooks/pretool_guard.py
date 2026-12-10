@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,23 @@ from lib import failure_log, local_config, main_checkout, policy  # noqa: E402
 # silent for longer.
 HELPER_QUIET = 1800
 SEE_HELPERS = "See docs/GATES.md, Helper limit."
+SUITE = re.compile(r"\bunittest\s+discover\b|(?:^|[\s/])validate\.sh\b")
+# test files a builder's smoke_runner call may name; more is the suite by another name
+SMOKE_MAX = 12
+
+
+def suite_reason(command: str) -> str:
+    """Why a headless builder may not run the full suite, which the landing runs once."""
+    if not failure_log.headless():
+        return ""
+    many = "smoke_runner" in command and len(re.findall(r"\btest_\w+\.py\b", command)) > SMOKE_MAX
+    if not (SUITE.search(command) or many):
+        return ""
+    return ("A build runs only the tests that cover its change, "
+            "and the landing runs the full suite once (#2800). "
+            "Grep the test files for each function you changed "
+            f"and run at most {SMOKE_MAX} of them: "
+            "`python3 scripts/lib/smoke_runner.py . FILE...`.")
 
 
 def _safely(check, *args):
@@ -137,6 +155,7 @@ def verdicts(data: dict) -> list[tuple[str, str]]:
         _deny(found, "placement_guard", cwd, placement_guard.reason, command, cwd,
               lambda: ((model_guard.owner_messages(transcript) if Path(transcript).is_file() else []) or [""])[-1])
         _deny(found, "reset_guard", cwd, reset_guard.reason, command, cwd)
+        _deny(found, "suite_guard", cwd, suite_reason, command)
     _deny(found, "main_checkout_guard", cwd, main_checkout.reason, data)
     _deny(found, "model_guard", cwd, model_guard.reason, data)
     _deny(found, "watch_guard", cwd, watch_guard.reason, data)

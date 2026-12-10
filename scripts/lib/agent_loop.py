@@ -55,7 +55,10 @@ READER = "sonnet"  # the least capable model that reads a commit: no story is re
 RISKY_FILES = ("cmd_land.py", "land_gate.py", "cmd_drain.py", "drain_io.py", "drain_story.py", "agent_loop.py", "log_action.py", "complete_story.py", "live_check.py")  # landing, claims, gates and the loop itself
 RISKY_DIRS = ("core/hooks", "scripts/hooks")
 RISKY_LIBS = tuple(f"scripts/lib/{n}.py" for n in ("policy", "main_checkout", "placement", "placement_gate", "repo_gates", "repo_state", "gh_budget", "gh_cost"))  # they decide what a guard allows
-SYSTEM = ("When you wait for a result, end your turn and never poll: every wait re-reads the whole context. Before you commit, run every test file that imports a module you changed and fix any failure. "
+SYSTEM = ("When you wait for a result, end your turn and never poll: "
+          "every wait re-reads the whole context. "
+          "Before you commit, run the test files that name a function you changed, found by grep, "
+          "and fix any failure; never the whole suite, which the landing runs. "
           "Find the test that covers a change with a `grep` of each changed function's name across the test files, and edit it to state the new behavior: add a test only when that search finds none, and name the search in your report. "
           "Run affected unittest files together, in parallel, from the repo root: "
           f"`python3 {shlex.quote(smoke_runner.__file__)} . FILE...`. Other tests keep the repo's own command. "
@@ -69,7 +72,8 @@ TAKEN_BACK = re.compile(r"\bI (?:cannot|can not|can['’]t|won['’]t|will not|d
 READER_SYSTEM = ("You are a fresh reader of one story's commit. You check the story, the diff and the test output you are given, answer as the brief asks, "
                  "and change nothing. Read or search the worktree only to settle a point the diff alone cannot. " + VERDICT_FIRST)
 READER_TOOLS = "Read,Grep,Glob"  # read-only, so the reader can open the file a diff calls into
-BUILD_TURNS = 30  # a builder's turns per round
+BUILD_TURNS = 30  # a builder's turns per round for an XS or S story
+SIZE_TURNS = {"M": 45, "L": 60}  # larger stories get room to finish a round
 READER_TURNS = 20  # room for the lookups and the answer on the first attempt, since a read stopped on the cap is paid for twice
 
 
@@ -911,6 +915,11 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     change a risky path.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
+    size = re.search(r"\bSize: (XS|S|M|L)\b", task)  # a larger story gets more turns a round
+    turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
+    system = (f"{SYSTEM} A fresh reader then reads your commit with the brief below, "
+              "so meet it before you commit, and end your summary with each scenario "
+              f"and the test or live command that proves it. Reader's brief: {REVIEW_BRIEF}")
     cwd, prompt, claude_session, tokens, summary = str(cwd), task, "", 0, ""
     checked = validation_command(cwd) is not None
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
@@ -930,7 +939,8 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         while True:
             began = time.time()
             try:
-                reply = run(prompt, cwd, max_turns=BUILD_TURNS, session=session, system=SYSTEM, model=model_name, resume=claude_session)
+                reply = run(prompt, cwd, max_turns=turns, session=session, system=system,
+                            model=model_name, resume=claude_session)
             except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed once
                 log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumed}, why=why, kind="build")
                 if resumed or not exc.session_id:

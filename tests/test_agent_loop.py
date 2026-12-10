@@ -1356,8 +1356,26 @@ class TestLoop(unittest.TestCase):
         self.loop(run, [(True, "")])
         self.assertIn("never poll", seen["system"])
         self.assertIn("run neither", seen["system"])
-        self.assertIn("run every test file that imports a module you changed and fix any failure", seen["system"])
+        self.assertIn("run the test files that name a function you changed, found by grep",
+                      seen["system"])
+        self.assertIn(agent_loop.REVIEW_BRIEF, seen["system"])  # the reader's brief, first
+        self.assertEqual(agent_loop.BUILD_TURNS, seen["max_turns"])
         self.assertIn(f"python3 {shlex.quote(str(REPO_ROOT / 'scripts' / 'lib' / 'smoke_runner.py'))} . FILE...", seen["system"])
+
+    def test_a_larger_story_gets_more_turns_per_round(self):
+        for size, want in (("S", agent_loop.BUILD_TURNS), ("M", 45), ("L", 60)):
+            seen = {}
+
+            def run(prompt, cwd, **kw):
+                if not kw["session"].endswith("-review"):
+                    seen.setdefault("max_turns", kw["max_turns"])
+                return reply("PASS") if kw["session"].endswith("-review") else reply()
+
+            with self.subTest(size=size):
+                task = f"Priority: P1. Size: {size}. Work type: Story."
+                agent_loop.run_loop(task, self.repo, "s1",
+                                    run=run, check=lambda cwd: (True, ""), say=lambda *_: None)
+                self.assertEqual(want, seen["max_turns"])
 
     def test_a_failing_gate_starts_one_short_fix_session_with_the_story_the_diff_and_the_last_60_lines(self):
         run = Scripted(reply(session_id="c1"), reply(session_id="c2"), reply("PASS"))
