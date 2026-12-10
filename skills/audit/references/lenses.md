@@ -71,6 +71,7 @@ Every claim is checked against the code, and the code wins.
 - Runtime of hooks and scripts that run on every session, tool call or stop: time them
 - Inefficiency: work repeated across calls, a read or API call that could be cached or batched, a loop a standard tool replaces, and a task a cheaper model does as well
 - Prose that re-explains what a script prints, and steps a script could do. Rewrite loaded text to the fewest words that keep the rule
+- Growth on disk: each file or folder the code writes (an appended log, a state file, a backup copy) needs a size cap, age limit, summary or retention entry that removes it. A writer with none is a finding naming the path and the smallest bound. A copy made aside is a finding unless git can undo the change, and it keeps one copy, replaced each time, never a pile
 
 ## 7. Voice
 
