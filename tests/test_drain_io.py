@@ -1005,7 +1005,9 @@ class NotTheStorysFailure(DrainStubs):
         (self.repo / ".githooks").mkdir(exist_ok=True)
         (self.repo / ".githooks" / "pre-commit").write_text("")
         absolute = f"FAIL: {self.repo}/.githooks/pre-commit is stale"
-        for output in ("FAIL: .githooks/pre-commit is stale", absolute):
+        copy = ("warn: raise tests/test_machine.py once accepted\n"  # a warning names a file first
+                "Traceback:\n  File \"/tmp/base-x/.githooks/pre-commit\"")
+        for output in ("FAIL: .githooks/pre-commit is stale", absolute, copy):
             with self.subTest(output=output):
                 _, _, (_, dotted), _ = self.filing("FAIL: a dotted path", output)
                 self.assertIn("\nFiles area: .githooks/pre-commit\n", dotted)

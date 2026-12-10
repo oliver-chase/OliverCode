@@ -263,9 +263,13 @@ class Io:
         else None, and says why when none could be filed."""
         covering, number = intake.covering_base(line, issues), None
         if not covering:
-            text = f"{line}\n{self.base_output}".replace(f"{self.repo}/", "")
-            named = next((w.rstrip(".") for w in re.findall(r"[\w./-]+", text)
-                          if not w.startswith("/") and (self.repo / w.rstrip(".")).is_file()), "")
+            out = self.base_output  # from its first failure, past any warning above it
+            starts = [out.find(word) for word in ("FAIL", "ERROR", "Traceback")]
+            out = out[min((i for i in starts if i >= 0), default=0):]
+            named = next((t for w in re.findall(r"[\w./-]+", f"{line}\n{out}")
+                          for p in [w.rstrip(".").split("/")]  # a copy's absolute path ends in one
+                          for t in (["/".join(p[i:]) for i in range(1, len(p))] if not p[0]
+                                    else ["/".join(p)]) if (self.repo / t).is_file()), "")
             number, why = intake.file_base_story(self.repo, line, self.base_output, self.api,
                                                  lambda args: self.write(["api", *args]), named)
             if not number:
