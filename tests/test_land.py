@@ -812,6 +812,27 @@ class TestResumeWorktree(unittest.TestCase):
         self.assertTrue((self.wt / "done.txt").exists())
         self.assertEqual(".githooks", git(self.wt, "config", "--get", "core.hooksPath").stdout.strip())
 
+    def test_partial_work_saved_on_origin_is_where_a_rebuild_starts(self):
+        self.partial()
+        saved = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "update-ref", "refs/remotes/origin/story/5", saved)
+        git(self.repo, "worktree", "remove", "--force", str(self.wt))
+        for reset in (["branch", "-D", "story/5"], ["branch", "-f", "story/5", "origin/main"]):
+            git(self.repo, *reset)  # gone, then back at the base with nothing of its own
+            with self.subTest(reset=reset[1]):
+                problems, note = cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+                head = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+                self.assertEqual(([], saved), (problems, head))
+                self.assertIn("git status", note)
+                git(self.repo, "worktree", "remove", "--force", str(self.wt))
+
+    def test_local_work_past_the_base_is_kept_over_a_saved_branch(self):
+        self.partial()
+        git(self.repo, "update-ref", "refs/remotes/origin/story/5", "origin/main")
+        mine = git(self.wt, "rev-parse", "HEAD").stdout
+        cmd_land.resume_worktree(self.repo, self.wt, "5", "origin/main")
+        self.assertEqual(mine, git(self.wt, "rev-parse", "HEAD").stdout)
+
     def test_a_branch_that_conflicts_with_the_default_branch_is_left_alone_and_says_so(self):
         cmd_land.add_worktree(self.repo, self.wt, "5")
         (self.wt / "f.txt").write_text("mine\n")

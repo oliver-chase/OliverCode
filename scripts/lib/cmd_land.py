@@ -198,6 +198,17 @@ def resume_worktree(repo: Path, wt: Path, n: str, base: str) -> tuple[list[str],
     """Make story/N's worktree for a builder. A fresh story gets a new branch from base. When the branch or worktree already exists
     (an earlier session stopped), the branch is reused: the worktree is attached when missing, commits and uncommitted changes stay, and the
     branch is rebased onto base when that is clean. Returns (problems, note for the builder's brief), the note empty for a fresh story."""
+    branch, saved = f"story/{n}", f"origin/story/{n}"  # saved work starts a bare branch
+    gitfiles.run(repo, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{saved}")
+    def has(ref):
+        return gitfiles.run(repo, "rev-parse", "-q", "--verify", ref).returncode == 0
+    ahead = gitfiles.run(repo, "rev-list", "--count", f"{base}..{branch}").stdout.strip()
+    if has(saved) and (not has(branch) or ahead == "0"):
+        held = wt / ".git"
+        moved = (gitfiles.run(wt, "reset", "-q", "--keep", saved) if held.exists()
+                 else gitfiles.run(repo, "branch", "-f", branch, saved))
+        if moved.returncode:
+            return [f"{branch} was not moved to the saved work on {saved}"], ""
     first = add_worktree(repo, wt, n, base)
     if not first or "already" not in first[0]:
         return first, ""
