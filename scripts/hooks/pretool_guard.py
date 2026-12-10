@@ -55,7 +55,7 @@ def _found(found: list, gate: str, kind: str, why: str, cwd: Path) -> None:
 def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
     """The name of each helper of this chat still running: a background agent its transcripts show no end for, or a start in ALLOWED with no result yet.
     Drops from ALLOWED each start that has a result or has gone quiet."""
-    from lib import session_reap  # loaded only for a helper start, not on every tool call
+    from lib import process_table  # loaded only for a helper start, not on every tool call
 
     own = {p: p.stat().st_mtime for p in transcript.with_suffix("").glob("subagents/agent-*.jsonl")}
     agents: dict = {}
@@ -67,7 +67,7 @@ def _helpers_running(transcript: Path, allowed: dict) -> list[str]:
             for line in fh:
                 try:
                     row = json.loads(line)
-                    session_reap.track_agents(row, agents, launched)
+                    process_table.track_agents(row, agents, launched)
                     if row.get("type") == "user" and isinstance(row["message"]["content"], list):
                         for block in row["message"]["content"]:
                             allowed.pop(block.get("tool_use_id"), None)

@@ -29,6 +29,12 @@ Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_
 Accepted: one-caller scripts/lib/intake.py - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 Accepted: one-caller scripts/lib/intake.py - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 
+## Renamed session_reap to process_table (#2661)
+
+These one-caller functions are helper steps kept separate to keep track_agents and _helpers_running readable, and to keep track_agents under the 40-line function limit.
+Accepted: one-caller scripts/lib/process_table.py:29 - _when is a helper of track_agents, kept separate to keep track_agents readable
+Accepted: one-caller scripts/lib/process_table.py:36 - track_agents is a helper of _helpers_running in pretool_guard.py, kept separate to keep both functions readable
+
 ## The 8 Dec pre-promotion audit (#2455, #2499)
 
 Accepted: one-caller skills/audit/scripts/check_report.py - sections and why_problems are named steps of one report check, kept apart so check does not grow past reading

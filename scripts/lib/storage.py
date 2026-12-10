@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lib import failure_log, gitfiles, local_config, placement, run_scope, session_reap
+from lib import failure_log, gitfiles, local_config, placement, run_scope, process_table
 
 STORAGE_STEP = "storage"  # every line of storage's that gives a size, or why no cache was cleared: counted as no failure, like TEMP_STEP
 LEFT_STEP = "run leftovers"
@@ -273,13 +273,13 @@ def _running_work() -> str:
     """Why no cache may be cleared now: a drain, dispatch, land, validation or test run is in progress, or the processes cannot be listed. "" when
     neither is so. A Claude session alone is not such a run."""
     try:
-        rows, lines = session_reap.table(), session_reap.commands()
+        rows, lines = process_table.table(), process_table.commands()
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return f"the process list cannot be read: {exc}"
     if not rows or not lines:
         return "the process list cannot be read: it names no process"
     for pid, (_, _, program) in rows.items():
-        what = session_reap.work(program, lines.get(pid, ""))
+        what = process_table.work(program, lines.get(pid, ""))
         if what and what != "a Claude session":
             return f"{what} is running (process {pid})"
     return ""

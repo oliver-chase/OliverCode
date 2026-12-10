@@ -13,7 +13,10 @@ from unittest import mock
 for _folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent / "scripts"):
     sys.path.insert(0, str(_folder))
 from _support import git, git_env, quiet, scratch_repo, temp_dir  # noqa: E402
-from lib import cmd_owner, failure_log, gitfiles, local_config, maintain, maintain_state, run_scope, session_reap, storage  # noqa: E402
+from lib import (  # noqa: E402
+    cmd_owner, failure_log, gitfiles, local_config, maintain, maintain_state,
+    run_scope, process_table, storage
+)
 
 DAY = 86400
 GB = 1024 ** 3
@@ -320,8 +323,8 @@ class ToolCaches(Case):
         """The process list holds these commands, or cannot be read."""
         rows = {n: (1, n, command.split()[0]) for n, command in enumerate(commands or ("/sbin/launchd",), 100)}
         lines = dict(zip(rows, commands or ("/sbin/launchd",)))
-        self.patch(mock.patch.object(session_reap, "table", side_effect=error, return_value=rows))
-        self.patch(mock.patch.object(session_reap, "commands", return_value=lines))
+        self.patch(mock.patch.object(process_table, "table", side_effect=error, return_value=rows))
+        self.patch(mock.patch.object(process_table, "commands", return_value=lines))
 
     def cache(self, tool, size=3 * GB):
         big = self.file(storage.tool_cache(tool) / "big", "")

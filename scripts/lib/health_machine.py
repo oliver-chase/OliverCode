@@ -247,21 +247,23 @@ def _pid_path(pid: int) -> str:
 
 
 def _work_in_progress() -> tuple[dict[int, str], set[int]] | None:
-    """(the work each process is part of, every process listed), or None when the list cannot be read. A process is part of work
-    when session_reap's work rule matches it, when it runs under a match or when it started one. No land lock is tested."""
-    from lib import session_reap
+    """(the work each process is part of, every process listed), or None when
+    the list cannot be read. A process is part of work when process_table's work
+    rule matches it, when it runs under a match or when it started one. No land
+    lock is tested."""
+    from lib import process_table
     try:
-        rows, run = session_reap.table(), session_reap.commands()
+        rows, run = process_table.table(), process_table.commands()
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if not rows or not run:
         return None
     marked: dict[int, str] = {}
     for pid, (parent, _, program) in rows.items():
-        why = session_reap.work(program, run.get(pid, ""))
+        why = process_table.work(program, run.get(pid, ""))
         if not why or why == "a Claude session":  # every chat is one: a chat is in use only through what it runs or what runs it
             continue
-        part, starters = session_reap.tree({pid}, rows), set()
+        part, starters = process_table.tree({pid}, rows), set()
         while parent > 1 and parent in rows and parent not in starters:  # process 1 starts everything
             starters.add(parent)
             parent = rows[parent][0]

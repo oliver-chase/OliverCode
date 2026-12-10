@@ -529,11 +529,14 @@ class MemoryPressure(unittest.TestCase):
                60: (1, 60, "900M", "claude", "claude --resume hunter2")}
 
     def setUp(self):
-        from lib import session_reap
+        from lib import process_table
         self.machine = dict(self.MACHINE)
         self.level, self.swap = 2, "2048.00M"
-        for patch in (mock.patch.object(session_reap, "_ps", self.work_ps), mock.patch.object(health_machine, "_pid_path", lambda pid: ""),
-                      mock.patch("os.kill", side_effect=AssertionError("no process is ended"))):
+        for patch in (
+            mock.patch.object(process_table, "_ps", self.work_ps),
+            mock.patch.object(health_machine, "_pid_path", lambda pid: ""),
+            mock.patch("os.kill", side_effect=AssertionError("no process is ended"))
+        ):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -583,9 +586,9 @@ class MemoryPressure(unittest.TestCase):
         self.assertEqual("- editor (process 50) holds up to 1.1 GB: quit and reopen it", rows[4])
 
     def test_an_unreadable_work_list_advises_no_quit_and_a_restart_waits(self):
-        from lib import session_reap
+        from lib import process_table
         self.machine[10] = (1, 10, "5G", *self.MACHINE[10][3:])
-        with mock.patch.object(session_reap, "_ps", side_effect=OSError("ps")):
+        with mock.patch.object(process_table, "_ps", side_effect=OSError("ps")):
             _, out = self.run_check()
         self.assertIn("unknown whether in use, leave it running", self.line(out, "- editor"))
         self.assertNotIn("quit", out)

@@ -77,14 +77,19 @@ class TestMemory(Base):
 
     def setUp(self):
         super().setUp()
-        from lib import session_reap
+        from lib import process_table
         self.levels = []
         for patch in (mock.patch.object(sys, "platform", "darwin"),
                       mock.patch.object(health_machine, "_sysctl_text", lambda: f"kern.memorystatus_vm_pressure_level: {self.levels.pop(0)}\n"
                                         "vm.swapusage: total = 3072.00M  used = 1024.00M  free = 2048.00M\n"),
                       mock.patch.object(health_machine, "_top_text", lambda: "PID    MEM\n50    2G\n"),
                       mock.patch.object(health_machine, "_names_text", lambda: "50 1024 /opt/bin/editor\n"),
-                      mock.patch.object(session_reap, "_ps", lambda *args: "50 /opt/bin/editor\n" if args[-1] == "pid=,command=" else "50 1 50 S /opt/bin/editor\n")):
+                      mock.patch.object(
+                          process_table, "_ps",
+                          lambda *args: "50 /opt/bin/editor\n"
+                          if args[-1] == "pid=,command="
+                          else "50 1 50 S /opt/bin/editor\n"
+                      )):
             started(self, patch)
 
     def test_low_memory_is_reported_with_the_largest_processes_and_queues_nothing(self):

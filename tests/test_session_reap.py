@@ -6,7 +6,7 @@ import unittest
 from _support import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import session_reap  # noqa: E402
+from lib import process_table  # noqa: E402
 
 
 class Work(unittest.TestCase):
@@ -14,11 +14,11 @@ class Work(unittest.TestCase):
         for program, command in (("/bin/zsh", "/bin/zsh -c bash scripts/validate.sh"), ("/bin/bash", "/bin/bash -lc olivercode drain shop"),
                                  ("/opt/Python", "/opt/Python -c import time  # pytest"), ("grep", "grep -r validate.sh ."),
                                  ("/opt/Python", "/opt/Python /oc/scripts/olivercode watch shop"), ("node", "node /x/server.mjs mcp")):
-            self.assertEqual("", session_reap.work(program, command), command)
+            self.assertEqual("", process_table.work(program, command), command)
         for program, command in (("node", "node /w/node_modules/.bin/jest"), ("pnpm", "pnpm test"),
                                  ("/usr/bin/make", "/usr/bin/make check"), ("claude", "claude -p build"),
                                  ("/opt/Python", "/opt/Python tests/test_a.py"), ("/bin/sh", "/bin/sh ./scripts/run-tests.sh")):
-            self.assertTrue(session_reap.work(program, command), command)
+            self.assertTrue(process_table.work(program, command), command)
 
 
 if __name__ == "__main__":
