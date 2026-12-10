@@ -39,19 +39,11 @@ class ModelTimeout(ModelError):
         self.session_id = session_id
 
 
-def available() -> bool:
-    return bool(shutil.which("claude"))
-
-
-def user_settings() -> Path:
-    return claude_dir() / "settings.json"
-
-
 def project_settings() -> str:
     """The `--settings` JSON a project-only run takes: only OliverCode's hook entries from the owner's settings file, so the gates and guards still run (#911).
     Where this checkout keeps the memory, it also turns auto memory off unless the owner set it on (#1686).
     Raises ModelError when that file gives none, because a run without them would commit with no gate."""
-    path = user_settings()
+    path = claude_dir() / "settings.json"
     settings = read_json(path)
     hooks = claude_settings.managed_hooks(settings)
     if not hooks:
@@ -70,7 +62,7 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     The session runs with the project's settings and OliverCode's own hooks, with the owner's ~/.claude settings left out, unless PROJECT_ENV is "0" (#911, #1016); `settings` names which setup ran: 'project' or 'current'. The installed OliverCode hooks run on every tool the call uses, because Claude Code loads them from ~/.claude.
     The call gets a temp folder of its own, and what it started ends with it (#1615).
     `allowed_tools` is both the tools the session loads (`--tools`) and the ones it may use (`--allowedTools`); an empty value passes neither flag, so the default set loads (#1546)."""
-    if not available():
+    if not shutil.which("claude"):
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
     project = os.environ.get(PROJECT_ENV) != "0"
     argv = ["claude", "-p", prompt, "--output-format", "json", "--max-turns", str(max_turns)]
