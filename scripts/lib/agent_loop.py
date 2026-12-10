@@ -230,9 +230,9 @@ def _tune(calm, say=print):
     the monotonic time the room began. A limit rises after GROW_AFTER seconds of room
     and drops one step as soon as the load passes the core count, memory pressure rises
     or under half the hour's GitHub points are left, which also stops a rise and is said
-    once. A pin moves the same way for the run and is never saved; a fixed pin never
-    moves. shortcut: it runs only while a validation waits and two runs writing the
-    level at once may lose a step, upgrade when the limit drifts."""
+    once. A pin moves the same way for the run and is never saved; a fixed pin never moves. A caller
+    passes back its last state, so a drain's builder wait grows the limit like a validation's wait.
+    shortcut: two runs writing the level at once may lose a step, upgrade when the limit drifts."""
     from lib import gh_budget
     from lib.health_machine import LOW, memory_pressure
     points = gh_budget.points_reading()

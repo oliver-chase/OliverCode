@@ -1375,6 +1375,21 @@ class BuilderCount(FakeMachine):
         with mock.patch("lib.health_machine._sysctl_text", return_value=""):
             self.assertEqual(2, self.allowed(1))
 
+    def test_capacity_grows_the_limit_back_with_no_validation_waiting(self):
+        """A limit a builder wait dropped hours ago steps back up with no validation waiting."""
+        self.load = 99.0
+        with mock.patch.object(agent_loop, "setting", side_effect={"maxBuilders": 2}.get), \
+                mock.patch.object(drain_io.run_lock, "building_elsewhere", return_value=1):
+            agent_loop._tune(None)  # the pinned 2 drops to 1 under load
+            self.assertEqual(1, agent_loop.builders())
+            io = drain_io.Io(Path("/nonexistent"), "o/r")
+            self.assertEqual(0, io.capacity(0))  # another repo's run holds the one builder
+            self.load = 0.0  # the load settles under the core count
+            self.assertEqual(0, io.capacity(0))  # room just began, not yet GROW_AFTER
+            self.clock += agent_loop.GROW_AFTER
+            self.assertEqual(1, io.capacity(0))  # room grew the limit with no validation waiting
+            self.assertEqual(2, agent_loop.builders())
+
 
 class DiskAndLeftovers(DrainStubs):
     def test_the_real_removals_are_the_daily_ones_and_clear_no_tool_cache(self):

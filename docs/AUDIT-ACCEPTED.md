@@ -54,7 +54,6 @@ Accepted: oversized scripts/lib/land_gate.py:1 - the weakening gate moved whole 
 Accepted: one-caller scripts/lib/health_topology.py:297 - _check_maintainer is the Maintainer section of the health run, kept apart so it reads one canary result
 Accepted: unpassed-param scripts/lib/cmd_install.py:621 - the launcher scripts/olivercode passes maintainer from install --maintainer, and the sweep reads no file without a .py extension
 
-Accepted: one-caller scripts/lib/agent_loop.py:179 - _tune is the step that grows or drops the validation level, kept out of turn so its clock and load are tested without a held lock (#2581)
 Accepted: one-caller scripts/lib/health_checks.py:346 - _advise_validation_turns is the validation-limit advice, kept out of _check_health_settings so its run log, load and GitHub readings are tested on their own (#2581)
 Accepted: one-caller scripts/lib/repo_name_guard.py - _open_rows, scrub_issues and _scrub_command are named steps of the --scrub-issues command, kept apart so main stays under the 40-line limit the gate enforces
 Accepted: one-caller skills/backlog/scripts/check_story_format.py - name_problems is a named step of main, kept apart so main stays under the 40-line limit the gate enforces
