@@ -14,12 +14,27 @@ Usage:
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
+
 LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
 Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the
 coordinator named at start runs cross, file, verdicts, stories and report. Cross waits only for a
 chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait on a
-later, still-reading batch. The report --full that
-prints the report removes the ledger. Exit 1 on a refusal, with the reason.
+later, still-reading batch. The report --full that removes the ledger.
+
+For reading in waves (SKILL.md step 3): Run `audit_ledger.py <target> --batches 3000` to split
+files into batches of ~3,000 lines (with `--all` for everything). Ask owner for AUDIT_READER_LIMIT
+(1-12, default 1). Before each wave run `load_guard.py` to check readers allowed; on exit 2, wait
+five minutes and retry. After each reader returns, run `findings.py LEDGER verdicts` to record
+verdicts, then `audit_ledger.py <target> --mark FILE` to mark the batch filed.
+
+For verification (SKILL.md step 4): Before readers start, run
+`audit_ledger.py <target> --check-claim FILE --claim TEXT` to drop earlier rejections. Run
+`findings.py LEDGER verdicts --from FILE --claims DIR --session S` to record verdicts. Run
+`findings.py LEDGER report --brief --session S --epic N` for the reader's brief. File each
+verdict with `findings.py LEDGER file --session S --id F3 --issue 812`. Run `findings.py LEDGER
+reject FILE --claim TEXT` for rejected findings.
+
+Exit 1 on a refusal, with the reason.
 Tests: python3 -m unittest test_findings
 """
 import json

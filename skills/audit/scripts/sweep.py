@@ -74,14 +74,13 @@ def _can_fail(fn):
     return walk(fn, False)
 
 
-def test_rows(text, files):
+def test_rows(text, files, trees):
     """no-assert and duplicate-test rows for the test files named, a repeat judged against every test file in the repo."""
     seen, rows = {}, []
     for rel in sorted(f for f in text if f.endswith(".py") and is_test(f)):
-        try:
-            tree = ast.parse(text[rel])
-        except SyntaxError:
+        if rel not in trees:
             continue
+        tree = trees[rel]
         for fn in ast.walk(tree):
             if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test")):
                 continue
@@ -155,11 +154,10 @@ def _cutoffs(tree, consts):
                 yield n.lineno, v
 
 
-def guard_rows(text, files):
+def guard_rows(text, files, trees):
     """edge and pinned-literal rows. An edge row is a cutoff in a non-test script that no test of its module names, by its value or by
     a constant's name. A module's tests are test_<name>.py or any test that imports it. A pinned-literal row is a test string equal to a
     constant of a module the test imports."""
-    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     consts = {rel: _constants(t) for rel, t in trees.items()}
     imports = {rel: _imported(t) for rel, t in trees.items()}
     tests = [rel for rel in trees if is_test(rel)]
@@ -219,9 +217,8 @@ def _passes(call, i, param):
             or any(isinstance(a, ast.Starred) for a in call.args) or (i is not None and len(call.args) > i))
 
 
-def call_rows(files, text, words):
+def call_rows(files, text, words, trees):
     """unpassed-param and one-caller rows from the calls in every tracked .py file."""
-    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     calls = collections.defaultdict(list)
     for rel, tree in trees.items():
         for name, fn, call in _sites(tree):
@@ -303,10 +300,9 @@ def near_copies(repo, files, keep, changed=True):
     return rows
 
 
-def layout_rows(text, files):
+def layout_rows(text, files, trees):
     """misplaced-test: a test file importing a test_ file, or a TestCase class in test_<name>.py that reads no name <name>.py defines at
     top level. unused-import: a name a .py file imports and never reads (__init__.py re-exports, so it is skipped)."""
-    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
     tests = {Path(rel).stem for rel in trees if is_test(rel) and Path(rel).stem.startswith("test_")}
     defined = {Path(rel).stem: {n.name for n in t.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
                for rel, t in trees.items() if not is_test(rel)}
@@ -363,49 +359,87 @@ def gate_rows(repo, files):
     return new + near_copies(repo, files, keep)
 
 
+def _py_def_rows(rel, text, files, words):
+    """unused-def and test-only rows for one .py file."""
+    rows = []
+    for m in DEF.finditer(text[rel]):
+        name = m.group(1)
+        if name in RUNTIME or name.startswith("__"):
+            continue
+        users = [o for o in files if o != rel and Path(o).suffix in CODE | {""}
+                 and name in words[o]]
+        own = words[rel][name] > 1
+        line = text[rel].count("\n", 0, m.start()) + 1
+        if not users and not own:
+            rows.append(("unused-def", f"{rel}:{line}", name))
+        elif users and all(is_test(o) for o in users) and not own:
+            rows.append(("test-only", f"{rel}:{line}", name))
+    return rows
+
+
+def _orphan_rows(rel, text, files):
+    """orphan rows: .py/.sh/.md files in scripts/docs/core that nothing names."""
+    if not rel.endswith((".py", ".sh", ".md")) or is_test(rel):
+        return []
+    base = Path(rel).name
+    parent = (rel.startswith(("scripts/", "docs/", "core/")) or
+              "/scripts/" in rel or "/references/" in rel)
+    if not parent or base in ("SKILL.md", "README.md", "CLAUDE.md", "__init__.py"):
+        return []
+    named = re.compile(r"(?<![\w.-])%s(?!\w)" % re.escape(base))
+    stem = re.escape(Path(base).stem)
+    imported = re.compile(
+        r"^[ \t]*(?:(?:import|from)[ \t]+(?:[\w.]+\.)?%s\b|"
+        r"from[ \t]+[\w.]+[ \t]+import[ \t]+[^\n]*\b%s\b)" %
+        (stem, stem), re.M)
+    refs = [o for o in files if o != rel and not is_test(o) and
+            Path(base).stem in text[o] and
+            (named.search(text[o]) or
+             (Path(o).suffix in (".py", ".sh", "") and
+              imported.search(text[o])))]
+    folder = Path(rel).parent.name
+    built = [o for o in files if o != rel and Path(o).suffix in CODE
+             and not is_test(o) and
+             all(re.search(r"""["']%s["']""" % re.escape(w), text[o])
+                 for w in (folder, Path(base).stem))]
+    if not refs and rel not in READS and not built:
+        return [("orphan", rel, "nothing outside its own tests names it")]
+    return []
+
+
+def _size_debt_rows(rel, text):
+    """oversized and debt rows for one file."""
+    rows = []
+    n = text[rel].count("\n")
+    if n > LIMIT:
+        rows.append(("oversized", f"{rel}:1", f"{n} lines"))
+    for m in SHORTCUT.finditer(text[rel]):
+        line = text[rel].count("\n", 0, m.start()) + 1
+        rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
+    return rows
+
+
+def _file_rows(rel, text, files, words):
+    """unused-def, test-only, orphan, oversized and debt rows for one file."""
+    rows = []
+    if Path(rel).suffix == ".py" and not is_test(rel):
+        rows.extend(_py_def_rows(rel, text, files, words))
+    rows.extend(_orphan_rows(rel, text, files))
+    if Path(rel).suffix in CODE and not is_test(rel):
+        rows.extend(_size_debt_rows(rel, text))
+    return rows
+
+
 def sweep(repo, similar=True):
     files = tracked(repo)
     text = {rel: read(repo, rel) for rel in files}
     words = {rel: collections.Counter(WORD.findall(body)) for rel, body in text.items()}
-    rows = []
-    for rel in files:
-        if Path(rel).suffix == ".py" and not is_test(rel):
-            for m in DEF.finditer(text[rel]):
-                name = m.group(1)
-                if name in RUNTIME or name.startswith("__"):
-                    continue
-                users = [o for o in files if o != rel and Path(o).suffix in CODE | {""} and name in words[o]]
-                own = words[rel][name] > 1
-                line = text[rel].count("\n", 0, m.start()) + 1
-                if not users and not own:
-                    rows.append(("unused-def", f"{rel}:{line}", name))
-                elif users and all(is_test(o) for o in users) and not own:
-                    rows.append(("test-only", f"{rel}:{line}", name))
-        if rel.endswith((".py", ".sh", ".md")) and not is_test(rel):
-            base = Path(rel).name
-            parent = rel.startswith(("scripts/", "docs/", "core/")) or "/scripts/" in rel or "/references/" in rel
-            if parent and base not in ("SKILL.md", "README.md", "CLAUDE.md", "__init__.py"):
-                named = re.compile(r"(?<![\w.-])%s(?!\w)" % re.escape(base))
-                stem = re.escape(Path(base).stem)
-                imported = re.compile(r"^[ \t]*(?:(?:import|from)[ \t]+(?:[\w.]+\.)?%s\b|from[ \t]+[\w.]+[ \t]+import[ \t]+[^\n]*\b%s\b)" % (stem, stem), re.M)
-                refs = [o for o in files if o != rel and not is_test(o) and Path(base).stem in text[o]
-                        and (named.search(text[o]) or (Path(o).suffix in (".py", ".sh", "") and imported.search(text[o])))]
-                # shortcut: folder and name matched as quoted literals, not traced paths, upgrade when a program builds paths from several literals
-                folder = Path(rel).parent.name
-                built = [o for o in files if o != rel and Path(o).suffix in CODE and not is_test(o)
-                         and all(re.search(r"""["']%s["']""" % re.escape(w), text[o]) for w in (folder, Path(base).stem))]
-                if not refs and rel not in READS and not built:
-                    rows.append(("orphan", rel, "nothing outside its own tests names it"))
-        if Path(rel).suffix in CODE and not is_test(rel):
-            n = text[rel].count("\n")
-            if n > LIMIT:
-                rows.append(("oversized", f"{rel}:1", f"{n} lines"))
-            for m in SHORTCUT.finditer(text[rel]):
-                line = text[rel].count("\n", 0, m.start()) + 1
-                rows.append(("debt", f"{rel}:{line}", m.group(1).strip()))
-    copies = near_copies(repo, files, set(), changed=False) if similar else []  # all pairs: the gate runs its own on the commit's functions
-    return (rows + call_rows(files, text, words) + test_rows(text, set(files)) + guard_rows(text, files) + stale_rows(repo, files, text)
-            + copies + layout_rows(text, files) + sweep_rows.rows(files, text))
+    trees = {rel: t for rel in files if rel.endswith(".py") and (t := _tree(text[rel])) is not None}
+    rows = [r for rel in files for r in _file_rows(rel, text, files, words)]
+    return (rows + call_rows(files, text, words, trees) + test_rows(text, set(files), trees) +
+            guard_rows(text, files, trees) + stale_rows(repo, files, text) +
+            (near_copies(repo, files, set(), changed=False) if similar else []) +
+            layout_rows(text, files, trees) + sweep_rows.rows(files, text, trees))
 
 
 def show(kind, where, detail):

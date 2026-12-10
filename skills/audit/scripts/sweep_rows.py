@@ -164,12 +164,5 @@ def weak_test_rows(trees, text):
     return rows
 
 
-def rows(files, text):
-    trees = {}
-    for rel in files:
-        if rel.endswith(".py"):
-            try:
-                trees[rel] = ast.parse(text[rel])
-            except SyntaxError:
-                pass
+def rows(files, text, trees):
     return call_shape_rows(trees, _helpers(trees)) + config_rows(trees, text, files) + weak_test_rows(trees, text)
