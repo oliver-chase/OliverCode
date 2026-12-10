@@ -233,6 +233,10 @@ class TestPointsReserve(Isolated):
     def test_a_failed_read_with_no_reading_allows_the_call(self):
         self.assertEqual("", gh_budget.points_refusal(fetch=boom))
 
+    def test_a_bad_points_floor_value_falls_back_to_the_default_instead_of_raising(self):
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_POINTS_FLOOR": "abc"}):
+            self.assertEqual(gh_budget.POINTS_FLOOR, gh_budget._floor())
+
     def low_reading(self):
         (self.home / "gh-points.json").write_text(json.dumps({"at": time.time(), "remaining": 50, "reset": time.time() + 600}))
         self.hook_env = {"OLIVERCODE_GH_POINTS_FLOOR": "500", "OLIVERCODE_GH_PROBE": "0"}  # PROBE 0 reads the saved reading, not a live gh call

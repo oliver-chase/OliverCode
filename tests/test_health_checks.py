@@ -1094,31 +1094,14 @@ class GitIdentity(HealthBase):
     def git_config(self, git_name, git_email):
         def _git_config(repo, cmd, key):
             if cmd == "config" and key == "user.name":
-                if git_name is None:
-                    raise OSError("not set")
-                return git_name + "\n"
+                return (git_name or "") + "\n"
             elif cmd == "config" and key == "user.email":
-                if git_email is None:
-                    raise OSError("not set")
-                return git_email + "\n"
+                return (git_email or "") + "\n"
             raise ValueError(f"unexpected call: {cmd} {key}")
         return _git_config
 
-    def fake_gh_run(self, github_login, github_error):
-        real_run = subprocess.run
-        def _fake_run(cmd, *args, **kwargs):
-            if cmd[:2] == ["gh", "auth"]:
-                if github_error:
-                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
-                if github_login is None:
-                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
-                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=f"Logged in to github.com as {github_login} ")
-            return real_run(cmd, *args, **kwargs)
-        return _fake_run
-
     def test_no_git_identity_is_set(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config(None, None)), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run("sample-account", False)):
+        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config(None, None)):
             result, out = quiet(health._check_git_identity)
         self.assertEqual((0, 0, 0), result)
         self.assertIn("operating-system account name", out)
@@ -1126,48 +1109,19 @@ class GitIdentity(HealthBase):
         self.assertIn("user.email", out)
 
     def test_no_git_email_alone_triggers_the_no_identity_line(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", None)), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run("sample-account", False)):
+        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", None)):
             result, out = quiet(health._check_git_identity)
         self.assertEqual((0, 0, 0), result)
         self.assertIn("operating-system account name", out)
 
-    def test_the_commit_identity_does_not_match_the_signed_in_github_account(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", "alice@example.com")), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run("sample-account", False)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertIn("git user.name is 'Alice'", out)
-        self.assertIn("signed-in GitHub account is 'sample-account'", out)
-        self.assertIn("set git config user.name to match", out)
-
-    def test_the_identity_matches(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("sample-account", "alice@example.com")), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run("sample-account", False)):
+    def test_the_identity_is_set(self):
+        config = self.git_config("Alice", "alice@example.com")
+        with mock.patch.object(health.gitfiles, "out", side_effect=config), \
+                mock.patch.object(subprocess, "run") as mock_run:
             result, out = quiet(health._check_git_identity)
         self.assertEqual((0, 0, 0), result)
         self.assertNotIn("[INFO]", out)
-
-    def test_the_identity_matches_case_insensitively(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Sample-Account", "alice@example.com")), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run("sample-account", False)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[INFO]", out)
-
-    def test_no_github_login_skips_the_check(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", "alice@example.com")), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run(None, False)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[INFO]", out)
-
-    def test_a_github_error_skips_the_check(self):
-        with mock.patch.object(health.gitfiles, "out", side_effect=self.git_config("Alice", "alice@example.com")), \
-                mock.patch.object(subprocess, "run", self.fake_gh_run(None, True)):
-            result, out = quiet(health._check_git_identity)
-        self.assertEqual((0, 0, 0), result)
-        self.assertNotIn("[INFO]", out)
+        mock_run.assert_not_called()
 
 
 class ErrorEpic(HealthBase):

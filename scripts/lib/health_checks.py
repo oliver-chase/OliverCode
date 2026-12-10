@@ -513,47 +513,15 @@ def _check_temp_folder(*bases: str) -> tuple[int, ...]:
 
 
 def _check_git_identity() -> tuple[int, int, int]:
-    """The git user.name and user.email must be set, and the name should match the signed-in GitHub account (#2583).
+    """The git user.name and user.email must be set, else commits fall back to the OS account name.
 
     Reads only the OliverCode checkout's identity, not each managed repo's local user.name.
     shortcut: OliverCode identity only, upgrade to check managed repos if needed.
     """
-    import subprocess
-
     print("\nGit identity:")
-
-    git_name = None
-    git_email = None
-    try:
-        git_name = gitfiles.out(OC_ROOT, "config", "user.name").strip()
-    except (FileNotFoundError, OSError):
-        pass
-
-    try:
-        git_email = gitfiles.out(OC_ROOT, "config", "user.email").strip()
-    except (FileNotFoundError, OSError):
-        pass
-
+    git_name = gitfiles.out(OC_ROOT, "config", "user.name").strip()
+    git_email = gitfiles.out(OC_ROOT, "config", "user.email").strip()
     if not git_name or not git_email:
-        print(f"  [INFO] commits will fall back to the operating-system account name; set both git config user.name and user.email")
-        return 0, 0, 0
-
-    github_login = None
-    try:
-        result = subprocess.run(["gh", "auth", "status", "--show-token"], capture_output=True, text=True, timeout=5)
-        if result.returncode == 0 and "Logged in to" in result.stderr:
-            for line in result.stderr.split("\n"):
-                if line.startswith("Logged in to github.com as "):
-                    github_login = line.replace("Logged in to github.com as ", "").strip()
-                    break
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        pass
-
-    if github_login is None:
-        return 0, 0, 0
-
-    if git_name.lower() != github_login.lower():
-        print(f"  [INFO] git user.name is '{git_name}' but the signed-in GitHub account is '{github_login}'; set git config user.name to match")
-        return 0, 0, 0
-
+        print("  [INFO] commits will fall back to the operating-system account name; "
+              "set both git config user.name and user.email")
     return 0, 0, 0

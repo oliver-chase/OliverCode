@@ -885,8 +885,8 @@ class Io:
             return
         try:
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
-        except RuntimeError:
-            pass
+        except RuntimeError as exc:
+            print(f"#{n}'s claim comment could not be posted: {exc}", flush=True)
 
 
 def queue(io, kind: str, n: int, step: str, **extra) -> None:

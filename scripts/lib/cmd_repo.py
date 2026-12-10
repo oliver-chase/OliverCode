@@ -357,8 +357,9 @@ def command_place() -> int:
 
 
 def rebuild_stale_hooks(apply: bool) -> list[str]:
-    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate origin/main: rebase it onto the landing branch, then build its hooks again.
-    A merged worktree is retired by `clean` itself, and a dirty one is kept. A rebase that conflicts is aborted and named."""
+    """Rebuild the hooks of each clean, unmerged worktree whose hooks predate the landing branch:
+    rebase it onto that branch, then build its hooks again. A merged worktree is retired by `clean`
+    itself, and a dirty one is kept. A rebase that conflicts is aborted and named."""
     from lib import agent_loop, cmd_land, health_standards, placement
     lines = []
     for wt in placement.worktrees():
@@ -366,7 +367,8 @@ def rebuild_stale_hooks(apply: bool) -> list[str]:
         if wt.dirty or wt.merged or not health_standards.stale_hook(wt.path, base):
             continue
         if not apply:
-            lines.append(f"REBUILD {wt.path} (its hooks predate origin/main; run with --apply to rebase it onto {base} and rebuild them)")
+            lines.append(f"REBUILD {wt.path} (its hooks predate {base}; run with --apply to rebase "
+                         f"it onto {base} and rebuild them)")
             continue
         rebased = subprocess.run(["git", "-C", str(wt.path), "rebase", base], capture_output=True, text=True)
         if rebased.returncode:
@@ -418,7 +420,8 @@ def _back_up(wt, n: str) -> str:
 
     steps = [["switch", "-c", branch]]
     if wt.dirty:
-        steps += [["add", "-A"], ["commit", "-qm", f"Back up uncommitted work of story #{n}"]]
+        steps += [["add", "-A"],
+                  ["commit", "-q", "--no-verify", "-m", f"Back up uncommitted work of story #{n}"]]
     for args in steps + [["push", "-q", "origin", branch]]:
         done = gitfiles.run(wt.path, *args, timeout=120)
         if done.returncode:

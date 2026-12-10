@@ -414,8 +414,13 @@ def _fetch_points() -> dict:
 
 
 def _floor() -> int:
-    """The GraphQL points floor."""
-    return int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    """The GraphQL points floor. OLIVERCODE_GH_POINTS_FLOOR overrides it, 0 switches it off (so
+    _env_int, which treats 0 as invalid, cannot be reused here), and a value that fails to parse
+    falls back to POINTS_FLOOR."""
+    try:
+        return int(os.environ.get("OLIVERCODE_GH_POINTS_FLOOR") or POINTS_FLOOR)
+    except ValueError:
+        return POINTS_FLOOR
 
 
 def points_reading(fetch=None, now: float | None = None, fresh: bool = False) -> dict:

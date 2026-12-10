@@ -33,7 +33,9 @@ def home_path() -> Path:
 
 def home() -> Path:
     """The OliverCode home. It holds the owner's words and repo names, so only its user can read it:
-    the folder is made mode 700 and every file in it is tightened to 600."""
+    the folder is made mode 700. Only the folder's mode is enforced here, once, the first time it is
+    not yet 700: a file in it is private only where its own writer uses write_private or
+    append_private (both mode 600); a plain open() leaves a file at the OS default instead."""
     path = home_path()
     try:
         if not path.is_dir() or (path.stat().st_mode & 0o777) != 0o700:  # a folder already private was walked on an earlier call
