@@ -501,5 +501,22 @@ class Pipeline(Base):
         self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
 
 
+class Flagged(unittest.TestCase):
+    def test_flagged_skips_debt_header_and_debt_rows_for_sweep(self):
+        sweep_out = ("unused-def  a.py:1  not used\norphan  b.py:2  orphaned\n"
+                     "debt:\ndebt  c.py:3  shortcut: reason\n")
+        rows = findings._flagged("sweep.py", sweep_out)
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("debt:", rows)
+        for row in rows:
+            self.assertNotIn("debt  ", row)
+
+    def test_flagged_filters_flagged_test_rows_for_cut_measure(self):
+        cut_out = "test\tt.py\t9\t1\t1\t0\t0\t3\ncommit\tabc\t1\ntest\tx.py\t5\t0\t0\t0\t0\t1\n"
+        rows = findings._flagged("cut_measure.py", cut_out)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("test\tt.py\t9\t1\t1\t0\t0\t3", rows)
+
+
 if __name__ == "__main__":
     unittest.main()

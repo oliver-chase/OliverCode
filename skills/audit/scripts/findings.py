@@ -242,6 +242,8 @@ def _flagged(script, out):
     lines = out.splitlines()
     if script == "cut_measure.py":
         return [l for l in lines if l.startswith("test\t") and any(int(n) for n in l.split("\t")[4:7])]
+    if script == "sweep.py":
+        return [l for l in lines if not l.startswith("debt")]
     return lines
 
 
