@@ -32,7 +32,7 @@ def decide(data: dict) -> tuple[policy.Decision | None, str]:
     root = repo_gates.repo_root(base) or (repo_gates.repo_root(cwd) if aimed else None)  # a folder outside any repo leaves the cwd repo's policy in force
     repo = root.name if root else ""
     rules = policy.load(root) if root else None
-    if not rules:
+    if rules is None:  # a policy file holding {} still gets the built-in denials
         return (policy.headless_download(command) if command else None), repo
     if file_path:
         return policy.evaluate_path(rules, root, file_path), repo
