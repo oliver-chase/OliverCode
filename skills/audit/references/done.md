@@ -1,6 +1,6 @@
 # To done
 
-On "audit and fix", the whole-target route continues past the report until the target is done, and the owner hears once when it is. Done means nothing is left: every finding is fixed at any priority, a fresh pass finds nothing at P2 or above, and the board holds no open issue except an owner action labeled `owner-action` or an item labeled `program`. A reopened audit continues from its ledger and its open items, and does not start over.
+On "audit and fix", the whole-target route continues past the report until the target is done, and the owner hears once when it is. Done means nothing is left: every finding is fixed at any priority, whether applied directly at filing (`SKILL.md` step 6) or through a closed story, a fresh pass finds nothing at P2 or above, and the board holds no open issue except an owner action labeled `owner-action` or an item labeled `program`. A reopened audit continues from its ledger and its open items, and does not start over.
 
 0. **Gate.** Whether this phase starts is set by the gate before "The report" in `SKILL.md`. Then it starts step 1 with no further question. The to-done phase ends with a final report of the fixes made, the story numbers, what was done and what is open
 1. **Order.** P0 stories first, then deletions, then merges and fixes, then documentation, then text trims, then tests and voice. Deletions land before the docs and voice work that would rewrite the same text
