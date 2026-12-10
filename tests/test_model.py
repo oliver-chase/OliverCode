@@ -37,7 +37,8 @@ class TestRunCli(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "y"}):
             run, _ = self.call()
         self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & set(run.call_args_list[0][1]["env"]))
-        self.assertEqual(["claude", "-p", "task"], run.call_args_list[0][0][0][:3])
+        argv = run.call_args_list[0][0][0]
+        self.assertEqual(["claude", "-p", "task"], argv[argv.index("claude"):][:3])
 
     def argv(self, **kw):
         return self.call(**kw)[0].call_args_list[0][0][0]

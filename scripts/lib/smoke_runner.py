@@ -161,14 +161,14 @@ def busy_cores() -> int:
 
 def jobs(others: int = 0, read=None, busy: int | None = None) -> int:
     """Test processes a run may hold: OLIVERCODE_VALIDATE_JOBS, else the cores less the `others` other validations hold or the `busy`
-    cores the load takes (now, when None), whichever is more, since other validations' processes are part of the load (#2576). That is bounded by the available memory in GB (`read`,
-    else available_gb) divided by PROCESS_GB, at least 1. With no others, at least 2 on more than one core."""
+    cores the load takes (now, when None), whichever is more, the load at most half the cores.
+    Bounded by the memory GB (`read`) / PROCESS_GB: at least 1, 2 with no others on 2+ cores."""
     if asked():
         return asked()
     cores = os.cpu_count() or 4
     free = (read or available_gb)()
     load = busy_cores() if busy is None else busy
-    cap = cores - max(others, load)  # the cores, never the memory reading
+    cap = cores - max(others, min(load, cores - cores // 2))  # the cores, never the memory reading
     bound = cap if free is None else min(cap, int(free // PROCESS_GB))
     return max(1, bound) if others else max(bound, min(2, cores))
 

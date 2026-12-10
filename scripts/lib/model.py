@@ -54,6 +54,9 @@ def project_settings() -> str:
     return json.dumps(out)
 
 
+BACKGROUND = ["taskpolicy", "-c", "utility"] if shutil.which("taskpolicy") else []  # yields CPU
+
+
 def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns: int = 8, timeout: int = TIMEOUT, session: str = "",
             system: str = "", model: str = "", resume: str = "") -> dict:
     """Run `claude -p` once in a directory: {'code', 'text', 'tokens', 'session_id', 'usage', 'cost_usd', 'stop', 'stderr', 'settings'}. `resume` continues an earlier Claude Code session.
@@ -65,7 +68,8 @@ def run_cli(prompt: str, cwd: str, allowed_tools: str = ALLOWED_TOOLS, max_turns
     if not shutil.which("claude"):
         raise ModelError("The claude command is not on PATH. Install Claude Code and sign in with `claude`.")
     project = os.environ.get(PROJECT_ENV) != "0"
-    argv = ["claude", "-p", prompt, "--output-format", "json", "--max-turns", str(max_turns)]
+    argv = BACKGROUND + ["claude", "-p", prompt, "--output-format", "json"]
+    argv += ["--max-turns", str(max_turns)]
     argv += ["--strict-mcp-config", "--mcp-config", EMPTY_MCP]
     if project:
         argv += ["--setting-sources", "project,local", "--settings", project_settings()]
