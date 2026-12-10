@@ -1,7 +1,6 @@
 """Test the kanban baseline checker against saved field lists. No network and no gh.
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
-import copy
 import json
 import os
 import subprocess
@@ -11,11 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import check_board_hygiene as bh
 import check_kanban_baseline as kb
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
 
 
 def fixture(name):
@@ -74,24 +71,6 @@ class Baseline(unittest.TestCase):
         fields = fixture("board-correct")
         next(f for f in fields["fields"] if f["name"] == "Status")["type"] = "ProjectV2Field"
         self.assertTrue(any("no single-select Status" in p for p in check(fields)))
-
-
-class FixtureBoardConfig(unittest.TestCase):
-    """A fixture config stands in for the owner's board, so these tests pass on a fork."""
-    CONFIG = json.loads((HERE / "fixtures" / "backlog-config.json").read_text(encoding="utf-8"))
-
-    def test_the_fixture_config_names_every_lane_and_passes_the_placeholder_check(self):
-        self.assertEqual([], bh.missing_lanes(self.CONFIG))
-        self.assertFalse(bh.placeholder_values(self.CONFIG))
-
-    def test_a_config_without_a_qa_option_is_missing_that_lane(self):
-        config = copy.deepcopy(self.CONFIG)
-        del config["fields"]["status"]["options"]["QA"]
-        self.assertEqual(["QA"], bh.missing_lanes(config))
-
-    def test_the_example_config_lists_every_baseline_lane(self):
-        example = json.loads((ROOT / "shared" / "backlog-config.example.json").read_text(encoding="utf-8"))
-        self.assertEqual([], bh.missing_lanes(example))
 
 
 class Command(unittest.TestCase):

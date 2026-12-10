@@ -2,6 +2,7 @@
 Run: python3 -m unittest discover -p "test_*.py"   (from this folder)
 """
 import contextlib
+import copy
 import json
 import os
 import re
@@ -367,31 +368,34 @@ class ImportIsolation(unittest.TestCase):
                 self.assertEqual(0, run.returncode, run.stderr)
 
 
+def repo(tmp, origin):
+    subprocess.run(["git", "init", "-q", tmp], check=True)
+    subprocess.run(["git", "-C", tmp, "remote", "add", "origin", origin], check=True)
+
+
+def write(tmp, config):
+    path = Path(tmp) / "backlog-config.json"
+    path.write_text(json.dumps(config))
+    return path
+
+
 class ForkGuard(unittest.TestCase):
-    REAL = {"repoOwner": "owner", "repoName": "Repo", "projectNumber": 1, "projectId": "PVT_x", "fields": {}}
-
-    def repo(self, tmp, origin):
-        subprocess.run(["git", "init", "-q", tmp], check=True)
-        subprocess.run(["git", "-C", tmp, "remote", "add", "origin", origin], check=True)
-
-    def write(self, tmp, config):
-        path = Path(tmp) / "backlog-config.json"
-        path.write_text(json.dumps(config))
-        return path
+    REAL = {"repoOwner": "owner", "repoName": "Repo", "projectNumber": 1,
+            "projectId": "PVT_x", "fields": {}}
 
     def test_a_config_for_another_owners_repo_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.repo(tmp, "https://github.com/someone-else/Repo.git")
+            repo(tmp, "https://github.com/someone-else/Repo.git")
             with self.assertRaises(SystemExit) as raised:
-                bh.load_config(self.write(tmp, self.REAL))
+                bh.load_config(write(tmp, self.REAL))
         self.assertIn("fork", str(raised.exception))
         self.assertIn("backlog-setup --apply", str(raised.exception))
 
     def test_the_owners_own_checkout_loads_over_https_and_ssh(self):
         for origin in ("https://github.com/owner/Repo.git", "git@github.com:owner/repo.git"):
             with tempfile.TemporaryDirectory() as tmp:
-                self.repo(tmp, origin)
-                self.assertEqual(self.REAL, bh.load_config(self.write(tmp, self.REAL)))
+                repo(tmp, origin)
+                self.assertEqual(self.REAL, bh.load_config(write(tmp, self.REAL)))
 
     def test_the_example_is_refused_as_a_live_config(self):
         example = Path(__file__).resolve().parents[3] / "shared" / "backlog-config.example.json"
@@ -407,8 +411,8 @@ class PushAccess(unittest.TestCase):
     def verify(self, answer, config=ForkGuard.REAL):
         """(exit value, output, gh calls) for a checkout whose origin matches ForkGuard.REAL. `answer` is the stand-in's shell body."""
         with tempfile.TemporaryDirectory() as tmp:
-            ForkGuard.repo(self, tmp, "https://github.com/owner/Repo.git")
-            path = ForkGuard.write(self, tmp, config)
+            repo(tmp, "https://github.com/owner/Repo.git")
+            path = write(tmp, config)
             log, gh = Path(tmp) / "calls", Path(tmp) / "gh"
             gh.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{answer}\n')
             gh.chmod(0o755)
@@ -483,3 +487,23 @@ class BudgetAndCache(unittest.TestCase):
                 bh.load_items(self.CFG)
             self.assertIn("did not run", str(cm.exception))
             fetch.assert_not_called()
+
+
+class FixtureBoardConfig(unittest.TestCase):
+    """A fixture config stands in for the owner's board, so these tests pass on a fork."""
+    _fixtures = Path(__file__).resolve().parent / "fixtures"
+    CONFIG = json.loads((_fixtures / "backlog-config.json").read_text(encoding="utf-8"))
+
+    def test_the_fixture_config_names_every_lane_and_passes_the_placeholder_check(self):
+        self.assertEqual([], bh.missing_lanes(self.CONFIG))
+        self.assertFalse(bh.placeholder_values(self.CONFIG))
+
+    def test_a_config_without_a_qa_option_is_missing_that_lane(self):
+        config = copy.deepcopy(self.CONFIG)
+        del config["fields"]["status"]["options"]["QA"]
+        self.assertEqual(["QA"], bh.missing_lanes(config))
+
+    def test_the_example_config_lists_every_baseline_lane(self):
+        shared = Path(__file__).resolve().parents[3] / "shared"
+        example = json.loads((shared / "backlog-config.example.json").read_text(encoding="utf-8"))
+        self.assertEqual([], bh.missing_lanes(example))

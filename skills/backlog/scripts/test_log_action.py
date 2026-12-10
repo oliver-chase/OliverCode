@@ -18,8 +18,6 @@ from unittest import mock
 # OLIVERCODE_LOCAL_CONFIG keeps a test from reading the machine's real olivercode.local.json (agent_loop reads engineBranch from it).
 os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "OLIVERCODE_LOCAL_CONFIG": os.devnull})
 
-import complete_story as cs  # noqa: E402
-import log_action  # noqa: E402
 import log_action as la  # noqa: E402
 
 
@@ -395,9 +393,9 @@ class CommitPushed(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "two", cwd=work)
             local = git("rev-parse", "HEAD", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
-            self.assertIsNone(cs.commit_pushed(pushed, work))
-            self.assertIn("push it first", cs.commit_pushed(local, work))
-            self.assertIn("not in this checkout", cs.commit_pushed("0" * 40, work))
+            self.assertIsNone(la.commit_pushed(pushed, work))
+            self.assertIn("push it first", la.commit_pushed(local, work))
+            self.assertIn("not in this checkout", la.commit_pushed("0" * 40, work))
 
     def test_a_commit_on_a_master_default_branch_counts_as_pushed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -406,7 +404,7 @@ class CommitPushed(unittest.TestCase):
             git("push", "-q", "origin", "HEAD:master", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
             git("remote", "set-head", "origin", "master", cwd=work)
-            self.assertIsNone(cs.commit_pushed(git("rev-parse", "HEAD", cwd=work), work))
+            self.assertIsNone(la.commit_pushed(git("rev-parse", "HEAD", cwd=work), work))
 
     def test_a_commit_on_the_engine_branch_counts_as_pushed_only_for_an_engine_checkout(self):
         """#1330: a story closes on staging; a commit on no remote branch is still refused."""
@@ -420,9 +418,9 @@ class CommitPushed(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "three", cwd=work)
             local = git("rev-parse", "HEAD", cwd=work)
             git("fetch", "-q", "origin", cwd=work)
-            loop = log_action.agent_loop
+            loop = la.agent_loop
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=True):
-                self.assertIsNone(cs.commit_pushed(staged, work))
-                self.assertIn("push it first", cs.commit_pushed(local, work))
+                self.assertIsNone(la.commit_pushed(staged, work))
+                self.assertIn("push it first", la.commit_pushed(local, work))
             with unittest.mock.patch.object(loop, "setting", return_value="staging"), unittest.mock.patch.object(loop, "is_engine_repo", return_value=False):
-                self.assertIn("push it first", cs.commit_pushed(staged, work))
+                self.assertIn("push it first", la.commit_pushed(staged, work))

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_complete_story import GIT_ENV, repo  # also keeps the machine's git config out of the scratch repos
+from test_log_action import GIT_ENV, repo  # keeps the machine's git config out of the scratch repos
 import live_check as lc
 
 
