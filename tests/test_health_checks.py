@@ -323,40 +323,6 @@ class PythonVersion(unittest.TestCase):
         self.assertIn(FIX_COMMAND, out)
 
 
-class LauncherLink(HealthBase):
-    oc = Path("/oc")
-
-    def test_no_launcher_is_not_checked(self):
-        self.assertEqual(quiet(health_topology._check_launcher, self.oc, self.root / "olivercode")[0], (0, 0, 0))
-
-    def test_a_link_to_a_missing_folder_fails_with_the_repair(self):
-        link = self.root / "olivercode"
-        link.symlink_to(self.root / "gone" / "scripts" / "olivercode")
-        result, out = quiet(health_topology._check_launcher, self.oc, link)
-        self.assertEqual(result, (0, 1, 0))
-        self.assertIn(str(self.root / "gone"), out)
-        self.assertIn(f"ln -sf /oc/scripts/olivercode {link}", out)
-
-    def test_a_live_link_passes(self):
-        real = self.root / "real"
-        real.write_text("#!/bin/sh\n")
-        link = self.root / "olivercode"
-        link.symlink_to(real)
-        self.assertEqual(quiet(health_topology._check_launcher, self.oc, link)[0], (1, 0, 0))
-
-    def test_a_wrapper_naming_a_spaced_project_folder_or_a_missing_launcher_fails_naming_it(self):
-        wrappers = (
-            (f'#!/bin/bash\nPROJECT="{self.root}/Old Vault/OliverCode"\nexec python3 "$PROJECT/scripts/olivercode" "$@"\n', "Old Vault/OliverCode"),
-            (f"#!/bin/sh\nexec python3 {self.root}/old/scripts/olivercode \"$@\"\n", "old/scripts/olivercode"),
-        )
-        for text, named in wrappers:
-            wrapper = self.root / "olivercode"
-            wrapper.write_text(text)
-            result, out = quiet(health_topology._check_launcher, self.oc, wrapper)
-            self.assertEqual(result, (0, 1, 0))
-            self.assertIn(named, out)
-
-
 class PathCheckout(HealthBase):
     def setUp(self):
         super().setUp()

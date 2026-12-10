@@ -1,14 +1,14 @@
 """Topology checks: a remote that no longer exists, a tracked file over GitHub's size limit, the commits this checkout is behind,
-the python3 and gh it runs with, and the launcher and PATH that reach it.
+the python3 and gh it runs with, and the PATH that reaches it.
 
 The gates cover the content of a commit. These checks read outside the framework repo, so each degrades to WARN
 when that context is absent and a standalone clone stays HEALTHY. `cmd_health.py` imports them.
-Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a fourth value, for the launcher's tally.
+Every check returns (passed, failed, skipped), and one that prints [WARN] adds warned as a
+fourth value, for the tally.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -231,35 +231,6 @@ def gh_ready() -> str:
     """"" when gh is installed, signed in and holds the repo and project scopes, else the one line that names the fix (#994)."""
     state, line = _gh_verdict()
     return "" if state in ("ok", "no_scopes") else line
-
-
-def _check_launcher(oc_root: Path, launcher: Path | None = None) -> tuple[int, int, int]:
-    """A launcher at /usr/local/bin/olivercode (or the path in OLIVERCODE_LAUNCHER) must reach a launcher that exists.
-
-    After the checkout moves, the link or wrapper keeps pointing at the old folder and every
-    `olivercode` call dies with a bare "No such file". No launcher there is a skip.
-    """
-    launcher = launcher or Path(os.environ.get("OLIVERCODE_LAUNCHER") or "/usr/local/bin/olivercode")
-    print("\nLauncher:")
-    repair = f"ln -sf {oc_root / 'scripts' / 'olivercode'} {launcher}"
-    if not launcher.is_symlink() and not launcher.exists():
-        print(f"  [INFO] no launcher at {launcher} — not checked")
-        return 0, 0, 0
-    if launcher.is_symlink():
-        target = os.readlink(launcher)
-        if launcher.exists():
-            print(f"  [OK] {launcher} reaches {launcher.resolve()}")
-            return 1, 0, 0
-        print(f"  [FAIL] {launcher} points at {target}, which does not exist. Repair it with: {repair}")
-        return 0, 1, 0
-    text = launcher.read_text(errors="ignore")
-    dead = [p for p in re.findall(r"\"(/[^\"$]+)\"|'(/[^'$]+)'|(?:=|exec \S+ )(/[^\s\"'$]+)", text)
-            for p in p if p and not Path(p).exists()]
-    if dead:
-        print(f"  [FAIL] {launcher} names {dead[0]}, which does not exist. Repair it with: {repair}")
-        return 0, 1, 0
-    print(f"  [OK] {launcher} reaches an existing launcher")
-    return 1, 0, 0
 
 
 def _check_path_checkout(claude_md: Path | None = None) -> tuple[int, int, int]:
