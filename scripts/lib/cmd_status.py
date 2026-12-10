@@ -679,6 +679,17 @@ def repo_figures(rows: list[dict], stories: list[dict], stops: list[dict], since
     costs = priced(sessions)
     lines.append(f"Reported cost: ${sum(float(r['cost_usd']) for r in costs):.2f} ({PRICE_NOTE}), from {len(costs)} of {len(sessions)} sessions."
                  if costs else "Reported cost: unknown, no session reports one.")
+    named = [r for r in rows if r.get("model") and r.get("kind") in KINDS]  # one line per model
+    models = {m: [r for r in named if r["model"] == m] for m in {r["model"] for r in named}}
+    spent = {m: sum(float(r["cost_usd"]) for r in priced(calls)) for m, calls in models.items()}
+    for model in sorted(models, key=lambda name: (-spent[name], name)):
+        calls, known = models[model], len(priced(models[model]))
+        counts = ", ".join(f"{kind} {sum(r['kind'] == kind for r in calls)}" for kind in KINDS)
+        dollars = f"cost {_dollar_words(spent[model])} ({PRICE_NOTE})" if known else "cost unknown"
+        gap = len(calls) - known
+        unknown = f", unknown for {gap} of {len(calls)} calls" if 0 < known < len(calls) else ""
+        output = token_words(sum(int(r.get("output") or 0) for r in calls))
+        lines.append(f"Model {model}: {counts} calls, output {output}, {dollars}{unknown}.")
     lines += line_figures(stories)
     lines.append(f"Stops by reason: {_counts([stop_kind(str(r.get('reason') or '')) for r in stops]) or 'none recorded' + after}.")
     return lines

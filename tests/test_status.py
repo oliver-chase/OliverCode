@@ -171,6 +171,24 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertTrue(section.rstrip().endswith(cmd_status.QUEUE_POINTER))
         self.assertIn("- Question 1: Pick a price. Recommendation: unknown.", self.report(queued=[{"id": 1, "step": "Pick a price"}]))
 
+    def test_speed_and_cost_adds_a_line_per_model_largest_cost_first(self):
+        calls = [{"story": "story-5", "round": 2, "kind": "build", "model": "haiku", "slug": "o/a",
+                  "cost_usd": 0.5, "output": 100, "at": "2026-11-22T10:12:00Z"},
+                 {"story": "story-5", "round": 3, "kind": "build", "model": "sonnet", "slug": "o/a",
+                  "cost_usd": 3.0, "output": 200, "at": "2026-11-22T10:13:00Z"},
+                 {"story": "story-5-review", "round": 1, "kind": "read", "model": "haiku",
+                  "slug": "o/a", "cost_usd": 0.1, "output": 10, "at": "2026-11-22T10:14:00Z"},
+                 {"story": "run-a", "round": 1, "kind": "overhead", "model": "haiku", "slug": "o/a",
+                  "cost_usd": None, "output": 5, "at": "2026-11-22T10:15:00Z"}]
+        text = self.report(log=self.log() + calls)
+        self.assertIn("- Model sonnet: build 1, read 0, overhead 0 calls, output 200 tokens", text)
+        self.assertIn("- Model haiku: build 1, read 1, overhead 1 calls, output 115 tokens", text)
+        self.assertIn("cost $3.00", text)
+        self.assertIn("cost $0.60", text)
+        self.assertIn("unknown for 1 of 3 calls.", text)
+        self.assertLess(text.index("- Model sonnet"), text.index("- Model haiku"))
+        self.assertNotIn("- Model", self.report())
+
     def test_it_is_narrow_and_holds_no_secret_or_email_address(self):
         address = "someone" + chr(64) + "example.com"
         secret = "gh" + "p_" + "a1" * 18
