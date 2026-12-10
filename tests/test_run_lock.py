@@ -34,6 +34,24 @@ class TestRunLock(LockCase):
             self.assertTrue(beaten.wait(5))
         self.assertEqual(NOW + 60, run_lock.active("o/r", NOW + 61, lambda p: True)["beat"])
 
+    def test_a_run_whose_code_moved_hands_over_and_its_builders_count_until_it_exits(self):
+        self.acquire("drain r", 111)
+        run_lock.beat("o/r", 111, NOW + 5, [42, 43])
+        run_lock.hand_off("o/r", 111)
+        # the new run takes the lock at once
+        self.assertEqual(({}, {}, ""), self.acquire("drain r", 222, NOW + 10))
+        alive = lambda p: self.alive.get(p, False)  # noqa: E731
+        self.assertEqual([42, 43], run_lock.finisher("o/r", alive)["building"])
+        run_lock.beat("o/r", 111, NOW + 20, [43])  # the old run's builders count as they finish
+        self.assertEqual([43], run_lock.finisher("o/r", alive)["building"])
+        self.assertEqual(222, run_lock.active("o/r", NOW + 21, alive)["pid"])
+        self.alive[111] = False  # a finisher that died counts nothing
+        self.assertEqual({}, run_lock.finisher("o/r", alive))
+        self.alive[111] = True
+        run_lock.release("o/r", 111)  # the old run ends and its record goes
+        self.assertEqual({}, run_lock.finisher("o/r", alive))
+        self.assertEqual(222, run_lock.active("o/r", NOW + 22, alive)["pid"])
+
     def test_a_second_run_starts_no_builder_and_its_stories_join_the_queue(self):
         self.assertEqual(({}, {}, ""), self.acquire("drain r", 111))
         run_lock.beat("o/r", 111, NOW + 5, [42])

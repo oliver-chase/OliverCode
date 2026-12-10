@@ -1407,6 +1407,10 @@ class BuilderCount(FakeMachine):
             self.assertEqual(1, agent_loop.builders())
             io = drain_io.Io(Path("/nonexistent"), "o/r")
             self.assertEqual(0, io.capacity(0))  # another repo's run holds the one builder
+            with mock.patch.object(drain_io.run_lock, "building_elsewhere", return_value=0), \
+                    mock.patch.object(drain_io.run_lock, "finisher",
+                                      return_value={"building": [7]}):
+                self.assertEqual(0, io.capacity(0))  # so does a run that handed this repo over
             self.level = 1  # the pressure ends
             self.assertEqual(0, io.capacity(0))  # room just began, not yet GROW_AFTER
             self.clock += agent_loop.GROW_AFTER

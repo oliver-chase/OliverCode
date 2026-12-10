@@ -19,6 +19,7 @@ from _support import REPO_ROOT, access, git, quiet, scratch_repo, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import agent_loop, cli, cmd_drain, cmd_headsdown, cmd_status, drain_io, drain_story, run_lock, storage  # noqa: E402
+from lib import failure_log  # noqa: E402
 from _drain_case import BROKEN, END, END_AT, GONE_LINE, DrainStubs, FakeIo, FakeMachine, Patched, issue, reads, said, state  # noqa: E402
 
 
@@ -1074,6 +1075,12 @@ class StoppedRun(Patched):
         self.assertEqual([7, 9], io.released)
         self.assertIn("Released the claims no run holds: #7, #9", out[-1])
         self.assertEqual("held by drain", cmd_drain.cmd_dispatch.read_claim("o/s", 8, now))
+        with self.subTest("a run that handed over still finishes #7"):
+            io = FakeIo([])
+            held = {"pid": 1, "building": [7]}
+            with mock.patch.object(cmd_drain.run_lock, "finisher", return_value=held):
+                self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))
+            self.assertEqual([], io.released)
 
     def test_a_new_run_leaves_a_chat_sessions_claim_which_counts_as_free_once_stale(self):
         """#1536: only a runner's claim is released, so a story a chat session is building is skipped as claimed until its claim ages out."""
@@ -1357,14 +1364,26 @@ class StaleCode(DrainStubs):
             _, spawned, rows = self.command(FakeIo([issue(1)]), ["r", "--foreground"])
             self.assertEqual(([], 1), (spawned, len(rows)))  # the one row is the restart above
 
-    def test_the_stories_being_built_finish_before_the_restart(self):
+    def test_a_moved_head_starts_the_new_drain_at_once_while_the_stories_being_built_finish(self):
         io = Held([issue(1), issue(2), issue(3)], cap=2)
-        claimed = []
+        claimed, seen = [], []
         io.claim = lambda n, size="": claimed.append(n)
         io.code_head = lambda: f"head{int(len(claimed) >= 2)}"  # the head moves while both builders still run
-        with mock.patch.object(cmd_drain, "wait", lambda *a, **k: io.gate.set() or wait(*a, **k)):
-            _, spawned, _ = self.command(io, ["r", "--foreground"])
-        self.assertEqual(([1, 2], [1, 2], 1), (sorted(io.started), sorted(io.closed), len(spawned)))
+
+        def spawn(cmd, **kw):  # what the new drain finds when it starts
+            seen.append((len(io.closed), failure_log.read_json(run_lock.path("o/r"))))
+            io.gate.set()  # the builders finish only once the new drain has started
+
+        with mock.patch.object(cmd_drain, "RECHECK", 0.02):
+            quiet(cmd_drain.command_drain, ["r", "--foreground"],
+                  lambda repo, slug, parallel=None: io, spawn=spawn)
+        self.assertEqual(([1, 2], [1, 2]), (sorted(io.started), sorted(io.closed)))
+        self.assertEqual(1, len(seen))  # one new drain, and no second start once these finish
+        closed, rec = seen[0]
+        self.assertEqual((0, True), (closed, rec.get("handing")))  # before either story landed
+        stages = [r["stage"] for r in self.rows()][-3:]
+        self.assertEqual(["handing-off", "restarting", "run-end"], stages)
+        self.assertFalse(run_lock.path("o/r").exists())  # the old run left the lock to the new one
 
     def test_a_restarted_drain_leaves_a_stopped_story_until_its_text_changes_and_a_new_run_takes_it(self):  # #1783
         envs = []

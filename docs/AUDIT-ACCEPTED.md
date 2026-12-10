@@ -91,3 +91,7 @@ Accepted: one-caller scripts/lib/agent_loop.py - build_attempt and after_pass ar
 ## Heads down start joins the live run (#2763)
 
 Accepted: one-caller scripts/lib/cmd_headsdown.py - _add_to_live is the step that adds new repos to a live run, kept apart so start stays under the 40-line limit the gate enforces (#2763)
+
+## Drain hand-off (#2796)
+
+Accepted: one-caller scripts/lib/run_lock.py - hand_off writes the run lock record, which only run_lock does, beside acquire, beat and release

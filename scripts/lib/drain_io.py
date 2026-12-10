@@ -392,6 +392,7 @@ class Io:
         memory pressure reads below warning. Pressure that cannot be read counts as normal."""
         elsewhere = run_lock.building_elsewhere(self.slug)
         self.calm = agent_loop._tune(self.calm)
+        elsewhere += len(run_lock.finisher(self.slug).get("building") or [])  # a handing run
         free = self.parallel or max(0, agent_loop.builders() - elsewhere)
         if not held:
             self.note_slot_hold(free < 1)

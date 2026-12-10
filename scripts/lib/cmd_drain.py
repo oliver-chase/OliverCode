@@ -365,6 +365,10 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         while True:
             start_batch()  # before any hold or read failure ends the loop, so a committed story is never left waiting
             if halted():  # the stories in flight finish, then the run ends
+                hand = getattr(io, "hand_off", None)
+                if state.get("moved") and running and hand and not state.get("handed"):
+                    state["handed"] = True  # the drain on the new code takes the free slots now
+                    hand(state)
                 if running or landing:
                     step()
                     continue
@@ -583,7 +587,10 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
         return False
     if taken:
         say(f"Took over the run lock for {slug} from {taken.get('who')}, because {why}. The queue resumes from the board.")
-    stale = sorted(set(taken.get("building") or []) | set(local_claims(slug)))  # no live run holds the repo, so every claim a runner left is stale
+    # no live run holds the repo, so every claim a runner left is stale,
+    # unless the run that handed over still finishes its stories
+    left = {*(taken.get("building") or []), *local_claims(slug)}
+    stale = [] if run_lock.finisher(slug) else sorted(left)
     if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself
         say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
     if not run_lock.building_elsewhere(slug):  # another repo's live run keeps its levels
@@ -700,17 +707,22 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         if not (taken := take_run(io, slug, f"drain {repo.name}")):
             return 1 if taken is None else 0
         ran = True
+        io.hand_off = lambda st: hand_off(argv, repo, slug, pid, st, spawn)
         with run_lock.Heartbeat(slug, pid, also=getattr(io, "refresh_claims", None)):
             code = drain(io, state, sleep=sleep)
             while code == 0 and run_lock.release(slug, pid):  # a story another thread queued as this run ended is worked before the lock goes
                 code = drain(io, state, sleep=sleep)
-            restart = code == 0 and bool(state.get("moved")) and not state.get("limited") and not past_end(io, state) and not at_cap(state)  # a new run would only meet the usage limit again, or start nothing
+            # a new run would only meet the usage limit again or start nothing, and a handed run
+            # started its own
+            restart = (code == 0 and bool(state.get("moved")) and not state.get("limited")
+                       and not past_end(io, state) and not at_cap(state)
+                       and not state.get("handed"))
     except KeyboardInterrupt:  # drain has released its claims and said so; the lock goes in the finally below
         code = 130
     finally:
         run_lock.release(slug, pid)
         if ran:
-            if restart:  # before the run-end row, where `watch` stops reading
+            if restart or state.get("handed"):  # before the run-end row, where `watch` stops
                 agent_loop.log_stage(f"run-{repo.name}", repo.name, "restarting",
                                      reason=f"OliverCode moved from {state['head'][:8]} to {state['moved'][:8]}, so the drain starts again on the new code.")
             why = (f"The run stopped for the usage limit: {agent_loop.USAGE_LIMIT_REASON}." if state.get("limited")
@@ -735,7 +747,8 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
                                 **({"waiting": len(state["waiting"])} if state.get("waiting") else {}),
                                 **({"reason": why} if why else {}), **({"skipped": left} if left else {}), **limit,
                                 **({"carried": len(state["carried"])} if state["carried"] else {}))
-            if not restart:  # the new drain claims at once, and the drain that ends without a restart runs both
+            # the new drain claims at once, and the drain that ends without a restart runs both
+            if not restart and not state.get("handed"):
                 try:
                     io.find_bugs()
                 except Exception as exc:  # noqa: BLE001 -- bug intake never hides the run's end
@@ -748,7 +761,9 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
             ended = f"{stops} {count}" if stops else f"Done: {count} {retry} will try again."
             if state.get("disk"):
                 ended += f" The disk is nearly full: {state['disk']} free."
-            drain_io.notify(f"{ended}{skipped_summary({n: k for n, k in state['skipped'].items() if n not in state['closed']}, repo.name)}")
+            skipped = {n: k for n, k in state["skipped"].items() if n not in state["closed"]}
+            if not state.get("handed"):  # the drain on the new code tells the owner when it ends
+                drain_io.notify(f"{ended}{skipped_summary(skipped, repo.name)}")
         if code == 130:
             run_scope.stop_all()  # the exit below runs no finally block, so a builder's processes and temp folder end here
         for sig, handler in previous.items():  # put back after stop_all, so a second hangup cannot end the process while it works
@@ -758,8 +773,26 @@ def command_drain(argv: list[str], io_factory=Io, sleep=time.sleep, exit_now=os.
         sys.stderr.flush()
         exit_now(130)
     if restart:  # the lock is gone, so the new process can take it
-        ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
-        stopped = {n: state["texts"][n] for key in ("blocked", "base", "gone") for n in state.get(key, ())}
-        spent = {SPEND_ENV: json.dumps({k: state["spend"][k] for k in ("start", "spent")})} if "spend" in state else {}
-        return detach([a for a in argv if a != "--foreground"], repo, spawn, env={**os.environ, **ends, **spent, STOPPED_ENV: json.dumps(stopped)})
+        return start_again(argv, repo, state, spawn)
     return code
+
+
+def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
+    """Start the drain on the new code with the stopped stories, the end time and the spend."""
+    ends = {END_ENV: state["end_file"]} if state["end_file"] else {}
+    stopped = {n: state["texts"][n] for key in ("blocked", "base", "gone")
+               for n in state.get(key, ())}
+    spend = {k: state["spend"][k] for k in ("start", "spent")} if "spend" in state else None
+    spent = {SPEND_ENV: json.dumps(spend)} if spend else {}
+    env = {**os.environ, **ends, **spent, STOPPED_ENV: json.dumps(stopped)}
+    return detach([a for a in argv if a != "--foreground"], repo, spawn, env=env)
+
+
+def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn) -> None:
+    """Let the drain on the new code take the lock and the free slots now, while this run
+    finishes its builders."""
+    run_lock.hand_off(slug, pid)
+    agent_loop.log_stage(f"run-{repo.name}", repo.name, "handing-off",
+                         reason=f"OliverCode moved to {state['moved'][:8]}, "
+                                "so a drain on the new code starts now.")
+    start_again(argv, repo, state, spawn)

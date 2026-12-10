@@ -86,6 +86,11 @@ def acquire(slug: str, who: str, now: float, want: list[int] | None = None, pid:
     with _exclusive(slug) as target:
         rec = failure_log.read_json(target)
         why = dead_reason(rec, now, alive)
+        if rec and not why and rec.get("pid") != pid and rec.get("handing"):  # its code moved
+            old = {"pid": rec.get("pid"), "building": rec.get("building") or []}
+            _write(target, {"pid": pid, "who": who, "since": now, "beat": now, "building": [],
+                            "queue": rec.get("queue") or [], "finishing": old})
+            return {}, {}, ""
         if rec and not why and rec.get("pid") != pid:
             rec["queue"] = list(rec.get("queue") or []) + [n for n in (want or []) if n not in (rec.get("queue") or [])]
             _write(target, rec)
@@ -98,6 +103,9 @@ def beat(slug: str, pid: int, now: float, building: list[int] | None = None) -> 
     """Report that the holder is alive, and what it is building when `building` is given. A record another run took over is left alone."""
     with _exclusive(slug) as target:
         rec = failure_log.read_json(target)
+        if (rec.get("finishing") or {}).get("pid") == pid and building is not None:
+            rec["finishing"]["building"] = sorted(building)
+            _write(target, rec)
         if rec.get("pid") != pid:
             return
         rec["beat"] = now
@@ -110,6 +118,9 @@ def release(slug: str, pid: int) -> list[int]:
     """Drop the lock when this process holds it. Returns the stories other runs appended since the last call, which the caller works before it leaves; the lock stays until a call finds the queue empty."""
     with _exclusive(slug) as target:
         rec = failure_log.read_json(target)
+        if (rec.get("finishing") or {}).get("pid") == pid:  # the run that handed over has finished
+            del rec["finishing"]
+            _write(target, rec)
         if rec.get("pid") != pid:
             return []
         queued = list(rec.get("queue") or [])
@@ -119,6 +130,21 @@ def release(slug: str, pid: int) -> list[int]:
             rec["queue"] = []
             _write(target, rec)
         return queued
+
+
+def hand_off(slug: str, pid: int) -> None:
+    """Let the next run take the lock while this one, the holder, finishes the builders it runs."""
+    with _exclusive(slug) as target:
+        rec = failure_log.read_json(target)
+        if rec.get("pid") == pid:
+            _write(target, {**rec, "handing": True})
+
+
+def finisher(slug: str, alive=None) -> dict:
+    """The live run that handed this repo over and still finishes its stories, as
+    {"pid", "building"}, else {}."""
+    rec = failure_log.read_json(path(slug)).get("finishing") or {}
+    return rec if (alive or pid_alive)(rec.get("pid", 0)) else {}
 
 
 def describe(rec: dict, now: float) -> str:
