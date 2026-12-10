@@ -432,6 +432,19 @@ class Pipeline(Base):
         self.assertIn("Creates: scripts/new.py", new)
         self.assertIn("Blocked by: none.", new)
 
+    def filed_report_prose(self):
+        """Two findings filed as issues 900 and 901 and saved; returns the report's prose."""
+        self.judged("skills/a.md:1", "scripts/b.py:2")
+        self.led["findings"][0]["defect"] = "a | b\nc"
+        for n, f in zip((900, 901), self.led["findings"]):
+            findings.file_issue(self.led, "lead", f["id"], n)
+        findings.save(self.path, self.led)
+        keys = (*findings.PROSE, *check_report.LENSES)
+        prose = {k: f"{k.capitalize()}: plain text for the owner." for k in keys}
+        prose["read and unknown"] = ("Unknown: nothing; every file was read.\n"
+                                     "Codified: none, every method was already in the skill.")
+        return prose
+
     def test_a_full_epic_continues_under_one_part_2_epic_filed_once(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
         epics, comments, links, stories_text = [], [], [], []
@@ -448,14 +461,8 @@ class Pipeline(Base):
         self.assertEqual(len(stories_text), 2)
         self.assertTrue(all("Epic: #500\n" in t for t in stories_text))
 
-    def test_report_refuses_a_missing_prose_key_and_otherwise_passes_the_report_check(self):
-        self.judged("skills/a.md:1", "scripts/b.py:2")
-        self.led["findings"][0]["defect"] = "a | b\nc"
-        for n, f in zip((900, 901), self.led["findings"]):
-            findings.file_issue(self.led, "lead", f["id"], n)
-        findings.save(self.path, self.led)
-        prose ={k: f"{k.capitalize()}: plain text for the owner." for k in (*findings.PROSE, *check_report.LENSES)}
-        prose["read and unknown"] = "Unknown: nothing; every file was read.\nCodified: none, every method was already in the skill."
+    def test_report_refuses_a_missing_prose_key(self):
+        prose = self.filed_report_prose()
         partial = dict(prose)
         del partial["goal"], partial["accuracy"]
         prose_file = Path(self.tmp.name) / "prose.json"
@@ -464,6 +471,10 @@ class Pipeline(Base):
         self.assertEqual(code, 1)
         self.assertIn("goal", out)
         self.assertIn("accuracy", out)
+
+    def test_report_passes_the_check_once_prose_is_complete_and_refuses_lens_rows_left_out(self):
+        prose = self.filed_report_prose()
+        prose_file = Path(self.tmp.name) / "prose.json"
         prose_file.write_text(json.dumps(prose))
         issues = [{"number": 900, "state": "OPEN", "stateReason": None},
                   {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
