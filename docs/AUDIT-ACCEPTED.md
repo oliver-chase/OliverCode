@@ -72,3 +72,7 @@ Accepted: one-caller scripts/lib/repo_gates.py - shipped_hook is the history rea
 ## The audit asks how many readers to run (#2753)
 
 Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a configuration getter for the audit reader limit, kept with other configuration getters like max_helpers and max_builders in local_config (#2753)
+
+## Test file lengths (#2722)
+Accepted: oversized tests/test_drain_io.py:1 - the story's Fit adds no file, and a split would make the commit gate read its moved lines as new, over the width and story-number rules (#2722)
+Accepted: oversized tests/test_gh_budget.py:1 - the same: one isolated base serves its budget, hook and replay tests, and a split adds files (#2722)
