@@ -296,6 +296,13 @@ class Io:
         for issue in issues:
             card = cards.get(issue["number"], {})
             issue["status"], issue["size"] = card.get("status") or "", card.get("size") or ""
+            fill = {k: v for k, v in (("status", "Ready"), ("size", intake.size_of(issue)))
+                    if not issue[k]}  # a card field lost at filing is set from the story's text
+            if fill and intake.SIZE_LINE.search(issue.get("body") or ""):
+                issue.update(fill)
+                self.set_card(issue["number"], fill)
+                print(f"#{issue['number']}: its card had no {' or '.join(fill)}, "
+                      "so it is set from its text.")
         return issues
 
     def board_cards(self) -> dict[int, dict] | None:

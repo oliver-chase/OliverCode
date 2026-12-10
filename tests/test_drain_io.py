@@ -1372,6 +1372,23 @@ class DrainCase(Patched):
         self.assertEqual("", io.unread)
 
 
+    def test_a_card_missing_its_status_or_size_is_set_from_the_text(self):
+        io = drain_io.Io.__new__(drain_io.Io)
+        io.slug, io.set_card = "o/r", mock.Mock()
+        body = "Priority: P0. Size: S."
+        stories = [{"number": n, "body": body} for n in (1, 2, 3)] + [{"number": 4, "body": ""}]
+        cards = {1: {"status": "Ready"}, 2: {"size": "S"}, 3: {"status": "Backlog", "size": "S"}}
+        with mock.patch.object(drain_io, "fetch_open", return_value=stories), \
+                mock.patch.object(io, "board_cards", return_value=cards), \
+                mock.patch("builtins.print"):
+            got = {i["number"]: (i["status"], i["size"]) for i in io.list_open()}
+        want = {1: ("Ready", "S"), 2: ("Ready", "S"), 3: ("Backlog", "S"), 4: ("", "")}
+        self.assertEqual(want, got)
+        io.set_card.assert_has_calls([mock.call(1, {"size": "S"}),
+                                      mock.call(2, {"status": "Ready"})])
+        self.assertEqual(2, io.set_card.call_count)
+
+
 class BuilderCount(FakeMachine):
     def allowed(self, held, since=10_000, parallel=None):
         """What a drain that holds `held` builders and last started one `since` seconds ago may hold."""
