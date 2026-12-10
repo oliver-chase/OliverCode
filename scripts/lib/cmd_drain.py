@@ -203,7 +203,7 @@ def land_batch(io, batch: list, say=print) -> list:
     for at, ((issue, status, note), (_, wt)) in enumerate(zip(rows, batch)):
         if status != "failed" or "RESULT cut-grew" not in note:
             continue
-        if net := cmd_land.small_growth(wt, issue.get("body") or ""):
+        if net := cmd_land.small_growth(wt, io.branch(), issue.get("body") or ""):
             n, line = issue["number"], f"Adds: about {net} lines"
             io.declare(n, [line])
             io.comment(n, f"The drain added `{line}` to this story, since its reviewed commit "

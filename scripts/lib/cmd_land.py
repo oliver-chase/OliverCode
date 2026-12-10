@@ -397,12 +397,12 @@ def growth(wt: Path, since: str, body: str) -> str:
     return f"Refused: this story declares a Deletes line and adds {net} net line(s), so nothing landed. Files that grew: {grew}."
 
 
-def small_growth(wt: Path, body: str) -> int:
-    """The net lines of a story with no Adds or Deletes line, when SMALL_GROWTH or fewer, else 0."""
+def small_growth(wt: Path, branch: str, body: str) -> int:
+    """The net lines since origin/`branch`, the branch the story lands on, of a story with no Adds
+    or Deletes line, when SMALL_GROWTH or fewer, else 0."""
     if limits.ADDS.search(body) or CUT_LINE.search(body):
         return 0
-    base = f"origin/{agent_loop.default_branch(wt)}"
-    since = gitfiles.out(wt, "merge-base", base, "HEAD").strip()
+    since = gitfiles.out(wt, "merge-base", f"origin/{branch}", "HEAD").strip()
     net = limits.net_lines(wt, since) if since else 0
     return net if 0 < net <= SMALL_GROWTH else 0
 

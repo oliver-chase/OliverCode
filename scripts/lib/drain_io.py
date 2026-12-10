@@ -590,7 +590,7 @@ class Io:
             area = intake.files_area(body)
             for word, refusal in (
                     ("weakened-test", lambda: land_gate.weakening(worktree, since, body)[0]),
-                    ("cut-grew", lambda: "" if cmd_land.small_growth(worktree, body)
+                    ("cut-grew", lambda: "" if cmd_land.small_growth(worktree, self.branch(), body)
                      else cmd_land.growth(worktree, since, body)),
                     ("unplanned-file", lambda: area and cmd_land.unplanned(worktree, since, body)),
                     ("unproven-test", lambda: cmd_land.unproven(worktree, since, body))):

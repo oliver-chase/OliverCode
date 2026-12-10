@@ -33,6 +33,9 @@ def reads(*pages):
     return lambda args: subprocess.CompletedProcess(args, 0, json.dumps(list(pages)), "")
 
 class FakeIo:
+    def branch(self):
+        return "staging"  # an OliverCode checkout lands on staging, never main
+
     def __init__(self, issues, cap=2, builds=None, land_ok=True, stops=None):
         self.claimed_at = {}
         self.agent, self.moved, self.released, self.already, self.kept, self.on_main = "drain", [], [], False, [], set()

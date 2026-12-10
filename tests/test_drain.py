@@ -220,9 +220,12 @@ class DrainCase(Patched):
                 io.land = lambda wt, n: (real_land(wt, n) if getattr(io, "declared", [])
                                          else (False, "RESULT cut-grew"))
                 land = cmd_drain.cmd_land
-                with mock.patch.object(land.gitfiles, "out", return_value="base"), \
+                with mock.patch.object(land.gitfiles, "out", return_value="base") as out, \
                         mock.patch.object(land.limits, "net_lines", return_value=net):
                     _, _, st = self.run_drain(io)
+                # measured from the branch the story lands on, never main
+                if not body:
+                    out.assert_any_call(mock.ANY, "merge-base", f"origin/{io.branch()}", "HEAD")
                 self.assertEqual([(1, [line])] if line else [], getattr(io, "declared", []))
                 # a refusal that stays gets the one retry
                 self.assertEqual(([1], [1]) if line else ([], [1, 1]), (st["closed"], io.started))
