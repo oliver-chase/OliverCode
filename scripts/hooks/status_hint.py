@@ -169,6 +169,44 @@ def uptime(now: float) -> float:
         return 0
 
 
+def _thread_note(data: dict, session: str, now: float) -> str:
+    """The note that a long chat was summarized too often, once per repeat window."""
+    count, first = 0, None
+    try:
+        path = str(data.get("transcript_path") or "")
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if first is None and '"timestamp"' in line:
+                    try:
+                        stamp = json.loads(line)["timestamp"].replace("Z", "+00:00")
+                        first = datetime.fromisoformat(stamp).timestamp()
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        pass
+                count += '"compact_boundary"' in line and '"auto"' in line
+    except OSError:
+        pass
+    age = now - first if first else 0
+    marker = mark_path(f"thread-{session}") if count >= 2 or age >= THREAD_AGE else None
+    shown = failure_log.read_json(marker) if marker else {}
+    repeat = shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT
+    if marker and not repeat:
+        failure_log.write_private(marker, json.dumps({"count": count, "at": now}))
+        return (f"Tell the user in one line: this chat has been summarized {count} time(s) by "
+                f"auto-compaction and its first entry is {int(age // 3600)} hours old, so detail "
+                "may be lost. Recommend a handoff to a new thread.")
+    return ""
+
+
+def _restart_note(now: float) -> str:
+    """The note that the computer has been up 7 days, shown once a day."""
+    restart = f"restart-shown-{date.today()}"
+    seen = (failure_log.home() / "marks" / restart).exists()
+    if not seen and uptime(now) >= UPTIME_LIMIT and first_shown(mark_path(restart)):
+        return ("Tell the user in one line: this computer has been up 7 days or more, "
+                "so recommend a restart between drains.")
+    return ""
+
+
 def main() -> int:
     try:
         data = json.load(sys.stdin)
@@ -178,30 +216,7 @@ def main() -> int:
         return 0
     notes, session, now = [digest(data), spend_line(data)], interactive_session(data), time.time()
     if session and from_owner(str(data.get("prompt") or "")):  # a headless chat's lines wait for the next prompt a person types (#2577)
-        count, first = 0, None
-        try:
-            with open(str(data.get("transcript_path") or ""), encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if first is None and '"timestamp"' in line:
-                        try:
-                            first = datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00")).timestamp()
-                        except (ValueError, KeyError, TypeError, AttributeError):
-                            pass
-                    count += '"compact_boundary"' in line and '"auto"' in line
-        except OSError:
-            pass
-        age = now - first if first else 0
-        marker = mark_path(f"thread-{session}") if count >= 2 or age >= THREAD_AGE else None
-        shown = failure_log.read_json(marker) if marker else {}
-        if marker and not (shown and count <= shown.get("count", 0) and now - shown.get("at", 0) < THREAD_REPEAT):
-            failure_log.write_private(marker, json.dumps({"count": count, "at": now}))
-            notes.append(f"Tell the user in one line: this chat has been summarized {count} time(s) by auto-compaction and its first entry is "
-                         f"{int(age // 3600)} hours old, so detail may be lost. Recommend a handoff to a new thread.")
-        restart = f"restart-shown-{date.today()}"
-        seen = (failure_log.home() / "marks" / restart).exists()
-        if not seen and uptime(now) >= UPTIME_LIMIT and first_shown(mark_path(restart)):
-            notes.append("Tell the user in one line: this computer has been up 7 days or more, "
-                         "so recommend a restart between drains.")
+        notes += [note for note in (_thread_note(data, session, now), _restart_note(now)) if note]
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
     if text:

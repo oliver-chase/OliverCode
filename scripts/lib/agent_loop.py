@@ -696,6 +696,24 @@ def usage_limit(reply: dict) -> dict:
     return {"usage_limit": True, **({} if reset is None else {"reset": reset})}
 
 
+def _reader_call(run, prompt: str, cwd: str | Path, session: str, model_name: str, turns: int,
+                 attempt: int) -> tuple[dict, str | None]:
+    """One reader call: its reply, and why it gave no verdict (None when it replied with text)."""
+    began = time.time()
+    try:
+        reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns,
+                    session=f"{session}-review", system=READER_SYSTEM, model=model_name)
+    except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+        reply = timed_out(exc, began) if isinstance(exc,
+                                                    model.ModelTimeout) else {"stderr": str(exc)}
+        return reply, str(exc)
+    if reply.get("code", 0) != 0:
+        return reply, exit_reason(reply, attempt, unit="attempt")
+    if not (reply.get("text") or "").strip():
+        return reply, "The reader replied with nothing."
+    return reply, None
+
+
 def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=print, model_name: str = READER,
            attempts: int = 2, brief: str = REVIEW_BRIEF) -> dict:
     """One fresh headless reader on the diff, the story and the test output. Only a PASS verdict that the reply never takes back passes.
@@ -719,21 +737,15 @@ def review(task: str, cwd: str | Path, session: str, tail: str, run=None, say=pr
     failure, turns = "", READER_TURNS * 2 if len(diff) > DIFF_LIMIT else READER_TURNS  # only a cut diff is longer than the limit, and its reader has files to open
     limit: dict = {}
     for attempt in range(1, attempts + 1):
-        began = time.time()
-        try:
-            reply = run(prompt, str(cwd), allowed_tools=READER_TOOLS, max_turns=turns, session=f"{session}-review", system=READER_SYSTEM, model=model_name)
-        except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
-            failure = str(exc)
-            reply = timed_out(exc, began) if isinstance(exc, model.ModelTimeout) else {"stderr": failure}
-        else:
-            text = (reply.get("text") or "").strip()
-            if reply.get("code", 0) == 0 and text:
-                verdict = "pass" if verdict_line(text, "pass")[0] and not TAKEN_BACK.search(text) else "findings"
-                log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
-                log_review(session, verdict, text, **({"diff": key} if key else {}))
-                tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))
-                return {"verdict": verdict, "text": text}
-            failure = exit_reason(reply, attempt, unit="attempt") if reply.get("code", 0) != 0 else "The reader replied with nothing."
+        reply, failure = _reader_call(run, prompt, cwd, session, model_name, turns, attempt)
+        if failure is None:
+            text = reply["text"].strip()
+            passed = verdict_line(text, "pass")[0] and not TAKEN_BACK.search(text)
+            verdict = "pass" if passed else "findings"
+            log_round(f"{session}-review", attempt, model_name, reply, kind=kind)
+            log_review(session, verdict, text, **({"diff": key} if key else {}))
+            tell(f"Review: {verdict}." + ("" if verdict == "pass" else f" {text[:300]}"))
+            return {"verdict": verdict, "text": text}
         if reply.get("stop") == "max_turns":
             turns *= 2
         log_round(f"{session}-review", attempt, model_name, reply, reader_failed=True, kind=kind)

@@ -83,7 +83,7 @@ Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a confi
 Accepted: oversized tests/test_drain_io.py:1 - the story's Fit adds no file, and a split would make the commit gate read its moved lines as new, over the width and story-number rules (#2722)
 Accepted: oversized tests/test_gh_budget.py:1 - the same: one isolated base serves its budget, hook and replay tests, and a split adds files (#2722)
 Accepted: one-caller scripts/lib/limits.py - size_refusal is the size rule, kept beside net_lines and the ceiling it guards.
-Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so main stays within the 40-line limit and a test can see it is skipped (#2655)
+Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so _restart_note stays within the 40-line limit and a test can see it is skipped (#2655)
 
 ## Split findings.py (#2708)
 
@@ -119,3 +119,11 @@ Accepted: one-caller scripts/lib/maintain_state.py - _summarize_backups is one n
 ## Speed report (#2765)
 
 Accepted: one-caller scripts/lib/cmd_speed.py - each function is one named part of the report, and one function holding all of them would pass the length limit many times over
+
+## Split the seven long functions (#2671)
+
+Accepted: one-caller scripts/hooks/status_hint.py - _thread_note and _restart_note are named steps of main, kept apart so main stays under the 40-line limit the gate enforces (#2671)
+Accepted: one-caller scripts/lib/agent_loop.py - _reader_call is a step of review, kept apart so it stays under the 40-line limit the gate enforces (#2671)
+Accepted: one-caller scripts/lib/backlog_setup.py - the _run_setup and error_epic_step stages and the helpers those stages call are named steps of setup, kept apart so each stays under the 40-line limit the gate enforces (#2671)
+Accepted: one-caller scripts/lib/bug_intake.py - the stages split from bugs and report_slowdown are named steps of one intake run, kept apart so each stays under the 40-line limit the gate enforces (#2671)
+Accepted: oversized scripts/lib/bug_intake.py:1 - one intake run; the stages of the bugs split stay with it, since that story adds no file, and splitting the module is a story of its own (#2671)
