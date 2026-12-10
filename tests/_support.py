@@ -252,8 +252,9 @@ def run_uninstall(claude, trash):
 
 def gh_auth_answer(code, scopes="'project', 'repo'"):
     """The `gh auth status` result: signed in with SCOPES when CODE is 0, signed out otherwise."""
-    stderr = f"Token scopes: {scopes}" if code == 0 else "not logged in"
-    return subprocess.CompletedProcess(["gh", "auth", "status"], code, "", stderr)
+    stdout = f"account github (keyring)\nToken scopes: {scopes}\n" if code == 0 else ""
+    stderr = "not logged in" if code != 0 else ""
+    return subprocess.CompletedProcess(["gh", "auth", "status"], code, stdout, stderr)
 
 
 def clean_compact_env():

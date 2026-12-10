@@ -49,7 +49,7 @@ class Scripted:
 
 
 class TestValidateOnce(unittest.TestCase):
-    """#1290: the runner's pass is recorded so land never repeats it, and every story runs the repo's --quick validation when it has one."""
+    """The runner's pass is recorded so land never repeats it."""
 
     def setUp(self):
         self.repo = temp_dir(self)

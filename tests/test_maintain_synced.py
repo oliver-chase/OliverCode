@@ -29,7 +29,8 @@ class TestSyncedRoot(Base):
         scratch_repo(repo)
         (repo / "a.txt").write_text("a")
         git(repo, "add", "."); git(repo, "commit", "-q", "-m", "x")
-        cfg = placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
+        cfg = placement.Config(root=root, worktrees=root / placement.WORKTREES,
+                               archive=root / "_archive", watch=[], allow=[])
         return repo, cfg
 
     def test_git_moves_out_of_the_sync_and_still_works(self):
@@ -102,7 +103,8 @@ class TestSynced(Base):
 
     def cfg_at(self, root):
         root.mkdir(parents=True, exist_ok=True)
-        return placement.Config(root=root, worktrees=root / "_worktrees", archive=root / "_archive", watch=[], allow=[])
+        return placement.Config(root=root, worktrees=root / placement.WORKTREES,
+                                archive=root / "_archive", watch=[], allow=[])
 
     def test_every_synced_place_flags_repo_root_with_the_move(self):
         for place in placement.SYNCED_PLACES:

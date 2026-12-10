@@ -21,7 +21,8 @@ class Base(unittest.TestCase):
                                               "OLIVERCODE_SESSIONS_DIR": str(self.home / "sessions")}),
                   mock.patch.object(maintain, "claude_dir", return_value=self.claude)):
             p.start(); self.addCleanup(p.stop)
-        self.cfg = placement.Config(root=self.root, worktrees=self.root / "_worktrees", archive=self.root / "_archive", watch=[], allow=[])
+        self.cfg = placement.Config(root=self.root, worktrees=self.root / placement.WORKTREES,
+                                    archive=self.root / "_archive", watch=[], allow=[])
 
     def origin_and_work(self, name, text):
         """A bare origin on main and a work clone of it, in a fresh folder, with one pushed commit that writes NAME as TEXT."""
