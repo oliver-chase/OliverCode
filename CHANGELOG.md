@@ -7,13 +7,13 @@ Each section is one release, written by hand in the release commit (`docs/VERSIO
 This release covers 15 to 23 November. One entry per capability describes what it does now.
 
 ### Commit gates
-Every commit passes the secret, PII, owner-identifier, story-reference and voice gates, and `olivercode commit-check` runs the message gate on a draft before the commit. The hooks are written in `core/hooks/` and built by `scripts/build-hooks.py`.
+Every commit passes the secret, PII, owner-identifier and story-reference gates; the voice gate warns but never blocks, and `olivercode commit-check` runs the message gates on a draft before the commit. The hooks are written in `core/hooks/` and built by `scripts/build-hooks.py`.
 
 ### Hook guards
 Session guards check each tool call for placement, policy, memory, model, reset, archived content and GitHub use. Each guard has a test file in `tests/`, and every denial and hook run is logged.
 
 ### Limits and versions
-`docs/LIMITS.json` holds one limit per file kind, and a file over its limit raises a warning. `VERSION` and this changelog move by hand in the release commit (`docs/VERSIONING.md`).
+`docs/LIMITS.json` holds one ceiling for the repo's tracked line count, and a warning appears if the count exceeds it. `VERSION` and this changelog move by hand in the release commit (`docs/VERSIONING.md`).
 
 ### Validation queue
 `scripts/validate.sh` runs its checks through a queue, records how long each takes and reuses results already validated for the same tree, so a repeat run and a push cost little.
