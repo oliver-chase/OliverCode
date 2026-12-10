@@ -30,6 +30,7 @@ import log_action  # noqa: E402
 HELD_NOTE = " The fresh reader held this story. Fix its latest finding on this branch, unless a later commit already did:\n{finding}\n"
 START_GAP = 120  # seconds from a drain's last builder start before it adds another to the ones it holds
 HOLD_REPORT = 600  # seconds a load hold lasts before the run report states it
+DROUGHT, REPEAT = 1800, 7200  # seconds: no landing before it is said, and a refusal counts again
 last_notice = time.monotonic()  # the monotonic clock at the last notification, which the heartbeat waits out
 
 
@@ -50,6 +51,7 @@ HELD = "Held by the fresh reader"  # how a held comment starts, and FINDING what
 FINDING = "\n\nFinding:\n"
 REFUSED = "Landing refused, so this story waits in Backlog:"  # a landing no retry can pass, followed by the gate's text from the land log
 JUDGED = "Judged by a second reviewer"  # how a judgement comment starts: it quotes a reviewer, so no drain reads a cause from it
+REFUSAL = re.compile(r"Landing refused(?:, so this story waits in Backlog)?: ([\w-]+)")
 CONFLICTED = "The branch still conflicts with"  # opens the reason of a build that ended on a conflict
 GONE = "is not a valid command"  # what `olivercode` prints for a command it no longer has
 MET = "the work was already met"  # the run log's reason for a story closed on its builder's report
@@ -126,6 +128,7 @@ class Io:
     calm = None  # agent_loop._tune state, carried across capacity() calls
     last_start = float("-inf")  # the monotonic clock at this run's last builder start
     base_output = ""  # the whole output of the latest failed base check
+    ready, dry = (), time.monotonic()  # the latest pick's Ready numbers, and the last drought said
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
@@ -431,8 +434,30 @@ class Io:
         return maintain_state.clear_leftovers()
 
     def beat(self, building: list[int]) -> None:
-        """Tell the repo's run lock which stories are building now."""
+        """Tell the repo's run lock which stories build now, and say what holds a drought."""
         run_lock.beat(self.slug, os.getpid(), time.time(), building)
+        if (not self.ready or time.monotonic() - self.dry < DROUGHT
+                or "landed" in set().union(*(held := self.holds(DROUGHT)).values())):
+            return
+        self.dry = time.monotonic()
+        top = next((f"{p} {c:.0f}%" for p, c, own in agent_loop.processes() if not own), "unknown")
+        idle = f"a load hold, busiest outside process {top}" if self.hold_since else "no hold found"
+        told = "; ".join(f"#{n} {', '.join(sorted(held.get(n, {''}) - {''})) or idle}"
+                         for n in sorted({*self.ready, *building, *held}))
+        print(f"No story has landed for 30 minutes while Ready stories wait: {told}.", flush=True)
+
+    def holds(self, seconds: int) -> dict[int, set]:
+        """{story: what held or landed it} in this repo's run-log rows of the last `seconds`."""
+        held, since = {}, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+        for row in agent_loop.run_log_rows():
+            story = re.fullmatch(r"story-(\d+)(-review)?", str(row.get("story")))
+            if story and row.get("at", "") >= since and row.get("slug") == self.slug:
+                kind = ("landed" if row.get("stage") in ("landed", "closed")
+                        else f"refused for {r[1]}" if (r := REFUSAL.search(row.get("reason", "")))
+                        else "a validation wait" if row.get("waited")
+                        else "a review round" if story[2] else "")
+                held.setdefault(int(story[1]), set()).add(kind)
+        return held
 
     def fetch(self, n: int) -> None:
         """Fetch origin's default branch once for story n."""
@@ -688,7 +713,7 @@ class Io:
             self.claim_start.pop(n, None)  # land keeps a lone older commit's committer date, so a resumed branch's commit would fail the since-claim filter
         elif refused := re.search(r"RESULT (\S+)", out.stdout):  # a refused landing shows as stopped at once, not as still landing
             word = refused.group(1)
-            agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=f"Landing refused: {word}")
+            self.stopped(n, f"Landing refused: {word}")
             text = ""
             if log := re.search(r"\(log: (.+?)\)", out.stdout):
                 try:  # land prints only the result, so the validation's tail and the gate's refusal are read from its log
@@ -795,8 +820,23 @@ class Io:
         bug_intake.bugs(self.repo, gh=partial(intake.gh_api, lane="drain"))
 
     def stopped(self, n: int, reason: str) -> None:
-        """Append the stopped row that says why a story left the status line."""
+        """Append a story's stopped row, and file one P0 for a landing refusal that stops two."""
         agent_loop.log_stage(f"story-{n}", self.repo.name, "stopped", reason=reason)
+        word = "".join(REFUSAL.findall(reason))  # empty, so nothing below matches, with no refusal
+        others = [s for s, k in self.holds(REPEAT).items() if s != n and f"refused for {word}" in k]
+        if not others or (issues := fetch_open(self.slug)) is None or any(
+                word in f"{i.get('title')} {i.get('body')}"
+                for i in issues if cmd_dispatch.own_people(i)):
+            return
+        told = f"RESULT {word} refused #{others[-1]} and #{n} at landing within 2 hours"
+        epic = backlog_config(self.repo).get("errorEpic")
+        body = f"{told}\nAdds: about 20 lines" + (f"\nEpic: #{epic}" if epic else "")
+        if number := intake.file_story(
+                self.slug, self.repo, f"Fix the repeated landing refusal: RESULT {word}", body,
+                lambda args: self.write(["api", *args]), fields={"priority": "P0", "size": "S"}):
+            self.send_cards()  # the next pick reads its card
+            for story in (others[-1], n):
+                self.comment(story, f"{told}: filed #{number} to fix it.")
 
     def set_card(self, n: int, fields: dict) -> None:
         """Queue a board write of `fields` on story n's card."""

@@ -1515,6 +1515,56 @@ class DetachedRun(DrainStubs):
         self.assertEqual([[]], [r["ready"] for r in self.rows() if r["stage"] == "queue"])
 
 
+class LandingDrought(DrainStubs):
+    def io(self):
+        slugs = {f"story-{n}": "o/r" for n in range(1, 5)}
+        self.enterContext(mock.patch.dict(agent_loop.STORY_SLUG, slugs))
+        return drain_io.Io(Path("/x/r"), "o/r")
+
+    def test_one_refusal_on_two_stories_files_one_p0_unless_an_open_story_names_it(self):
+        named = {**issue(7, "Fix cut-grew."), "author_association": "OWNER"}
+        for open_stories, filed, epic in (([], 1, 5), ([], 1, None), ([named], 0, 5)):
+            filing = mock.patch.object(drain_io.intake, "file_story", return_value=9)
+            reading = mock.patch.object(drain_io, "fetch_open", return_value=open_stories)
+            config = mock.patch.object(drain_io, "backlog_config", return_value={"errorEpic": epic})
+            with self.subTest(filed=filed, epic=epic), config, reading, filing as file_story:
+                (self.home / "run-log.jsonl").unlink(missing_ok=True)
+                io, told = self.io(), []
+                io.comment, io.send_cards = lambda n, body: told.append((n, body)), lambda: None
+                quiet(io.stopped, 1, "Landing refused: cut-grew")
+                quiet(io.stopped, 1, "Landing refused: cut-grew")  # one story twice is no repeat
+                self.assertEqual([], told)
+                quiet(io.stopped, 2, f"Drain blocked: {drain_io.REFUSED} cut-grew")
+                self.assertEqual(filed, file_story.call_count)
+                line = ("RESULT cut-grew refused #1 and #2 at landing within 2 hours: "
+                        "filed #9 to fix it.")
+                self.assertEqual([(1, line), (2, line)][:2 * filed], told)
+                if filed:
+                    body = file_story.call_args.args[3]
+                    self.assertIn("RESULT cut-grew refused #1 and #2", body)
+                    self.assertEqual(bool(epic), "Epic:" in body)
+
+    def test_a_beat_says_once_what_held_each_story_after_30_minutes_with_no_landing(self):
+        io = self.io()
+        io.dry, io.ready, io.hold_since = float("-inf"), [1, 3], time.monotonic()
+        at = {"slug": "o/r", "at": drain_io.failure_log.stamp()}
+        refused = {"story": "story-4", "stage": "stopped", "reason": "Landing refused: cut-grew"}
+        for row in ({"check": "validation", "story": "story-2", "waited": 720},
+                    {"story": "story-2-review", "round": 1}, refused):
+            agent_loop.append_run_log({**row, **at})
+        load = "a load hold, busiest outside process node 340%"
+        busy = mock.patch.object(agent_loop, "processes", return_value=[("node", 340.0, False)])
+        with mock.patch.object(drain_io.run_lock, "beat"), busy:
+            _, out = quiet(io.beat, [2])
+            self.assertEqual("No story has landed for 30 minutes while Ready stories wait: "
+                             f"#1 {load}; #2 a review round, a validation wait; "
+                             f"#3 {load}; #4 refused for cut-grew.", out.strip())
+            self.assertEqual("", quiet(io.beat, [2])[1])
+            io.dry = float("-inf")
+            agent_loop.append_run_log({"story": "story-5", "stage": "landed", **at})
+            self.assertEqual("", quiet(io.beat, [2])[1])
+
+
 class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):
         a, b, c, d = dict(issue(1), status="QA"), dict(issue(2), status="QA"), dict(issue(3), status="Backlog"), dict(issue(4), status="Ready")

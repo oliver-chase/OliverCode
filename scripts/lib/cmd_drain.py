@@ -175,6 +175,7 @@ def _hangup_handler():
 def log_queue(io, state: dict, stories: list[dict]) -> None:
     """Log a queue row when the stories this run can still start have changed, in the order it takes them. `status` and `watch` name the next Ready story
     from the latest row, so they never read the board themselves."""
+    io.ready = [i["number"] for i in stories]  # the ones a drought names
     # each story as the next Ready line shows it: its priority, number and title cut to 90 characters
     ready = [[i["number"], f"{priority(i) + ' ' if priority(i) else ''}#{i.get('number')} {textwrap.shorten(str(i.get('title') or ''), 90, placeholder='...')}"]
              for i in stories[:OPEN_SHOWN]]
