@@ -2,7 +2,7 @@
 """The bloat check and the code quality check of validate.sh, each one pass over one `git ls-files` listing (#757).
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
-    repo_checks.py quality DIR    # long TypeScript files, Python errors, unimported lib modules
+    repo_checks.py quality DIR    # TS files, Python errors, hardcoded main, unimported modules
     repo_checks.py style DIR      # the pre-commit gate: added lines past docs/LIMITS.json
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
