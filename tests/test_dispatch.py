@@ -87,6 +87,7 @@ class TestFileExcerpts(unittest.TestCase):
                "(cap 80, twice functionLines in docs/LIMITS.json)")
         self.assertIn(row, out)
         self.assertLess(out.index(row), out.index("Code the story names"))
+        self.assertIn("so put added lines in a new or another function", out)
         self.assertIn("lineWidth 100, functionLines 40", out)
         self.assertIn("repo_checks.py style .`", out)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
@@ -107,7 +108,8 @@ class TestBriefRules(unittest.TestCase):
     def test_the_brief_carries_the_reuse_ladder_the_simplest_change_and_the_shortcut_comment(self):  # #1069, #1698
         brief = cmd_dispatch.headless_brief(77, STORY)
         for phrase in ("a line starting `Run output:` with the real output of the story's own test run",
-                       "Never use `gh issue` or `gh project`", "Land lean, per $OC/docs/STYLE.md"):
+                       "Never use `gh issue` or `gh project`", "Land lean, per $OC/docs/STYLE.md",
+                       "Code comments hold no story numbers; added lines stay within lineWidth"):
             self.assertIn(phrase, brief)
         self.assertNotIn("/comments", brief)
 

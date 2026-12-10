@@ -36,6 +36,7 @@ HEADLESS_RULES = """Builder rules:
 - Keep text a model loads short, and put no personal value or machine path in anything meant to be shared
 - A deliberate shortcut gets a comment `shortcut: <limit>, <when to upgrade>`, which the audit lists as debt and never flags as over-engineering
 - Land lean, per $OC/docs/STYLE.md. Avoid: {bloat}. The reader names each added line that matches
+- Code comments hold no story numbers; added lines stay within lineWidth in docs/LIMITS.json
 {check}- Report the branch and the commits
 - Start no session. When you need a decision, choose the option you recommend and write the reason in the commit message"""
 CHECK_SECTION = re.compile(r"Check before landing[ \t*:]*\n(.*?)(?=\n[ \t]*\*\*|\n#|\Z)", re.I | re.S)
@@ -92,7 +93,7 @@ CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
 LONG_NOTE = ("Functions in the Files area over the cap. A commit that adds a line inside one is "
              "refused unless the function is at or under the cap or the story's `Long function:` "
-             "line allows its length:\n")
+             "line allows its length, so put added lines in a new or another function:\n")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
