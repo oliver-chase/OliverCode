@@ -99,6 +99,49 @@ def why_problems(lines):
     return out
 
 
+def check_lenses(section):
+    """Check that every lens is mentioned in findings and has proper documentation."""
+    problems = []
+    body = "\n".join(lead(l) for l in section if l.lstrip().startswith("|") or "Checked" in l[:80])
+    for lens, rx in LENSES.items():
+        if not re.search(rx, body, re.I):
+            problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
+        clean = [l for l in section if "nothing found" in status(l).lower() and re.search(rx, lead(l), re.I)]
+        if lens in SCRIPT_LENSES:
+            if clean and not all(RUN.search(l) for l in clean):
+                problems.append(f"clean lens has no script run: {lens}. Fix: name the sweep.py or cut_measure.py command and its row count for that lens")
+        elif clean and not all(BATCH.search(l) for l in clean):
+            problems.append(f"clean lens has no reader batch: {lens}. Fix: name the fresh reader's batch id, such as batch 1, for that lens")
+        opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith(("|", "#")) and re.search(rx, l[:80], re.I)), None)
+        row = next((i for i, l in enumerate(section) if l.lstrip().startswith("|") and re.search(rx, l.strip("| ").split("|")[0], re.I)), None)
+        if opener is None or (row is not None and row < opener):
+            problems.append(f"lens has no opening sentence: {lens}. Fix: write one or two plain sentences before its table on what its findings mean for the owner and what to do next")
+    return problems
+
+
+def check_codified(last, found_7, repo):
+    """Check that the Codified line is present and valid."""
+    problems = []
+    if not found_7:
+        return problems
+    codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
+    line = codified.group(1) if codified else ""
+    try:
+        own = repo is None or json.loads((Path(repo) / "docs" / "backlog-config.json").read_text()).get("repoName") == "OliverCode"
+    except (OSError, ValueError):
+        own = False
+    names_file = re.search(r"\S+\.(py|md)\b", line) is not None
+    na = re.match(r"n/a, this repo is not an OliverCode checkout\b", line)
+    accepted = (re.match(r"none, every method was already in the skill\b", line) or (own and names_file)
+                or (na and (repo is None or not own)))
+    if not (codified and accepted):
+        if not own and names_file:
+            problems.append("read and unknown names a skill file, which is outside this repo. Fix: write \"Codified: n/a, this repo is not an OliverCode checkout\"")
+        else:
+            problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
+    return problems
+
+
 def check(text, repo=None):
     problems = []
     order, parts = sections(text)
@@ -108,28 +151,12 @@ def check(text, repo=None):
             problems.append(f"missing section: {h}. Fix: add a heading named \"{h}\"")
     present = [order.index(f) for f in found if f is not None]
     if present != sorted(present):
-        problems.append("sections are out of order. Fix: use the order in SKILL.md, with Engine parts to cut or merge last")
+        problems.append("sections are out of order. Fix: use the order in SKILL.md, "
+                        "with Engine parts to cut or merge last")
     if found[-1] is not None and order[-1] != found[-1]:
         problems.append(f"{HEADINGS[-1]} is not the last section")
-    # A lens counts when a finding row or a "Checked" line names it in its first cell or leading words, so a
-    # passing mention deep inside an unrelated row does not satisfy it, and an opening sentence alone does not either.
     section = parts.get(found[3] or "", [])
-    body = "\n".join(lead(l) for l in section if l.lstrip().startswith("|") or "Checked" in l[:80])
-    for lens, rx in LENSES.items():
-        if not re.search(rx, body, re.I):
-            problems.append(f"findings never mention the lens: {lens}. Fix: add a row, or \"Checked, nothing found\" with what was checked")
-        # A table row is clean only when its status cell starts with Checked, so a finding that quotes the words stays a finding.
-        clean = [l for l in section if "nothing found" in status(l).lower() and re.search(rx, lead(l), re.I)]
-        if lens in SCRIPT_LENSES:
-            if clean and not all(RUN.search(l) for l in clean):
-                problems.append(f"clean lens has no script run: {lens}. Fix: name the sweep.py or cut_measure.py command and its row count for that lens")
-        elif clean and not all(BATCH.search(l) for l in clean):
-            problems.append(f"clean lens has no reader batch: {lens}. Fix: name the fresh reader's batch id, such as batch 1, for that lens")
-        # Each lens opens with one or two plain sentences before its first table row, so the owner reads its meaning first.
-        opener = next((i for i, l in enumerate(section) if l.strip() and not l.lstrip().startswith(("|", "#")) and re.search(rx, l[:80], re.I)), None)
-        row = next((i for i, l in enumerate(section) if l.lstrip().startswith("|") and re.search(rx, l.strip("| ").split("|")[0], re.I)), None)
-        if opener is None or (row is not None and row < opener):
-            problems.append(f"lens has no opening sentence: {lens}. Fix: write one or two plain sentences before its table on what its findings mean for the owner and what to do next")
+    problems.extend(check_lenses(section))
     for key in (found[3], found[4], found[8], found[9]):
         for row in rows_without_issue(parts.get(key or "", [])):
             problems.append(f"row with no issue number: {row[:90]}. Fix: file it and cite #number")
@@ -138,26 +165,11 @@ def check(text, repo=None):
     if found[8] and not any(ISSUE.search(l) for l in cov):
         problems.append("coverage lists no issue numbers. Fix: list every finding with its issue")
     last = "\n".join(parts.get(found[7] or "", []))
-    if found[7] and not re.search(r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b", last, re.I):
-        problems.append("read and unknown says nothing about what was not checked. Fix: state it, or \"nothing unverified\" with what was run")
-    # The Codified line names each method the audit used that no lens or script held, with its file, or says none was new.
-    # Another repo codifies nothing into OliverCode's skill, so its line is the n/a form and names no skill file. Without --repo
-    # the repo is unknown, so the n/a form passes.
-    codified = re.search(r"^[ \t*-]*Codified:[ \t]*(.*)$", last, re.M)
-    line = codified.group(1) if codified else ""
-    try:  # the repo's own backlog config names OliverCode only in an OliverCode checkout
-        own = repo is None or json.loads((Path(repo) / "docs" / "backlog-config.json").read_text()).get("repoName") == "OliverCode"
-    except (OSError, ValueError):
-        own = False
-    names_file = re.search(r"\S+\.(py|md)\b", line) is not None
-    na = re.match(r"n/a, this repo is not an OliverCode checkout\b", line)
-    accepted = (re.match(r"none, every method was already in the skill\b", line) or (own and names_file)
-                or (na and (repo is None or not own)))
-    if found[7] and not (codified and accepted):
-        if not own and names_file:
-            problems.append("read and unknown names a skill file, which is outside this repo. Fix: write \"Codified: n/a, this repo is not an OliverCode checkout\"")
-        else:
-            problems.append("read and unknown has no Codified line. Fix: name each new method and the file in the skill that now holds it, or write \"Codified: none, every method was already in the skill\"")
+    unknown_rx = r"\bunknown\b|\bnot (checked|run|verified|done|tested)\b|\bnothing unverified\b"
+    if found[7] and not re.search(unknown_rx, last, re.I):
+        problems.append("read and unknown says nothing about what was not checked. "
+                        "Fix: state it, or \"nothing unverified\" with what was run")
+    problems.extend(check_codified(last, found[7], repo))
     return problems
 
 
