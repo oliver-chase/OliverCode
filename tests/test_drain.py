@@ -424,14 +424,20 @@ class DrainCase(Patched):
 
     def test_a_second_crash_comments_the_blocker_starts_no_third_builder_and_moves_on(self):  # #1515
         dead = {"done": False, "reason": "out of budget"}
-        io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1, builds={1: [dict(dead) for _ in range(3)]})
-        _, out, st = self.run_drain(io)
-        self.assertEqual(io.started.count(1), 2)
-        self.assertEqual(io.closed, [2])
-        self.assertEqual([n for n, _ in io.comments if n == 1], [1])
-        self.assertIn("out of budget", io.comments[0][1])
-        self.assertTrue(io.comments[0][1].startswith("Drain blocked: the builder crashed or timed out again"))
-        self.assertEqual(st["blocked"], [1])
+        cases = (([], "Drain blocked: the builder crashed or timed out again"),
+                 (["a/long/path.py"] * 20, drain_story.SAVED))
+        for saved, start in cases:
+            with self.subTest(saved=bool(saved)):
+                io = FakeIo([issue(1, "Priority: P0"), issue(2)], cap=1,
+                            builds={1: [dict(dead) for _ in range(3)]})
+                io.save_work = lambda wt, n: saved
+                _, _, st = self.run_drain(io)
+                self.assertEqual(io.started.count(1), 2)
+                self.assertEqual(io.closed, [2])
+                self.assertEqual([n for n, _ in io.comments if n == 1], [1])
+                self.assertIn("out of budget", io.comments[0][1][:300])  # what a stopped row keeps
+                self.assertTrue(io.comments[0][1].startswith(start))
+                self.assertEqual(st["blocked"], [1])
 
     def test_a_restarted_builder_that_gets_stuck_stops_with_that_reason(self):  # #1515
         io = FakeIo([issue(1)], builds={1: [{"done": False, "reason": "claude exited 1"}, {"done": False, "stuck": True, "reason": "Stuck: same failure"}]})

@@ -97,7 +97,7 @@ When a drain's check finds origin's default branch failing validation, it builds
 
 A story whose earlier session stopped keeps its branch story/N. A second `drain` reuses that branch: it attaches the worktree when it is missing, keeps the commits and uncommitted changes, rebases onto origin's default branch when that is clean (a conflict leaves the branch as it was, and the brief says to merge that branch in, resolve and commit) and tells the new session in its brief to read `git status` and `git log` first.
 
-A session that stops on the turn cap (30 turns) or the 900-second round limit is resumed once on the same Claude Code session before the round counts as failed. Any other non-zero exit is reported with the CLI's own stop reason and the tail of its stderr, in the run log and in the story comment.
+A session that stops on the turn cap (30 turns) or the 900-second round limit is resumed on the same Claude Code session, up to 3 times, before the round counts as failed. Any other non-zero exit, and a round that exhausts its resumes, is reported with the CLI's own stop reason and the tail of its stderr, in the run log and in the story comment.
 
 ## Disk space and leftovers
 

@@ -37,7 +37,8 @@ RESET_EPOCH = re.compile(r"\|[ \t]*(\d{10})\b")
 RESET_AT = re.compile(r"\bresets(?:\s+at)?\s+(?:(?P<month>[a-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})(?:,?\s+(?P<year>\d{4}))?(?:,|\s+at)?\s+)?"
                       r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?\s*(?P<half>[ap]m)?\s*\((?P<zone>[^()\n]+)\)", re.I)
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-RESUMABLE = ("max_turns", "timeout")  # stops that leave a healthy session worth one more round
+RESUMABLE = ("max_turns", "timeout")  # stops that leave a healthy session worth resuming
+RESUME_LIMIT = 3  # a RESUMABLE stop is resumed this many times before the round gives up
 CONTINUE = "Your session stopped before you finished ({why}). Continue from where you left off, commit by explicit path and stop."
 TAIL_LINES = 60
 TAIL_CHARS = 6000
@@ -892,16 +893,105 @@ def log_stage(story: str, repo: str, stage: str, started_at: float | None = None
     append_run_log(row)
 
 
-def exit_reason(reply: dict, n: int, resumed: bool = False, unit: str = "round") -> str:
+def exit_reason(reply: dict, n: int, resumes: int = 0, unit: str = "round") -> str:
     """Why a round or a reader attempt ended in a non-zero exit, with the CLI's own stop reason and the tail of its stderr, so the run log and the story comment can be diagnosed."""
     why = f"claude exited {reply['code']} in {unit} {n}"
     if reply.get("stop"):
         why += f", stop reason {reply['stop']}"
-    if resumed:
-        why += " after one resume"
+    if resumes:
+        why += f" after {resumes} resume{'' if resumes == 1 else 's'}"
     why += "."
     tail = (reply.get("stderr") or "").strip()
     return why + (f" stderr: {tail[-300:]}" if tail else "")
+
+
+def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, claude_session: str,
+                  why: str, tell, so_far: dict, turns: int = BUILD_TURNS,
+                  system: str = SYSTEM) -> dict:
+    """One round's builder call, resumed in the same session up to RESUME_LIMIT times when it stops
+    on a turn cap or a timeout. SO_FAR holds the loop's 'rounds' (this one), 'tokens' and 'summary'.
+    A failed call returns the loop's result, with 'done'. A call that exited 0 returns
+    'claude_session', 'tokens' and 'summary'."""
+    n, tokens, summary = so_far["rounds"], so_far["tokens"], so_far["summary"]
+    resumes, earlier = 0, 0.0  # `earlier` is the session's cost total at its last stopped row
+
+    def failed(reason: str, rounds: int = n, **extra) -> dict:
+        return {"done": False, **extra, "reason": reason,
+                "rounds": rounds, "tokens": tokens, "summary": summary}
+
+    while True:
+        began = time.time()
+        try:
+            reply = run(prompt, cwd, max_turns=turns, session=session, system=system,
+                        model=model_name, resume=claude_session)
+        except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed
+            log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumes > 0},
+                      why=why, kind="build")
+            if resumes == RESUME_LIMIT or not exc.session_id:
+                again = f" It was resumed {resumes} times and ran past the limit again."
+                return failed(f"{exc}{again if resumes else ''}")
+            tell(f"Round {n}: {exc} Resuming the same session.")
+            claude_session, resumes = exc.session_id, resumes + 1
+            prompt = CONTINUE.format(why="it ran past the time limit")
+            continue
+        except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
+            return failed(str(exc), rounds=n - 1)
+        reply = {**reply, "resumed": resumes > 0}
+        total = reply.get("cost_usd") or 0.0
+        if total > 0 and total >= earlier:  # a resumed session reports its total, earlier rows too
+            reply["cost_usd"] = total - earlier
+        tokens += reply["tokens"]
+        claude_session = reply["session_id"] or claude_session
+        log_round(session, n, model_name, reply, why=why, kind="build")
+        summary = reply["text"]
+        tell(f"Round {n}: {summary.strip()[:300]}")
+        if limit := usage_limit(reply):  # a restart would hit the same limit
+            return failed(f"{USAGE_LIMIT_REASON}: {exit_reason(reply, n, resumes)}", **limit)
+        if reply["code"] == 0:
+            return {"claude_session": claude_session, "tokens": tokens, "summary": summary}
+        if reply.get("stop") not in RESUMABLE or resumes == RESUME_LIMIT or not claude_session:
+            return failed(exit_reason(reply, n, resumes))
+        tell(f"Round {n}: claude stopped on {reply['stop']}. Resuming the same session.")
+        prompt = CONTINUE.format(why=f"the CLI stopped on {reply['stop']}")
+        earlier, resumes = total, resumes + 1
+
+
+def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_name: str,
+               review_mode: str, ahead: str, gate, first_finding: str, so_far: dict) -> dict:
+    """What follows a passed validation: no reader for a routine story, unless a declared test
+    removal or a risky path calls for one, else a fresh reader of the commits. Returns the loop's
+    result, with 'done', or {'finding'} when a fix session is due."""
+    from lib import intake  # local import: intake imports this module
+    # a declared test removal is read whatever the lane
+    if review_mode == "none" and not intake.removed_tests(task) and not changes_risky(cwd):
+        return {"done": True, "reason": "The repo's validation passes; routine story review is "
+                                        "covered by validation and commit gates.", **so_far}
+    # the commit count, not an empty branch_diff: commits that cancel out would still land,
+    # so they are read, as is a count git cannot give
+    if ahead == "0":  # done: the drain's landing step decides
+        return {"done": True, "reason": "The repo's validation passes, and there is no commit on "
+                                        "the branch to read.", **so_far}
+    if gate and (refused := gate(cwd)):  # the free check runs before the paid one
+        return {"done": False, "refused": refused, "reason": refused, **so_far}
+    # the reader has no git, and a quoted sweep row lives in a commit message
+    messages = gitfiles.out(cwd, "log", "--format=%B",
+                            f"origin/{default_branch(cwd)}..HEAD").strip()
+    verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}",
+                     run=run, say=say, model_name=reader_for(model_name))
+    if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
+        return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
+                "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in "
+                          f"{cwd}: {verdict['text']}", **so_far}
+    if verdict["verdict"] == "none":  # the reader failed twice: nothing lands, and it is no finding
+        return {"done": False, "reader_failed": verdict["text"],
+                "reason": f"The reader failed, so nothing is pushed: {verdict['text']}", **so_far}
+    if verdict["verdict"] != "findings":
+        return {"done": True, "reason": "The repo's validation passes.", **so_far}
+    if first_finding:  # readers reword every time, so a second findings verdict holds regardless
+        return {"done": False, "stuck": True, "held": verdict["text"], "earlier": first_finding,
+                "reason": "Stuck: the fresh reader returned findings a second time, so nothing is "
+                          f"pushed: {verdict['text'][:300]}", **so_far}
+    return {"finding": verdict["text"]}
 
 
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
@@ -935,40 +1025,14 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
         if repo and n > 1:
             log_stage(session, repo, "building")  # a fix round is building time again
         model_name = escalate(start, failures)
-        resumed, earlier, before = False, 0.0, tree_state(cwd)  # `earlier` is the cost the stopped row logged for the session this round resumes
-        while True:
-            began = time.time()
-            try:
-                reply = run(prompt, cwd, max_turns=turns, session=session, system=system,
-                            model=model_name, resume=claude_session)
-            except model.ModelTimeout as exc:  # the session survives a timeout, so it is resumed once
-                log_round(session, n, model_name, {**timed_out(exc, began), "resumed": resumed}, why=why, kind="build")
-                if resumed or not exc.session_id:
-                    return {"done": False, "reason": f"{exc} It was resumed once and ran past the limit again." if resumed else str(exc),
-                            "rounds": n, "tokens": tokens, "summary": summary}
-                tell(f"Round {n}: {exc} Resuming the same session once.")
-                claude_session, prompt, resumed = exc.session_id, CONTINUE.format(why="it ran past the time limit"), True
-                continue
-            except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
-                return {"done": False, "reason": str(exc), "rounds": n - 1, "tokens": tokens, "summary": summary}
-            reply = {**reply, "resumed": resumed}
-            if (reply.get("cost_usd") or 0) > 0 and reply["cost_usd"] >= earlier:  # a resumed session reports its total, the stopped row's cost included
-                reply["cost_usd"] -= earlier
-            tokens += reply["tokens"]
-            claude_session = reply["session_id"] or claude_session
-            log_round(session, n, model_name, reply, why=why, kind="build")
-            summary = reply["text"]
-            tell(f"Round {n}: {summary.strip()[:300]}")
-            if limit := usage_limit(reply):  # a restart would hit the same limit
-                return {"done": False, **limit, "reason": f"{USAGE_LIMIT_REASON}: {exit_reason(reply, n, resumed)}",
-                        "rounds": n, "tokens": tokens, "summary": summary}
-            if reply["code"] != 0 and reply.get("stop") in RESUMABLE and not resumed and claude_session:
-                tell(f"Round {n}: claude stopped on {reply['stop']}. Resuming the same session once.")
-                prompt, resumed, earlier = CONTINUE.format(why=f"the CLI stopped on {reply['stop']}"), True, reply.get("cost_usd") or 0.0
-                continue
-            break
-        if reply["code"] != 0:
-            return {"done": False, "reason": exit_reason(reply, n, resumed), "rounds": n, "tokens": tokens, "summary": summary}
+        before = tree_state(cwd)
+        so_far = {"rounds": n, "tokens": tokens, "summary": summary}
+        built = build_attempt(run, prompt, cwd, session, model_name, claude_session, why, tell,
+                              so_far, turns, system)
+        if "done" in built:
+            return built
+        claude_session, tokens, summary = [built[k] for k in
+                                           ("claude_session", "tokens", "summary")]
         idle = idle + 1 if before and tree_state(cwd) == before else 0  # a state git cannot read counts as progress
         if idle == 2:  # ahead of the validation and the reader, so no model call follows
             return {"done": False, "stuck": True, "idle": True, "reason": f"Stuck: rounds {n - 1} and {n} changed nothing in the worktree, so no further round starts.",
@@ -988,36 +1052,17 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
             log_stage(session, repo, "validating")
         passed, tail = check(cwd)
         if passed:
-            from lib import intake  # local import: intake imports this module
-            if review_mode == "none" and not intake.removed_tests(task) and not changes_risky(cwd):  # a declared test removal is read whatever the lane
-                return {"done": True, "reason": "The repo's validation passes; routine story review is covered by validation and commit gates.",
-                        "rounds": n, "tokens": tokens, "summary": summary}
+            so_far = {"rounds": n, "tokens": tokens, "summary": summary}
+            outcome = after_pass(task, cwd, session, tail, run, say, model_name, review_mode, ahead,
+                                 gate, first_finding, so_far)
+            if "done" in outcome:
+                return outcome
+            tell(f"Round {n}: the reader found a problem. "
+                 "A fix session, then the reader reads again.")
+            first_finding, last = outcome["finding"], None  # validation passed in between
             review_mode = "full"  # a fix round that undoes the risky change is still read again
-            # the commit count, not an empty branch_diff: commits that cancel out would still land, so they are read, as is a count git cannot give
-            if ahead == "0":
-                return {"done": True, "reason": "The repo's validation passes, and there is no commit on the branch to read.",  # done: the drain's landing step decides
-                        "rounds": n, "tokens": tokens, "summary": summary}
-            if gate and (refused := gate(cwd)):  # the free check runs before the paid one
-                return {"done": False, "refused": refused, "reason": refused, "rounds": n, "tokens": tokens, "summary": summary}
-            messages = gitfiles.out(cwd, "log", "--format=%B", f"origin/{default_branch(cwd)}..HEAD").strip()  # the reader has no git, and a quoted sweep row lives here (#2555)
-            verdict = review(task, cwd, session, f"{tail}\n\nThe commit messages:\n{messages}", run=run, say=say, model_name=reader_for(model_name))
-            if verdict.get("usage_limit"):  # ahead of the reader's failure, so the story counts none
-                return {"done": False, **{k: verdict[k] for k in ("usage_limit", "reset") if k in verdict},
-                        "reason": f"{USAGE_LIMIT_REASON}, so nothing is pushed and the branch is kept in {cwd}: {verdict['text']}",
-                        "rounds": n, "tokens": tokens, "summary": summary}
-            if verdict["verdict"] == "none":  # the reader failed twice, so nothing lands, and its failure is no finding
-                return {"done": False, "reader_failed": verdict["text"], "reason": f"The reader failed, so nothing is pushed: {verdict['text']}",
-                        "rounds": n, "tokens": tokens, "summary": summary}
-            if verdict["verdict"] == "findings":
-                if first_finding:  # readers reword every time, so a second findings verdict holds whatever it says
-                    return {"done": False, "stuck": True, "held": verdict["text"], "earlier": first_finding,
-                            "reason": f"Stuck: the fresh reader returned findings a second time, so nothing is pushed: {verdict['text'][:300]}",
-                            "rounds": n, "tokens": tokens, "summary": summary}
-                first_finding, last = verdict["text"], None  # validation passed in between, so the next failure repeats nothing
-                tell(f"Round {n}: the reader found a problem. A fix session, then the reader reads again.")
-                prompt, claude_session = review_brief(task, cwd, verdict["text"]), ""
-                continue
-            return {"done": True, "reason": "The repo's validation passes.", "rounds": n, "tokens": tokens, "summary": summary}
+            prompt, claude_session = review_brief(task, cwd, first_finding), ""
+            continue
         failures += 1
         tell(f"Round {n}: validation failed.")
         failure = tail.key if isinstance(tail, Tail) else failure_key(tail)  # a plain string, such as a timeout's, is its own whole output

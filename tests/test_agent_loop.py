@@ -462,7 +462,8 @@ class TestRunLogKinds(unittest.TestCase):
 
 
 class TestExitOne(unittest.TestCase):
-    """#877: a session that stops on the turn cap or the timeout is resumed once, and every non-zero exit records the CLI's own stop reason and stderr."""
+    """A session that stops on the turn cap or the timeout is resumed up to RESUME_LIMIT times, and
+    every non-zero exit records the CLI's own stop reason and stderr."""
 
     def setUp(self):
         self.repo, self.home = repo_with_validation(self), temp_dir(self)
@@ -509,6 +510,13 @@ class TestExitOne(unittest.TestCase):
                 self.assertEqual(expected, [None if c is None else round(c, 2) for c in self.costs(stopped, report)])
                 self.assertAlmostEqual(2.30, agent_loop.logged_spend("story-1", "o/r"))
 
+        # a second resume subtracts the session's total, not what the first resume added
+        capped = {**reply("", code=1), "stop": "max_turns"}
+        (self.home / "run-log.jsonl").unlink()
+        self.loop(Scripted({**capped, "cost_usd": 2.00}, {**capped, "cost_usd": 3.00},
+                           {**reply(), "cost_usd": 3.50}), review_mode="none")
+        self.assertEqual([2.00, 1.00, 0.50], [r["cost_usd"] for r in self.rows()])
+
     def test_a_round_that_resumes_nothing_records_its_cost(self):  # #1759
         capped = {**reply("", code=1), "stop": "max_turns", "cost_usd": 2.00}
         checks = [(False, "a"), (True, "")]  # the fix round after the resumed one is a new session
@@ -516,15 +524,17 @@ class TestExitOne(unittest.TestCase):
                             check=lambda cwd: checks.pop(0), say=lambda *_: None, model_name="haiku", review_mode="none")
         self.assertEqual(2.50, self.rows()[-1]["cost_usd"])
 
-    def test_a_second_turn_cap_or_timeout_ends_the_round_and_the_reason_names_the_cause(self):
-        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}  # the reader never runs, since the story never passed validation
+    def test_a_turn_cap_or_timeout_resumes_up_to_the_limit_then_stops_and_names_the_cause(self):
+        limit = agent_loop.RESUME_LIMIT
+        capped = {**reply("", code=1, session_id="sess"), "stop": "max_turns", "stderr": "boom"}
         slow = model.ModelTimeout("slow", "sid-9")
-        for stopped, named in ((capped, ("stop reason max_turns after one resume", "stderr: boom")), (slow, ("resumed once",))):
+        for stopped, named in ((capped, (f"stop reason max_turns after {limit} resumes", "boom")),
+                               (slow, (f"resumed {limit} times",))):
             with self.subTest(stop=named[0]):
-                run = Scripted(stopped, stopped)
+                run = Scripted(*([stopped] * (limit + 1)))  # the reader never runs
                 out = self.loop(run)
                 self.assertFalse(out["done"])
-                self.assertEqual(2, len(run.prompts))
+                self.assertEqual(limit + 1, len(run.prompts))
                 for text in named:
                     self.assertIn(text, out["reason"])
 
@@ -674,9 +684,10 @@ class TestTimedOutUsage(unittest.TestCase):
         first, second = self.loop(self.times_out(("a", 10)), finishes)
         self.assertEqual([(10, 11, 12, 13), (20, 21, 22, 23)], [self.counts(first), self.counts(second)])
 
-    def test_a_second_timeout_counts_only_the_resumed_runs_messages(self):
-        first, second = self.loop(self.times_out(("a", 10)), self.times_out(("b", 20)))
-        self.assertEqual([(10, 11, 12, 13), (20, 21, 22, 23)], [self.counts(first), self.counts(second)])
+    def test_every_resumed_timeout_counts_only_its_own_runs_messages(self):
+        sizes = [10 * n for n in range(1, agent_loop.RESUME_LIMIT + 2)]
+        rows = self.loop(*[self.times_out((f"m{size}", size)) for size in sizes])
+        self.assertEqual([(s, s + 1, s + 2, s + 3) for s in sizes], [self.counts(r) for r in rows])
 
     def test_with_no_readable_transcript_the_row_says_the_usage_is_unknown(self):
         for case in ("absent", "unreadable"):

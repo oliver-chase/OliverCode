@@ -956,7 +956,8 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
                 lines.append("- The run log names no landed story.")
             if repo.get("landed", 0) > len(found["done"]):
                 lines.append(f"- The run record counts {repo['landed']} landed and the run log names {len(found['done'])}, so the count is unverified.")
-            lines += [f"- Stopped #{n}: {_sentence(_safe(why))}" for n, why in found["stopped"].items()]
+            lines += [f"- Stopped #{n}: {_sentence(_safe(why, 300))}"  # all a stopped row keeps
+                      for n, why in found["stopped"].items()]
             if found["ended"]:
                 lines.append(f"- Its last drain said: {_sentence(_safe(found['ended']))}")
         lines += _record_lines(repo)

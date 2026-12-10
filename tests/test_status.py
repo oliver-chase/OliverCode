@@ -146,7 +146,9 @@ class TestRunReport(unittest.TestCase):  # #1662
             {**stage("story-5", "claimed", "10:01", **a)}, {**stage("story-5", "building", "10:01", **a)},
             {"story": "story-5", "round": 1, "slug": "o/a", "cost_usd": 2.5, "input": 10, "output": 20, "cache_read": 70, "cache_write": 0, "at": "2026-11-22T10:05:00Z"},
             stage("story-5", "validating", "10:06", 300, **a), stage("story-5", "landed", "10:09", 60, **a),
-            stage("story-7", "claimed", "10:10", **a), {**stage("story-7", "stopped", "10:20", **a), "reason": "failed validation"},
+            stage("story-7", "claimed", "10:10", **a),
+            {**stage("story-7", "stopped", "10:20", **a),  # the stop reason is past 160 characters
+             "reason": "failed validation, " * 10 + "stop reason max_turns after 3 resumes."},
             {**stage("story-8", "landed", "10:25", **a), "runner": "thread"},  # a chat build is not the run's work
             {**stage("run-a", "run-end", "10:30", **a), "slug": "o/a", "skipped": {"9": "it is owner-gated", "12": "it needs Status Ready (it is Backlog)"}},
             {**stage("story-5", "landed", "10:40", repo="b"), "slug": "o/b"}]
@@ -190,6 +192,7 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertNotIn("- Model", self.report())
 
     def test_it_is_narrow_and_holds_no_secret_or_email_address(self):
+        self.assertIn("stop reason max_turns after 3 resumes.", self.report())
         address = "someone" + chr(64) + "example.com"
         secret = "gh" + "p_" + "a1" * 18
         boards = self.boards()
