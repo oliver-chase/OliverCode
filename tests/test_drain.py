@@ -1572,6 +1572,34 @@ class LandingDrought(DrainStubs):
             agent_loop.append_run_log({"story": "story-5", "stage": "landed", **at})
             self.assertEqual("", quiet(io.beat, [2])[1])
 
+    def test_the_beat_closes_an_open_story_with_a_landed_commit_that_no_run_claims(self):
+        io = self.io()
+        io.closed_dry = float("-inf")
+        io.list_open = lambda: [issue(5), issue(6)]
+        claim = "claimed by b2 at 2026-01-02T03:04:05Z"
+        io.claimed = lambda i: claim if i["number"] == 6 else ""
+        io.landed, io.rerun = lambda n: True, lambda n: (True, f"ok {n}")
+        closed = []
+        io.close_by_script = lambda wt, n, why, stage="landed": (closed.append((n, why, stage)),
+                                                                 (True, ""))[1]
+        with mock.patch.object(drain_io.run_lock, "beat"):
+            quiet(io.beat, [])
+        self.assertEqual([(5, "ok 5", "closed")], closed)  # the claimed story stays open
+
+    def test_a_failing_rerun_leaves_the_story_open_and_names_the_failing_test(self):
+        io = self.io()
+        io.closed_dry = float("-inf")
+        io.list_open = lambda: [issue(5)]
+        io.claimed, io.landed = lambda i: "", lambda n: True
+        io.rerun = lambda n: (False, "FAIL: tests/test_mod.py::test_x")
+        io.close_by_script = lambda *a, **k: self.fail("closed a story whose rerun failed")
+        told = []
+        io.comment = lambda n, body: told.append((n, body))
+        with mock.patch.object(drain_io.run_lock, "beat"):
+            quiet(io.beat, [])
+        fail = "The commit's tests still fail: FAIL: tests/test_mod.py::test_x"
+        self.assertEqual([(5, fail)], told)
+
 
 class CloseByScript(Patched):
     def test_drain_start_closes_qa_stories_on_staging_and_names_the_rest(self):

@@ -131,6 +131,7 @@ class Io:
     last_start = float("-inf")  # the monotonic clock at this run's last builder start
     base_output = ""  # the whole output of the latest failed base check
     ready, dry = (), time.monotonic()  # the latest pick's Ready numbers, and the last drought said
+    closed_dry = time.monotonic()  # the clock at the last sweep for an open, already-landed story
 
     def __init__(self, repo: Path, slug: str, agent: str = "drain", runner=None, parallel: int | None = None):
         self.repo, self.slug, self.agent, self.runner, self.parallel = repo, slug, agent, runner, parallel
@@ -454,8 +455,18 @@ class Io:
         return maintain_state.clear_leftovers()
 
     def beat(self, building: list[int]) -> None:
-        """Tell the repo's run lock which stories build now, and say what holds a drought."""
+        """Tell the repo's run lock which stories build now, sweep every DROUGHT seconds for an
+        unclaimed open story whose commit already landed, and say what holds a drought."""
         run_lock.beat(self.slug, os.getpid(), time.time(), building)
+        if time.monotonic() - self.closed_dry >= DROUGHT:
+            self.closed_dry = time.monotonic()
+            for issue in self.list_open() or []:
+                if (n := issue["number"]) in building or self.claimed(issue) or not self.landed(n):
+                    continue
+                if not (result := self.rerun(n))[0]:
+                    self.comment(n, f"The commit's tests still fail: {failing_line(result[1])}")
+                    continue
+                self.close_by_script(self.repo, n, result[1] or "no test changed", stage="closed")
         if (not self.ready or time.monotonic() - self.dry < DROUGHT
                 or "landed" in set().union(*(held := self.holds(DROUGHT)).values())):
             return
@@ -465,6 +476,25 @@ class Io:
         told = "; ".join(f"#{n} {', '.join(sorted(held.get(n, {''}) - {''})) or idle}"
                          for n in sorted({*self.ready, *building, *held}))
         print(f"No story has landed for 30 minutes while Ready stories wait: {told}.", flush=True)
+
+    def rerun(self, n: int) -> tuple[bool, str]:
+        """(passed, output) of rerunning, on a fresh worktree of origin's default branch, the
+        tests/test_*.py files story n's landed commit changed. (True, "") when it changed none."""
+        if not (tests := [p for p in gitfiles.out(self.repo, "diff-tree", "--no-commit-id",
+                "--name-only", "-r", self.landing_sha(n)).split() if cmd_land.TEST_FILE.search(p)]):
+            return True, ""
+        (folder := placement_config().worktrees).mkdir(parents=True, exist_ok=True)
+        wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-closed-", dir=folder))
+        try:
+            if gitfiles.run(self.repo, "worktree", "add", "--detach", "-f", str(wt),
+                            f"origin/{self.branch()}").returncode:
+                return False, "the worktree for origin's default branch could not be made"
+            cmd_land.prepare_worktree(wt, self.repo)
+            code, tail = validate_twice(wt, tests=tests)
+            return code == 0, tail
+        finally:
+            gitfiles.run(self.repo, "worktree", "remove", "--force", str(wt))
+            shutil.rmtree(wt, ignore_errors=True)
 
     def holds(self, seconds: int) -> dict[int, set]:
         """{story: what held or landed it} in this repo's run-log rows of the last `seconds`."""
