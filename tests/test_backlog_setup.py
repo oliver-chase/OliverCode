@@ -128,7 +128,7 @@ class FakeGitHub:
             for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
                 cards = [{"id": it["id"], "isArchived": False, "project": {"id": p["id"]}}
                          for p in self.projects.values() for it in p["items"] if it["number"] == int(number)]
-                found[alias] = {"id": f"I_{number}", "projectItems": {"nodes": cards}}
+                found[alias] = {"id": f"I_{number}", "body": "", "projectItems": {"nodes": cards}}
             return {"repository": found}
         if "projectsV2(" in q:
             nodes = [{"id": p["id"], "number": p["number"], "title": p["title"], "closed": p.get("closed", False)}

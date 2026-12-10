@@ -6,6 +6,8 @@ Several callers append to ~/.olivercode/gh-project-queue.json under one lock; th
 can run drains compatible work in one add mutation and update chunks of fifteen. The gh-replay job calls
 replay() once a hold ends, so work queued during the hold is sent without another caller.
 Exits 0 (queued or applied with no drops), 1 (rate-limited or dropped), 2 (invalid input).
+A field the input leaves blank takes the value its issue's own Priority, Size or Work type
+line names; an input value that differs from that line is printed and the input still wins.
 """
 from __future__ import annotations
 
@@ -104,20 +106,27 @@ def request(runner, query, write=True):
 
 def discovery(cfg, issues, runner):
     """Return each issue's card ID in this project (None when it has none), the numbers whose card is archived,
-    and each issue's node ID."""
-    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{id projectItems(first:50){{nodes{{id isArchived project{{id}}}}}}}}"
+    each issue's node ID, and each issue's body."""
+    selection = "id body projectItems(first:50){nodes{id isArchived project{id}}}"
+    aliases = " ".join(f"i{n}:issue(number:{issue['number']}){{{selection}}}"
                        for n, issue in enumerate(issues))
     query = f"query{{repository(owner:\"{cfg['repoOwner']}\",name:\"{cfg['repoName']}\"){{{aliases}}}}}"
     data = request(runner, query, write=False)["data"]["repository"]
-    found, archived, ids = {}, set(), {}
+    found, archived, ids, bodies = {}, set(), {}, {}
     for n, issue in enumerate(issues):
         ids[issue["number"]] = data[f"i{n}"]["id"]
+        bodies[issue["number"]] = data[f"i{n}"]["body"]
         nodes = data[f"i{n}"]["projectItems"]["nodes"]
         node = next((node for node in nodes if node["project"]["id"] == cfg["projectId"]), None)
         found[issue["number"]] = node["id"] if node else None
         if node and node["isArchived"]:
             archived.add(issue["number"])
-    return found, archived, ids
+    return found, archived, ids, bodies
+
+
+# A story's fields line ("Priority: P1. Size: S. Work type: Story."), keyed by config field.
+FIELD_LINE = re.compile(r"\b(Priority|Size|Work type):\s*(\w+)", re.I)
+LABELS = {"priority": "Priority", "size": "Size", "workType": "Work type"}
 
 
 def mutation_add(project, numbers):
@@ -153,10 +162,10 @@ def unsent(issues, sent, dropped):
     return rest
 
 
-def drain(cfg, issues, runner, sent, dropped):
+def drain(cfg, issues, runner, sent, dropped, err):
     """Send the issues' fields and return how many issues it sent. An archived card goes into dropped before any write,
     and each (number, field) GitHub accepts goes into sent so a later send leaves it out."""
-    item_ids, archived, ids = discovery(cfg, issues, runner)
+    item_ids, archived, ids, bodies = discovery(cfg, issues, runner)
     for issue in issues:
         if issue["number"] in archived:
             dropped[issue["number"]] = f"#{issue['number']}: its card is archived, so it cannot be changed"
@@ -167,8 +176,22 @@ def drain(cfg, issues, runner, sent, dropped):
         added = request(runner, mutation_add(cfg["projectId"], content))["data"]
         for n, issue in enumerate(missing):
             item_ids[issue["number"]] = added[f"a{n}"]["item"]["id"]
-    pending = [(issue["number"], item_ids[issue["number"]], field, value) for issue in issues
-               for field, value in issue["fields"].items() if (issue["number"], field) not in sent]
+    pending = []
+    for issue in issues:
+        number, given = issue["number"], issue["fields"]
+        named = {label.lower(): value for label, value in FIELD_LINE.findall(bodies[number])}
+        said = {field: named[label.lower()] for field, label in LABELS.items()
+                if label.lower() in named}
+        for field, value in said.items():
+            if field in given and given[field] != value:
+                print(f"batch_project: #{number}: {LABELS[field]} is set to {given[field]}, "
+                      f"but the body still says {value}", file=err)
+        options = {field: cfg["fields"].get(field, {}).get("options", {}) for field in said}
+        # the blank fields the body's line names, then the input, which wins
+        filled = {field: value for field, value in said.items() if value in options[field]}
+        wanted = {**filled, **given}
+        pending += [(number, item_ids[number], field, value) for field, value in wanted.items()
+                    if (number, field) not in sent]
     for start in range(0, len(pending), CHUNK):
         chunk = pending[start:start + CHUNK]
         # shortcut: a refused update may apply some of its fields, which the fallback then resends; upgrade once GitHub reports per-field results
@@ -207,7 +230,7 @@ def send(cfg, runner, err=sys.stderr, queue=None):
         return other + ([{"cfg": cfg, "issues": rest}] if rest else [])
 
     try:
-        count = drain(cfg, merged, runner, sent, dropped)
+        count = drain(cfg, merged, runner, sent, dropped, err)
     except (RuntimeError, KeyError, TypeError) as exc:
         # A rate limit or hold keeps the work for a later run.
         if isinstance(exc, Held) or (isinstance(exc, RuntimeError) and gh_budget.is_limit(str(exc))):
@@ -218,7 +241,7 @@ def send(cfg, runner, err=sys.stderr, queue=None):
         count, kept = 0, []
         for i, issue in enumerate(merged):
             try:
-                count += drain(cfg, [issue], runner, sent, dropped)
+                count += drain(cfg, [issue], runner, sent, dropped, err)
             except (KeyError, TypeError) as one:
                 dropped[issue["number"]] = f"#{issue['number']}: the config has no {one}"
             except RuntimeError as one:

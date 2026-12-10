@@ -15,7 +15,7 @@ import batch_project as bp
 
 CFG = {"repoOwner": "o", "repoName": "r", "projectId": "P", "fields": {
     "status": {"id": "FS", "options": {"Ready": "OS"}},
-    "priority": {"id": "FP", "options": {"P1": "OP"}},
+    "priority": {"id": "FP", "options": {"P0": "OP0", "P1": "OP"}},
     "size": {"id": "FZ", "options": {"L": "OZ"}},
     "workType": {"id": "FW", "options": {"Story": "OW"}},
 }}
@@ -26,8 +26,10 @@ def ready(*numbers):
 
 
 class Runner:
-    """A fake gh: archived (a set of numbers) gives every issue a card, and refuse(index, query) may fail an update."""
-    def __init__(self, archived=None, refuse=None): self.calls, self.archived, self.refuse = [], archived, refuse
+    """A fake gh: archived (a set of numbers) gives every issue a card, refuse(index, query) may
+    fail an update, and bodies maps an issue number to its body."""
+    def __init__(self, archived=None, refuse=None, bodies=None):
+        self.calls, self.archived, self.refuse, self.bodies = [], archived, refuse, bodies or {}
     def __call__(self, args):
         q = args[-1]
         self.calls.append(q)
@@ -39,7 +41,9 @@ class Runner:
             for alias, number in re.findall(r"(i\d+):issue\(number:(\d+)\)", q):
                 node = {"id": f"I{number}", "isArchived": int(number) in (self.archived or ()), "project": {"id": "P"}}
                 cards = [] if self.archived is None else [node]
-                data["repository"][alias] = {"id": f"C{number}", "projectItems": {"nodes": cards}}
+                body = self.bodies.get(int(number), "")
+                data["repository"][alias] = {"id": f"C{number}", "body": body,
+                                             "projectItems": {"nodes": cards}}
             return subprocess.CompletedProcess(args, 0, json.dumps({"data": data}), "")
         elif "addProject" in q:
             # GitHub names the add payload field `item`, so the fake refuses the old name like the API does.
@@ -77,6 +81,23 @@ class BatchProject(unittest.TestCase):
         self.assertIn('contentId:"C12"', adds[0])
         self.assertEqual(4, sum("updateProject" in call for call in mutations))  # 48 updates, chunks of 15
         self.assertIn("48 field update(s)", out.getvalue())
+
+    def test_a_blank_field_takes_its_value_from_the_body_and_the_input_still_wins(self):
+        runner, out = Runner(bodies={1: "Priority: P1. Size: L. Work type: Story."}), io.StringIO()
+        issue = {"number": 1, "fields": {"status": "Ready", "priority": "P1"}}
+        self.assertEqual(0, self.send([issue], runner=runner, out=out))
+        queries = [query for _, query in runner.writes()]
+        self.assertEqual(1, len(queries))
+        self.assertIn('fieldId:"FZ"', queries[0])  # Size from the body
+        self.assertIn('fieldId:"FW"', queries[0])  # Work type from the body
+        self.assertIn("applied 4 field update(s)", out.getvalue())
+
+    def test_an_input_value_that_differs_from_the_body_is_printed_and_sent(self):
+        runner, err = Runner(bodies={1: "Priority: P2. Size: L. Work type: Story."}), io.StringIO()
+        issue = {"number": 1, "fields": {"priority": "P0"}}
+        self.assertEqual(0, self.send([issue], runner=runner, err=err, out=io.StringIO()))
+        self.assertIn('singleSelectOptionId:"OP0"', runner.writes()[0][1])
+        self.assertIn("Priority is set to P0, but the body still says P2", err.getvalue())
 
     def test_a_hold_keeps_work_in_the_shared_queue_without_calling_gh(self):
         bp.gh_budget.note_limit(seconds=60)
@@ -254,7 +275,8 @@ class TestQueuedFieldIds(unittest.TestCase):  # #1755
             query = args[-1].split("query=", 1)[1]
             if "projectItems" in query:
                 count = len(re.findall(r"i\d+:issue", query))
-                nodes = {f"i{n}": {"id": f"C{n}", "projectItems": {"nodes": [{"id": f"item{n}", "isArchived": False, "project": {"id": "P1"}}]}}
+                nodes = {f"i{n}": {"id": f"C{n}", "body": "", "projectItems": {"nodes": [
+                    {"id": f"item{n}", "isArchived": False, "project": {"id": "P1"}}]}}
                          for n in range(count)}
                 return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"repository": nodes}}), "")
             if 'fieldId:"DEAD"' in query:
