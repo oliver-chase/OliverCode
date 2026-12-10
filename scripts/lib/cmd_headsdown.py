@@ -259,10 +259,25 @@ class Io:
         return True
 
 
+def _add_to_live(running: dict, scope: dict) -> int:
+    """Add new repos from scope to running. Return 0 if added, 1 if all repos already held."""
+    running_slugs = {r["slug"] for r in running["repos"]}
+    new_slugs = {slug for slug in scope if slug not in running_slugs}
+    if not new_slugs:
+        held = ", ".join(r["slug"] for r in running["repos"])
+        print(f"Refused: the run already holds {held}.")
+        return 1
+    running["repos"].extend(list(scope[slug] for slug in sorted(new_slugs)))
+    write(running)
+    repos_str = ", ".join(r["slug"] for r in running["repos"])
+    print(f"The run now holds {repos_str}.")
+    return 0
+
+
 def start(repos: list[str], hours: float | None = None, cap: float | None = None,
           goal: str = "", io=None, autonomous: bool = False) -> int:
-    """Write the run record and start the run in its own session, as a drain is, so it outlives the chat or terminal that started it. A start while a run is in progress is refused and names it.
-    An accepted start closes the open unmet-goal lines of earlier runs."""
+    """Write the run record and start the run in its own session. A start while a run is in
+    progress adds its repos to that run if new. An accepted start closes unmet-goal lines."""
     io = io or Io()
     if not repos or (hours is not None and not hours > 0) or (cap is not None and not cap > 0):
         print("Refused: a run needs at least one repo, and its hours and spending cap must be above zero.")
@@ -272,9 +287,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
     with failure_log.locked(record_path()):  # the check and the new record are one step, and the new process reads only after its number is written
         now = io.now()
         if running := active(now):
-            print(f"Refused: a heads down run is already in progress: process {running.get('pid')}, started {local_config.local_time(running['start'], '%Y-%m-%d %H:%M %Z')}, "
-                  f"on {', '.join(r['slug'] for r in running['repos'])}.")
-            return 1
+            return _add_to_live(running, scope)
         until = now + hours * 3600 if hours else None
         stop_path().unlink(missing_ok=True)
         failure_log.write_private(end_path(), _stamp(until) if until else NO_END)

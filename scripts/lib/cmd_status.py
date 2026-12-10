@@ -1108,13 +1108,19 @@ def _goal_line(record: dict) -> str:
 def build_report(record: dict, log: list[dict] | None, boards: dict, queued: list[dict] | None, changes: list[str] | None) -> str:
     """The report of an ended run, from its RECORD, the kept run-log rows, each repo's board_open answer by slug, the open owner-queue items and the
     maintenance log's changes. None for any of the last four reads as unknown. It is plain sentences and short lists with no table."""
+    from lib import cmd_headsdown  # it imports this module
     start, end = record["start"], record["ended"]
     # only the drains' rows: a story built in a chat during the run is not the run's work
     mine = {repo["slug"]: [r for r in log or [] if intake.runner(r) == "drain"
                            and (r["slug"] == repo["slug"] if r.get("slug") else r.get("repo") == repo["name"])] for repo in record["repos"]}
     facts = {slug: None if log is None else _run_facts([r for r in rows if int(start) <= _epoch(r.get("at")) <= end]) for slug, rows in mine.items()}
-    lines = ["# Heads down run report", "",
-             f"The run started {_minute(start)} and ended {_minute(end)}. {record.get('why', '')}".rstrip()]
+    lines = ["# Heads down run report", ""]
+    if live := cmd_headsdown.active(time.time()):
+        if live.get("start") > start:
+            lines.append(f"A heads down run is in progress, started {_minute(live['start'])}.")
+            lines.append("")
+    why = record.get("why", "")
+    lines.append(f"The run started {_minute(start)} and ended {_minute(end)}. {why}".rstrip())
     lines.append(_goal_line(record))
     lines += ["", "## What we did", *_did_lines(record, facts)]
     lines += ["", "## Where we need you", "", *_need_lines(record, facts, boards, queued)]

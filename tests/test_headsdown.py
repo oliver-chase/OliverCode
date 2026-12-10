@@ -162,8 +162,7 @@ class TestHeadsDown(HeadsDownCase):
         still_open = lambda: [i["key"] for i in cmd_headsdown.cmd_owner.open_items()]
         code, out = self.start(io)
         self.assertEqual((1, 1), (code, len(io.runs)))  # a second start is refused and starts no drain
-        for part in ("already in progress", f"process {os.getpid()}", "o/a, o/b"):
-            self.assertIn(part, out)
+        self.assertIn("already holds o/a, o/b", out)
         self.assertEqual(["goal:1", "other:1"], still_open())  # a refused start closes nothing
         with mock.patch.object(run_lock, "pid_alive", return_value=False):
             self.assertEqual(0, self.start(io)[0])
@@ -174,6 +173,30 @@ class TestHeadsDown(HeadsDownCase):
         for kwargs in ({"repos": ["no-such-repo"]}, {"cap": 0}, {"hours": 0}):
             self.assertEqual(1, self.start(FakeDrains(), **kwargs)[0])
         self.assertEqual({}, cmd_headsdown.read())
+
+    def test_a_start_while_a_run_is_live_adds_new_repos_to_that_run(self):
+        io = FakeDrains()
+        code, out = self.start(io, repos=self.repos[:1])  # start on a only
+        self.assertEqual(0, code)
+        self.assertIn("Heads down run started", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a"], [r["slug"] for r in record["repos"]])
+        code, out = self.start(io, repos=self.repos[1:])  # start on b while a run is live
+        self.assertEqual(0, code)
+        self.assertIn("The run now holds o/a, o/b", out)
+        self.assertNotIn("second process", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
+
+    def test_a_start_on_a_repo_the_live_run_already_holds_is_refused(self):
+        io = FakeDrains()
+        code, _ = self.start(io, repos=self.repos)  # start on both
+        self.assertEqual(0, code)
+        code, out = self.start(io, repos=self.repos[:1])  # start on a again while run holds both
+        self.assertEqual(1, code)
+        self.assertIn("already holds o/a, o/b", out)
+        record = cmd_headsdown.read()
+        self.assertEqual(["o/a", "o/b"], [r["slug"] for r in record["repos"]])
 
 
 class TestHeadsDownReport(HeadsDownCase):
@@ -204,6 +227,22 @@ class TestHeadsDownReport(HeadsDownCase):
         io.open_stories = mock.Mock(side_effect=OSError("no network"))
         self.run_it(io, repos=self.repos[:1])
         self.assertIn("not read from the board: OSError: no network.", cmd_status.report_path().read_text())
+
+    def test_the_report_names_the_live_run_that_started_after_the_ended_one(self):
+        io = FakeDrains()
+        self.run_it(io, repos=self.repos[:1])  # run a to completion
+        ended_record = cmd_headsdown.read()
+        report_text = cmd_status.report_path().read_text()
+        self.assertNotIn("A heads down run is in progress", report_text)
+        io.clock = ended_record["ended"] + 10  # advance time
+        code, _ = self.start(io, repos=self.repos[1:])  # start b while a is recorded as ended
+        self.assertEqual(0, code)
+        new_record = cmd_headsdown.read()
+        # simulate the report being read while a new run is live
+        boards = {"o/a": ([], "")}  # provide proper board structure
+        with mock.patch.object(cmd_headsdown, "active", return_value=new_record):
+            report_text = cmd_status.build_report(ended_record, [], boards, [], [])
+        self.assertIn("A heads down run is in progress", report_text)
 
 
 class FakeCaffeinate:
