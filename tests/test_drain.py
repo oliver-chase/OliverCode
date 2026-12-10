@@ -1062,6 +1062,16 @@ class StoppedRun(Patched):
                 self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))
             self.assertEqual([], io.released)
 
+    def test_a_drain_hands_off_only_when_no_earlier_drain_is_still_finishing(self):
+        for finishing, handed in (({"pid": 1, "building": [7]}, False), ({}, True)):
+            with self.subTest(finishing=bool(finishing)), \
+                    mock.patch.object(cmd_drain.run_lock, "finisher", return_value=finishing), \
+                    mock.patch.object(cmd_drain.run_lock, "hand_off") as lock, \
+                    mock.patch.object(cmd_drain, "start_again") as again:
+                st = {"moved": "head1"}
+                self.assertEqual(handed, cmd_drain.hand_off([], Path("/x"), "o/r", 2, st, None))
+                self.assertEqual(handed, lock.called and again.called)
+
     def test_a_new_run_leaves_a_chat_sessions_claim_which_counts_as_free_once_stale(self):
         """#1536: only a runner's claim is released, so a story a chat session is building is skipped as claimed until its claim ages out."""
         now = time.time()

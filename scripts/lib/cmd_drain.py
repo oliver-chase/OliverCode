@@ -354,8 +354,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if halted():  # the stories in flight finish, then the run ends
                 hand = getattr(io, "hand_off", None)
                 if state.get("moved") and running and hand and not state.get("handed"):
-                    state["handed"] = True  # the drain on the new code takes the free slots now
-                    hand(state)
+                    state["handed"] = hand(state)  # the drain on the new code takes the free slots
                 if running or landing:
                     step()
                     continue
@@ -775,11 +774,15 @@ def start_again(argv: list[str], repo: Path, state: dict, spawn) -> int:
     return detach([a for a in argv if a != "--foreground"], repo, spawn, env=env)
 
 
-def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn) -> None:
+def hand_off(argv: list[str], repo: Path, slug: str, pid: int, state: dict, spawn) -> bool:
     """Let the drain on the new code take the lock and the free slots now, while this run
-    finishes its builders."""
+    finishes its builders. False while an earlier drain still finishes, since the lock
+    counts one finishing drain's builders."""
+    if run_lock.finisher(slug):
+        return False
     run_lock.hand_off(slug, pid)
     agent_loop.log_stage(f"run-{repo.name}", repo.name, "handing-off",
                          reason=f"OliverCode moved to {state['moved'][:8]}, "
                                 "so a drain on the new code starts now.")
     start_again(argv, repo, state, spawn)
+    return True
