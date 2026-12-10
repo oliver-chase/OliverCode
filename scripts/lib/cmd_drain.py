@@ -566,6 +566,8 @@ def take_run(io, slug: str, who: str, say=print) -> bool | None:
     stale = sorted(set(taken.get("building") or []) | set(local_claims(slug)))  # no live run holds the repo, so every claim a runner left is stale
     if released := [n for n in stale if io.release(n) is not False]:  # a release that cannot be posted says so itself
         say(f"Released the claims no run holds: {', '.join(f'#{n}' for n in released)}.")
+    if not run_lock.building_elsewhere(slug):  # another repo's live run keeps its levels
+        agent_loop._state_file().unlink(missing_ok=True)  # this run starts from the pins
     return True
 
 

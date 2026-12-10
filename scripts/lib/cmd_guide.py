@@ -91,7 +91,7 @@ SETTING_LINES = {
     "skillsRoot": "Your personal skills folder, which health checks",
     "standing": "Your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking",
     "timeZone": "The time zone that times print in",
-    "validationTurns": "How many validations run at once, from 1 to 4; unset, it sizes itself",
+    "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",
     "watchRoots": "The folders `olivercode place` scans for stray checkouts",
 }

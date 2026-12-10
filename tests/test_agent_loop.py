@@ -315,23 +315,25 @@ class TestValidationTurns(unittest.TestCase):
 
 
 class TestTurnCount(unittest.TestCase):
-    """The ceiling is the smaller of cores over 3 and GB over 5, from 1 to 4."""
+    """The ceiling is the smaller of cores over 3 and GB over 5, at least 1."""
 
     def test_the_turns_follow_the_cores_and_the_memory(self):
-        rows = ((8, 8, 1), (10, 16, 3), (15, 64, 4), (64, 15, 3), (2, 64, 1), (128, 512, 4))
+        rows = ((8, 8, 1), (10, 16, 3), (15, 64, 5), (64, 15, 3), (2, 64, 1), (24, 64, 8))
         for cores, gb, expected in rows:
             with self.subTest(cores=cores, gb=gb), mock.patch.object(agent_loop.os, "cpu_count", return_value=cores), \
                     mock.patch.object(agent_loop.os, "sysconf", side_effect={"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": gb * 2**18}.get):
                 self.assertEqual(expected, agent_loop.default_turns())
         with mock.patch.object(agent_loop.os, "cpu_count", return_value=64), mock.patch.object(agent_loop.os, "sysconf", side_effect=OSError):
             self.assertEqual(1, agent_loop.default_turns())
-            for pinned, expected in ((3, 3), (1, 1), (4, 4), (0, 1), (5, 1), (True, 1), ("3", 1), (None, 1)):  # a value that does not fit is unset
+            pins = ((3, 3), (1, 1), (4, 4), (0, 1), (6, 6), (True, 1), ("3", 1), (None, 1))
+            for pinned, expected in pins:  # a value that does not fit is unset
                 with self.subTest(pinned=pinned), mock.patch.object(agent_loop, "setting", return_value=pinned):
                     self.assertEqual(expected, agent_loop.turns())
 
 
 class TestTurnGrowth(unittest.TestCase):
-    """#2581: an unpinned limit starts at 1, rises one step after 5 minutes of room up to its ceiling, and drops one step when the machine is loaded."""
+    """An unpinned limit starts at 1, rises one step after 2 minutes of room up to its ceiling,
+    and drops one step when something else loads the machine."""
 
     def test_the_level_grows_with_room_stops_at_the_ceiling_and_drops_on_load(self):
         home = temp_dir(self)
@@ -343,28 +345,49 @@ class TestTurnGrowth(unittest.TestCase):
                                     (health_machine, "memory_pressure", pressure), (agent_loop.time, "monotonic", clock)):
             self.enterContext(mock.patch.object(target, name, value))
         self.enterContext(mock.patch.object(agent_loop.local_config, "default_builders",
-                                            return_value=5))
+                                            return_value=12))
+        chrome = [("Chrome", 900.0, False)]
+        busy = self.enterContext(mock.patch.object(agent_loop, "processes", return_value=chrome))
         note = lambda: agent_loop.limit_note("maxBuilders")  # noqa: E731
         self.assertEqual((1, 3), (agent_loop.turns(), agent_loop.builders()))  # a pin
         calm = agent_loop._tune(None)
         clock.return_value += agent_loop.GROW_AFTER - 1
         calm = agent_loop._tune(calm)
-        self.assertEqual(1, agent_loop.turns())  # not yet 5 minutes
+        self.assertEqual(1, agent_loop.turns())  # not yet 2 minutes
         for expected in (2, 3, 3):  # the saved maxBuilders of 3 is the ceiling
             clock.return_value += agent_loop.GROW_AFTER
             calm = agent_loop._tune(calm)
             self.assertEqual(expected, agent_loop.turns())
-        self.assertEqual(5, agent_loop.builders())  # the pin rose to the ceiling
-        self.assertIn("pinned at 3 and 5 is used this run because of the machine having", note())
+        self.assertEqual(6, agent_loop.builders())  # the pin rose a step each time, past 4
+        self.assertIn("pinned at 3 and 6 is used this run because of the machine having", note())
         load.return_value = (9.0, 0, 0)
+        busy.return_value = [("python3", 800.0, True)]
+        clock.return_value += agent_loop.GROW_AFTER
+        calm = agent_loop._tune(calm)
+        both = (agent_loop.turns(), agent_loop.builders())
+        self.assertEqual((3, 7), both)  # OliverCode's own load cuts nothing and holds no rise
+        mixed = [*chrome, *chrome, ("python3", 50.0, True)]
+        busy.return_value = mixed
+        for _ in range(2):  # others alone are above the cores
+            clock.return_value += agent_loop.GROW_AFTER
+            calm = agent_loop._tune(calm)
+        self.assertEqual(7, agent_loop.builders())
+        busy.return_value = chrome
         self.assertIs(False, agent_loop._tune(calm))
-        self.assertEqual((2, 4), (agent_loop.turns(), agent_loop.builders()))
+        self.assertEqual((2, 6), (agent_loop.turns(), agent_loop.builders()))
         self.assertIn("because of the load was above the core count", note())
-        self.assertIs(False, agent_loop._tune(False))  # one step for the whole overload
-        self.assertEqual(2, agent_loop.turns())
-        load.return_value, pressure.return_value = (1.0, 0, 0), (2, "", 0)  # memory pressure at warning
-        agent_loop._tune(None)
-        self.assertEqual(1, agent_loop.turns())
+        for dropped in (False, "hard"):  # one step for the whole overload
+            busy.return_value = mixed  # OliverCode among the busiest, others still above the cores
+            calm = agent_loop._tune(dropped)
+            busy.return_value = chrome
+            agent_loop._tune(calm)
+            self.assertEqual((2, 6), (agent_loop.turns(), agent_loop.builders()))
+        for _ in range(4):  # separate overloads
+            agent_loop._tune(None)
+        self.assertEqual(3, agent_loop.builders())  # load stops at the pin
+        pressure.return_value = (2, "", 0)  # memory pressure at warning, after a load drop
+        agent_loop._tune(False)
+        self.assertEqual((1, 2), (agent_loop.turns(), agent_loop.builders()))  # under the pin
         spent, said = {"remaining": 10, "limit": 100}, []  # under half the points: said once
         with mock.patch("lib.gh_budget.points_reading", return_value=spent):
             agent_loop._tune(None, lambda line, **_: said.append(line))

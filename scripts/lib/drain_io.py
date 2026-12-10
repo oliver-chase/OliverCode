@@ -123,7 +123,7 @@ class Io:
     reread = False  # True makes the next board read skip the shared copy, which can be ten minutes old
     hold_since, hold_cause, load_told = None, "", ""  # when the load hold began, its cause, and the report line once it lasts HOLD_REPORT
     slot_since, slot_total, slot_who = None, 0.0, ""  # when every builder slot went to other repos' runs, the seconds that took in all, and whose runs
-    calm = None  # agent_loop._tune state, carried across capacity() calls while a slot is held
+    calm = None  # agent_loop._tune state, carried across capacity() calls
     last_start = float("-inf")  # the monotonic clock at this run's last builder start
     base_output = ""  # the whole output of the latest failed base check
 
@@ -364,28 +364,27 @@ class Io:
         return cmd_dispatch.live_claim(self.slug, n, {"comments": rows}, now)
 
     def limit(self) -> int:
-        """The most builders this run may hold: --parallel N, else the machine limit."""
-        return self.parallel or agent_loop.builders()
+        """The most builders this run may ever hold, which sizes its pool: --parallel N, else the
+        highest the machine limit may rise to. capacity() holds the count below it."""
+        return self.parallel or agent_loop.ceiling("maxBuilders")
 
     def capacity(self, held: int) -> int:
         """The most builders this run may hold now that it holds `held`, never above --parallel N,
         else the machine limit less what other repos' runs are building. With none held it allows
-        one, however busy the computer is, and while that stays 0 it tunes the machine limit the
-        same way a validation's wait does, so a limit that dropped hours ago steps back up once
-        the computer has room and a drain waiting for a builder starts one. Otherwise it allows
+        one, however busy the computer is. Each call tunes the machine limit the same way a
+        validation's wait does, so it rises while the computer has room, and a drain waiting
+        for a builder starts one. Otherwise it allows
         one more only when START_GAP seconds have passed since this run last started one, the
         1-minute load less the CPU of OliverCode's own processes is at most the core count and
         memory pressure reads below warning. Pressure that cannot be read counts as normal."""
         elsewhere = run_lock.building_elsewhere(self.slug)
-        free = self.parallel or max(0, self.limit() - elsewhere)
+        self.calm = agent_loop._tune(self.calm)
+        free = self.parallel or max(0, agent_loop.builders() - elsewhere)
         if not held:
             self.note_slot_hold(free < 1)
-            if free < 1:
-                self.calm = agent_loop._tune(self.calm)
-                free = self.parallel or max(0, self.limit() - elsewhere)
             return min(free, 1)
         from lib.health_machine import LOW, memory_pressure
-        rest = os.getloadavg()[0] - sum(cpu for _, cpu, own in agent_loop.processes() if own) / 100
+        rest = agent_loop.outside_load(agent_loop.processes())
         busy = rest > (os.cpu_count() or 1)
         room = (time.monotonic() - self.last_start >= START_GAP and not busy and (memory_pressure()[0] or 0) < LOW)
         self.note_load_hold(busy, rest)

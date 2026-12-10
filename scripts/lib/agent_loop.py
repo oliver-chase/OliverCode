@@ -138,18 +138,16 @@ TURN_MARK = "OLIVERCODE_VALIDATION_TURN"  # set in a validation's environment, s
 TURN_PAUSE = 1  # seconds between a waiting run's tries
 HOLD_NOTICE = 900  # seconds a validation waits for a turn before the owner queue is told
 HOLD_KEY = "validation-hold"
-GROW_AFTER = 300  # seconds of room a waiting validation sees before the turn count rises by one
+GROW_AFTER = 120  # seconds of room a waiting validation sees before the turn count rises by one
 
 
 LIMITS = ("validationTurns", "maxBuilders")  # the two limits that size themselves to the room
 
 
 def pin_of(name: str) -> int | None:
-    """The owner's pinned number for a limit: a whole number from 1, and for
-    validationTurns from 1 to 4. Else None."""
+    """The owner's pinned number for a limit: a whole number from 1. Else None."""
     saved = setting(name)
-    ok = isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1
-    return saved if ok and (name != "validationTurns" or saved <= 4) else None
+    return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else None
 
 
 def is_fixed(name: str) -> bool:
@@ -160,13 +158,13 @@ def is_fixed(name: str) -> bool:
 
 def default_turns() -> int:
     """The ceiling for validations at once: the smaller of the cores divided by 3
-    and the GB divided by 5, each rounded down, from 1 to 4. A 10 core 16 GB Mac
+    and the GB divided by 5, each rounded down, at least 1. A 10 core 16 GB Mac
     gets 3, and the load, memory pressure and GitHub budget lower it below that."""
     try:
         gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2**30
     except (ValueError, OSError, AttributeError):  # memory that cannot be read gets one turn
         gb = 0
-    return max(1, min((os.cpu_count() or 1) // 3, gb // 5, 4))
+    return max(1, min((os.cpu_count() or 1) // 3, gb // 5))
 
 
 def _state_file() -> Path:
@@ -180,9 +178,9 @@ def _start(name: str) -> int:
 
 def ceiling(name: str) -> int:
     """How far a limit may rise. Validations: default_turns(), or a saved maxBuilders
-    when that is lower. Builders: the cores and memory rule up to 8, never below the start."""
+    when that is lower. Builders: the cores and memory rule, never below the start."""
     if name == "maxBuilders":
-        return max(_start(name), min(local_config.default_builders(), 8))
+        return max(_start(name), local_config.default_builders())
     saved = setting("maxBuilders")
     if isinstance(saved, bool) or not isinstance(saved, int) or saved < 1:
         return default_turns()
@@ -225,29 +223,36 @@ def limit_note(name: str) -> str:
 
 
 def _tune(calm, say=print):
-    """Move each limit one step from what the machine shows. Returns the state for the
-    next call: None before the first look, False after a drop for this overload, else
-    the monotonic time the room began. A limit rises after GROW_AFTER seconds of room
-    and drops one step as soon as the load passes the core count, memory pressure rises
-    or under half the hour's GitHub points are left, which also stops a rise and is said
-    once. A pin moves the same way for the run and is never saved; a fixed pin never moves. A caller
-    passes back its last state, so a drain's builder wait grows the limit like a validation's wait.
+    """Move each limit one step from what the machine shows and return the state for the next call:
+    None at first, False after a load drop, "hard" after a memory or budget one, else the time room
+    began. GROW_AFTER seconds of room raise a limit, and outside_load() above the cores is no room.
+    It drops once per overload: memory pressure, under half the GitHub points (said once), or load
+    above the cores with none of OliverCode's processes among the three busiest, which never goes
+    under the pin. A pin moves for the run, unsaved, and a fixed pin never. Passing the state back
+    lets a drain's builder wait grow the limit too.
     shortcut: two runs writing the level at once may lose a step, upgrade when the limit drifts."""
     from lib import gh_budget
     from lib.health_machine import LOW, memory_pressure
     points = gh_budget.points_reading()
     spent = bool(points.get("limit")) and points["remaining"] / points["limit"] < 0.5
-    why = ("the load was above the core count" if os.getloadavg()[0] >= (os.cpu_count() or 1)
-           else "memory pressure was high" if (memory_pressure()[0] or 0) >= LOW
-           else "the GitHub budget was under half" if spent else "")
+    loaded = "the load was above the core count"
+    cores = os.cpu_count() or 1
+    over = os.getloadavg()[0] > cores
+    rows = processes() if over else []
+    hard = ("memory pressure was high" if (memory_pressure()[0] or 0) >= LOW
+            else "the GitHub budget was under half" if spent else "")
+    why = hard or (loaded if over and not any(own for *_, own in rows[:3]) else "")
     now = time.monotonic()
     grow = drop = False
-    if not why:
-        calm = calm or now
+    if not why and over and outside_load(rows) > cores:  # others' load: no room, no drop
+        calm = False if calm is False or calm == "hard" else None  # a drop stays recorded
+    elif not why:
+        calm = now if calm == "hard" else calm or now
         if now - calm >= GROW_AFTER:
             grow, calm = True, now
-    else:
-        drop, calm = calm is not False, False  # one step down for each overload
+    else:  # one step down for each overload; memory or budget still cuts after a load drop
+        drop = calm != "hard" and (bool(hard) or calm is not False)
+        calm = "hard" if hard or calm == "hard" else False
         if spent and drop:
             say("Not raised: the GitHub budget has under half its points left.", flush=True)
     state = failure_log.read_json(_state_file())
@@ -257,7 +262,7 @@ def _tune(calm, say=print):
         level, reason = limit(name), (state.get(name) or {}).get("why", "")
         if grow and level < ceiling(name):
             level, reason = level + 1, "the machine having room"
-        elif drop:
+        elif drop and (why != loaded or level > (pin_of(name) or 1)):
             level, reason = level - 1, why
         state[name] = {"start": _start(name), "level": max(1, level), "why": reason}
     with contextlib.suppress(OSError):
@@ -267,8 +272,9 @@ def _tune(calm, say=print):
 
 
 def processes() -> list[tuple[str, float, bool]]:
-    """(name, CPU percent, whether it is OliverCode's own) for each process, or [] when ps cannot be read. Its own descend from this run or name
-    a story worktree, its main checkout's name and the story number, in their command or environment, as a landing's validation does through PWD."""
+    """(name, CPU percent, whether it is OliverCode's own) for each process, busiest first, or []
+    when ps fails. Its own descend from this run or name a story worktree (main checkout name and
+    story number) in their command or environment, as a landing's validation does through PWD."""
     from lib import placement
     worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
     rows = [r.split(None, 3) for r in subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True).stdout.splitlines()]
@@ -280,12 +286,18 @@ def processes() -> list[tuple[str, float, bool]]:
         while pid > 1 and pid != os.getpid():
             pid = parent.get(pid, 0)
         return pid == os.getpid()
-    return [(Path(r[3]).name, float(r[2]), r[0] in marked or ours(int(r[0]))) for r in rows]
+    found = [(Path(r[3]).name, float(r[2]), r[0] in marked or ours(int(r[0]))) for r in rows]
+    return sorted(found, key=lambda p: -p[1])
+
+
+def outside_load(rows: list[tuple[str, float, bool]]) -> float:
+    """The 1-minute load less the CPU of OliverCode's own processes among rows."""
+    return os.getloadavg()[0] - sum(cpu for _, cpu, own in rows if own) / 100
 
 
 def busiest() -> str:
     """The three processes using the most CPU with their percentages, and whether OliverCode's own processes are among them, or "" when ps cannot be read."""
-    top = sorted(processes(), key=lambda p: -p[1])[:3]
+    top = processes()[:3]
     if not top:
         return ""
     names = ", ".join(f"{name} {cpu:.0f}%" for name, cpu, _ in top)
@@ -311,10 +323,11 @@ def turn(say=print):
                 if not told and time.monotonic() - began >= HOLD_NOTICE:
                     told = True
                     rows, load, cores = processes(), os.getloadavg()[0], os.cpu_count() or 1
-                    if load - sum(cpu for _, cpu, own in rows if own) / 100 <= cores:  # the drain's own validations are most of the load
+                    if outside_load(rows) <= cores:  # its own validations are most of it
                         why = "OliverCode's own validations make most of it, so nothing needs closing."
                     else:
-                        why = "Close what you can of the busiest outside processes: " + ", ".join(f"{n} {c:.0f}%" for n, c, _ in sorted((r for r in rows if not r[2]), key=lambda r: -r[1])[:3]) + "."
+                        top = ", ".join([f"{n} {c:.0f}%" for n, c, own in rows if not own][:3])
+                        why = f"Close what you can of the busiest outside processes: {top}."
                     cmd_owner.add("drain", f"Validation has waited 15 minutes for a turn. The load is {load:.1f} on {cores} cores. {why}", key=HOLD_KEY)
                 calm = _tune(calm, say)
                 time.sleep(TURN_PAUSE)

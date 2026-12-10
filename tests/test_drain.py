@@ -452,6 +452,7 @@ class DrainCase(Patched):
         for target, name, value in ((cmd_drain.os, "getloadavg", (0.0, 0.0, 0.0)), (drain_io.local_config, "max_builders", 4)):
             self.enterContext(mock.patch.object(target, name, return_value=value))
         self.enterContext(mock.patch("lib.health_machine.memory_pressure", return_value=(1, "", 0)))
+        self.enterContext(mock.patch.object(cmd_drain.agent_loop, "_tune"))  # tested on its own
         with mock.patch.object(cmd_drain.run_lock, "building_elsewhere", return_value=3):
             self.assertEqual(1, drain_io.Io(Path("/nonexistent"), "o/r").capacity(1))
             self.assertEqual(3, drain_io.Io(Path("/nonexistent"), "o/r", parallel=3).capacity(2))
@@ -855,7 +856,8 @@ class DrainCase(Patched):
 
 class Steered(FakeIo):
     """A FakeIo under drain's own capacity rules, where each build runs until the test opens its gate (#1672)."""
-    capacity, note_load_hold, note_slot_hold, parallel = drain_io.Io.capacity, drain_io.Io.note_load_hold, drain_io.Io.note_slot_hold, None
+    capacity, note_load_hold = drain_io.Io.capacity, drain_io.Io.note_load_hold
+    note_slot_hold, parallel, calm = drain_io.Io.note_slot_hold, None, None
     hold_since, hold_cause, load_told, slot_since, slot_total, slot_who = None, "", "", None, 0.0, ""
 
     def __init__(self, issues):
@@ -1015,7 +1017,12 @@ class StoppedRun(Patched):
 
     def test_sigterm_releases_the_run_lock_and_the_handler_is_put_back(self):
         """#1076: SIGTERM raises inside the run, so the process ends with 130 after the lock is released."""
+        levels = cmd_drain.agent_loop._state_file()
+        levels.parent.mkdir(parents=True, exist_ok=True)
+        levels.write_text("{}")  # the limits an earlier run left
+
         def stopped(io, st, sleep=None):
+            self.assertFalse(levels.exists())
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(5)  # the handler raises before this returns
             return 0
