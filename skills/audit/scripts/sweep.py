@@ -343,8 +343,17 @@ def gate_rows(repo, files):
             continue
         if kind in ("unpassed-param", "one-caller", "duplicate-test", "no-assert"):
             at_head = head_rows(repo) if at_head is None else at_head
-            key = detail.split(" called by ")[0]  # a moved caller renames the site, so a one-caller row is matched by its function
-            if (kind, rel, detail) in at_head or any(k == kind and f in olds and d.split(" called by ")[0] == key for k, f, d in at_head):
+            if " called by " in detail:
+                key = detail.split(" called by ")[0]
+            else:
+                key = detail.split(" repeats ")[0]
+            if kind == "duplicate-test":
+                if any(k == kind and r == rel and d.split(" repeats ")[0] == key
+                       for k, r, d in at_head):
+                    continue
+            elif ((kind, rel, detail) in at_head or
+                  any(k == kind and f in olds and d.split(" called by ")[0] == key
+                      for k, f, d in at_head)):
                 continue
         if kind == "orphan" and head:
             continue

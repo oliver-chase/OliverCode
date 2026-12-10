@@ -165,6 +165,20 @@ class GateTest(unittest.TestCase):
         self.assertEqual([("duplicate-test", "tests/test_b.py:4", "test_repeat repeats tests/test_a.py:4")], sweep.gate_rows(root, ["tests/test_b.py"]))
         self.assertEqual([], sweep.gate_rows(root, ["tests/test_a.py"]))
 
+    def test_duplicate_test_passes_when_the_first_copy_line_number_moves(self):
+        body = "        first = make()\n        second = first.run()\n"
+        body += "        self.assertEqual(second, 3)\n"
+        a_py = "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n"
+        b_py = "import unittest\n\nclass T(unittest.TestCase):\n"
+        b_py += "    def test_repeat(self):\n"
+        root = git_repo({"tests/test_a.py": a_py + body, "tests/test_b.py": b_py + body})
+        commit(root)
+        a_py_new = "import unittest\n\n# Comment above\n"
+        a_py_new += "class T(unittest.TestCase):\n    def test_x(self):\n"
+        (root / "tests/test_a.py").write_text(a_py_new + body)
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        self.assertEqual([], sweep.gate_rows(root, ["tests/test_b.py"]))
+
     def test_an_accepted_row_drops_its_finding(self):
         root = git_repo({"a.py": "def dead():\n    pass\n", "docs/AUDIT-ACCEPTED.md": "Accepted: unused-def a.py:1 - hook entry point named in settings.json\n"})
         self.assertEqual([], sweep.gate_rows(root, ["a.py"]))
