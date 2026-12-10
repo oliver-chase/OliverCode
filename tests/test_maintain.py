@@ -1571,6 +1571,10 @@ class TestHealthStep(Base):
         for name in ("_sysctl_text", "_top_text", "_names_text", "_ps_text", "_pmset_text"):  # health reads no live process, memory or sleep figure
             started(self, mock.patch.object(health_machine, name, lambda: ""))
         started(self, mock.patch.object(health_machine.launchd, "loaded", lambda label: True))  # no launchctl: every job counts as loaded
+        # live readings of /tmp and each origin, which no assertion here reads
+        names = ("_check_temp_folder", "_check_remotes_resolve")
+        stubs = {n: mock.Mock(return_value=(0, 0, 0)) for n in names}
+        started(self, mock.patch.multiple(cmd_health, **stubs))
 
     def test_maintain_runs_health_and_reports_a_misplaced_checkout_once(self):
         finding = mock.Mock(kind="checkout", path="/x/repo", fix="Move it")
