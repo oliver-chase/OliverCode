@@ -138,6 +138,11 @@ class TestCommitMsg(CommitMsgCase):
         done = self.commit("Add a feature\n#53 is the story")  # -m keeps a line that opens with #
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("#53", git(self.repo, "log", "-1", "--format=%B").stdout)
+        # A match near the top of more than 64 KB of subjects still counts under pipefail.
+        for subject in ("x" * 100_000, "newest"):
+            git(self.repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", subject)
+        code, out = self.verdict("fixup! newest")
+        self.assertEqual(0, code, out)
         git(self.repo, "checkout", "-q", "--orphan", "fresh")
         self.assertEqual(0, self.commit("first").returncode)
 

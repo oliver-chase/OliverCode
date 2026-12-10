@@ -33,7 +33,9 @@ fi
 # Every blocking finding is printed and counted, and the hook refuses once at the end, so one run lists all of them. A voice finding is a
 # warning and never counts. `olivercode commit-check` sets OLIVERCODE_COMMIT_CHECK to run these checks on a draft: it changes nothing and queues nothing.
 BLOCK_COUNT=0
-block() { BLOCK_COUNT=$((BLOCK_COUNT + 1)); }
+block() {
+  BLOCK_COUNT=$((BLOCK_COUNT + 1))
+}
 # REPO-NAME-1. The framework's own commits never name the owner's other repos. The names come from the local
 # registry through scripts/lib/repo_name_guard.py, which only the framework's checkout holds, so every other repo skips this check.
 GUARD_TOP="$(git rev-parse --show-toplevel 2>/dev/null || true)"
@@ -87,7 +89,12 @@ names_a_commit() {
     esac
   done
   # A fixup, squash or amend subject names its target by subject. A revert names its commit by hash, as git writes it.
-  case "$SUBJECT" in "Revert "*) ;; *) git log --format=%s 2>/dev/null | grep -qxF -- "$target" && return 0 ;; esac
+  # The match is captured: grep -q, or GNU grep writing to /dev/null, exits at the first match,
+  # and pipefail then reports git log's SIGPIPE.
+  case "$SUBJECT" in
+    "Revert "*) ;;
+    *) [ -n "$(git log --format=%s 2>/dev/null | grep -xF -- "$target")" ] && return 0 ;;
+  esac
   sha="$(printf '%s\n' "$MESSAGE" | sed -n 's/^This reverts commit \([0-9a-f]\{7,40\}\).*/\1/p' | head -1)"
   [ -n "$sha" ] && git cat-file -e "$sha^{commit}" 2>/dev/null
 }
