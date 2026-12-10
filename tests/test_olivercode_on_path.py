@@ -19,7 +19,8 @@ class PathCase(unittest.TestCase):
     def setUp(self):
         self.home = temp_dir(self, "oc-path-home-", resolve=True)
         self.enterContext(mock.patch.object(Path, "home", staticmethod(lambda: self.home)))
-        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": BASE_PATH}))
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": BASE_PATH,
+                                                       "SHELL": "/bin/zsh"}))
         self.enterContext(mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)))  # REPO_ROOT keeps its own core.hooksPath
         self.link = self.home / ".local" / "bin" / "olivercode"
 
@@ -45,6 +46,8 @@ class TestInstall(PathCase):
         self.assertIn("[ALREADY] ~/.local/bin/olivercode", self.install()[1])
 
     def test_every_new_zsh_and_bash_shell_finds_it(self):
+        for name in (".bashrc", ".bash_profile"):  # bash's own files get the block when they exist
+            (self.home / name).write_text("")
         self.install()
         want = str(self.link)
         for shell, flags in (("zsh", ()), ("zsh", ("-l",)), ("bash", ("-l",)), ("bash", ("-i",))):
@@ -56,10 +59,15 @@ class TestInstall(PathCase):
         self.install()
         self.assertFalse(any(f.exists() for f in launcher.profile_files()))
 
+    def test_a_zsh_only_home_gains_no_bash_file(self):
+        out = self.install()[1]
+        self.assertIn("(.zshenv, created)", out)
+        self.assertEqual([True, False, False], [f.exists() for f in launcher.profile_files()])
+
     def test_a_rerun_does_not_repeat_the_profile_block(self):
         self.install()
         self.install()
-        for f in launcher.profile_files():
+        for f in filter(Path.exists, launcher.profile_files()):
             self.assertEqual(1, f.read_text().count(launcher.BLOCK_START), f)
 
     def test_a_moved_checkout_replaces_the_stale_link(self):
@@ -154,13 +162,17 @@ class TestHealth(PathCase):
     def test_a_line_that_does_not_add_the_folder_fails(self):
         self.install()
         for f in launcher.profile_files():
-            f.unlink()
+            f.unlink(missing_ok=True)
         for line in ("", '# export PATH="$HOME/.local/bin:$PATH"', 'export MANPATH="$HOME/.local/bin:$MANPATH"',
-                     'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin", launcher.BLOCK):
+                     'export PATH="$HOME/.local/bin-old:$PATH"', "ls ~/.local/bin"):
             with self.subTest(line=line):
                 (self.home / ".zshenv").write_text(line + "\n")
                 out = self.lines(self.health())[0]
                 self.assertTrue(out.lstrip().startswith("[FAIL]") and "not on the PATH" in out and "olivercode install" in out, out)
+        (self.home / ".zshenv").write_text(launcher.BLOCK)
+        self.assertTrue(self.lines(self.health())[0].lstrip().startswith("[OK]"))  # zsh login
+        os.environ["SHELL"] = "/bin/bash"  # a bash login shell does not read the zsh file's block
+        self.assertIn("not on the PATH", self.lines(self.health())[0])
 
     def test_a_path_on_another_checkout_than_the_link_fails(self):
         main, staging = self.home / "main", self.home / "staging"

@@ -36,9 +36,15 @@ def field_key(name: str) -> str:
     return words[0].lower() + "".join(w.title() for w in words[1:])
 
 
+GH_SECONDS = 120  # a stalled gh call fails here, so backlog-setup never hangs
+
+
 def default_runner(args, stdin=None):
     try:
-        p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
+        p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True,
+                           timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        return 124, "", f"gh did not answer within {GH_SECONDS} seconds: gh {' '.join(args[:2])}"
     except OSError:
         return 127, "", "gh is not installed. Install it from https://cli.github.com"
     return p.returncode, p.stdout, p.stderr

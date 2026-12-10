@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 # The oldest Python the code runs on. The tests use unittest's enterContext (3.11), and the
@@ -127,8 +128,14 @@ def first_sentence(desc: str) -> str:
 def print_usage() -> None:
     print("OliverCode Terminal Launcher\n")
     print("Commands:")
-    for cmd, desc in COMMANDS:
-        print(f"  {cmd:<32} {first_sentence(desc)}")
+    for cmd, desc in COMMANDS:  # one short line each; `olivercode guide NAME` has the rest
+        summary = first_sentence(desc)
+        if len(summary) > 64:
+            summary = summary[:63].rsplit(" ", 1)[0] + "…"
+        if len(cmd) > 32:
+            lines = textwrap.wrap(cmd, 98, initial_indent="  ", subsequent_indent="      ")
+            print("\n".join(lines))
+        print(f"  {'' if len(cmd) > 32 else cmd:<32} {summary}")
     print("\nNew here? Run: olivercode guide")
 
 

@@ -72,6 +72,12 @@ def _points_at_olivercode(path: Path) -> bool:
     return path.is_symlink() and os.readlink(path).endswith("/scripts/olivercode")
 
 
+def _needs() -> tuple[bool, bool]:
+    """(bash, zsh): the shells that need the PATH block, the login shell's own or both."""
+    shell = Path(os.environ.get("SHELL", "")).name
+    return shell != "zsh", shell != "bash"
+
+
 def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
     """Link ~/.local/bin/olivercode to this checkout and add the PATH block where ~/.local/bin is not on the PATH.
     Returns the status lines to print. A link to another checkout, or a dead one, is replaced, so a moved checkout
@@ -94,17 +100,17 @@ def install_launcher(oc_root: Path, backups: list[str]) -> list[str]:
         out.append(f"  [{status.upper()}] ~/.local/bin/olivercode")
     if _local_bin_on_path():
         return out
-    wrote = []
-    for f in profile_files():
-        if _has_block(f):
+    wrote, needs = [], _needs()
+    for f in profile_files():  # a missing file is made only for the login shell, or any unknown one
+        if _has_block(f) or not (f.exists() or needs[f.name == ".zshenv"]):
             continue
         old = _read(f)
         if old is None and f.exists():
             out.append(f"  [SKIPPED] {f.name}: cannot read it, so the PATH block is not added")
             continue
+        wrote.append(f.name if f.exists() else f"{f.name}, created")
         old = old or ""
         f.write_text(old + ("" if not old or old.endswith("\n") else "\n") + BLOCK, encoding="utf-8")
-        wrote.append(f.name)
     out.append(f"  [{'ADDED' if wrote else 'ALREADY'}] ~/.local/bin on the PATH in new shells" + (f" ({', '.join(wrote)})" if wrote else ""))
     return out
 
@@ -139,6 +145,8 @@ def launcher_problem(oc_root: Path) -> str | None:
     if not _local_bin_on_path():
         zsh, *bash = profile_files()
         startup = [zsh, *(Path.home() / n for n in (".zprofile", ".zshrc", ".zlogin")), *bash]
-        if not (any(map(_has_own_line, startup)) or (_has_block(zsh) and any(map(_has_block, bash)))):
+        need_bash, need_zsh = _needs()
+        blocks = (not need_zsh or _has_block(zsh)) and (not need_bash or any(map(_has_block, bash)))
+        if not (any(map(_has_own_line, startup)) or blocks):
             return f"{path.parent} is not on the PATH of a new shell, so `olivercode` is not found. {FIX.capitalize()}"
     return None

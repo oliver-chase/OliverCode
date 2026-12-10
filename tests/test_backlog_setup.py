@@ -483,6 +483,13 @@ class TestDefaultRunner(unittest.TestCase):
         with mock.patch.object(board_api.subprocess, "run", side_effect=FileNotFoundError(2, "No such file or directory", "gh")):
             self.assertEqual((127, "", "gh is not installed. Install it from https://cli.github.com"), board_api.default_runner(["api"]))
 
+    def test_a_stalled_gh_returns_one_line_after_its_limit(self):
+        stalled = board_api.subprocess.TimeoutExpired("gh", board_api.GH_SECONDS)
+        with mock.patch.object(board_api.subprocess, "run", side_effect=stalled) as run:
+            code, _, err = board_api.default_runner(["api", "user"])
+        self.assertEqual((124, board_api.GH_SECONDS), (code, run.call_args.kwargs["timeout"]))
+        self.assertIn("within 120 seconds: gh api user", err)
+
 
 class TestNextSteps(SetupCase):
     def test_apply_names_each_written_file_that_is_not_committed_and_not_one_that_is(self):
