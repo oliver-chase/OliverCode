@@ -14,8 +14,8 @@ Written by each whole-repo audit from the readers' folder rows (`skills/audit/re
 | core/templates/deploy | The production deploy workflow template that an owner copies | tests/test_repo_hooks_path.py |
 | core/templates/project | The files bootstrap writes into every adopted repo | tests/test_bootstrap_output.py, tests/test_launcher_sync_hooks.py |
 | core/templates/project/.secrets | The note that keeps an adopted repo's secrets folder in place and ignored | tests/test_bootstrap_output.py |
-| core/templates/project/docs | The structure contract page that adopted repos get | none |
-| core/templates/project/scripts | The validation script and docs check that adopted repos get | tests/test_docs_accuracy.py, tests/test_bootstrap_output.py, tests/test_repo_hooks_path.py |
+| core/templates/project/docs | The structure contract page that adopted repos get | tests/test_owner_identifiers.py, tests/test_bootstrap_output.py |
+| core/templates/project/scripts | The validation script and docs check that adopted repos get | tests/test_docs_accuracy.py, tests/test_bootstrap_output.py, tests/test_repo_hooks_path.py, tests/test_structure_contract.py |
 | docs | The owner and agent documents: rules, gates, setup, contract, limits, release notes and the backlog config | tests/test_docs_accuracy.py, tests/test_limits.py |
 | scripts | The olivercode launcher, the hook builder, run-tests.sh and validate.sh | tests/test_launcher_commands.py, tests/test_build_hooks.py, tests/test_validate_checks.py, tests/test_run_tests_snapshot.py |
 | scripts/hooks | The Claude Code hooks that guard each tool call, commits, gh calls and early stops, and pass hand-backs to the owner | tests/test_pretool_guard.py, tests/test_early_stop_guard.py, tests/test_commit_guard.py, tests/test_session_check.py, tests/test_watch_guard.py, tests/test_archived.py |

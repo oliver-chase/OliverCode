@@ -10,6 +10,8 @@ The gates guard against honest mistakes and careless agents. A commit that rewri
 
 - With no argument it runs the pre-commit gates, reference integrity (`scripts/lib/reference_check.py`), the docs check, the size warning (`olivercode limits check`, which never fails the run), the bloat and code quality checks, and the tests
 - `--tree` is the same as no argument, because the pre-commit gates always scan every tracked file; any other unknown option exits 2 and records nothing
+- `--gate NAME` runs one gate alone, where `NAME` is one of the commit gates listed below
+- `--check-repo <dir>` runs the bloat and code quality checks on another checkout
 - `bash scripts/run-tests.sh` runs the test suite from a clean clone of HEAD under a temporary HOME
 
 ### Throughput and the one entry point
@@ -218,7 +220,7 @@ The engine-only check, `scripts/lib/engine_only.py`, keeps an OliverCode clone f
 
 ## Rename check
 
-A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly" or "renamed from", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
+A rename story carries a line `Renames: OLD -> NEW` in its body. `complete_story.py` refuses to close it while OLD still appears in a tracked line of scripts, docs, tests, launchd plists, and it lists each file and line. A line that says "alias", "formerly", "renamed from", "was renamed" or "previously named", and any history file, are skipped. The check lives in `scripts/lib/rename_check.py`.
 
 
 ## Before a release
