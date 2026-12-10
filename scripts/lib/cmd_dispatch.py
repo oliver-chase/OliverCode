@@ -204,28 +204,38 @@ def is_engine(repo) -> bool:
 ENGINE_REFUSAL = "Refused: this is the OliverCode engine repository. Engine changes are the owner's and land on staging."
 
 
-def _local_claim(slug: str, n: int, now: float, write: str = "", clear: bool = False, owed: bool = False) -> str:
-    """A claim kept in ~/.olivercode while GitHub holds the comment back: 'held by NAME' for one under CLAIM_HOURS old, else ''.
-    `write` records a claim for that agent and `clear` drops it. `owed` with `write` keeps the claim's agent and time and marks that its
-    release comment is still to be posted (#1603)."""
-    path = gh_budget.home() / "dispatch-claims.json"  # the file read_claims reads
+def read_claim(slug: str, n: int, now: float) -> str:
+    """'held by NAME' for a claim under CLAIM_HOURS old, else ''."""
+    path = gh_budget.home() / "dispatch-claims.json"
     key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
-    with failure_log.locked(path):  # read, change and write are one step, so two claimers never overwrite each other
+    with failure_log.locked(path):
         claims = gh_budget.read_claims()
-        if clear:
-            claims.pop(key, None)
-            failure_log.write_private(path, json.dumps(claims))
-            return ""
-        if write:
-            mine = claims.get(key)
-            claims = {k: v for k, v in claims.items() if now - float(v.get("at", 0)) < limit}
-            claims[key] = {"agent": write, "at": now}
-            if owed:
-                claims[key] = {**(mine or claims[key]), "release": True}
-            failure_log.write_private(path, json.dumps(claims))
-            return ""
     mine = claims.get(key) or {}
     return f"held by {mine.get('agent')}" if mine and now - float(mine.get("at", 0)) < limit else ""
+
+
+def write_claim(slug: str, n: int, now: float, agent: str, owed: bool = False) -> None:
+    """Record a claim for that agent. `owed` marks that release comment is still pending."""
+    path = gh_budget.home() / "dispatch-claims.json"
+    key, limit = f"{slug}#{n}", log_action.CLAIM_HOURS * 3600
+    with failure_log.locked(path):
+        claims = gh_budget.read_claims()
+        mine = claims.get(key)
+        claims = {k: v for k, v in claims.items() if now - float(v.get("at", 0)) < limit}
+        claims[key] = {"agent": agent, "at": now}
+        if owed:
+            claims[key] = {**(mine or claims[key]), "release": True}
+        failure_log.write_private(path, json.dumps(claims))
+
+
+def clear_claim(slug: str, n: int) -> None:
+    """Drop a local claim."""
+    path = gh_budget.home() / "dispatch-claims.json"
+    key = f"{slug}#{n}"
+    with failure_log.locked(path):
+        claims = gh_budget.read_claims()
+        claims.pop(key, None)
+        failure_log.write_private(path, json.dumps(claims))
 
 
 def live_claim(slug: str, n: int, story: dict, now: float) -> str:
@@ -234,7 +244,7 @@ def live_claim(slug: str, n: int, story: dict, now: float) -> str:
     lines = "\n".join(json.dumps({"body": c.get("body", ""), "author_association": c.get("author_association")}) for c in story.get("comments") or [])
     reply = subprocess.CompletedProcess([], 0, lines, "")
     status = log_action.claim_status("", 0, lambda _args: reply, datetime.datetime.fromtimestamp(now, datetime.timezone.utc))
-    return ("" if status == "free" else status) or _local_claim(slug, n, now)
+    return ("" if status == "free" else status) or read_claim(slug, n, now)
 
 
 def own_comments(runner, slug: str, n: int) -> tuple[list[dict], str]:

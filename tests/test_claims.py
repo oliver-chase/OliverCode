@@ -45,7 +45,8 @@ class SharedState(StateCase):
         self.assertEqual(sorted(ids), list(range(1, 9)))
 
     def test_two_local_claims_both_stay(self):
-        together(*[lambda i=i: cmd_dispatch._local_claim("o/r", i, 1000.0, write=f"agent-{i}") for i in range(8)])
+        together(*[lambda i=i: cmd_dispatch.write_claim("o/r", i, 1000.0, f"agent-{i}")
+                   for i in range(8)])
         claims = json.loads((self.home / "dispatch-claims.json").read_text())
         self.assertEqual(8, len(claims))
 
@@ -83,7 +84,7 @@ class QueueAndTimings(StateCase):
             io.refresh_claims(now=1000.0 + 3600)
             self.assertEqual(1, len(posted))
             self.assertEqual(1000.0 + 3600, io.claimed_at[5])
-        self.assertIn("agent-x", cmd_dispatch._local_claim("o/r", 5, 1000.0 + 3700))
+        self.assertIn("agent-x", cmd_dispatch.read_claim("o/r", 5, 1000.0 + 3700))
 
 
 class ClaimAuthors(StateCase):

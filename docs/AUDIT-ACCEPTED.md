@@ -29,6 +29,10 @@ Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_
 Accepted: one-caller scripts/lib/intake.py - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 Accepted: one-caller scripts/lib/intake.py - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 
+## Claim management split (#2674)
+
+Accepted: one-caller scripts/lib/cmd_dispatch.py - clear_claim, read_claim and write_claim are three named steps of claim management; split from _local_claim to separate concerns and fix F43
+
 ## Renamed session_reap to process_table (#2661)
 
 These one-caller functions are helper steps kept separate to keep track_agents and _helpers_running readable, and to keep track_agents under the 40-line function limit.

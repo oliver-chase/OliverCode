@@ -929,7 +929,7 @@ class OwnRepoOnly(unittest.TestCase):
         (self.repo / "docs").mkdir()
         (self.repo / "docs" / "backlog-config.json").write_text(json.dumps({"repoOwner": "o", "repoName": "r", "projectId": "PVT_x"}))
         scratch_repo(self.repo, branch="main")
-        cmd_drain.cmd_dispatch._local_claim("o/r", 9, time.time(), write="drain")  # a claim a stopped run left
+        cmd_drain.cmd_dispatch.write_claim("o/r", 9, time.time(), "drain")
         self.sent = []
 
     def runner(self, reply):
@@ -955,7 +955,7 @@ class OwnRepoOnly(unittest.TestCase):
             self.assertIn("Refused: no run starts for ", out)
             self.assertIn(said, out)
         self.assertEqual([], [a for a in self.sent if any(x.startswith("body=") for x in a)])
-        self.assertEqual("held by drain", cmd_drain.cmd_dispatch._local_claim("o/r", 9, time.time()))
+        self.assertEqual("held by drain", cmd_drain.cmd_dispatch.read_claim("o/r", 9, time.time()))
 
     def test_a_folder_with_no_origin_starts_nothing(self):
         self.refused("has no origin")
@@ -1032,20 +1032,20 @@ class StoppedRun(Patched):
     def test_a_new_run_releases_the_local_claims_no_live_run_holds_and_leaves_other_repos_alone(self):
         """#1076: a claim a stopped run left behind is released when the next run takes the lock, so the story is eligible in its normal order."""
         now = time.time()
-        cmd_drain.cmd_dispatch._local_claim("o/r", 7, now, write="drain")
-        cmd_drain.cmd_dispatch._local_claim("o/s", 8, now, write="drain")
-        cmd_drain.cmd_dispatch._local_claim("o/r", 9, now, write="drain")
+        cmd_drain.cmd_dispatch.write_claim("o/r", 7, now, "drain")
+        cmd_drain.cmd_dispatch.write_claim("o/s", 8, now, "drain")
+        cmd_drain.cmd_dispatch.write_claim("o/r", 9, now, "drain")
         io = FakeIo([])
         out = []
         self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=out.append))
         self.assertEqual([7, 9], io.released)
         self.assertIn("Released the claims no run holds: #7, #9", out[-1])
-        self.assertEqual("held by drain", cmd_drain.cmd_dispatch._local_claim("o/s", 8, now))
+        self.assertEqual("held by drain", cmd_drain.cmd_dispatch.read_claim("o/s", 8, now))
 
     def test_a_new_run_leaves_a_chat_sessions_claim_which_counts_as_free_once_stale(self):
         """#1536: only a runner's claim is released, so a story a chat session is building is skipped as claimed until its claim ages out."""
         now = time.time()
-        cmd_drain.cmd_dispatch._local_claim("o/r", 7, now, write="238bb789-a732-4d0d-871f-97cec369e8a4")
+        cmd_drain.cmd_dispatch.write_claim("o/r", 7, now, "238bb789-a732-4d0d-871f-97cec369e8a4")
         io = FakeIo([])
         self.assertTrue(cmd_drain.take_run(io, "o/r", "drain r", say=lambda t: None))
         self.assertEqual([], io.released)

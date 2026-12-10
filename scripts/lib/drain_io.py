@@ -853,7 +853,7 @@ class Io:
             with self.claim_lock:
                 if n not in self.claimed_at:  # released since the list was taken
                     continue
-                cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
+                cmd_dispatch.write_claim(self.slug, n, now, self.agent)
             if now - posted < log_action.CLAIM_HOURS * 900 or gh_budget.refusal("rest") or gh_budget.reserve_write(lane="drain"):
                 continue
             log_action.post_comment(self.slug, n, self.claim_body(now), self.api)
@@ -873,7 +873,10 @@ class Io:
             except RuntimeError as exc:
                 why = str(exc)
         with self.claim_lock:
-            cmd_dispatch._local_claim(self.slug, n, time.time(), write=self.agent if why else "", clear=not why, owed=bool(why))
+            if why:
+                cmd_dispatch.write_claim(self.slug, n, time.time(), self.agent, owed=True)
+            else:
+                cmd_dispatch.clear_claim(self.slug, n)
         if why:
             print(f"#{n} keeps its claim until a later run posts Claim released: {' '.join(why.split())}", flush=True)
         return not why
@@ -882,7 +885,7 @@ class Io:
         """Write the claim, locally and as a comment, before the builder starts. While REST is held or the drain is at its write share, no comment is posted and the card's move to In Progress is queued."""
         now = time.time()
         with self.claim_lock:
-            cmd_dispatch._local_claim(self.slug, n, now, write=self.agent)
+            cmd_dispatch.write_claim(self.slug, n, now, self.agent)
             self.claimed_at[n] = self.claim_start[n] = now
         if size:
             agent_loop.STORY_SIZE[f"story-{n}"] = size
