@@ -139,10 +139,8 @@ class Voice(unittest.TestCase):
             self.assertIn("docs/A.md:4", out)
             self.assertNotIn("docs/A.md:8", out)
             self.assertNotIn("docs/A.md:5", out)
-            self.assertIn("docs/T.py:1: contrast framing", out)  # a test name with _instead_of_
-            self.assertIn("docs/T.py:2: contrast framing", out)  # a Python comment line
-            self.assertNotIn("docs/T.py:3", out)
-            self.assertNotIn("docs/T.py:4", out)  # a Python comment is not read as a Title Case heading
+            # a test name with _instead_of_ and a Python comment are not reader text
+            self.assertNotIn("docs/T.py", out)
 
     def test_a_quoted_phrase_list_is_not_contrast_framing(self):
         # (text, lines flagged, lines not flagged): a quoted list is skipped; ", not a ...", "not X but Y" without a comma

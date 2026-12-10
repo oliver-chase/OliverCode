@@ -74,7 +74,7 @@ Every claim is checked against the code, and the code wins.
 
 ## 7. Voice
 
-`VOICE.md` is the only writing standard. Read it first, then check every text a person reads.
+`VOICE.md` is the only writing standard. Read it first, then check every text a person reads. A comment or test name is never filed as a finding on its own. Any comment, docstring, document or message a builder or audit writes or rewrites follows VOICE.md.
 
 - Run `python3 $OC/skills/audit/scripts/fleet_check.py <target>` for the mechanical kinds with their file and line, and read the text for the rest
 - Count violations by kind: contrast framing, fragments, filler openings, process history in reader text, curly quotes, Title Case headings, trailing periods on bullets
