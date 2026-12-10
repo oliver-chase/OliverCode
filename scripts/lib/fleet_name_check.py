@@ -28,9 +28,13 @@ def _sources(root: Path) -> tuple[Path, dict]:
     if main is None:
         return placement.config().root, private_repos()
     file = main / LOCAL_FILE.name
-    local = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
-    repo_root = Path(local["repoRoot"]).expanduser() if local.get("repoRoot") else main.parent
-    return repo_root, local.get("privateRepos", {})
+    try:
+        local = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+        repo_root = Path(local["repoRoot"]).expanduser() if local.get("repoRoot") else main.parent
+        return repo_root, local.get("privateRepos", {})
+    except (OSError, ValueError, TypeError, AttributeError):  # AttributeError: not a JSON object
+        raise SystemExit(f"fleet_name_check: {file} is unreadable or its repoRoot is not a path: "
+                         "fix or delete it") from None
 
 
 def fleet_names(root: Path = OC_ROOT) -> list[str]:

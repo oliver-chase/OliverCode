@@ -2,7 +2,7 @@
 """The bloat check and the code quality check of validate.sh, each one pass over one `git ls-files` listing (#757).
 
     repo_checks.py bloat DIR      # archive-style directories, files that mark themselves historical, a docs-to-code ratio warning
-    repo_checks.py quality DIR    # TypeScript files over 400 lines, Python syntax errors, scripts/lib modules no test mentions
+    repo_checks.py quality DIR    # long TypeScript files, Python errors, unimported lib modules
     repo_checks.py style DIR      # the pre-commit gate: added lines past docs/LIMITS.json
     repo_checks.py legacy DIR     # code that still serves a replaced version, with the #story that replaced it (#1949); run by hand, not a gate
 
@@ -105,8 +105,11 @@ def _syntax_error(path: Path) -> bool:
 
 def quality(dir_: str) -> int:
     print("=== validate: checking code quality ===")
+    files = tracked(dir_, "*.ts", "*.tsx", "*.py")
+    if files is None:
+        print(f"  [SKIP] {dir_} is not a git repository")
+        return 0
     issues = 0
-    files = tracked(dir_, "*.ts", "*.tsx", "*.py") or []
     for rel in files:
         if not rel.endswith((".ts", ".tsx")) or re.search(r"\.test\.", rel):
             continue
@@ -124,12 +127,22 @@ def quality(dir_: str) -> int:
         issues += 1
     lib, tests = Path(dir_) / "scripts" / "lib", Path(dir_) / "tests"
     if lib.is_dir() and tests.is_dir():
-        corpus = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(tests.glob("*.py")))
+        imported: set[str] = set()  # module names a test imports, as lib.X, from lib or load_script
+        for test in sorted(tests.glob("*.py")):
+            if _syntax_error(test):
+                continue  # the syntax check above names it
+            for node in ast.walk(ast.parse(test.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imported.update(a.name.rsplit(".", 1)[-1] for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    last = node.module.rsplit(".", 1)[-1]
+                    imported.update([a.name for a in node.names] if last == "lib" else [last])
+                elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "load_script":
+                    imported.update(Path(a.value).stem for a in node.args[:1]
+                                    if isinstance(a, ast.Constant))
         for module in sorted(lib.glob("*.py")):
-            if module.stem == "__init__":
-                continue
-            if not re.search(rf"lib[./]{re.escape(module.stem)}\b|import [^\n]*\b{re.escape(module.stem)}\b|\b{re.escape(module.stem)}\.py\b", corpus):
-                print(f"  [FAIL] no test file mentions scripts/lib/{module.stem}.py")
+            if module.stem != "__init__" and module.stem not in imported:
+                print(f"  [FAIL] no test file imports scripts/lib/{module.stem}.py")
                 issues += 1
     if issues:
         print(f"=== validate: code quality FAILED ({issues} issue(s)) ===")
@@ -143,6 +156,9 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 BRACED_FUNCTION = re.compile(
     r"^(\s*)(?:(?:export\s+)?(?:async\s+)?function\s+(\w+)|(\w+)\s*\(\)\s*\{)")
 COMMENT_MARK = {".sh": re.compile(r"(?:^|\s)#(?!!).*"), ".ts": re.compile(r"//.*|^\s*(?:/\*|\*).*")}
+# shortcut: no escaped quotes or multi-line strings; upgrade if a style row misses a real
+# comment because of one
+QUOTED_SPAN = re.compile(r"'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`")
 
 
 def _added_lines(root: str) -> dict[str, set[int]]:
@@ -202,8 +218,9 @@ def _braced_spans(text: str, rel: str) -> tuple[list[tuple[int, str]], list[tupl
     lines, comments, functions = text.splitlines(), [], []
     marker = COMMENT_MARK[".sh" if rel.endswith(".sh") else ".ts"]
     for n, line in enumerate(lines, 1):
-        if found := marker.search(line):
-            comments.append((n, found.group()))
+        unquoted = QUOTED_SPAN.sub(lambda m: "_" * len(m.group()), line)  # a space would open a #
+        if found := marker.search(unquoted):
+            comments.append((n, line[found.start():found.end()]))
         if head := BRACED_FUNCTION.match(line):
             close = f"{head.group(1)}}}"
             end = next((m for m in range(n + 1, len(lines) + 1) if lines[m - 1] == close), n)

@@ -1,6 +1,6 @@
 {
   "_comment": "limit is the tracked-line ceiling outside tests, read by `olivercode limits check`. A landed story moves it (scripts/lib/limits.py): up by the net lines its `Adds: about N lines` line allowed, else to the measured size, and a story without that line may not add lines. stateEntries and stateBytes cap the OliverCode home (#997): `olivercode health` fails over either (bytes outside backups). stateLogBytes is the size `maintain --fix` cuts each log to. commentShare through docBytes are the lean code baseline the owner set on 9 Dec, read by `cut_measure.py --style` (#2595): commentShare and testShare are fractions, lineWidth/fileLines are line counts and docBytes is a markdown file's byte ceiling. functionLines is a review line: the style gate notes a function past it and blocks past twice that, unless a `Long function:` story line, then recorded in longFunctions, gives it room. Edit any other number by hand to accept growth (scripts/lib/limits.py, scripts/lib/health_checks.py, scripts/lib/cmd_dispatch.py, skills/audit/scripts/cut_measure.py).",
-  "limit": 38573,
+  "limit": 38597,
   "stateEntries": 80,
   "stateBytes": 52428800,
   "stateLogBytes": 262144,

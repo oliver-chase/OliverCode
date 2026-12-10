@@ -86,6 +86,16 @@ class WorktreeTests(unittest.TestCase):
         (main.parent / "widget-app" / ".git").mkdir(parents=True)
         self.assertEqual(run_in(tree, NAMES_CODE), ["widget-app"])  # a checkout beside the main checkout is named
 
+    def test_a_bad_local_file_in_the_main_checkout_fails_with_one_line_naming_it(self):
+        main, tree = make_worktree(self, config=False)
+        for text in ("{", '{"repoRoot": 5}', "[]"):
+            with self.subTest(text=text):
+                (main / "olivercode.local.json").write_text(text, encoding="utf-8")
+                with self.assertRaises(AssertionError) as failed:
+                    run_in(tree, NAMES_CODE)
+                self.assertIn("olivercode.local.json is unreadable", str(failed.exception))
+                self.assertNotIn("Traceback", str(failed.exception))
+
 
 class FleetNameCheckTests(unittest.TestCase):
     # (checkouts, files, the files that name a fleet repo)

@@ -10,6 +10,9 @@ from pathlib import Path
 
 from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir  # noqa: E402
 
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import cmd_commit_check  # noqa: E402
+
 HOOK = REPO_ROOT / "core" / "templates" / "project" / "commit-msg"
 CLI = REPO_ROOT / "scripts" / "olivercode"
 FIRST = "first commit with no reference"
@@ -179,6 +182,7 @@ class TestCommitMsg(CommitMsgCase):
 
     def test_commit_check_runs_the_hook_on_a_draft_commits_nothing_and_logs_no_refusal(self):
         """`olivercode commit-check FILE_OR_TEXT` (scripts/lib/cmd_commit_check.py); the table above owns each finding."""
+        self.assertEqual(1, cmd_commit_check.command_commit_check([]), "no draft is a usage error")
         log = self.repo / "failures.log"
         env = {**os.environ, "OLIVERCODE_FAILURE_LOG": str(log)}
         check = lambda draft: subprocess.run([sys.executable, str(CLI), "commit-check", draft], cwd=self.repo,  # noqa: E731

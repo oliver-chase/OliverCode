@@ -216,6 +216,10 @@ class TestPublicHook(GateHarness):
             ({"a.py": over}, "a.py:1 function long is 82 lines (functionLines 40 in "
                              "docs/LIMITS.json, over the 80-line cap)"),
             ({"a.py": old}, ""),
+            # a # or // inside a quoted string is no comment
+            ({"a.sh": 'echo "see #123 in log"\n'}, None),
+            ({"a.sh": 'echo "a"#123\n'}, None),
+            ({"a.ts": "const a = 'https://x.com/#45';\n"}, None),
         ]
         for files, words in rows:
             with self.subTest(words=words):
@@ -226,7 +230,9 @@ class TestPublicHook(GateHarness):
                 (home / ".claude" / "CLAUDE.md").symlink_to(REPO_ROOT / "CLAUDE.md")
                 for rel, text in files.items():
                     self.stage(rel, text)
-                if not words:
+                if words is None:
+                    self.assertAllowed(HOME=str(home))
+                elif not words:
                     git(self.tmp, "commit", "-q", "--no-verify", "-m", "past")
                     self.stage("a.py", old + "z = 1\n")
                     self.assertAllowed(HOME=str(home))

@@ -168,7 +168,7 @@ The rule is a pattern check with these limits:
 | `paths.allow` | Globs. An edit outside them is denied | `["**"]` |
 | `paths.deny` | Globs. An edit or a Bash write to one is denied | `.git/**`, `.env`, `.env.*`, `.secrets/**`, `.githooks/**`, `.olivercode/**` |
 | `triggers.deleteFiles` | The policy asks first before `rm` of a folder or of more files than this number | `10` |
-| `triggers.push` | The policy asks first before a push to a remote besides `origin` | `true` |
+| `triggers.push` | The policy asks first before a push to a remote besides `origin`, or any `--force-with-lease` push | `true` |
 
 The policy denies these with no key:
 

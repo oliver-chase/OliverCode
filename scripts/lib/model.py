@@ -20,7 +20,8 @@ from lib.local_config import claude_dir
 TIMEOUT = 900
 ALLOWED_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
 EMPTY_MCP = '{"mcpServers":{}}'  # with --strict-mcp-config, no connector loads into a headless run (#878)
-PROJECT_ENV = "OLIVERCODE_PROJECT_SETTINGS"  # unset or "1" runs each headless call with the project's settings and OliverCode's hooks only (#911, #1016); "0" loads the owner's current setup
+# Any value but "0" runs the call with the project's settings; "0" loads the owner's current setup.
+PROJECT_ENV = "OLIVERCODE_PROJECT_SETTINGS"
 
 
 STDERR_TAIL = 800  # characters of the CLI's stderr a result keeps (#877)

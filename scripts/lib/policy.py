@@ -666,7 +666,10 @@ def evaluate_bash(policy: dict, command: str, repo: str = "", root: Path | None 
                 if hit and hit.kind == "deny":
                     return Decision("deny", hit.rule, hit.reason.replace("denies edits to", "denies writes from Bash to"))
         if name == "git" and sub == "push" and triggers.get("push") and not ask and _other_remote(rest):
-            ask = Decision("ask", "triggers.push", "This push goes to a remote besides origin, so the policy asks first. A push to origin passes, because the pre-push gates validate it. See docs/GATES.md, Pre-push gates.")
+            ask = Decision("ask", "triggers.push",
+                           "This is a push to a remote besides origin or a lease push, so the "
+                           "policy asks first. A plain push to origin passes, because the pre-push "
+                           "gates validate it. See docs/GATES.md, Pre-push gates.")
         limit = triggers.get("deleteFiles")
         if limit and not ask:
             targets = [w for w in rest if not w.startswith("-")]

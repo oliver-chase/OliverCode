@@ -1,9 +1,8 @@
 """Backtick repo-path reference integrity.
 
 The markdown-link half only sees inline `[text](path.md)` links.
-This repo's real cross-references are backtick-quoted repo paths, and there are two
-orders of magnitude more of them. A link checker that only reads markdown link
-syntax cannot see a stale path in a backtick.
+This repo's real cross-references are backtick-quoted repo paths. A link checker
+that only reads markdown link syntax cannot see a stale path in a backtick.
 
 A "reference" here is a backtick-quoted token whose first path segment is a tracked
 top-level directory. A JSON config's string values name paths and skills the same way, so a

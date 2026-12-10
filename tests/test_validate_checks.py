@@ -4,10 +4,11 @@ import subprocess
 import sys
 import unittest
 
-from _support import REPO_ROOT, git, git_env, scratch_repo, temp_dir
+from _support import REPO_ROOT, git, git_env, load_script, scratch_repo, temp_dir
 
 VALIDATE = REPO_ROOT / "scripts" / "validate.sh"
-REPO_CHECKS = REPO_ROOT / "scripts" / "lib" / "repo_checks.py"
+REPO_CHECKS = load_script("scripts/lib/repo_checks.py").__file__
+from lib import quality_checks  # noqa: E402 -- load_script put scripts/ on the path
 
 
 class ScratchCheck(unittest.TestCase):
@@ -43,7 +44,8 @@ class CheckRepo(ScratchCheck):
         plain = temp_dir(self, "olivercode-plain-")
         done = subprocess.run(["bash", str(VALIDATE), "--check-repo", str(plain)], capture_output=True, text=True, env=git_env())
         self.assertEqual(0, done.returncode)
-        self.assertIn("[SKIP]", done.stdout)
+        self.assertEqual(2, done.stdout.count("[SKIP]"))  # code quality skips too, not just bloat
+        self.assertNotIn("code quality passed", done.stdout)
 
     def test_each_failing_file_fails_the_check_and_is_named(self):
         cases = (
@@ -52,7 +54,8 @@ class CheckRepo(ScratchCheck):
             ("broken.py", "def (:\n", "syntax error in"),  # a Python syntax error
             ("scripts/lib/orphan.py", "X = 1\n", "scripts/lib/orphan.py"),  # a lib module a test names only as a bare word (#2388)
             # a hardcoded main, found by lib.quality_checks.hardcoded_main
-            ("scripts/lib/maintain.py", 'gitfiles.run(r, "rev-parse", "origin/main")\n',
+            (quality_checks.CHECKS_ON_THE_INSTALL[0],
+             'gitfiles.run(r, "rev-parse", "origin/main")\n',
              "scripts/lib/maintain.py:1 reads git for main"),
         )
         for rel, text, named in cases:
@@ -74,13 +77,15 @@ class CheckRepo(ScratchCheck):
         self.assertNotIn("edge.ts", done.stdout)
         self.assertNotIn("big.test.ts", done.stdout)
 
-    def test_a_lib_module_a_test_mentions_passes(self):
-        for mention in ("import covered\n", "SOURCE = 'covered.py'\n"):  # an import or the file name (#2388)
+    def test_a_lib_module_a_test_imports_passes_and_a_text_mention_does_not(self):
+        rows = (("import covered\n", 0), ("from lib import covered\n", 0),
+                ("SOURCE = 'covered.py'\n", 1))  # a text mention with no import is not coverage
+        for mention, code in rows:
             with self.subTest(mention=mention):
                 self.repo = scratch_repo(temp_dir(self, "olivercode-check-"))
                 self.add("scripts/lib/covered.py", "X = 1\n")
                 self.add("tests/test_covered.py", mention)
-                self.assertEqual(0, self.run_check().returncode)
+                self.assertEqual(code, self.run_check().returncode)
 
 
 class UnknownOption(unittest.TestCase):

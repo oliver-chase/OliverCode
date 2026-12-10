@@ -78,7 +78,10 @@ class TestEvaluate(unittest.TestCase):
     def test_a_force_push_is_denied_in_every_spelling_and_a_lease_is_not(self):
         for command in ("git push --force origin main", "git push -f origin main", "git push origin main -f", "git push -fu origin main"):
             self.assertEqual("deny", policy.evaluate_bash(policy.DEFAULT, command).kind, command)
-        self.assertEqual("ask", policy.evaluate_bash(policy.DEFAULT, "git push --force-with-lease", self.on_branch("main")).kind)
+        d = policy.evaluate_bash(
+            policy.DEFAULT, "git push --force-with-lease", self.on_branch("main"))
+        self.assertEqual("ask", d.kind)
+        self.assertIn("a lease push", d.reason)
 
     def test_a_push_with_no_verify_is_denied_with_the_reason(self):
         for command in ("git push --no-verify", "git push origin main --no-verify", "git -C /tmp/x push --no-verify origin main",
