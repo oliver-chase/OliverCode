@@ -300,6 +300,15 @@ class Verdicts(Base):
         self.crossed()
         for status, prio in (("confirmed", ""), ("maybe", "P1")):
             self.assertRefused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
+        kept = "tests/test_a.py::T::test_keep"
+        row = self.led["findings"][0]
+        other = "tests/test_a.py::T::test_other"
+        row.update(lens="test necessity", fix=f"cut tests/test_a.py::T::test_dup, kept {kept}; "
+                                              f"cut tests/test_a.py::T::test_two, kept {other}")
+        confirmed = (self.led, "lead", "F1", "reader", "confirmed", "P2")
+        self.assertRefused(findings.verdict, *confirmed)
+        self.assertRefused(findings.verdict, *confirmed, "", f"{kept} failed")
+        findings.verdict(*confirmed, evidence=f"removed the guarded lines; {kept}, {other} failed")
 
 
 def fnd(fid, where, prio="P2"):
@@ -388,6 +397,13 @@ class Pipeline(Base):
         self.assertIn("see name at line", text)
         self.assertIn("the open-story check", text)
         self.assertNotIn("closed stories", text)
+        cut = dict(fnd("F1", "tests/test_a.py::test_dup"), lens="test necessity",
+                   fix="cut tests/test_a.py::test_dup, kept tests/test_a.py::test_keep; "
+                       "cut tests/test_a.py::test_two, kept tests/test_a.py::test_other")
+        text = findings_stories.body(1, [cut], [findings._path(cut["where"][0])])
+        removes = "Removes tests: tests/test_a.py::test_dup, tests/test_a.py::test_two\n"
+        self.assertIn(removes + "Files area: tests/test_a.py\n", text)
+        self.assertNotIn("Removes tests:", findings_stories.body(1, four, ["skills/a.md"]))
 
     def test_stories_dry_run_files_nothing_and_a_real_run_files_only_what_has_no_issue(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")

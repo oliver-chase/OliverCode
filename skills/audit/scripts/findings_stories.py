@@ -10,6 +10,10 @@ from pathlib import Path
 import findings
 from _fleet import BACKLOG_SKILL
 
+# a file name with a known extension, as a finding's fix writes it
+FILE_NAME = re.compile(r"[a-zA-Z_][\w\-./]*\.(?:py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|"
+                       r"sh|bash|rb|go|rs|java|cpp|c|h|hpp)")
+
 
 def _clean(text):
     """One line of story text: backticks become quotes, file:line becomes the file and <word> the
@@ -63,6 +67,9 @@ def body(epic, cur, files, near=(), new=(), lens=None):
     alone proves the breach."""
     pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
+    gone = dict.fromkeys(dup for x in cur if x.get("lens") == "test necessity"
+                         for dup, _ in findings.CUT.findall(x["fix"]))
+    removes = f"Removes tests: {', '.join(gone)}\n" if gone else ""
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n"
                    f"    Given the audit's finding {f['id']}: {_clean(f['defect'])} "
                    f"{_clean(f['evidence'])}\n"
@@ -90,7 +97,7 @@ def body(epic, cur, files, near=(), new=(), lens=None):
             f"Existing coverage checked: {coverage}.\n\n"
             f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\n"
             f"Left out: Anything beyond the findings named.\n\n"
-            f"{creates}Files area: {', '.join(files)}\n")
+            f"{removes}{creates}Files area: {', '.join(files)}\n")
 
 
 def _gate(cmd, what, cwd):
@@ -184,7 +191,8 @@ def _file_each(led, path, config, repo, epic, plan, dry_run, lens, mark):
     with tempfile.TemporaryDirectory() as tmp:
         try:
             for cur, files in plan:
-                title = _title(cur)
+                title = _clean(cur[0]["defect"]).rstrip(".")  # cut at a word to 80 characters
+                title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
                 pri, size = _size_pri(cur)
                 target = epic if dry_run else _epic_for(led, path, repo, epic, pri, size, opened)
                 text = Path(tmp) / "story.md"
@@ -242,30 +250,15 @@ def _preflight(led, session, epic):
     return config, repo, group(led["findings"])
 
 
-def _title(cur):
-    """The story's title: its first finding's defect, cut at a word to 80 characters."""
-    title = _clean(cur[0]["defect"]).rstrip(".")
-    return title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
-
-
 def _summary(label, n, filed, grouped, dry_run, t0, unit="findings"):
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
     print(f"{label}: {n} {verb}, {grouped} {unit}, {time.perf_counter() - t0:.2f}s")
 
 
-def _extract_files_from_text(text):
-    """Extract file paths from text that look like filenames with known extensions."""
-    exts = "py|md|json|txt|js|ts|jsx|tsx|css|html|xml|yaml|yml|sh|bash|rb|go|rs|java|cpp|c|h|hpp"
-    pattern = rf'[a-zA-Z_][\w\-./]*\.(?:{exts})'
-    return set(re.findall(pattern, text))
-
-
 def _check(led, config, repo, text, cur, files, title, target, lens=None):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises."""
-    fix_files = set()
-    for f in cur:
-        fix_files.update(_extract_files_from_text(f["fix"]))
-    all_files = list(dict.fromkeys(files + sorted(fix_files - set(files))))
+    named = sorted({p for f in cur for p in FILE_NAME.findall(f["fix"])})
+    all_files = list(dict.fromkeys(files + named))
     new = [f for f in all_files if not (Path(led["target"]) / f).exists()]
     text.write_text(body(target, cur, all_files, new=new, lens=lens), encoding="utf-8")
     near = _near(text, title, led["target"])

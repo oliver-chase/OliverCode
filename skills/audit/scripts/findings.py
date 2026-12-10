@@ -7,7 +7,8 @@ Usage:
     findings.py LEDGER add --chunk C --from FILE.json      # a list of objects with the same fields
     findings.py LEDGER done --chunk C
     findings.py LEDGER cross --session S                   # merge duplicates and rules broken in more than one chunk
-    findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected [--priority P1] [--blocker TEXT]
+    findings.py LEDGER verdict --session S --id F3 --reader R --status confirmed|unproven|rejected
+        [--priority P1] [--blocker TEXT] [--evidence TEXT]
     findings.py LEDGER file --session S --id F3 --issue 812
     findings.py LEDGER report --session S                  # one Findings table in one priority order
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
@@ -37,8 +38,7 @@ For verification (SKILL.md step 4): Before readers start, run
 verdict with `findings.py LEDGER file --session S --id F3 --issue 812`. Run `findings.py LEDGER
 reject FILE --claim TEXT` for rejected findings.
 
-Exit 1 on a refusal, with the reason.
-Tests: python3 -m unittest test_findings
+Exit 1 on a refusal, with the reason. Tests: python3 -m unittest test_findings
 """
 import json
 import re
@@ -57,6 +57,8 @@ SUB_ISSUE_LIMIT = 100  # GitHub refuses the 101st sub-issue of one epic
 VERDICTS = ("confirmed", "unproven", "rejected")
 FIELDS = ("lens", "priority", "where", "defect", "evidence", "fix")
 PROSE = ("what it is", "goal", "size today", "cuts", "outcomes", "read and unknown", "engine parts")
+# a test cut's fix names each duplicate FILE::test or FILE::Class::test, then the test kept for it
+CUT = re.compile(r"([\w./-]+\.py::[\w:]+).*?([\w./-]+\.py::[\w:]+)", re.S)
 
 
 class Refused(Exception):
@@ -174,7 +176,7 @@ def cross(led, session):
     return merges, checks
 
 
-def verdict(led, session, fid, reader, status, priority="", blocker=""):
+def verdict(led, session, fid, reader, status, priority="", blocker="", evidence=""):
     """A reader who did not write the finding tries to refute it. Confirmed takes a priority, unproven names its blocker
     and carries no priority, rejected leaves the board and the report."""
     _owner(led, session)
@@ -192,7 +194,12 @@ def verdict(led, session, fid, reader, status, priority="", blocker=""):
     if status == "confirmed":
         if priority not in SCALE:
             raise Refused("a confirmed finding takes its priority here. Fix: pass --priority P0, P1 or P2")
-        row["priority"] = priority
+        proof = _join(row["evidence"], evidence)
+        for _, kept in CUT.findall(row["fix"]) if row["lens"] == "test necessity" else []:
+            if kept not in proof or not re.search(r"\bfail", proof, re.I):
+                raise Refused(f"{row['id']} cuts a test with no mutation check. Fix: remove the "
+                              f"guarded line, run {kept} and pass its failure as --evidence")
+        row["priority"], row["evidence"] = priority, proof
     else:
         row["priority"] = None
     row["verdict"] = {"status": status, "reader": reader, "blocker": blocker.strip()}
@@ -227,7 +234,7 @@ def run(args, cwd=None, input=None):
 
 
 def _path(where):
-    return where.rsplit(":", 1)[0]
+    return where.partition("::")[0].rsplit(":", 1)[0]
 
 
 def _slug(target):
@@ -340,8 +347,8 @@ def _ledger_cmd(path, led, cmd, opts, flags):
         print(f"cross pass: {len(merges)} merged, {len(led['findings'])} findings, "
               f"{len(checks)} rule check(s)")
     elif cmd == "verdict":
-        fid = verdict(led, opts.get("session", ""), opts.get("id", ""), opts.get("reader", ""),
-                      opts.get("status", ""), opts.get("priority", ""), opts.get("blocker", ""))
+        fid = verdict(led, *(opts.get(k, "") for k in ("session", "id", "reader", "status",
+                                                       "priority", "blocker", "evidence")))
         print(f"{fid} {opts['status']}")
     elif cmd == "file":
         fid = file_issue(led, opts.get("session", ""), opts.get("id", ""), opts.get("issue", "0"))
@@ -354,12 +361,9 @@ def _ledger_cmd(path, led, cmd, opts, flags):
               f"{counts['unproven']} unproven, {counts['rejected']} rejected "
               f"({remembered} remembered), "
               f"{time.perf_counter() - t0:.2f}s")
-    elif cmd == "stories":
-        findings_stories.stories(path, led, opts.get("session", ""), opts.get("epic", ""),
-                                 dry_run="--dry-run" in flags)
-    elif cmd == "style":
-        findings_stories.style_stories(path, led, opts.get("session", ""), opts.get("epic", ""),
-                                       dry_run="--dry-run" in flags)
+    elif cmd in ("stories", "style"):
+        file = findings_stories.stories if cmd == "stories" else findings_stories.style_stories
+        file(path, led, opts.get("session", ""), opts.get("epic", ""), dry_run="--dry-run" in flags)
 
 
 def main(argv):

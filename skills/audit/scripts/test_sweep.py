@@ -168,7 +168,9 @@ class GateTest(unittest.TestCase):
         body = "        first = make()\n        second = first.run()\n        self.assertEqual(second, 3)\n"
         root = git_repo({"tests/test_a.py": "import unittest\n\nclass T(unittest.TestCase):\n    def test_x(self):\n" + body,
                          "tests/test_b.py": "import unittest\n\nclass T(unittest.TestCase):\n    def test_repeat(self):\n" + body})
-        self.assertEqual([("duplicate-test", "tests/test_b.py:4", "test_repeat repeats tests/test_a.py:4")], sweep.gate_rows(root, ["tests/test_b.py"]))
+        row = "tests/test_b.py::T::test_repeat repeats tests/test_a.py::T::test_x"
+        self.assertEqual([("duplicate-test", "tests/test_b.py:4", row)],
+                         sweep.gate_rows(root, ["tests/test_b.py"]))
         self.assertEqual([], sweep.gate_rows(root, ["tests/test_a.py"]))
 
     def test_duplicate_test_passes_when_the_first_copy_line_number_moves(self):

@@ -77,7 +77,7 @@ def _can_fail(fn):
 
 
 def test_rows(text, files, trees):
-    """no-assert and duplicate-test rows for the test files named, a repeat judged against every test file in the repo."""
+    """no-assert and duplicate-test rows for the named test files; repeats are judged repo-wide."""
     seen, rows = {}, []
     for rel in sorted(f for f in text if f.endswith(".py") and is_test(f)):
         if rel not in trees:
@@ -89,12 +89,15 @@ def test_rows(text, files, trees):
             body = fn.body[1:] if ast.get_docstring(fn) else fn.body
             key = ast.dump(ast.Module(body=body, type_ignores=[])) if len(body) >= 3 else None
             where = f"{rel}:{fn.lineno}"
+            owner = next((f"{c.name}::" for c in tree.body
+                          if isinstance(c, ast.ClassDef) and fn in c.body), "")
+            qname = f"{rel}::{owner}{fn.name}"
             if rel in files and not _can_fail(fn):
                 rows.append(("no-assert", where, fn.name))
             if key in seen and rel in files:
-                rows.append(("duplicate-test", where, f"{fn.name} repeats {seen[key]}"))
+                rows.append(("duplicate-test", where, f"{qname} repeats {seen[key]}"))
             if key:
-                seen.setdefault(key, where)
+                seen.setdefault(key, qname)
     return rows
 
 
