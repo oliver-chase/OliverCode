@@ -28,7 +28,7 @@ Functionality gaps: nothing found in batch 1, so no story is needed for this len
 Portability and sharing: a personal email sits in history. Next: remove it, in #30.
 Test necessity: three tests duplicate one another. Next: cut the duplicates in #24.
 Design: nothing found in batch 1, so no fix is needed for this lens.
-Leftovers: nothing found by sweep.py orphan, 0 rows, so no fix is needed for this lens.
+Leftovers: nothing found in batch 1, so no fix is needed for this lens.
 Script candidates: nothing found in batch 1, so no fix is needed for this lens.
 | Lens | Finding | Issue |
 |---|---|---|
@@ -44,7 +44,7 @@ Script candidates: nothing found in batch 1, so no fix is needed for this lens.
 | Functionality gaps | Checked, nothing found in batch 1 | |
 | Portability and sharing | personal email in history | #30 |
 | Test necessity | three duplicates | #24 |
-| Leftovers | Checked, nothing found by sweep.py orphan, 0 rows | |
+| Leftovers | Checked, nothing found in batch 1 | |
 | Script candidates | Checked, nothing found in batch 1 | |
 ## 5. Cuts and simplifications
 | Cut | Lines | Issue |
@@ -116,7 +116,9 @@ class ReportCheckTest(unittest.TestCase):
                                ("no Why column", GOOD.replace(" | Why |", " | Note |")),
                                ("empty Why", GOOD.replace("| The audit found waste |", "|  |")),
                                ("engine parts", GOOD.split("## 10.")[0]),
-                               ("clean lens has no script run: leftovers", GOOD.replace("| Leftovers | Checked, nothing found by sweep.py orphan, 0 rows | |", "| Leftovers | Checked, nothing found | |")),
+                               ("clean lens has no reader batch: leftovers",
+                                GOOD.replace("Leftovers | Checked, nothing found in batch 1",
+                                             "Leftovers | Checked, nothing found")),
                                ("clean lens has no reader batch: design", GOOD.replace("Design: nothing found in batch 1,", "Design: nothing found,"))):
             with self.subTest(reason=reason):
                 self.assertTrue(any(reason in p for p in problems(report)))

@@ -486,7 +486,7 @@ class Pipeline(Base):
             code, out = self.run_cli("report", "--full", "--session", "lead",
                                      "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
-        self.assertTrue(any("findings never mention the lens: leftovers" in p for p in check_report.check(out)))
+        self.assertIn("| Leftovers | Checked, nothing found in batch", out)
         self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
 
 

@@ -217,7 +217,8 @@ def _unproven_row(f):
             f"{_cell(f['defect'])} | Blocker: {_cell(f['verdict']['blocker'])} | | |")
 
 
-SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "leftovers": "sweep.py", "test necessity": "cut_measure.py"}
+# shortcut: no script for leftovers, so it needs a reader batch; upgrade if legacy becomes a gate
+SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "test necessity": "cut_measure.py"}
 
 
 def _flagged(script, out):

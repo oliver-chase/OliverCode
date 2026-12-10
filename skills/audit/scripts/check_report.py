@@ -33,7 +33,7 @@ ISSUE = re.compile(r"#\d+")
 SEPARATOR = re.compile(r"^\|?[\s:|-]+\|[\s:|-]*$")
 # A lens a script measures is clean only with the run behind it: the command and its row count. Any other lens is clean
 # only with the fresh reader's batch id, so a clean lens always names what looked at it.
-SCRIPT_LENSES = ("over-engineering and unused parts", "leftovers", "test necessity")
+SCRIPT_LENSES = ("over-engineering and unused parts", "test necessity")
 RUN = re.compile(r"\b(?:sweep|cut_measure)\.py\b.*?\b\d+ rows?\b")
 BATCH = re.compile(r"\bbatch \d+\b")
 
