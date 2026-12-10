@@ -222,7 +222,11 @@ class LogAction(unittest.TestCase):
         rec = Recorder()
         bad_commit = [a if a != "abc1234" else "not-a-hash" for a in ARGS]
         no_repo = [a for a in ARGS if a not in ("--repo", "o/r")]
-        for argv in (bad_commit, no_repo):
+        claim_with_agent = ["--repo", "o/r", "--story", "9", "--check-claim", "--agent", "x"]
+        claim_with_commit = ["--repo", "o/r", "--story", "9", "--check-claim",
+                              "--commit", "abc1234"]
+        claim_with_result = ["--repo", "o/r", "--story", "9", "--check-claim", "--result", "ok"]
+        for argv in (bad_commit, no_repo, claim_with_agent, claim_with_commit, claim_with_result):
             with self.subTest(argv=argv):
                 self.assertEqual(2, run(argv, rec)[0])
         self.assertEqual([], rec.calls)

@@ -9,8 +9,9 @@ Usage: log_action.py --config CONFIG --story N --agent SESSION --role claim   (c
        log_action.py ... --role builder --agent-from-commit   (agent = the commit's author)
 Posts one comment on the story through the gh REST API: agent, role, commit, files changed
 and result. --dry-run prints the comment and calls nothing. The repo comes from the backlog
-config (repoOwner and repoName), or from --repo OWNER/NAME. A comment on OliverCode that names another repo from the local registry is refused before the post, and so is a comment write_refusal gives a reason for. Exits 1 when the comment could
-not be posted and 2 on a usage error.
+config (repoOwner and repoName), or from --repo OWNER/NAME. A comment that names another repo
+from the local registry is refused before the post, and so is a comment write_refusal gives a
+reason for. Exits 2 when an argument or the commit check fails, 1 when a refusal or the post fails.
 """
 import argparse
 import datetime
@@ -260,7 +261,7 @@ def check_args(args, git, pushed, names_story):
             agent = git(args.commit, root)
             if not agent:
                 problems.append(f"git found no author for commit {args.commit}")
-    if args.check_claim and args.role:
+    if args.check_claim and (args.role or args.agent or args.commit or args.result):
         problems.append("--check-claim takes only --story")
     if args.result is not None and ("\n" in args.result or not args.result.strip()):
         problems.append("--result must be one non-empty line")

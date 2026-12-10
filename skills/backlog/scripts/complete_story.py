@@ -180,57 +180,73 @@ def main(argv=None, runner=gh_api, out=sys.stdout, err=sys.stderr, pushed=commit
     except (OSError, ValueError, KeyError) as exc:
         print(f"complete_story: cannot read the config: {exc}", file=err)
         return 2
-    try:
-        bodies, body = fetch(repo, args.story, runner)
-        subs = sub_issues(repo, args.story, runner)
-    except (RuntimeError, ValueError) as exc:
-        print(f"complete_story: cannot read #{args.story}: {exc}", file=err)
-        return 1
+    return close_story(args, cfg, repo, runner, out, err, pushed, live, oc)
+
+
+def resolve_story(args, repo, root, runner, out):
+    """(bodies, body, subs, builder, None) read through REST, with any builder entry just landed
+    folded in; or (None, None, None, None, 1) once a printed line refuses a story with no builder
+    entry or an open sub-issue. Raises RuntimeError on a failed read, same as a bare `fetch`."""
+    bodies, body = fetch(repo, args.story, runner)
+    subs = sub_issues(repo, args.story, runner)
     builder = any(parse_action(b) == "builder" for b in bodies)
     still_open = [f"#{s['number']}" for s in subs if s["state"] != "closed"]
     if still_open:
         print(f"complete_story: #{args.story} not completed: open sub-issue {', '.join(still_open)}; close each one first", file=out)
-        return 1
-    root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
+        return None, None, None, None, 1
     if not builder and not subs and not args.report and log_landed_builder(args.story, root, args.config, runner):
         bodies, body = fetch(repo, args.story, runner)  # the entry the close just wrote counts
         builder = any(parse_action(b) == "builder" for b in bodies)
     if not builder and not subs and not args.report:
         print(f"complete_story: #{args.story} has no builder entry by an owner, member or collaborator; log one with log_action.py --role builder", file=out)
         print(f"complete_story: #{args.story} not completed", file=out)
-        return 1
+        return None, None, None, None, 1
+    return bodies, body, subs, builder, None
+
+
+def story_refusal(args, bodies, body, subs, builder, root, cfg, runner, pushed, live, oc):
+    """The reason #story is not finished yet, else (None, the evidence extended by any live
+    proof)."""
     if not builder and subs and (reason := epic_refusal(subs, args.evidence)):
-        print(f"complete_story: #{args.story} not completed: {reason}", file=out)
-        return 1
+        return reason, None
     if line := failed_run(args.evidence):
-        print(f"complete_story: #{args.story} not completed: the run output shows a failed run: `{line}`. "
-              "Fix it, run the scenario again and pass the new output", file=out)
-        return 1
+        return (f"the run output shows a failed run: `{line}`. Fix it, run the scenario again "
+                "and pass the new output"), None
     if args.report and (reason := unlanded(args.story, root)):
-        print(f"complete_story: #{args.story} not completed: {reason}", file=out)
-        return 1
+        return reason, None
     commits = builder_commits(bodies)
     for commit in commits:  # a story closes only on work that reached origin/main or the engine branch
-        reason = pushed(commit, root)
-        if reason:
-            print(f"complete_story: #{args.story} not completed: {reason}", file=out)
-            return 1
-    left = rename_check.refusal(body, root)  # a rename story closes only once its old name is gone
-    if left:
-        print(f"complete_story: #{args.story} not completed: {left}", file=out)
-        return 1
+        if reason := pushed(commit, root):
+            return reason, None
+    if left := rename_check.refusal(body, root):  # a rename closes only once its old name is gone
+        return left, None
     gate_from = cfg.get("closeGateFromIssue")
     gated = isinstance(gate_from, int) and not isinstance(gate_from, bool) and args.story >= gate_from
     if (gated or args.report) and not RUN_OUTPUT.search(args.evidence):
-        print(f"complete_story: #{args.story} not completed: {NO_RUN_OUTPUT}", file=out)
-        return 1
+        return NO_RUN_OUTPUT, None
     evidence = args.evidence
-    if commits and is_olivercode(root):  # done means live: the installed checkout holds the work before the story closes
+    if commits and is_olivercode(root):  # done means live: the checkout holds the work first
         reason, proof = live(commits, oc or installed_root())
         if reason:
-            print(f"complete_story: #{args.story} not completed: {reason}", file=out)
-            return 1
+            return reason, None
         evidence = f"{evidence}\n\n{proof}"
+    return None, evidence
+
+
+def close_story(args, cfg, repo, runner, out, err, pushed, live, oc):
+    root = Path(args.config).resolve().parent.parent  # the config sits in <repo>/docs
+    try:
+        bodies, body, subs, builder, code = resolve_story(args, repo, root, runner, out)
+    except (RuntimeError, ValueError) as exc:
+        print(f"complete_story: cannot read #{args.story}: {exc}", file=err)
+        return 1
+    if code is not None:
+        return code
+    reason, evidence = story_refusal(args, bodies, body, subs, builder, root, cfg, runner,
+                                      pushed, live, oc)
+    if reason:
+        print(f"complete_story: #{args.story} not completed: {reason}", file=out)
+        return 1
     if reason := write_refusal(repo, Path(args.config).resolve().parent, runner):
         print(f"complete_story: #{args.story} not completed: {reason}", file=out)
         return 1

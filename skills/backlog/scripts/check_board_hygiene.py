@@ -95,7 +95,7 @@ def live_status_names(config):
 
 def check_required_fields(items, config, open_statuses=REQUIRED_STATUSES):
     # Work Type is required only on a board whose config defines the field.
-    required = ("priority", "size") + (("work Type",) if "workType" in config["fields"] else ())
+    required = ("priority", "size") + (("work type",) if "workType" in config["fields"] else ())
     problems = []
     for i in items:
         # A card with no Status is open work too, and its Status is the first gap.

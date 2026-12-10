@@ -60,7 +60,7 @@ After each commit or finished piece of work, run `python3 scripts/log_action.py 
 
 ## Close a story or epic
 
-1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. A refused check changes nothing, and each check is listed in `references/project-fields.md` ("Complete a story"):
+1. **Complete it** with `python3 scripts/complete_story.py --story N --config CONFIG --evidence "files touched and what shipped"`. A refused check closes nothing and moves no card, and each check is listed in `references/project-fields.md` ("Complete a story"):
    - It needs a builder entry on the story, except on an epic (an issue with sub-issues), which closes once every sub-issue is closed, at least one as completed, and `--evidence` names each sub-issue closed any other way
    - An open sub-issue refuses the close, and so does a run output line starting `FAILED (`
    - Every commit the builder entries name must already be on origin/main, or on the owner's `engineBranch` for an OliverCode checkout. Push first

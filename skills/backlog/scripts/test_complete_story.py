@@ -78,6 +78,20 @@ class CompleteStory(unittest.TestCase):
         self.assertEqual((0, [54]), (code, logged), text)
         self.assertTrue(any("state=closed" in c for c in calls))
 
+    def test_a_failed_read_right_after_a_landed_entry_is_refused_not_raised(self):  # F218
+        calls = []
+
+        def fake_fetch(repo, story, runner):
+            calls.append(story)
+            if len(calls) > 1:
+                raise RuntimeError("HTTP 500")
+            return [], ""
+        with unittest.mock.patch.object(cs, "fetch", side_effect=fake_fetch), \
+             unittest.mock.patch.object(cs, "log_landed_builder", return_value=True):
+            code, text, _ = self.run_it("no-builder.json")
+        self.assertEqual(1, code, text)
+        self.assertIn("cannot read #54", self.err.getvalue())
+
     def test_a_report_closes_with_no_builder_entry_and_only_with_run_output_and_no_unlanded_commit(self):  # #1793
         for held, evidence, code, said in ((None, "Run output:\nOK", 0, "closed"), (None, "all met", 1, "no run output"),
                                            ("branch story/54 holds a commit", "Run output:\nOK", 1, "holds a commit")):
