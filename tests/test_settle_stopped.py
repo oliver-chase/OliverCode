@@ -53,7 +53,8 @@ class SettleStoppedCase(unittest.TestCase):
 
     def setUp(self):
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
-        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        names = ["secretproj", "r"]
+        mock.patch.object(settle_stopped.repo_name_guard, "fleet_names", return_value=names).start()
         self.refusal = mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
         mock.patch.dict(agent_loop.STORY_SLUG).start()
         self.addCleanup(mock.patch.stopall)
@@ -460,7 +461,8 @@ class TestGroom(unittest.TestCase):
 
     def setUp(self):
         mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(self))}).start()
-        mock.patch.object(settle_stopped, "fleet_names", return_value=["secretproj", "r"]).start()
+        names = ["secretproj", "r"]
+        mock.patch.object(settle_stopped.repo_name_guard, "fleet_names", return_value=names).start()
         mock.patch.object(settle_stopped.gh_budget, "refusal", return_value="").start()
         mock.patch.dict(agent_loop.STORY_SLUG).start()
         self.addCleanup(mock.patch.stopall)

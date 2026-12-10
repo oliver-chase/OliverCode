@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a script,
 from lib import gitfiles  # noqa: E402
 
 RATIO_MAX = 0.60
-TS_LINE_LIMIT = 400
 ARCHIVE = re.compile(r"(^|/)(archive|archived|old|legacy)/", re.I)
 HISTORICAL = re.compile(r"^\**\s*(status:\s*)?(HISTORICAL|DEPRECATED|SUPERSEDED|ARCHIVED)\b", re.I)
 TEXT_SUFFIXES = frozenset({".md", ".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".json", ".yml", ".yaml", ".txt", ".plist"})
@@ -109,19 +108,19 @@ def quality(dir_: str) -> int:
     if files is None:
         print(f"  [SKIP] {dir_} is not a git repository")
         return 0
-    issues = 0
+    from lib import limits, quality_checks
+    issues, most = 0, limits.read_limits(Path(dir_)).get("fileLines", 400)
     for rel in files:
         if not rel.endswith((".ts", ".tsx")) or re.search(r"\.test\.", rel):
             continue
         n = _lines(Path(dir_) / rel)
-        if n > TS_LINE_LIMIT:
-            print(f"  [FAIL] {dir_}/{rel} has {n} lines (limit {TS_LINE_LIMIT})")
+        if n > most:
+            print(f"  [FAIL] {dir_}/{rel} has {n} lines (limit {most})")
             issues += 1
     for rel in files:
         if rel.endswith(".py") and _syntax_error(Path(dir_) / rel):
             print(f"  [FAIL] syntax error in {dir_}/{rel}")
             issues += 1
-    from lib import quality_checks
     for where in quality_checks.hardcoded_main(dir_, files):
         print(f"  [FAIL] {where} reads git for main; use agent_loop.default_branch")
         issues += 1

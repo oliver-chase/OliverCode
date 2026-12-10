@@ -13,6 +13,7 @@ from test_fleet_name_check import make_worktree, worktree_env
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from lib import repo_name_guard as guard  # noqa: E402
+import log_action  # noqa: E402 -- the guard put the backlog scripts on the path
 
 NAMES = ["zz-example-repo"]
 
@@ -70,7 +71,19 @@ class GuardTests(unittest.TestCase):
         fetch = lambda path, params: [comment] if path.endswith("/comments") else [issue]
         out, err = io.StringIO(), io.StringIO()
         scrub = ["--scrub-issues", "--repo", "o/r"]
-        with mock.patch.object(guard, "_gh_write") as write:
+        refused = mock.patch.object(log_action, "write_refusal", return_value="no push access")
+        with refused, mock.patch.object(guard, "_gh_write") as write:
+            self.assertEqual(guard.main([*scrub, "--yes"], out, err, fetch, ["olivercode"]), 2)
+            self.assertEqual(write.call_args_list, [])
+        held = mock.patch.object(guard.gh_budget, "refusal", return_value="held")
+        with held, mock.patch.object(log_action.subprocess, "run") as run:
+            self.assertIsNone(guard._gh_pages("repos/o/r/issues", []))
+            with self.assertRaisesRegex(RuntimeError, "held"):
+                guard._gh_write("PATCH", "repos/o/r/issues/3", body="x")
+            run.assert_not_called()
+        out = io.StringIO()
+        allowed = mock.patch.object(log_action, "write_refusal", return_value="")
+        with allowed, mock.patch.object(guard, "_gh_write") as write:
             self.assertEqual(guard.main(scrub, out, err, fetch, ["olivercode"]), 0)
             self.assertEqual(out.getvalue().split("\n")[:-1], ["#3 line 2"] * 2)
             self.assertEqual(write.call_args_list, [])

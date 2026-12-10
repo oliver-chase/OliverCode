@@ -66,6 +66,26 @@ def named_blockers(body: str, slug: str) -> set[int]:
     """The same-repo stories a body's Blocked by line names. A line that begins with none, or a number in another repo, names none."""
     return {int(n) for line in BLOCKED_BY.findall(body) if not line.lower().startswith("none")
             for repo, n in ISSUE_REF.findall(line) if repo.lower() in ("", slug.lower())}
+
+
+def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str, str, str]:
+    """(body, old, new) with `#drop` off the Blocked by line and `#add` on it, else three ''.
+    shortcut: a line keeps its story numbers only, so prose is dropped; upgrade if a groom must."""
+    line = BLOCKED_BY.search(body)
+    if not line:
+        return "", "", ""
+    old = line.group(1).strip()
+    refs = list(ISSUE_REF.finditer(old))
+
+    def same(ref) -> bool:
+        return ref.group(1).lower() in ("", slug.lower())
+    if not refs and not old.lower().startswith("none"):
+        return "", "", ""
+    kept = [ref.group(0) for ref in refs if not (same(ref) and int(ref.group(2)) == drop)]
+    if add and add not in {int(ref.group(2)) for ref in refs if same(ref)}:
+        kept.append(f"#{add}")
+    new = ", ".join(kept) + "." if kept else "none."
+    return body[:line.start(1)] + new + body[line.end(1):], old, new
 REMOVES = re.compile(r"^\W*Removes tests:(.*)$", re.I | re.M)
 CUTS = re.compile(r"^\W*Removes assertions:(.*)$", re.I | re.M)
 PINS = re.compile(r"^\W*Pins behavior:(.*)$", re.I | re.M)

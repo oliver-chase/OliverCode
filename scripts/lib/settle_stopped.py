@@ -38,7 +38,6 @@ from collections import Counter
 from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, drain_io, drain_story, failure_log, gh_budget, gitfiles, intake, repo_name_guard
-from lib.fleet_name_check import fleet_names
 from lib.open_issues import owner_gated, priority
 
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
@@ -188,17 +187,16 @@ def loosened(issue: dict, new: str, root) -> str:
     problems = check_body(new, line_numbers=True, root=root, files=True, fit=True, title=issue.get("title") or "")
     return f"the rewrite fails the format check: {'; '.join(part for part, _ in problems)}" if problems else ""
 
-def others(repo: dict) -> list[str]:
-    """The fleet's repo names but the story's own repo, which a reply may name (#2554)."""
-    own = {repo["name"].lower(), repo["slug"].rsplit("/", 1)[-1].lower()}
-    return [name for name in fleet_names() if name not in own]
+def record_change(repo: dict, story: int, field: str, old, new) -> None:
+    """Keep one write to a story for the run report."""
+    repo.setdefault("changes", []).append({"story": story, "field": field, "old": old, "new": new})
 
 def unsafe(text: str, repo: dict) -> str:
     """Why text may not be posted or queued, or '': the commit gate's secret patterns, the owner queue's secret check and the repo name check, which
     leaves out the story's own repo. A reviewer's reply is scrubbed first, so the name check reads what an owner's answer or a report names."""
     if cmd_owner.holds_secret(text) or any(shape.search(text) for shape in cmd_status.secret_shapes()):
         return "it holds a secret"
-    if repo_name_guard.refusal(text, others(repo)):
+    if repo_name_guard.refusal(text, repo_name_guard.others(repo["slug"])):
         return "it names a private repo"
     return ""
 
@@ -273,8 +271,7 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
     retry = found["verdict"] == "retry" and not NO_CHANGE.match(changed) and not lifted
     ref = re.search(r"#(\d+)", found.get("waits on", "")) if found["verdict"] == "leave" and not lifted else None  # the open story a leave waits on (#2568)
     blocker = int(ref[1]) if ref and int(ref[1]) in issues and int(ref[1]) != n else 0
-    from lib import settle_groom  # it imports this module, so the Blocked by edit is read here
-    edit = settle_groom.blocker_edit(issues[n].get("body") or "", io.slug, add=blocker) if blocker else ("", "", "")
+    edit = intake.blocker_edit(issues[n].get("body") or "", io.slug, add=blocker)
     blocker = blocker if edit[0] else 0  # shortcut: a story with no Blocked by line to add the number to is only commented on
     lines = [f"{drain_io.JUDGED}, after a heads down run stopped this story. Verdict: {found['verdict']}.", "",
              f"> Recommended: {found['recommended']}", f"> Reason: {found['reason']}"]
@@ -318,11 +315,11 @@ def act(repo: dict, io, story: dict, rows: list[dict], comments: list[dict], rep
         if not write_body(io, n, edit[0]):
             io.comment(n, f"{drain_io.JUDGED}: GitHub refused the Blocked by line, so the body is unchanged and the card stays where it is.")
             return "not blocked, since GitHub refused the body", True
-        repo.setdefault("changes", []).append({"story": n, "field": "Blocked by", "old": edit[1], "new": edit[2]})
+        record_change(repo, n, "Blocked by", edit[1], edit[2])
     if retry or applied or blocker:
         io.set_card(n, {"status": "Ready"})
         if (old := issues[n]["status"]) != "Ready":
-            repo.setdefault("changes", []).append({"story": n, "field": "Status", "old": old, "new": "Ready"})
+            record_change(repo, n, "Status", old, "Ready")
     return "rewrite" if applied else "retry" if retry else "waits" if blocker else "owner" if ask else "leave", True
 
 def split_plan(issue: dict, rows: list[dict]) -> tuple[int, int, list[str]] | None:
@@ -370,6 +367,83 @@ def split_stopped(io, repo: dict, issue: dict, rows: list[dict], plan: tuple[int
                   "This story stays in Backlog.")  # shortcut: a part filed before a refused one is not undone, so a later stop may file it twice
     return f"#{n} is split into {nums}"
 
+def fix_removes(repo: dict, io, issue: dict, comments: list, rows: list, second) -> bool:
+    """True once a weakened-test refusal's one Removes entry is added and the story is Ready."""
+    n, texts = issue["number"], [c.get("body") or "" for c in comments]
+    refusal = next((t for t in reversed(texts) if not t.startswith(drain_io.JUDGED)
+                    and f"{drain_io.REFUSED} weakened-test" in t), "")
+    named = REMOVES_NAMED.findall(refusal)
+    body = (issue.get("body") or "").replace("\r\n", "\n")
+    area = intake.AREA.search(body)
+    if len(named) != 1 or not area or named[0] in body or "to the Files area" in refusal:
+        return False
+    new = body[:area.start()] + f"{named[0]}\n" + body[area.start():]
+    policy = any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
+    if never_lifted(io.slug, n, policy, comments) not in ("", WEAK_HOLD) or check_body(
+            new, line_numbers=True, root=io.repo, files=True, fit=True,
+            title=issue.get("title") or ""):
+        return False
+    reply = second(f"The refusal names the entry `{named[0]}`, which the story's Do list or "
+                   f"scenarios already describe. The new body adds only that line, above Files "
+                   f"area:\n{new}")
+    word = reply and agent_loop.verdict_line(reply["text"], r"verdict (?:agree|disagree)")[0]
+    if (word != "verdict agree" or unsafe(reply["text"], repo)
+            or not NO_CHANGE.match(fields(reply["text"]).get("category", ""))):
+        return False
+    now = read_open(io) or {}  # the review took minutes, so the story is read again before writing
+    if (n not in now or (now[n].get("body") or "") != (issue.get("body") or "")
+            or left_alone(io, now[n], set(now)) or not write_body(io, n, new)):
+        return False
+    io.comment(n, f"{drain_io.JUDGED}, after a heads down run stopped this story. Its landing was "
+                  f"refused as a weakened test and named `{named[0]}`, and the second reviewer "
+                  "agrees that the story's Do list or scenarios already describe that test change. "
+                  "So the entry is added above Files area, and the story goes back to Ready once "
+                  "to build again. A second refusal goes to the owner.")
+    io.set_card(n, {"status": "Ready"})
+    record_change(repo, n, "Removes", "none", named[0])
+    if issue["status"] != "Ready":
+        record_change(repo, n, "Status", issue["status"], "Ready")
+    return True
+
+def judge_story(record: dict, repo: dict, io, issue: dict, rows: list, comments: list,
+                question: dict | None, allowed, review) -> tuple[str, bool, bool]:
+    """Review one stopped story and act on it: (outcome, comment posted, usage limit met)."""
+    n = issue["number"]
+    session, limited = f"story-{n}", False
+    task = (f"Story #{n}: {issue.get('title', '')}\n"
+            f"Repos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
+            f"{issue.get('body') or ''}\n\n{cmd_dispatch.comment_section(comments)}")
+    said = [f"- {r.get('at')}: {r.get('reason') or 'no reason recorded'}" for r in rows]
+    if question:
+        said += [f"- The owner was then asked: {question['step']}",
+                 f"- The owner answered: {question['answer']}"]
+    tail = "\n".join(said)
+    # shortcut: review() logs the reply as the story's own review row, so a failed one drops the
+    # model step-up its last build earned; give it a row of its own once one is missed
+    def review_with(brief: str, said: str) -> dict:
+        nonlocal limited
+        reply = review(task, io.repo, session, said, say=lambda *_: None, brief=brief, attempts=1)
+        reply["text"] = repo_name_guard.scrub(reply["text"], repo_name_guard.others(repo["slug"]))
+        limited = bool(reply.get("usage_limit"))
+        return reply
+
+    def second(proposal: str) -> dict | None:
+        if agent_loop.logged_spend(session, io.slug) >= agent_loop.BACKSTOP or not allowed():
+            return None
+        return review_with(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
+
+    if not question and fix_removes(repo, io, issue, comments, rows, second):
+        return "removes", True, limited
+    reply = review_with(JUDGE_BRIEF, tail)
+    if question and reply["verdict"] != "none" and parse(reply["text"]):
+        repo.setdefault("answers", []).append(question["id"])  # no verdict keeps it for later
+        for item in cmd_owner.open_items():
+            if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the ask the owner has answered
+                cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
+    outcome, posted = act(repo, io, issue, rows, comments, reply, second,
+                          question["answer"] if question else "")
+    return outcome, posted, limited
+
 def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, say=print, only: dict | None = None) -> list[int]:
     """Judge each story the run's drains stopped in one repo and has not recorded, and each one with a new answer from the owner, and return the numbers put
     back on Ready. `may_review` is asked before each reviewer, a rewrite's second one included, and says whether the run has the time and money for one.
@@ -394,7 +468,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     issues = read_open(io)
     if issues is None:
         return []
-    returned, limited, judged = [], False, False
+    returned, limited = [], False
     for n, rows in sorted(stops.items()):
         key, session, question = str(n), f"story-{n}", answered.get(n)
         at = rows[-1].get("at") if rows else None
@@ -421,70 +495,16 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
         if limited or left_alone(io, issues[n], set(issues)) or not allowed():
             continue
         agent_loop.STORY_SLUG[session] = io.slug  # so the reviewer's cost counts toward this repo's story and the run's cap
-        def spent_out() -> bool:
-            return agent_loop.logged_spend(session, io.slug) >= agent_loop.BACKSTOP
-
-        if spent_out():
+        if agent_loop.logged_spend(session, io.slug) >= agent_loop.BACKSTOP:
             continue
         judgements[key], seen[key] = {"outcome": "no verdict", "posted": False}, at
-        task = (f"Story #{n}: {issues[n].get('title', '')}\nRepos in scope: {', '.join(r['slug'] for r in record['repos'])}\n\n"
-                f"{issues[n].get('body') or ''}\n\n{cmd_dispatch.comment_section(comments)}")
-        said = [f"- {row.get('at')}: {row.get('reason') or 'no reason recorded'}" for row in rows]
-        if question:
-            said += [f"- The owner was then asked: {question['step']}", f"- The owner answered: {question['answer']}"]
-        tail = "\n".join(said)
-        # shortcut: review() logs the reply as the story's own review row, so a failed one drops the model step-up its last build earned; give it a row of its own once one is missed
-
-        def review_with(brief: str, said: str) -> dict:
-            nonlocal limited
-            reply = review(task, io.repo, session, said, say=lambda *_: None, brief=brief, attempts=1)  # nothing it says is printed before it is checked
-            reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))  # #2554: another repo's name is replaced before the reply is read
-            limited = bool(reply.get("usage_limit"))
-            return reply
-
-        def second(proposal: str) -> dict | None:
-            if spent_out() or not allowed():
-                return None
-            return review_with(CHECK_BRIEF, f"Why it stopped, oldest first:\n{tail}\n\n{proposal}")
-
-        # #2567: a weakened-test refusal that names its one Removes entry is fixed once, when the second reviewer agrees the Do list or scenarios already describe it
-        texts = [c.get("body") or "" for c in comments if not (c.get("body") or "").startswith(drain_io.JUDGED)]
-        refusal = next((text for text in reversed(texts) if f"{drain_io.REFUSED} weakened-test" in text), "")
-        named, body = REMOVES_NAMED.findall(refusal), (issues[n].get("body") or "").replace("\r\n", "\n")
-        area = intake.AREA.search(body)
-        policy = any(str(row.get("reason", "")).startswith(drain_story.POLICY) for row in rows)
-        new = body[:area.start()] + f"{named[0]}\n" + body[area.start():] if len(named) == 1 and area and named[0] not in body and "to the Files area" not in refusal else ""
-        if (not question and new and never_lifted(io.slug, n, policy, comments) in ("", WEAK_HOLD)
-                and not check_body(new, line_numbers=True, root=io.repo, files=True, fit=True, title=issues[n].get("title") or "")
-                and (reply := second(f"The refusal names the entry `{named[0]}`, which the story's Do list or scenarios already describe. The new body adds only that line, above Files area:\n{new}"))
-                and agent_loop.verdict_line(reply["text"], r"verdict (?:agree|disagree)")[0] == "verdict agree" and not unsafe(reply["text"], repo)
-                and NO_CHANGE.match(fields(reply["text"]).get("category", ""))):
-            current = read_open(io) or {}  # the review took minutes, so the body, the claim and the card are read again before writing
-            if n in current and (current[n].get("body") or "") == (issues[n].get("body") or "") and not left_alone(io, current[n], set(current)) and write_body(io, n, new):
-                io.comment(n, f"{drain_io.JUDGED}, after a heads down run stopped this story. Its landing was refused as a weakened test and named `{named[0]}`, and the "
-                              "second reviewer agrees that the story's Do list or scenarios already describe that test change. So the entry is added above Files area, "
-                              "and the story goes back to Ready once to build again. A second refusal goes to the owner.")
-                io.set_card(n, {"status": "Ready"})
-                repo.setdefault("changes", []).append({"story": n, "field": "Removes", "old": "none", "new": named[0]})
-                if issues[n]["status"] != "Ready":
-                    repo["changes"].append({"story": n, "field": "Status", "old": issues[n]["status"], "new": "Ready"})
-                judgements[key], seen[key] = {"outcome": "removes", "posted": True}, at
-                say(f"Judged #{n} in {io.slug}: removes.")
-                returned.append(n)
-                continue
-        reply = review_with(JUDGE_BRIEF, tail)
-        if question and reply["verdict"] != "none" and parse(reply["text"]):  # a verdict spends the answer; a review that gives none keeps it for the next run (#1869)
-            judged = True
-            repo.setdefault("answers", []).append(question["id"])
-            for item in cmd_owner.open_items():
-                if item.get("key") == f"policy-stop:{io.slug}#{n}":  # the drain's line for the ask the owner has now answered
-                    cmd_owner.close(item["id"], f"Answered with owner step #{question['id']}.")
-        outcome, posted = act(repo, io, issues[n], rows, comments, reply, second, question["answer"] if question else "")
+        outcome, posted, limited = judge_story(
+            record, repo, io, issues[n], rows, comments, question, allowed, review)
         judgements[key] = {"outcome": outcome, "posted": posted}
         say(f"Judged #{n} in {io.slug}: {outcome}.")
-        if outcome in ("retry", "rewrite", "waits"):
+        if outcome in ("retry", "rewrite", "waits", "removes"):
             returned.append(n)
-    if judged:  # an answer may free work already on the board, which restarts the repo too (#1788)
+    if any(q["id"] in repo.get("answers", []) for q in answered.values()):
         returned += [n for n in sorted(issues) if n not in returned and buildable(io, issues[n], set(issues))]
         if not returned:
             say(f"{io.slug} stays done: no story is Ready and can build after the answer.")

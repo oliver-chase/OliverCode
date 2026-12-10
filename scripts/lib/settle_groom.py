@@ -16,7 +16,8 @@ from pathlib import Path
 
 from lib import agent_loop, cmd_dispatch, cmd_drain, drain_io, failure_log, gh_budget, intake, local_config, repo_name_guard
 from lib.open_issues import priority
-from lib.settle_stopped import card_check, frozen, has_security_label, others, read_open, unsafe, write_body
+from lib.settle_stopped import (card_check, frozen, has_security_label, read_open, record_change,
+                                unsafe, write_body)
 
 
 GROOM_BRIEF = ("You are the groomer of one repo's open backlog stories, read once while a heads down run starts or its backlog grows. You get the stories the "
@@ -95,26 +96,6 @@ def groom_ops(text: str) -> list[dict] | None:
     return ops
 
 
-def blocker_edit(body: str, slug: str, drop: int = 0, add: int = 0) -> tuple[str, str, str]:
-    """The body with its Blocked by line's same-repo `#drop` taken out and `#add` put in, as (body, old value, new value). ('', '', '') when no such line
-    holds a story number or `none`. shortcut: a line keeps its story numbers only, so prose after a number is dropped; upgrade when a groom must keep it."""
-    line = intake.BLOCKED_BY.search(body)
-    if not line:
-        return "", "", ""
-    old = line.group(1).strip()
-    refs = list(intake.ISSUE_REF.finditer(old))
-
-    def same(ref) -> bool:
-        return ref.group(1).lower() in ("", slug.lower())
-    if not refs and not old.lower().startswith("none"):
-        return "", "", ""
-    kept = [ref.group(0) for ref in refs if not (same(ref) and int(ref.group(2)) == drop)]
-    if add and add not in {int(ref.group(2)) for ref in refs if same(ref)}:
-        kept.append(f"#{add}")
-    new = ", ".join(kept) + "." if kept else "none."
-    return body[:line.start(1)] + new + body[line.end(1):], old, new
-
-
 def depends(fresh: dict, start: int, target: int, slug: str) -> bool:
     """True when story `start` waits on `target` through the open stories' Blocked by lines."""
     seen, todo = set(), [start]
@@ -185,7 +166,7 @@ def groom_move(io, repo: dict, fresh: dict, snapshot: dict, n: int, target: str,
     if not write_body(io, n, new):
         return f"GitHub refused #{n}'s body, so its priority is unchanged."
     io.set_card(n, {"priority": target})  # the body line and the card change together
-    repo.setdefault("changes", []).append({"story": n, "field": "Priority", "old": current, "new": target})
+    record_change(repo, n, "Priority", current, target)
     return f"Moved #{n} from {current} to {target}."
 
 
@@ -197,12 +178,12 @@ def groom_block(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int) -> 
         return f"#{n} is left alone, since {why}."
     if depends(fresh, m, n, io.slug):
         return f"Not blocked: #{n} would wait on #{m} in a cycle."
-    body, old, new = blocker_edit(issue.get("body") or "", io.slug, add=m)
+    body, old, new = intake.blocker_edit(issue.get("body") or "", io.slug, add=m)
     if not body or new == old:
         return f"Not blocked: #{n} has no Blocked by line to add #{m} to."
     if not write_body(io, n, body):
         return f"GitHub refused #{n}'s body, so nothing changed."
-    repo.setdefault("changes", []).append({"story": n, "field": "Blocked by", "old": old, "new": new})
+    record_change(repo, n, "Blocked by", old, new)
     return f"#{n} now waits on #{m}."
 
 
@@ -217,12 +198,12 @@ def groom_unblock(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int, r
     state = io.gh(["api", f"repos/{io.slug}/issues/{m}", "--jq", ".state_reason"])
     if state.returncode or state.stdout.strip() != "completed":
         return ask(io, repo, n, f"Should #{n} stop waiting for #{m}, which is not closed as completed?", reason)
-    body, old, new = blocker_edit(issue.get("body") or "", io.slug, drop=m)
+    body, old, new = intake.blocker_edit(issue.get("body") or "", io.slug, drop=m)
     if not body or m not in intake.named_blockers(issue.get("body") or "", io.slug):
         return f"Not unblocked: #{n} does not name #{m}."
     if not write_body(io, n, body):
         return f"GitHub refused #{n}'s body, so nothing changed."
-    repo.setdefault("changes", []).append({"story": n, "field": "Blocked by", "old": old, "new": new})
+    record_change(repo, n, "Blocked by", old, new)
     return f"#{n} no longer waits on #{m}, which is closed as completed."
 
 
@@ -244,14 +225,14 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
     for x in sorted(x for x in fresh if x != n and n in intake.named_blockers(fresh[x].get("body") or "", io.slug)):
         if why := groomable(io, fresh[x], snapshot.get(x)):
             return ask(io, repo, n, f"{question} #{x} waits on it and cannot be repointed, since {why}.", reason)
-        body, old, new = blocker_edit(fresh[x].get("body") or "", io.slug, drop=n, add=m)
+        body, old, new = intake.blocker_edit(fresh[x].get("body") or "", io.slug, drop=n, add=m)
         if not body:
             return ask(io, repo, n, f"{question} #{x} waits on it and its Blocked by line cannot be repointed.", reason)
         edits[x] = (body, old, new)
     for x, (body, old, new) in edits.items():  # every waiting story is repointed before the close
         if not write_body(io, x, body):
             return f"GitHub refused #{x}'s body, so #{n} stays open."
-        repo.setdefault("changes", []).append({"story": x, "field": "Blocked by", "old": old, "new": new})
+        record_change(repo, x, "Blocked by", old, new)
     closed = io.write(["api", "-X", "PATCH", f"repos/{io.slug}/issues/{n}", "-f", "state=closed", "-f", "state_reason=not_planned"])
     if closed.returncode:
         return f"GitHub refused to close #{n}, so it stays open."
@@ -259,8 +240,8 @@ def groom_duplicate(io, repo: dict, fresh: dict, snapshot: dict, n: int, m: int,
             f"this story already stands word for word in #{m}, which keeps the work.")
     io.comment(n, text)
     io.set_card(n, {"status": "Complete"})
-    repo.setdefault("changes", []).extend([{"story": n, "field": "State", "old": "open", "new": "closed as not planned"},
-                                           {"story": n, "field": "Status", "old": issue.get("status"), "new": "Complete"}])
+    record_change(repo, n, "State", "open", "closed as not planned")
+    record_change(repo, n, "Status", issue.get("status"), "Complete")
     return f"Closed #{n} as a duplicate of #{m}."
 
 
@@ -289,7 +270,7 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF,
                    attempts=1, model_name=agent_loop.READER)
     # another repo's name is replaced before the reply is read
-    reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))
+    reply["text"] = repo_name_guard.scrub(reply["text"], repo_name_guard.others(io.slug))
     ops = None if reply["verdict"] == "none" else groom_ops(reply["text"])
     if ops is None:
         say(f"The backlog groom of {io.slug} gave no verdict, so nothing changed.")

@@ -18,14 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from lib import repo_state  # noqa: E402
+from lib import gh_budget, outsiders, repo_state  # noqa: E402, F401 -- outsiders sets the path
 from lib.fleet_name_check import fleet_names  # noqa: E402
 
 
@@ -74,8 +73,9 @@ def refusal(text: str, names: list[str] | None = None) -> str:
 
 
 def _gh_pages(path: str, params: list[str]) -> list[dict] | None:
-    done = subprocess.run(["gh", "api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
-                          capture_output=True, text=True, timeout=300)
+    from log_action import gh  # noqa: PLC0415 -- log_action imports this module
+    done = gh(["api", "-X", "GET", path, *params, "-f", "per_page=100", "--paginate", "--slurp"],
+              refuse=True)
     if done.returncode:
         return None
     try:
@@ -104,8 +104,10 @@ def scan_issues(repo: str, names: list[str], fetch=_gh_pages) -> tuple[list[int]
 
 def _gh_write(method: str, path: str, **fields: str) -> None:
     args = [x for k, v in fields.items() for x in ("-f", f"{k}={v}")]
-    done = subprocess.run(["gh", "api", "-X", method, path, *args],
-                          capture_output=True, text=True, timeout=120)
+    from log_action import gh  # noqa: PLC0415
+    if why := gh_budget.refusal("rest"):
+        raise RuntimeError(why)
+    done = gh(["api", "-X", method, path, *args])
     if done.returncode:
         raise RuntimeError(done.stderr.strip() or f"gh api {method} {path} failed")
 
@@ -151,6 +153,10 @@ def scrub_issues(repo: str, names: list[str], out, fetch=_gh_pages, yes: bool = 
 def _scrub_command(args, names: list[str], out, err, fetch) -> int:
     if not args.repo:
         print("repo_name_guard: pass --repo OWNER/NAME to scrub.", file=err)
+        return 2
+    from log_action import write_refusal  # noqa: PLC0415
+    if args.yes and (why := write_refusal(args.repo)):
+        print(f"repo_name_guard: {why}", file=err)
         return 2
     count = scrub_issues(args.repo, names, out, fetch, yes=args.yes)
     if count < 0:

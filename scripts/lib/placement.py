@@ -16,17 +16,14 @@ import contextlib
 import os
 import re
 import subprocess
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from lib import gh_budget, open_issues, repo_gates
+from lib import gh_budget, open_issues, outsiders, repo_gates  # noqa: F401
 from lib.local_config import OC_ROOT, claude_dir, load_local, other_device
 from lib import gitfiles, repo_state
-
-sys.path.insert(0, str(OC_ROOT / "skills" / "backlog" / "scripts"))
 
 FRESH_HOURS = 2
 

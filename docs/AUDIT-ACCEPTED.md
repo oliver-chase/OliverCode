@@ -20,6 +20,8 @@ Accepted: one-caller skills/audit/scripts/portability.py - identities, has_setup
 Accepted: one-caller skills/audit/scripts/cut_measure.py - module_rows and similar_rows are named steps of cut_measure's main, each with its own docstring and a direct test in test_cut_measure.py, kept apart so main reads as a list of rows
 Accepted: one-caller scripts/lib/bug_speed.py:58 - validation_budget is the one budget every reader calls; it had one caller, slow_validation, before the split too, and the split changed its file (#2432)
 Accepted: oversized scripts/lib/health_checks.py:1 - extends health_checks with the errorEpic check; each check is a named step of the health command with its own docstring, kept in one module (#2570)
+Accepted: oversized scripts/lib/intake.py:1 - blocker_edit sits beside BLOCKED_BY and named_blockers, so the Blocked by line is read and edited in one module; splitting intake is a story of its own
+Accepted: one-caller scripts/lib/settle_stopped.py - fix_removes and judge_story are named steps of settle, kept apart so settle stays under the 80-line cap the style gate enforces
 
 ## The cmd_drain split (#2434)
 

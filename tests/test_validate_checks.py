@@ -76,6 +76,8 @@ class CheckRepo(ScratchCheck):
         self.assertIn("big.ts has 401 lines (limit 400)", done.stdout)
         self.assertNotIn("edge.ts", done.stdout)
         self.assertNotIn("big.test.ts", done.stdout)
+        self.add("docs/LIMITS.json", '{"fileLines": 399}')
+        self.assertIn("edge.ts has 400 lines (limit 399)", self.run_check().stdout)
 
     def test_a_lib_module_a_test_imports_passes_and_a_text_mention_does_not(self):
         rows = (("import covered\n", 0), ("from lib import covered\n", 0),
