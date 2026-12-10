@@ -20,9 +20,16 @@ class TestDeniedJob(HomeCase):
             with self.subTest(state=state), mock.patch.object(intake, "epic_state", return_value=state) as read:
                 self.assertEqual(closed, denials.close_resolved())
                 read.assert_called_with("o/r", 2)
-        reasons = [i["reason"] for i in cmd_owner.items() if i["status"] == "done"]
-        self.assertEqual(2, sum("Story #2 closed" in r for r in reasons))
+        answers = [i["answer"] for i in cmd_owner.items() if i["status"] == "done"]
+        self.assertEqual(2, sum("Closed: the story it waits on is closed" in a for a in answers))
         self.assertEqual([], self.open_lines())
+
+    def test_an_after_landing_step_stays_open_when_its_story_closes(self):
+        cmd_owner.add("s1", "After-landing step pending for story #3: run check",
+                      key="settle:o/r#3")
+        with mock.patch.object(intake, "epic_state", return_value="closed"):
+            self.assertEqual(0, denials.close_resolved())
+        self.assertEqual(1, len(self.open_lines()))
 
 
 if __name__ == "__main__":

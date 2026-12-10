@@ -41,7 +41,9 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, failure_log, gh_budget, intake, local_config, run_lock, settle_groom, settle_stopped
+from lib import (agent_loop, cli, cmd_dispatch, cmd_drain, cmd_owner, cmd_status, denials,
+                 failure_log, gh_budget, intake, local_config, run_lock, settle_groom,
+                 settle_stopped)
 from lib import cmd_repo
 from lib.local_config import OC_ROOT
 
@@ -279,6 +281,7 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
                                start_new_session=True)
         awake = io.keep_awake(process.pid)
         write({**record, "pid": process.pid, "awake": awake, "held_seconds": None})
+    denials.close_resolved()
     for item in cmd_owner.open_items():
         if str(item.get("key", "")).startswith("goal:"):  # an earlier run's unmet goal leaves nothing to answer (#1810)
             cmd_owner.close(item["id"], "a newer heads down run started")
