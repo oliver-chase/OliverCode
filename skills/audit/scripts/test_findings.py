@@ -22,6 +22,8 @@ def fake_run(calls, issues=()):
         out = ""
         if "cut_measure.py" in " ".join(args):  # an unflagged test row and a commit row: test necessity still gets its clean row
             out = "test\tt.py\t9\t1\t0\t0\t0\t3\ncommit\tabc\t1\n"
+        elif "sweep.py" in " ".join(args):  # debt only: over-engineering still gets its clean row
+            out = "debt:\ndebt        a.py:1  shortcut: x\n"
         elif args[:2] == ["gh", "issue"]:
             out = json.dumps(list(issues))
         elif args[0] == "gh" and "POST" in args and not any("sub_issues" in a for a in args):
@@ -489,6 +491,7 @@ class Pipeline(Base):
                          for s in ("sweep.py", "cut_measure.py")]
         self.assertEqual(script_counts, [1, 1])
         self.assertIn("| a \\| b c |", out)
+        self.assertIn("| Over-engineering and unused parts | Checked, nothing found by", out)
         self.assertEqual(check_report.check(out), [])
         self.assertFalse(Path(self.path).exists())
         findings.save(self.path, self.led)

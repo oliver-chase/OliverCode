@@ -237,14 +237,13 @@ SCRIPT_RUNS = {"over-engineering and unused parts": "sweep.py", "test necessity"
 
 
 def _flagged(script, out):
-    """The rows of a script's output that name a finding: every sweep row, and of cut_measure only the test rows with a
-    repeated, text-only or doc-reading count, since its other rows measure commits and bursts."""
+    """The rows of a script's output that name a finding: every sweep row but its debt
+    rows (listed, never candidates), and of cut_measure only the test rows with a
+    repeated, text-only or doc-reading count, since its other rows measure commits."""
     lines = out.splitlines()
     if script == "cut_measure.py":
         return [l for l in lines if l.startswith("test\t") and any(int(n) for n in l.split("\t")[4:7])]
-    if script == "sweep.py":
-        return [l for l in lines if not l.startswith("debt")]
-    return lines
+    return [l for l in lines if not l.startswith(("debt:", "debt "))]
 
 
 def _clean_rows(target, chunks):
