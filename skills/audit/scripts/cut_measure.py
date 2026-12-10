@@ -154,9 +154,9 @@ def baseline_rows(limits, py, source, lines, total_lines):
     wide = {f: sum(1 for l in lines[f] if len(l) > width) for f in py}
     width_row = ("line width", sum(wide.values()), width, sorted(f for f, n in wide.items() if n))
 
-    flen = limits.get("functionLines", 40)
-    long_funcs = {f: sum(1 for fn in py_density(source[f])[0] if fn[1] > flen) for f in py}
-    func_row = ("function length", sum(long_funcs.values()), flen, sorted(f for f, n in long_funcs.items() if n))
+    cap = 2 * limits.get("functionLines", 40)  # the style gate blocks only past twice functionLines
+    bad = {f: sum(1 for fn in py_density(source[f])[0] if fn[1] > cap) for f in py}
+    func_row = ("function length", sum(bad.values()), cap, sorted(f for f, n in bad.items() if n))
     return [comment_row, number_row, width_row, func_row]
 
 

@@ -66,8 +66,8 @@ class CutMeasureTest(unittest.TestCase):
         self.assertEqual([(Path("b.py"), 9, 3), (Path("a.py"), 10, 10)], rows)
 
     def test_style_measures_each_baseline_measure_against_limits_json_and_lists_the_files_that_break_it(self):
-        limits = json.dumps({"commentShare": 0.1, "storyNumbers": 0, "lineWidth": 20, "functionLines": 3,
-                              "fileLines": 5, "testShare": 1, "docBytes": 1024})
+        limits = json.dumps({"commentShare": 0.1, "storyNumbers": 0, "lineWidth": 20,
+                              "functionLines": 2, "fileLines": 5, "testShare": 1, "docBytes": 1024})
         root = git_repo({
             "docs/LIMITS.json": limits,
             "a.py": "# a comment about issue #42\ndef f():\n    x = 1\n    y = 2\n    z = 3\n    return x + y + z\n",
@@ -82,7 +82,7 @@ class CutMeasureTest(unittest.TestCase):
         self.assertEqual(("10.5%", "10%", ["a.py", "b.py"]), rows["comment share"])
         self.assertEqual((1, 0, ["a.py"]), rows["story numbers in code"])
         self.assertEqual((1, 20, ["a.py"]), rows["line width"])
-        self.assertEqual((1, 3, ["a.py"]), rows["function length"])
+        self.assertEqual((1, 4, ["a.py"]), rows["function length"])
         self.assertEqual(("2/3", 5, ["a.py", "tests/test_a.py"]), rows["file length"])
         self.assertEqual(("166.7%", "100%", ["tests/test_a.py"]), rows["test share"])
         self.assertEqual(("2KB", "1KB", ["docs/BIG.md"]), rows["markdown bytes"])
