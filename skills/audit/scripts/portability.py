@@ -49,7 +49,7 @@ from _fleet import (ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, load_local,
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
-SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com", re.I)
+SAFE_EMAIL = re.compile(r"noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost", re.I)
 IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|eot)$", re.I)  # an image or font file name is an asset, not an address
 SECRET_VALUE = r"(api[_-]?key|secret|token|passw(or)?d)[\"']?[ ]*[:=][ ]*[\"']?[A-Za-z0-9/+_=-]{20,}|BEGIN [A-Z ]*PRIVATE KEY"
 PERSONAL = re.compile(r"Apple (Notes|Photos|Reminders)|iCloud|Obsidian|Instagram|personal vault|\bmy (family|kids|health|finances)\b", re.I)

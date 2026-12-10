@@ -3,7 +3,7 @@
 # personal_rows PUBLIC keeps each personal address: its domain has a dot, the safe pattern misses it and no
 # PUBLIC entry, an address or an @domain, covers it.
 personal_rows() {
-  PUBLIC="$1" SAFE='noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost|@users\.noreply\.github\.com' awk -F'\t' '
+  PUBLIC="$1" SAFE='noreply|no-reply|@example\.|\.invalid$|\.test$|@localhost' awk -F'\t' '
     BEGIN { n = split(tolower(ENVIRON["PUBLIC"]), entry, "\n"); for (i = 1; i <= n; i++) published[entry[i]] = 1 }
     { address = tolower($1); domain = address; sub(/^.*@/, "@", domain) }
     domain ~ /^@.*\./ && address !~ ENVIRON["SAFE"] && !(address in published) && !(domain in published)'
