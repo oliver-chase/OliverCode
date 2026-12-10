@@ -68,3 +68,7 @@ Accepted: one-caller scripts/lib/drain_story.py - policy_stopped, _precheck, _au
 Accepted: oversized scripts/lib/drain_story.py:1 - one story's build, land and close; the helpers of the _work_story split stay with it, since that story adds no file, and splitting the module is a story of its own (#2677)
 Accepted: one-caller scripts/lib/cmd_repo.py - _report_rules, _sort_skills, _make_dirs, _hook_losses, _drop_unwanted, _stamp_entry, _stamp_templates, _stamp_policy and _summary are named steps of _report_claude_dir and command_bootstrap, kept apart so each stays under the 40-line limit the gate enforces (#2675)
 Accepted: one-caller scripts/lib/repo_gates.py - shipped_hook is the history read behind _hook_losses in cmd_repo.py, kept here because it reads git history and runs only in adopt and maintenance, not in the hook (#2675)
+
+## The audit asks how many readers to run (#2753)
+
+Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a configuration getter for the audit reader limit, kept with other configuration getters like max_helpers and max_builders in local_config (#2753)

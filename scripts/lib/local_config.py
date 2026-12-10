@@ -182,6 +182,19 @@ def max_helpers() -> int:
     return saved if isinstance(saved, int) and not isinstance(saved, bool) and saved >= 1 else 1
 
 
+def audit_reader_limit() -> int:
+    """Max readers for this audit: AUDIT_READER_LIMIT env var, else maxHelpers."""
+    env_limit = os.environ.get("AUDIT_READER_LIMIT")
+    if env_limit:
+        try:
+            limit = int(env_limit)
+            if limit >= 1:
+                return limit
+        except (ValueError, TypeError):
+            pass
+    return max_helpers()
+
+
 def daily_cap() -> float:
     """The day's spend in US dollars at API prices past which a chat is warned: dailyCapDollars in the local file, else the shipped default (#1815)."""
     saved = setting("dailyCapDollars")
