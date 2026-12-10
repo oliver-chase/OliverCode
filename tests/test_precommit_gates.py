@@ -99,8 +99,10 @@ class GateHarness(unittest.TestCase):
 
     def run_hook(self, **env_overrides):
         # validate.sh --tree exports OLIVERCODE_SCAN_TREE, and a test must check staged
-        # files only.
+        # files only. A blocked run here is the harness's own gate test, not a real
+        # commit, so it names its own failure log and never reaches the owner's.
         env = {k: v for k, v in os.environ.items() if not k.startswith("OLIVERCODE_")}
+        env["OLIVERCODE_FAILURE_LOG"] = str(self.tmp / "failures.log")
         env.update(env_overrides)
         return subprocess.run(
             ["bash", str(self.tmp / ".githooks" / "pre-commit")],
