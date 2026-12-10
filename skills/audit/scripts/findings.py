@@ -344,14 +344,16 @@ def _path(where):
 
 
 def group(findings):
-    """Confirmed findings to stories: one top folder and one lens each, at most 5 files and 9 findings per story. A finding
-    whose fix splits a file is its own story, so the split never waits on small fixes beside it.
-    shortcut: the word split also matches a fix that splits a string, upgrade when a fix names its file apart from its words"""
+    """Confirmed findings to stories: one top folder and one lens each, at most 5 files and 9
+    findings per story. A P0 or P1 finding, or one whose fix splits a file, is its own story, so
+    a safety fix or a split never waits on small fixes beside it.
+    shortcut: the word split also matches a fix that splits a string, upgrade when a fix names
+    its file apart from its words"""
     by = {}
     for f in sorted((f for f in findings if (f["verdict"] or {}).get("status") == "confirmed" and not f["issue"]),
                     key=lambda f: (_folder(f), f["lens"], int(f["id"][1:]))):
-        split = re.search(r"\bsplit", f["fix"], re.I)
-        by.setdefault((_folder(f), f["lens"], f["id"] if split else ""), []).append(f)
+        alone = f["priority"] in ("P0", "P1") or re.search(r"\bsplit", f["fix"], re.I)
+        by.setdefault((_folder(f), f["lens"], f["id"] if alone else ""), []).append(f)
     stories = []
     for fs in by.values():
         cur, files = [], []
@@ -518,8 +520,8 @@ def _preflight(led, session, epic):
 
 
 def _title(cur):
-    """The story's title: its first fix, cut at a word to 80 characters."""
-    title = _clean(cur[0]["fix"]).rstrip(".")
+    """The story's title: its first finding's defect, cut at a word to 80 characters."""
+    title = _clean(cur[0]["defect"]).rstrip(".")
     return title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
 
 

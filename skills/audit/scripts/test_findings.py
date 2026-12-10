@@ -297,7 +297,7 @@ class Verdicts(Base):
             self.assertRefused(findings.verdict, self.led, "lead", "F1", "reader", status, prio)
 
 
-def fnd(fid, where, prio="P1"):
+def fnd(fid, where, prio="P2"):
     return {"id": fid, "where": [where], "priority": prio, "lens": "accuracy", "defect": "defect " + fid,
             "evidence": "ran " + fid, "fix": "fix " + fid, "verdict": {"status": "confirmed"}, "issue": None}
 
@@ -369,6 +369,10 @@ class Pipeline(Base):
         self.assertEqual([len(files) for _, files in six], [5, 1])
         other_lens = findings.group([fnd("F1", "skills/a.md:1"), dict(fnd("F2", "skills/b.md:2"), lens="leftovers")])
         self.assertEqual(len(other_lens), 2)
+        safety = findings.group([dict(fnd("F1", "skills/a.md:1"), priority="P0")]
+                                + [fnd(f"F{i}", "skills/a.md:1") for i in range(2, 7)])
+        self.assertEqual([[f["id"] for f in cur] for cur, _ in safety],
+                         [["F1"], ["F2", "F3", "F4", "F5", "F6"]])
         four = [fnd(f"F{i}", "skills/a.md:1") for i in range(1, 5)]
         self.assertIn("Size: M.", findings.body(1, four, ["skills/a.md"]))
         text = findings.body(1, [dict(fnd("F1", "skills/a.md:1"), defect="see <name> at Line 17")], ["skills/a.md"])
@@ -398,9 +402,9 @@ class Pipeline(Base):
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "POST" in c])
 
-    def test_a_long_fix_becomes_a_title_cut_at_a_word(self):
-        fix = "rewrite the count " * 8 + "so it reads the file once"
-        findings.add(self.led, "skills", item(where="skills/a.md:1", fix=fix))
+    def test_a_long_defect_becomes_a_title_cut_at_a_word(self):
+        defect = "the count is wrong " * 8 + "so it reads the file once"
+        findings.add(self.led, "skills", item(where="skills/a.md:1", defect=defect))
         self.cross_all()
         confirm(self.led, "F1")
         findings.save(self.path, self.led)
@@ -408,7 +412,8 @@ class Pipeline(Base):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead", "--dry-run")
         title = next(l for l in out.splitlines() if " | " in l).split(" | ")[2]
         self.assertLessEqual(len(title), 80)
-        self.assertTrue(fix.startswith(title) and fix[len(title)] == " ", title)  # a whole word, not a cut mid-word
+        self.assertTrue(defect.startswith(title) and defect[len(title)] == " ",
+                        title)  # a whole word, not a cut mid-word
 
     def test_a_batch_failure_after_an_error_keeps_the_first_error(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
