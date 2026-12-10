@@ -498,15 +498,24 @@ class Pipeline(Base):
         self.assertIn("| a \\| b c |", out)
         self.assertIn("| Over-engineering and unused parts | Checked, nothing found by", out)
         self.assertEqual(check_report.check(out), [])
-        self.assertFalse(Path(self.path).exists())
-        findings.save(self.path, self.led)
+        self.assertTrue(Path(self.path).exists(), "ledger should persist after report --full")
         run_fn = scripts_print_run(fake_run([], issues))
         with mock.patch.object(findings, "run", run_fn):
             code, out = self.run_cli("report", "--full", "--session", "lead",
                                      "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
         self.assertIn("| Leftovers | Checked, nothing found in batch", out)
-        self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
+        check_problems = check_report.check(out)
+        self.assertTrue(any("findings never mention the lens: test necessity" in p
+                            for p in check_problems))
+        msg = "ledger should persist after second report --full"
+        self.assertTrue(Path(self.path).exists(), msg)
+        with mock.patch.object(findings, "run", fake_run([])):
+            code, out = self.run_cli("report", "--full", "--final", "--session", "lead",
+                                     "--prose", str(prose_file))
+        self.assertEqual(code, 0, out)
+        msg = "ledger should be deleted after report --full --final"
+        self.assertFalse(Path(self.path).exists(), msg)
 
 
 class Flagged(unittest.TestCase):

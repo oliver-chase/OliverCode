@@ -13,13 +13,14 @@ Usage:
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
-    findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
+    findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
+        # the report, delete ledger if --final
 
 LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
 Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the
 coordinator named at start runs cross, file, verdicts, stories and report. Cross waits only for a
 chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait on a
-later, still-reading batch. The report --full that removes the ledger.
+later, still-reading batch. The report --full prints the report and optionally deletes the ledger.
 
 For reading in waves (SKILL.md step 3): Run `audit_ledger.py <target> --batches 3000` to split
 files into batches of ~3,000 lines (with `--all` for everything). Ask owner for AUDIT_READER_LIMIT
@@ -568,10 +569,8 @@ def _batch(config, led, filed, opened, failed):
             raise Refused(msg)
 
 
-def verdicts(led, session, source, claims):
-    """Read `ID | status | P | what I ran | smallest fix` lines. Each confirmed or unproven line becomes a finding with its
-    claim's text, every line gets a verdict from a fresh reader, and each rejected claim is remembered with audit_ledger."""
-    _owner(led, session)
+def _parse_verdict_lines(source, claims):
+    """Parse verdict lines into rows with lens and location extracted from claims."""
     rows = []
     for line in Path(source).read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -590,49 +589,44 @@ def verdicts(led, session, source, claims):
         code = re.search(r"`([^`\s]+)`", text)
         rows.append({"id": fid, "status": status, "priority": prio, "ran": ran, "fix": fix,
                      "lens": lens, "where": code.group(1) if code else "", "text": text})
+    return rows
+
+
+def verdicts(led, session, source, claims):
+    """Read `ID | status | P | what I ran | smallest fix` lines. Each confirmed or unproven
+    line becomes a finding with its claim's text, every line gets a verdict from a fresh reader,
+    and each rejected claim is remembered with audit_ledger."""
+    _owner(led, session)
+    rows = _parse_verdict_lines(source, claims)
     counts = {s: sum(r["status"] == s for r in rows) for s in VERDICTS}
     live = [r for r in rows if r["status"] != "rejected"]
     if live:
-        led["cross"] = False  # this batch's rows reopen the ledger, so add takes them and cross runs again over all of them
+        led["cross"] = False
     for r in live:
-        chunk = r["id"].split("-")[0]  # B1-R1 is chunk B1; its verdict line means the chunk has finished reading
+        chunk = r["id"].split("-")[0]
         led["chunks"].setdefault(chunk, {"done": True})["done"] = True
-        r["new"] = add(led, chunk, {"lens": r["lens"], "priority": r["priority"], "where": r["where"], "defect": r["text"],
-                                                   "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]})
+        item = {"lens": r["lens"], "priority": r["priority"], "where": r["where"],
+                "defect": r["text"], "evidence": r["ran"], "fix": r["fix"], "claim": r["id"]}
+        r["new"] = add(led, chunk, item)
     if live:
         cross(led, session)
         for r in live:
-            verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=r["ran"] if r["status"] == "unproven" else "")
+            blocker = r["ran"] if r["status"] == "unproven" else ""
+            verdict(led, session, r["new"], "verifier", r["status"], r["priority"], blocker=blocker)
     remembered = 0
     for r in rows:
         if r["status"] == "rejected" and r["where"]:
-            out = run([sys.executable, str(ROOT / "skills/audit/scripts/audit_ledger.py"), led["target"], "--reject", _path(r["where"]), "--claim", r["text"]])
+            audit_ledger_path = ROOT / "skills/audit/scripts/audit_ledger.py"
+            out = run([sys.executable, str(audit_ledger_path), led["target"], "--reject",
+                      _path(r["where"]), "--claim", r["text"]])
             remembered += "rejection recorded" in out.stdout
     return counts, remembered
 
 
-def report_full(led, session, prose, target):
-    """The whole report. The Findings, Added to the board and Coverage tables come from the ledger and each issue's live state;
-    every other section is the owner's prose, word for word, and each lens opens with its sentence before its table."""
-    _owner(led, session)
-    missing = [k for k in (*PROSE, *LENSES) if not str(prose.get(k) or "").strip()]
-    if missing:
-        raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
-    _ready(led, session)  # refuses while a finding has no verdict or a confirmed one has no issue
-    _, repo = _slug(target)
-    # shortcut: 10000 issues per repo, upgrade to gh api --paginate when a repo passes that
-    r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000", "--json", "number,state,stateReason"])
-    if r.returncode != 0:
-        raise Refused(f"gh could not list the issues of {repo}: {r.stderr.strip()}. Fix: check gh auth, then run again")
-    state = {x["number"]: "Done" if x["state"] == "CLOSED" and x["stateReason"] != "NOT_PLANNED"
-             else "Closed, not planned" if x["state"] == "CLOSED" else "Open" for x in json.loads(r.stdout)}
-    by_issue = {}
-    for f in led["findings"]:
-        if f["issue"]:
-            by_issue.setdefault(f["issue"], []).append(f)
-    unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
-    clean = _clean_rows(target, led["chunks"])
+def _findings_lines_full(prose, by_issue, unproven, target, led):
+    """The Findings section for each lens: prose, table with issues and unproven findings."""
     findings_lines = []
+    clean = _clean_rows(target, led["chunks"])
     for lens in LENSES:
         findings_lines += ["", prose[lens], ""]
         rows = list(TABLE_HEAD)
@@ -646,20 +640,61 @@ def report_full(led, session, prose, target):
         if len(rows) == 2 and lens in clean:
             rows.append(clean[lens])
         findings_lines += rows
+    return findings_lines
+
+
+def _board_and_coverage(by_issue, unproven, state):
+    """Build board and coverage tables from issues and unproven findings."""
     board = ["| Story | Why | Priority | Size | Status |", "|---|---|---|---|---|"]
     coverage = ["| Issue | Findings | Status |", "|---|---|---|"]
     for issue, fs in sorted(by_issue.items()):
         pri, size = _size_pri(fs)
-        board.append(f"| #{issue} | {_cell(fs[0]['defect'])[:160]} | {pri} | {size} | {state.get(issue, 'Not found')} |")
-        coverage.append(f"| #{issue} | {_cell(', '.join(f.get('claim') or f['id'] for f in fs))} | {state.get(issue, 'Not found')} |")
+        status = state.get(issue, "Not found")
+        board.append(f"| #{issue} | {_cell(fs[0]['defect'])[:160]} | {pri} | {size} | {status} |")
+        claims = ", ".join(f.get("claim") or f["id"] for f in fs)
+        coverage.append(f"| #{issue} | {_cell(claims)} | {status} |")
     for f in unproven:
-        coverage.append(f"| {_cell(f.get('claim') or f['id'])} | Unproven: {_cell(f['verdict']['blocker'])} | unproven, not filed |")
-    sections = [("What it is", prose["what it is"]), ("Goal", prose["goal"]), ("Size today", prose["size today"]),
-                ("Findings", "\n".join(findings_lines).strip()), ("Cuts and simplifications", prose["cuts"]),
-                ("Outcomes", prose["outcomes"]), ("Added to the board", "\n".join(board)),
-                ("Read and unknown", prose["read and unknown"]), ("Coverage", "\n".join(coverage)),
+        claim = f.get("claim") or f["id"]
+        blocker = _cell(f["verdict"]["blocker"])
+        coverage.append(f"| {_cell(claim)} | Unproven: {blocker} | unproven, not filed |")
+    return board, coverage
+
+
+def report_full(led, session, prose, target):
+    """The whole report. The Findings, Added to the board and Coverage tables come from the
+    ledger and each issue's live state; every other section is the owner's prose, word for word,
+    and each lens opens with its sentence before its table."""
+    _owner(led, session)
+    missing = [k for k in (*PROSE, *LENSES) if not str(prose.get(k) or "").strip()]
+    if missing:
+        raise Refused(f"PROSE lacks {', '.join(missing)}. Fix: write one string for each key")
+    _ready(led, session)
+    _, repo = _slug(target)
+    r = run(["gh", "issue", "list", "-R", repo, "--state", "all", "--limit", "10000",
+             "--json", "number,state,stateReason"])
+    if r.returncode != 0:
+        err = r.stderr.strip()
+        raise Refused(f"gh could not list the issues of {repo}: {err}. Fix: check gh auth, "
+                      "then run again")
+    issues = json.loads(r.stdout)
+    state = {x["number"]: "Done" if x["state"] == "CLOSED" and x["stateReason"] != "NOT_PLANNED"
+             else "Closed, not planned" if x["state"] == "CLOSED" else "Open" for x in issues}
+    by_issue = {f["issue"]: [x for x in led["findings"] if x["issue"] == f["issue"]]
+                for f in led["findings"] if f["issue"]}
+    unproven = [f for f in led["findings"] if f["verdict"]["status"] == "unproven"]
+    findings_lines = _findings_lines_full(prose, by_issue, unproven, target, led)
+    board, coverage = _board_and_coverage(by_issue, unproven, state)
+    findings_text = "\n".join(findings_lines).strip()
+    board_text = "\n".join(board)
+    coverage_text = "\n".join(coverage)
+    sections = [("What it is", prose["what it is"]), ("Goal", prose["goal"]),
+                ("Size today", prose["size today"]), ("Findings", findings_text),
+                ("Cuts and simplifications", prose["cuts"]), ("Outcomes", prose["outcomes"]),
+                ("Added to the board", board_text),
+                ("Read and unknown", prose["read and unknown"]), ("Coverage", coverage_text),
                 ("Engine parts to cut or merge", prose["engine parts"])]
-    return "\n\n".join(f"## {i}. {title}\n\n{text}" for i, (title, text) in enumerate(sections, 1))
+    return "\n\n".join(f"## {i}. {title}\n\n{text}" for i, (title, text)
+                       in enumerate(sections, 1))
 
 
 def _report_cli(path, led, opts, flags):
@@ -678,10 +713,8 @@ def _report_cli(path, led, opts, flags):
         t0 = time.perf_counter()
         print(report_full(led, session, prose, opts.get("target") or led["target"]))
         issues = {f["issue"] for f in led["findings"] if f["issue"]}
-        # the audit's last step: the ledger leaves with its printed report,
-        # so the next start is clean
-        Path(path).unlink()
-        # on stderr, so the report on stdout stays clean for check_report.py
+        if "--final" in flags:
+            Path(path).unlink()
         print(f"report: {len(led['findings'])} findings, {len(issues)} issues, "
               f"{time.perf_counter() - t0:.2f}s", file=sys.stderr)
         return 0
@@ -733,7 +766,7 @@ def main(argv):
         print(__doc__.strip())
         return 2
     path, cmd, rest = argv[1], argv[2], argv[3:]
-    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief")}  # switches: no value
+    flags = {a for a in rest if a in ("--dry-run", "--full", "--brief", "--final")}
     rest = [a for a in rest if a not in flags]
     opts = {rest[i][2:]: rest[i + 1] for i in range(0, len(rest) - 1, 2) if rest[i].startswith("--")}
     try:
