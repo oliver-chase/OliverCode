@@ -26,6 +26,8 @@ Accepted: oversized scripts/lib/health_checks.py:1 - extends health_checks with 
 These rows were already at HEAD in scripts/lib/cmd_drain.py and tests/test_drain.py. The split moved them to new files, so the gate reads them as new.
 Accepted: oversized scripts/lib/drain_io.py:1 - Io alone is about 720 lines and stays whole; splitting Io is a story of its own
 Accepted: one-caller scripts/lib/health_standards.py - _tests_gap and _branches_gap are named steps of file_gaps, each with its own docstring, kept apart so file_gaps does not grow past reading
+Accepted: one-caller scripts/lib/intake.py - covering_base is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
+Accepted: one-caller scripts/lib/intake.py - file_base_story is a named step of fix_story, kept apart so fix_story does not grow past reading; kept by file, not line, since fix_story moved to drain_io.py and the line moved under it (#2432)
 
 ## The 8 Dec pre-promotion audit (#2455, #2499)
 
