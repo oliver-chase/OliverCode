@@ -994,11 +994,25 @@ class NotTheStorysFailure(DrainStubs):
         return number, out, posted, [i["fields"] for job in queued for i in job["issues"]]
 
     def test_a_failing_base_files_one_ready_p0_story_with_the_line_and_the_fix_command(self):  # #1787
+        (self.repo / "tests").mkdir(exist_ok=True)
+        (self.repo / "tests" / "test_machine.py").write_text("")  # the file the failing line names
         number, _, (title, body), cards = self.filing(BROKEN, f"gate\nDocs are stale. Run `make docs`\n{BROKEN}\n")
         self.assertEqual((9, [{"status": "Ready", "priority": "P0", "size": "S"}], {9: BROKEN}), (number, cards, self.io.fixes))
         self.assertIn(BROKEN, title)
-        for part in (BROKEN, "Run `make docs`", "Priority: P0. Size: S.", "Epic: #3"):
+        for part in (BROKEN, "Run `make docs`", "Priority: P0. Size: S.", "Epic: #3",
+                     "\nFiles area: tests/test_machine.py\n"):
             self.assertIn(part, body)
+        (self.repo / ".githooks").mkdir(exist_ok=True)
+        (self.repo / ".githooks" / "pre-commit").write_text("")
+        absolute = f"FAIL: {self.repo}/.githooks/pre-commit is stale"
+        for output in ("FAIL: .githooks/pre-commit is stale", absolute):
+            with self.subTest(output=output):
+                _, _, (_, dotted), _ = self.filing("FAIL: a dotted path", output)
+                self.assertIn("\nFiles area: .githooks/pre-commit\n", dotted)
+        number, out, (_, bare), _ = self.filing("FAIL: no file is named here", "")
+        said = "The failing output names no repo file, so a reader names #9's Files area.\n"
+        self.assertEqual((9, said), (number, out.split("Filed #9 to fix the failing base.\n")[1]))
+        self.assertNotIn("Files area:", bare)
         sys.path.insert(0, str(REPO_ROOT / "skills" / "backlog" / "scripts"))
         from check_story_format import check_body
         self.assertEqual([], check_body(body, files=False, fit=True, title=title, new=True))

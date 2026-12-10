@@ -353,7 +353,8 @@ def covering_base(line: str, issues: list[dict]) -> list[int]:
     return [i["number"] for i in issues if own_people(i) and any(found in f"{i.get('title')}\n{i.get('body')}" for found in (line, mark))]
 
 
-def file_base_story(root: Path, line: str, output: str, gh, write) -> tuple[int | None, str]:
+def file_base_story(root: Path, line: str, output: str, gh, write,
+                    named: str) -> tuple[int | None, str]:
     """File the P0 story that fixes a base failing on LINE, written from the validation's OUTPUT with no model call, under ROOT's errorEpic.
     `gh` reads and `write` posts. Returns (its number, "") or (None, why none was filed)."""
     if why := gh_budget.refusal("rest"):
@@ -366,6 +367,7 @@ def file_base_story(root: Path, line: str, output: str, gh, write) -> tuple[int 
     if state not in ("open", "closed"):
         return None, asked[slug, root] if state == "refused" else f"the errorEpic #{epic} is {state}"
     shown = public_text(line, 600)
+    area = f"Files area: {named}\n" if named else ""  # none: the drain's reader names one
     # shortcut: a fix command printed with none of these words is left out, upgrade when a fix story is seen to lack one
     commands = list(dict.fromkeys(public_text(raw, 300) for raw in output.splitlines() if FIX_COMMAND.search(raw)))[-FIX_COMMANDS:]
     body = (f"**As the owner**, I want {root.name}'s default branch to pass its own validation, so that routine stories build again.\n\n"
@@ -379,7 +381,7 @@ def file_base_story(root: Path, line: str, output: str, gh, write) -> tuple[int 
             "Fit: the smallest change that makes the validation pass.\n\n"
             "Repeatable: yes, for each failing line that no open story carries.\n\n"
             "Left out: other cleanup, because only the failure holds routine stories back.\n\n"
-            f"Epic: #{epic}\nBlocked by: none.\nPriority: P0. Size: S. Work type: Story.\n\n"
+            f"Epic: #{epic}\nBlocked by: none.\nPriority: P0. Size: S. Work type: Story.\n{area}\n"
             f"Found by the drain's base check ({signature('base', line)}).\n\n"
             f"The failing line:\n```text\n{shown}\n```\n"
             + ("\nFix commands the output prints:\n```text\n" + "\n".join(commands) + "\n```\n" if commands else ""))

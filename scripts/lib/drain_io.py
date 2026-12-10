@@ -263,12 +263,18 @@ class Io:
         else None, and says why when none could be filed."""
         covering, number = intake.covering_base(line, issues), None
         if not covering:
+            text = f"{line}\n{self.base_output}".replace(f"{self.repo}/", "")
+            named = next((w.rstrip(".") for w in re.findall(r"[\w./-]+", text)
+                          if not w.startswith("/") and (self.repo / w.rstrip(".")).is_file()), "")
             number, why = intake.file_base_story(self.repo, line, self.base_output, self.api,
-                                                 lambda args: self.write(["api", *args]))
+                                                 lambda args: self.write(["api", *args]), named)
             if not number:
                 print(f"No fix story was filed for the failing base: {why}.", flush=True)
                 return None
             print(f"Filed #{number} to fix the failing base.", flush=True)
+            if not named:
+                print(f"The failing output names no repo file, so a reader names #{number}'s "
+                      "Files area.", flush=True)
             self.send_cards()  # the next pick reads its card
             covering = [number]
         self.fixes.update(dict.fromkeys(covering, line))
