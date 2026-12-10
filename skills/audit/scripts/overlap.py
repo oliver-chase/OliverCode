@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The audit's overlap screen: lists each test whose covered lines every other test also covers, so the audit can merge or cut it.
+"""The audit's overlap screen: lists each test whose every covered line is also covered by some
+other test, so the audit can merge or cut it.
 
 Usage:
     overlap.py MODULE          # e.g. tests/test_maintain.py; prints one `FILE::Class.test` row per listed test, then the count

@@ -129,7 +129,7 @@ def _join(keep, other):
 
 
 def _absorb(keep, other, led):
-    keep["priority"] = min(keep["priority"], other["priority"])
+    keep["priority"] = min((p for p in (keep["priority"], other["priority"]) if p), default=None)
     for field in ("defect", "evidence", "fix"):
         keep[field] = _join(keep[field], other[field])
     keep["rule"] = keep["rule"] or other["rule"]

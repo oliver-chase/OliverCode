@@ -106,6 +106,11 @@ class WeightRow(unittest.TestCase):
             ({"dist/build.zip": "zip"}, "files", 3),
             # Exempt names never count.
             ({"README.md": "x\n", "DECISIONS.md": "x\n", "test_used.py": "x\n"}, "unref", []),
+            # A stem inside a longer word, or named only by its own test, is not a reference
+            # (F208).
+            ({"references/used.md": "the unwidgeted plan\n",
+              "scripts/widget.py": "print('widget')\n", "test_widget.py": "widget.run()\n"},
+             "unref", ["scripts/widget.py"]),
         )
         for extra, key, expected in cases:
             with self.subTest(key=key, extra=sorted(extra)), tempfile.TemporaryDirectory() as tmp:

@@ -347,12 +347,17 @@ class Pipeline(Base):
         rejects = [c for c in calls if "--reject" in c]
         self.assertEqual(len(rejects), 1)
         self.assertIn("b.py", rejects[0])
-        (claims / "B2-R1.txt").write_text("- **B2-R1** Accuracy, suspected. `c.py:4` counts wrong.\n")
+        (claims / "B2-R1.txt").write_text(
+            "- **B2-R1** Accuracy, suspected. `d.py:4` counts wrong.\n")
         src.write_text("B2-R1 | confirmed | P2 | ran the count | fix it\n")
         with mock.patch.object(findings, "run", fake_run([])):
             code, out = self.run_cli("verdicts", "--from", str(src), "--claims", str(claims), "--session", "lead")
-        self.assertEqual(code, 0, out)  # a later batch files its rows on the same ledger and crosses them again
-        self.assertEqual(len(findings.load(self.path)["findings"]), 4)
+        # A later same-lens claim citing d.py:4 merges into the earlier unproven B1-R4 without
+        # findings.py's _absorb raising on min(None, "P2") (F185).
+        self.assertEqual(code, 0, out)
+        merged = findings.load(self.path)["findings"]
+        self.assertEqual(len(merged), 3)
+        self.assertEqual(next(f for f in merged if f["claim"] == "B1-R4")["priority"], "P2")
 
     def test_group_is_one_story_per_folder_at_most_five_files_and_a_split_alone(self):
         two_folders = findings.group([fnd("F1", "skills/a.md:1"), fnd("F2", "scripts/b.py:2")])
