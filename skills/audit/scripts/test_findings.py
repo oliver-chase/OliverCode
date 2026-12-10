@@ -102,9 +102,15 @@ class OneCoordinator(Base):
         findings.add(self.led, "skills", item())
         self.assertRefused(findings.file_issue, self.led, "lead", "F1", 900)
 
-    def test_cross_waits_for_every_chunk(self):
-        findings.done(self.led, "skills")
-        self.assertRefused(findings.cross, self.led, "lead")
+    def test_cross_waits_only_for_a_chunk_already_holding_a_finding(self):
+        path = str(Path(self.tmp.name) / "three.json")
+        led = findings.start(path, "repo", "lead", ["skills", "scripts", "later"])
+        findings.add(led, "skills", item())
+        findings.add(led, "scripts", item(where="b.py:2", defect="other"))
+        findings.done(led, "skills")
+        self.assertRefused(findings.cross, led, "lead")  # scripts holds a finding and is not done
+        findings.done(led, "scripts")
+        findings.cross(led, "lead")  # later holds no finding yet, so an unread batch does not block
 
 
 class CrossPass(Base):
@@ -253,6 +259,7 @@ class Pipeline(Base):
         for c in self.led["chunks"]:
             findings.done(self.led, c)
         self.led["chunks"]["B1"] = {"done": False}  # still running until its verdict lines close it
+        self.led["chunks"]["B2"] = {"done": False}  # a later batch, named ahead but not read yet
         findings.save(self.path, self.led)
         src = Path(self.tmp.name) / "verdicts.txt"
         src.write_text("B1-R1 | confirmed | P1 | ran the count | fix the count\nB1-R2 | rejected | P2 | ran it | leave it\n"

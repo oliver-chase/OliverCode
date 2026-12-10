@@ -55,7 +55,7 @@ An audit split across sessions stays one audit, run through `python3 $OC/skills/
 
 - **One coordinator.** The session that starts the audit runs `python3 $OC/skills/audit/scripts/findings.py LEDGER start --target T --coordinator <its session> --chunks a,b,c` and owns it to the final report. It alone runs `cross`, `file` and `report`, and it is the only session that files issues
 - **One ledger and one scale.** Each chunk session records every finding with `python3 $OC/skills/audit/scripts/findings.py LEDGER add --chunk C` in the one schema (lens, priority, `file:line`, defect, evidence, fix and, when a rule is broken, `--rule`), then runs `done --chunk C`. Ids run F1, F2 across all chunks and every priority is P0, P1 or P2
-- **A cross-cutting pass.** Once every chunk is done, the coordinator runs `cross`. It merges duplicates across chunks, keeps the higher priority, joins one rule broken in several chunks into one finding and lists each rule seen in one chunk for the coordinator to check in the others
+- **A cross-cutting pass.** The coordinator runs `cross` as each chunk finishes; it waits only for a chunk that already holds a finding and is not yet done, so one batch's verdicts and filing go ahead while a later batch is still being read. It merges duplicates across chunks, keeps the higher priority, joins one rule broken in several chunks into one finding and lists each rule seen in one chunk for the coordinator to check in the others
 - **One report.** The coordinator files each finding with `file --id F3 --issue N --session S`, then `report` prints one Findings table in one priority order for step 5
 
 ## Priorities

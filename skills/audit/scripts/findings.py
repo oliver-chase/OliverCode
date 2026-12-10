@@ -15,8 +15,10 @@ Usage:
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET]   # the ten-section report
 LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
-Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the coordinator named at
-start runs cross, file, verdicts, stories and report, and cross waits until every chunk is done. The report --full that
+Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the
+coordinator named at start runs cross, file, verdicts, stories and report. Cross waits only for a
+chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait on a
+later, still-reading batch. The report --full that
 prints the report removes the ledger. Exit 1 on a refusal, with the reason.
 Tests: python3 -m unittest test_findings
 """
@@ -125,7 +127,8 @@ def cross(led, session):
     """Merge duplicates across chunks, then join the breaks of one rule in different chunks into one finding.
     Return (merges, checks): merged ids, and rules seen in one chunk that the coordinator checks in the others."""
     _owner(led, session)
-    open_chunks = [c for c, s in led["chunks"].items() if not s["done"]]
+    active = {c for f in led["findings"] for c in f["chunks"]}
+    open_chunks = [c for c, s in led["chunks"].items() if not s["done"] and c in active]
     if open_chunks:
         raise Refused(f"chunks still running: {', '.join(open_chunks)}. Fix: wait until each one runs done")
     kept, merges = [], []
