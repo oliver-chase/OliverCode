@@ -213,6 +213,50 @@ class TestPullRequests(Base):
         self.assertIn("o/r#12", self.lines()[0])
 
 
+class TestTemporary(Base):
+    """A temporary change is undone once its date passes or its issue closes, and
+    `olivercode status` lists each one."""
+
+    def record(self, *changes):
+        path = self.home / "local.json"
+        saved = [{"change": c, "undo": u, "until": t} for c, u, t in changes]
+        path.write_text(json.dumps({"temporary": saved}))
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(path)}))
+
+    def daily(self):
+        """A fixing daily run and its report, with only the temporary check and one open
+        issue, number 8."""
+        with mock.patch.multiple(maintain, **Base.stub_checks(keep=("check_temporary",))), \
+                mock.patch.object(maintain.placement, "config", return_value=self.cfg), \
+                mock.patch.object(health_machine, "memory_pressure", return_value=None), \
+                mock.patch.object(maintain.intake, "open_stories", return_value={8: {}}):
+            problems = quiet(maintain.run, True, None, False)[0]
+            quiet(maintain.report, problems, True)
+
+    def test_a_met_condition_runs_the_undo_and_drops_the_record_and_an_unmet_one_stays(self):
+        done = self.home / "done"
+        until = {"pin": "o/r#7", "pause": "2000-01-01", "hook": "o/r#8", "later": "2999-01-01"}
+        self.record(*((c, f"echo {c} >> {done}", t) for c, t in until.items()))
+        self.daily()
+        self.assertEqual("pin\npause\n", done.read_text())
+        self.assertEqual(["hook", "later"], [r["change"] for r in local_config.temporary()])
+        self.assertIn("restored pin", (self.home / "maintenance.log").read_text())
+
+    def test_a_failed_undo_keeps_the_record_and_asks_the_owner_once(self):
+        self.record(("pin", "echo broke >&2; exit 3", "2000-01-01"))
+        self.daily()
+        self.daily()
+        self.assertEqual(["pin"], [r["change"] for r in local_config.temporary()])
+        [item] = cmd_owner.open_items()
+        for part in ("pin", "echo broke >&2; exit 3", "exit 3: broke"):
+            self.assertIn(part, item["step"])
+
+    def test_status_lists_each_change_with_its_condition(self):
+        self.record(("pin", "true", "o/r#7"), ("pause", "true", "2999-01-01"))
+        listed = quiet(maintain.command_status)[1]
+        self.assertEqual("pin: until o/r#7\npause: until 2999-01-01\n", listed)
+
+
 class TestHooksPath(Base):
     def repo(self):
         repo = scratch_repo(self.root / "app")

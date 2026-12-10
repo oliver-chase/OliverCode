@@ -105,6 +105,8 @@ COMMANDS = [
     ("olivercode update [--story REF]", "Pull this checkout's tracking branch fast-forward only, refusing a dirty, mid-rebase or diverged checkout with the one fix command, then re-run install and sync the private repos' hooks, committing them under the story with --story"),
     ("olivercode sync-hooks [REPO] [--commit [--story REF]]", "Converge hooks + core.hooksPath in the private and adopted repos, or in REPO alone, and with --commit commit the changed hook files"),
     ("olivercode maintain [--fix | --schedule | --unschedule]", "Check this machine and repair what is safe: dangling links, dead worktrees, iCloud-evicted git files. --schedule runs it daily"),
+    ("olivercode status", "List each temporary change and the condition that undoes it. The daily "
+     "maintain --fix runs the undo once the condition is met"),
     ("olivercode limits check [--root DIR]", "Print the tracked line count against the ceiling in docs/LIMITS.json. It warns when the count is over. It exits 0 whatever the count, and 1 on bad usage or outside a git repository"),
     ("olivercode wip save [--session ID] | list | restore REF [--to DIR]", "Snapshot uncommitted work (tracked and untracked) in this repo and its worktrees into refs/wip/ without touching the working tree, index or any branch. list shows the snapshots, restore checks one out into a new folder, and refs older than 7 days are pruned"),
     ("olivercode land WORKTREE STORY [--session SESSION_ID]",

@@ -40,7 +40,7 @@ From a project folder, bootstrap adds the managed project files, and sync-hooks 
 | Run and land work | `olivercode drain`, `olivercode watch`, `olivercode land`, `olivercode promote`, `olivercode wip`, `olivercode validated` |
 | Docs | `olivercode docs-check` |
 | Backlog and boards | `olivercode backlog-setup`, `olivercode board fit`, `olivercode gh-limit` |
-| Owner and decisions | `olivercode owner` |
+| Owner and decisions | `olivercode owner`, `olivercode status` |
 | Fleet and policy | `olivercode discover`, `olivercode policy` |
 | Orientation | `olivercode guide` |
 

@@ -45,7 +45,7 @@ from lib.cmd_land import command_land, command_promote  # noqa: E402
 from lib.cmd_guide import command_guide  # noqa: E402
 from lib.limits import command_limits  # noqa: E402
 from lib.cmd_owner import command_owner  # noqa: E402
-from lib.maintain import command_maintain  # noqa: E402
+from lib.maintain import command_maintain, command_status  # noqa: E402
 from lib.validated import command as command_validated  # noqa: E402
 from lib.cmd_health import command_health  # noqa: E402
 from lib.cmd_status import command_watch  # noqa: E402
@@ -118,6 +118,9 @@ def main() -> int:
     if cmd == "health":
         _reject_extra(cmd, argv)
         return command_health()
+    if cmd == "status":
+        _reject_extra(cmd, argv)
+        return command_status()
     if cmd == "watch":
         return command_watch(argv)
     if cmd == "validated":

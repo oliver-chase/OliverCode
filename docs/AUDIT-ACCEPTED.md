@@ -98,3 +98,4 @@ Accepted: one-caller scripts/lib/cmd_headsdown.py - _add_to_live is the step tha
 ## Drain hand-off (#2796)
 
 Accepted: one-caller scripts/lib/run_lock.py - hand_off writes the run lock record, which only run_lock does, beside acquire, beat and release
+Accepted: one-caller scripts/lib/maintain.py - check_temporary is one step of the list _run calls, like each other check_ step, and merging it into _run would pass the 40-line limit the gate enforces

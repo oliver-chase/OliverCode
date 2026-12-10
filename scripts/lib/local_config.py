@@ -42,7 +42,8 @@ DEFAULTS: dict = {
     "designFile": None, "engineBranch": None, "fixedLimits": [], "maxBuilders": None,
     "maxHelpers": None,
     "otherDeviceOwners": [], "otherDeviceRepos": [], "privateRepos": {}, "repoPaths": {}, "repoRoot": None, "schedules": {},
-    "skillsRoot": None, "standing": [], "timeZone": "local", "validationTurns": None, "voiceFile": None, "watchRoots": None,
+    "skillsRoot": None, "standing": [], "temporary": [], "timeZone": "local",
+    "validationTurns": None, "voiceFile": None, "watchRoots": None,
 }
 BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file
@@ -159,6 +160,13 @@ def add_standing(kind: str, action: str, date: str) -> None:
     rules = setting("standing")
     kept = [r for r in rules if isinstance(r, dict) and r.get("kind") != kind] if isinstance(rules, list) else []
     save_local({"standing": kept + [{"kind": kind, "action": action, "date": date}]})
+
+
+def temporary() -> list[dict]:
+    """The recorded temporary changes, each {"change", "undo", "until"}: what was changed, the shell
+    command that undoes it, and a date (YYYY-MM-DD) to pass or an issue (owner/repo#N) to close."""
+    saved = setting("temporary")
+    return [r for r in saved if isinstance(r, dict)] if isinstance(saved, list) else []
 
 
 def add_allow_rules() -> bool:

@@ -56,7 +56,7 @@ COMMAND_SETS = (
     ("Check and maintain your setup", "health · maintain · limits · place · clean · discover · policy"),
     ("Build and deliver work", "drain · watch · land · promote · wip · validated · worktree"),
     ("Manage stories and boards", "backlog-setup · board fit · gh-limit"),
-    ("Keep track of work", "owner"),
+    ("Keep track of work", "owner · status"),
     ("Releases and documentation", "docs-check · commit-check · guide"),
 )
 WHEN_TO_USE = (
@@ -91,6 +91,7 @@ SETTING_LINES = {
     "schedules": "Retired names that scheduled tasks must not mention, and the launchd label prefixes health treats as yours",
     "skillsRoot": "Your personal skills folder, which health checks",
     "standing": "Your standing rules, set with `olivercode owner done KIND --always ACTION`, which the daily job applies without asking",
+    "temporary": "Changes the daily job undoes once their date passes or issue closes",
     "timeZone": "The time zone that times print in",
     "validationTurns": "How many validations run at once; unset, it sizes itself",
     "voiceFile": "Your own voice file, linked as ~/.claude/VOICE.md",

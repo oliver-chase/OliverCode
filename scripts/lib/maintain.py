@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from lib.cli import MIN_PYTHON, python_version
@@ -39,7 +39,9 @@ REPORT_ONLY = {"blocker", "memory", "repair", *UNCOUNTED}  # problem steps the r
 # The steps whose owner lines a run with --fix may close, besides suite and health, which count when they ran.
 STEPS = ("links", "worktrees", "branches", "icloud", "copies", "gitsync", "run folders", "hookspath", "retiredjob", "jobpython", "tidy", "synced",
          "placement", "docs", "hooks")
-MACHINE_STEPS = ("checkout", "outsiders", "pull requests", "queues", "gaps", "state", "temp sweep", "backups")  # run only on this machine's own config
+# run only on this machine's own config
+MACHINE_STEPS = ("temporary", "checkout", "outsiders", "pull requests", "queues", "gaps", "state",
+                 "temp sweep", "backups")
 PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
 GONE_REASON = "the daily job no longer reports it"
 
@@ -621,6 +623,56 @@ def check_epics(cfg: placement.Config, fix: bool) -> list[Problem]:
     return []
 
 
+# shortcut: a longer undo counts as failed, upgrade to a limit per record when one needs more
+UNDO_SECONDS = 600
+
+
+def check_temporary(fix: bool) -> list[Problem]:
+    """With --fix, runs the undo of each temporary change whose condition is met and drops its
+    record. A failed undo keeps the record."""
+    found, today = [], local_config.local_time(time.time(), "%Y-%m-%d")
+    for record in local_config.temporary():
+        change, undo, until = (str(record.get(key, "")) for key in ("change", "undo", "until"))
+        issue = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", until)
+        try:
+            if (int(issue[2]) in intake.open_stories(issue[1]) if issue
+                    else str(date.fromisoformat(until)) >= today):
+                continue
+        except (ValueError, RuntimeError) as error:
+            text = f"{change}: its condition {until!r} could not be checked: {error}"
+            found.append(Problem("temporary", text, unread=True))
+            continue
+        text = f"{change}: its condition {until} is met, undo with `{undo}`"
+        found.append(problem := Problem("temporary", text, fixable=True))
+        if not fix:
+            continue
+        try:
+            ran = subprocess.run(undo, shell=True, cwd=OC_ROOT, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=UNDO_SECONDS)
+            said = " ".join((ran.stderr or ran.stdout).split())[-200:]
+            error = f"exit {ran.returncode}: {said}" if ran.returncode else ""
+        except subprocess.TimeoutExpired:
+            error = f"still running after {UNDO_SECONDS} seconds"
+        if error:
+            problem.text, problem.fixable = f"{change}: undo `{undo}` failed with {error}", False
+            continue
+        # read again, since the undo may itself have edited the local file
+        kept = [r for r in local_config.temporary() if r != record]
+        local_config.save_local({"temporary": kept})
+        problem.fixed = True
+        problem.text = f"restored {change} with `{undo}`, since {until} was met"
+    return found
+
+
+def command_status() -> int:
+    changes = local_config.temporary()
+    for record in changes:
+        print(f"{record.get('change')}: until {record.get('until')}")
+    if not changes:
+        print("No temporary change is recorded.")
+    return 0
+
+
 def suite_record(code: int, out: str) -> dict:
     """The record of one clean-clone run: the commit it tested, its exit code, its test count and the modules that failed.
     The count is the summary line smoke_runner prints last, since a failed module's own `Ran` line comes first."""
@@ -694,7 +746,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
               *check_tidy(cfg, fix), *check_synced(cfg, fleet), *check_placement(cfg), *check_docs(cfg), *check_dead_weight(cfg, fix), *check_worktree_hooks(cfg)]
-    machine = [*check_repos(cfg, fix), *check_main_checkout(fix), *check_epics(cfg, fix), *check_outsiders(fix),
+    machine = [*check_temporary(fix), *check_repos(cfg, fix), *check_main_checkout(fix),
+               *check_epics(cfg, fix), *check_outsiders(fix),
                *check_pull_requests(cfg), *check_queues(fix), *check_suite(fix, daily=daily), *check_failure_gaps(fix), *check_state(fix)] if fleet is None else []
     problems = [*always, *machine]
     problems += check_memory(before, problems) if fleet is None else []
