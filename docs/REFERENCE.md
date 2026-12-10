@@ -1,6 +1,6 @@
 # Reference
 
-The setup steps are in [SETUP.md](SETUP.md).
+See [CONTRACT.md](CONTRACT.md) for what a conforming repo must match.
 
 ## Folder structure
 
