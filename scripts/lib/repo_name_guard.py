@@ -5,7 +5,8 @@ config file when this is a linked worktree, so no repo name is ever written
 in a tracked file. This module refuses a text that names one (a commit message, a story body, a comment) and
 lists the existing issues and comments that already do. It edits nothing on GitHub.
 
-Usage: python3 -m lib.repo_name_guard --text-file FILE      (exit 1 and the lines to reword when FILE names a repo)
+Usage: python3 -m lib.repo_name_guard --text-file FILE [--repo OWNER/NAME]
+           (exit 1 and the lines to reword when FILE names another repo; --repo spares its own name)
        python3 -m lib.repo_name_guard --scan-issues [--repo OWNER/NAME]   (prints the numbers that name a repo)
        python3 -m lib.repo_name_guard --scrub-issues --repo OWNER/NAME [--yes]
            (lists the open lines that name another repo; --yes rewrites them)
@@ -166,7 +167,8 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
     p.add_argument("--scan-issues", action="store_true", help="list the issue numbers that already name a repo")
     p.add_argument("--scrub-issues", action="store_true", help="list open lines naming a repo")
     p.add_argument("--yes", action="store_true", help="with --scrub-issues, rewrite them")
-    p.add_argument("--repo", default="", help="OWNER/NAME for --scan-issues, default the origin of this checkout")
+    p.add_argument("--repo", default="",
+                   help="OWNER/NAME; --scan-issues defaults to this checkout's origin")
     args = p.parse_args(argv)
     given, names = names, fleet_names(ROOT) if names is None else names
     if args.text_file:
@@ -175,7 +177,7 @@ def main(argv=None, out=sys.stdout, err=sys.stderr, fetch=_gh_pages, names: list
         except OSError as exc:
             print(f"repo_name_guard: cannot read {args.text_file}: {exc}", file=err)
             return 2
-        reason = refusal(text, names)
+        reason = refusal(text, others(args.repo) if args.repo and given is None else names)
         if reason:
             print(f"repo_name_guard: {reason}", file=err)
         return 1 if reason else 0

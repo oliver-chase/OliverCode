@@ -364,10 +364,12 @@ class Pipeline(Base):
         (self.target / "skills" / "a.md").write_text("# a\n")
         self.judged("skills/a.md:1", "scripts/new.py:2")
         open_stories = {77: {"title": "Edit a.md", "body": "Files area: skills/a.md\n"}}
-        checks, posted = [], []
+        checks, posted, guards = [], [], []
         base = fake_run([])
 
         def run(args, cwd=None, input=None):  # the board: the real format and overlap checks on the body, and gh's open stories
+            if "repo_name_guard.py" in " ".join(args):
+                guards.append(args)
             if "check_story_format.py" in " ".join(args):
                 text = Path(args[2]).read_text(encoding="utf-8")
                 problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, title=args[4], new=True)
@@ -382,6 +384,7 @@ class Pipeline(Base):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 0, out)
         self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))  # the first check named the overlap
+        self.assertEqual([g[-2:] for g in guards], [["--repo", "acme/widgets"]] * 2)
         skill = next(b for b in posted if "Files area: skills/a.md" in b)
         self.assertIn("Blocked by: none.", skill)
         self.assertIn("Related: #77 (Files area overlaps)", skill)

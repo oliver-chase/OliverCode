@@ -59,6 +59,12 @@ class GuardTests(unittest.TestCase):
         with mock.patch.object(guard, "fleet_names", return_value=NAMES):
             self.assertEqual(guard.others("o/ZZ-Example-Repo"), ["olivercode"])
             self.assertEqual(guard.others("o/widget"), ["zz-example-repo", "olivercode"])
+            body = temp_dir(self) / "body.md"
+            body.write_text("Fix zz-example-repo's own path\n", encoding="utf-8")
+            check = lambda repo: guard.main(["--text-file", str(body), "--repo", repo],
+                                            io.StringIO(), io.StringIO())
+            self.assertEqual(check("o/zz-example-repo"), 0)
+            self.assertEqual(check("o/widget"), 1)
         comment = {"id": 7, "issue_url": "https://x/repos/o/r/issues/3", "body": "a\nOliverCode"}
         issue = {"number": 3, "title": "t", "body": "uses OliverCode"}
         fetch = lambda path, params: [comment] if path.endswith("/comments") else [issue]

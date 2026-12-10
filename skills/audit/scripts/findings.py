@@ -447,38 +447,16 @@ def stories(path, led, session, epic, dry_run=False):
     """File each group as a story under the epic, after the backlog's format, guard and fit checks, then set its fields.
     A finding that already holds an issue is skipped, so a stopped run continues where it ended. An epic at its sub-issue
     limit takes the story under its part-2 epic instead."""
-    _owner(led, session)
-    if not led["cross"]:
-        raise Refused("the cross-cutting pass has not run. Fix: run verdicts first, which crosses the findings")
-    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
-    if unjudged:
-        raise Refused(f"findings with no verdict: {', '.join(unjudged)}. Fix: run verdicts for them")
-    if not str(epic).isdigit():
-        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
-    config, repo = _slug(led["target"])
-    plan = group(led["findings"])
-    t0 = time.perf_counter()
-    filed, opened = [], []
+    config, repo, plan = _preflight(led, session, epic)
+    t0, filed, opened, failed = time.perf_counter(), [], [], False
     with tempfile.TemporaryDirectory() as tmp:
-        failed = False
         try:
             for cur, files in plan:
-                title = _clean(cur[0]["fix"]).rstrip(".")
-                title = title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title  # cut at a word, not mid-word
+                title = _title(cur)
                 pri, size = _size_pri(cur)
                 target = epic if dry_run else _epic_for(led, path, repo, epic, pri, size, opened)
                 text = Path(tmp) / "story.md"
-                new = [f for f in files if not (Path(led["target"]) / f).exists()]
-                text.write_text(body(target, cur, files, new=new), encoding="utf-8")
-                near = _near(text, title, led["target"])
-                if near:
-                    text.write_text(body(target, cur, files, near, new), encoding="utf-8")
-                _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text), "--title", title, "--new"],
-                      f"{title}: story format", led["target"])
-                _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text)], f"{title}: repo name check", led["target"])
-                fit = _gate(["olivercode", "board", "fit", str(text), "--title", title, "--config", str(config)], f"{title}: board fit", led["target"])
-                if fit.strip():
-                    print(fit.strip())
+                _check(led, config, repo, text, cur, files, title, target)
                 ids = ", ".join(f["id"] for f in cur)
                 if dry_run:
                     print(f"{ids} | {_folder(cur[0])} | {title} | {pri} | {size} | {', '.join(files)}")
@@ -500,21 +478,77 @@ def stories(path, led, session, epic, dry_run=False):
             failed = True
             raise
         finally:
-            if filed or opened:
-                batch = {"issues": [{"number": n, "fields": {"status": "Ready", "priority": p, "size": s, "workType": "Story"}} for n, p, s in filed]
-                         + [{"number": n, "fields": {"status": "Backlog", "priority": p, "size": s, "workType": "Epic"}} for n, p, s in opened]}
-                r = run([sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config), "--input", "-"],
-                        cwd=led["target"], input=json.dumps(batch))
-                if r.returncode != 0:
-                    msg = f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. Fix: the stories are filed; run batch_project for them"
-                    if failed:  # an earlier error is already in flight and is the one reported; this one goes to stderr
-                        print(f"REFUSED: {msg}", file=sys.stderr)
-                    else:
-                        raise Refused(msg)
-    grouped = sum(len(cur) for cur, _ in plan)
-    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
-    print(f"stories: {len(plan)} {verb}, {grouped} findings, {time.perf_counter() - t0:.2f}s")
+            _batch(config, led, filed, opened, failed)
+    _summary(plan, filed, dry_run, t0)
     return len(plan)
+
+
+def _preflight(led, session, epic):
+    """The config, repo slug and groups of a run, after the checks that refuse before filing."""
+    _owner(led, session)
+    if not led["cross"]:
+        raise Refused("the cross-cutting pass has not run. "
+                      "Fix: run verdicts first, which crosses the findings")
+    unjudged = [f["id"] for f in led["findings"] if not f.get("verdict")]
+    if unjudged:
+        raise Refused(f"findings with no verdict: {', '.join(unjudged)}. "
+                      "Fix: run verdicts for them")
+    if not str(epic).isdigit():
+        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
+    config, repo = _slug(led["target"])
+    return config, repo, group(led["findings"])
+
+
+def _title(cur):
+    """The story's title: its first fix, cut at a word to 80 characters."""
+    title = _clean(cur[0]["fix"]).rstrip(".")
+    return title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
+
+
+def _summary(plan, filed, dry_run, t0):
+    verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
+    grouped = sum(len(cur) for cur, _ in plan)
+    print(f"stories: {len(plan)} {verb}, {grouped} findings, {time.perf_counter() - t0:.2f}s")
+
+
+def _check(led, config, repo, text, cur, files, title, target):
+    """Write the body, run its format, repo name and board fit checks; the first refusal raises."""
+    new = [f for f in files if not (Path(led["target"]) / f).exists()]
+    text.write_text(body(target, cur, files, new=new), encoding="utf-8")
+    near = _near(text, title, led["target"])
+    if near:
+        text.write_text(body(target, cur, files, near, new), encoding="utf-8")
+    _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text),
+           "--title", title, "--new"], f"{title}: story format", led["target"])
+    _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text),
+           "--repo", repo], f"{title}: repo name check", led["target"])
+    fit = _gate(["olivercode", "board", "fit", str(text), "--title", title,
+                 "--config", str(config)], f"{title}: board fit", led["target"])
+    if fit.strip():
+        print(fit.strip())
+
+
+def _batch(config, led, filed, opened, failed):
+    """Set the fields of the filed stories and parts. An earlier error is the one reported."""
+    if not (filed or opened):
+        return
+
+    def row(n, p, s, status, kind):
+        f = {"status": status, "priority": p, "size": s, "workType": kind}
+        return {"number": n, "fields": f}
+
+    ready = [row(*x, "Ready", "Story") for x in filed]
+    backlog = [row(*x, "Backlog", "Epic") for x in opened]
+    cmd = [sys.executable, str(BACKLOG_SKILL / "scripts/batch_project.py"), "--config", str(config)]
+    r = run(cmd + ["--input", "-"], cwd=led["target"],
+            input=json.dumps({"issues": ready + backlog}))
+    if r.returncode != 0:
+        msg = (f"batch_project did not set the fields: {(r.stdout + r.stderr).strip()}. "
+               "Fix: the stories are filed; run batch_project for them")
+        if failed:  # an earlier error is the one reported; this one goes to stderr
+            print(f"REFUSED: {msg}", file=sys.stderr)
+        else:
+            raise Refused(msg)
 
 
 def verdicts(led, session, source, claims):
