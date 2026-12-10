@@ -26,6 +26,8 @@ A chat the owner says heads down in calls this module: `start REPO...`, with `--
 the run queues a question for the owner or ends. With no argument the module is the run's own
 process. `cap DOLLARS` raises the cap of the run in progress. With `--autonomous` the run answers
 each open owner item that has a recommendation with it, unless the item is owner-only.
+An item of a story with no recommendation, not owner-only, holds the story:
+the run comments why on it and closes the item, so no question waits on the owner.
 """
 
 from __future__ import annotations
@@ -190,6 +192,12 @@ class Io:
             print(f"The backlog of {repo['slug']} was not groomed: {type(exc).__name__}: {exc}", file=sys.stderr)
             return False
 
+    def hold(self, repo: dict, n: int, why: str) -> bool:
+        """Comment on story n that the run holds it, with why. True once it is posted or queued."""
+        text = (f"A heads down run holds this story: its question has no recommendation. {why}. "
+                "The run leaves the story as it is.")
+        return cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").comment(n, text)
+
     def relaunch(self, repo: dict, numbers: list[int]) -> None:
         """Put each story back on Ready, so the repo's next drain builds it, and send the cards before that drain reads the board."""
         _to_ready(repo, numbers)
@@ -287,7 +295,8 @@ def start(repos: list[str], hours: float | None = None, cap: float | None = None
             cmd_owner.close(item["id"], "a newer heads down run started")
     sleep = "Sleep is prevented while it runs." if awake else "Sleep is not prevented: this is not a Mac, caffeinate is missing or it cannot start."
     held = f"a spending cap of ${cap:.2f} ({cmd_status.PRICE_NOTE})" if cap else "no spending cap"
-    own = " It answers open items with their recommendations." if autonomous else ""
+    own = (" It answers open items with their recommendations, and holds the story"
+           " of an item with none." if autonomous else "")
     print(f"Heads down run started on {', '.join(scope)} in its own process, with {held}. "
           f"Log: {out.name}. {sleep}{own}")
     return 0
@@ -365,7 +374,7 @@ def check_end(io, record: dict, counted: set) -> None:
     the cap whenever it is reached. At the cap each drain's end time is set to now. Each look
     also answers the owner items an autonomous run can answer, before `follow` wakes the chat."""
     adopt_cap(record)
-    answer_own(record)
+    answer_own(io, record)
     read_spend(record, counted)
     if not record["cap_reached"] and record["cap"] and record["spent"] >= record["cap"]:
         record["cap_reached"] = True
@@ -594,8 +603,19 @@ def answerable(record: dict, item: dict) -> bool:
                 and not cmd_owner.holds_secret(item["recommend"]))
 
 
-def answer_own(record: dict) -> None:
-    """Close each open item `answerable` names with its recommendation, through the owner queue."""
+def holds(record: dict, item: dict) -> bool:
+    """True when an autonomous run holds this item's story: the item names a story of its repos,
+    is not owner-only and has no recommendation."""
+    key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
+    return bool(record.get("autonomous") and not item.get("recommend")
+                and not OWNER_ONLY.search(str(item.get("step", ""))) and key
+                and key[1] in {r["slug"] for r in record["repos"]})
+
+
+def answer_own(io, record: dict) -> None:
+    """Close each open item `answerable` names with its recommendation, through the owner queue.
+    An item `holds` has its story commented on and closes, so the run queues no question for it.
+    An item whose comment is not posted stays open."""
     for item in cmd_owner.open_items():
         if answerable(record, item):
             cmd_owner.close(item["id"], "answered by its recommendation: an autonomous run",
@@ -603,6 +623,12 @@ def answer_own(record: dict) -> None:
             record.setdefault("answered", []).append(
                 {"id": item["id"], "step": item["step"], "answer": item["recommend"]})
             print(f"Answered question #{item['id']} with its recommendation: {item['recommend']}")
+        elif holds(record, item):
+            key = settle_stopped.QUESTION_KEY.fullmatch(str(item["key"]))
+            repo, n = next(r for r in record["repos"] if r["slug"] == key[1]), int(key[2])
+            if io.hold(repo, n, item["step"]):
+                cmd_owner.close(item["id"], "held by an autonomous run: no recommendation")
+                print(f"Held #{n} with no recommendation, and said why on it: {item['step']}")
 
 
 def run(io=None) -> int:

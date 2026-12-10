@@ -774,22 +774,32 @@ class TestFollow(HeadsDownCase):
 
 
 class TestAutonomous(HeadsDownCase):
-    def test_an_autonomous_run_answers_recommended_questions_and_leaves_the_rest_open(self):
+    def test_an_autonomous_run_answers_recommended_questions_and_holds_the_rest(self):
         self.start(FakeDrains(), autonomous=True)
+        io_ = FakeDrains()
+        held = []
+        io_.hold = lambda repo, n, why: held.append((n, why)) or True
         question = "Story #8 needs your decision: should it still delete a.txt?"
         scope = cmd_owner.add("headsdown", question,
                               extra={"key": "groom:o/a#8", "story": 8, "recommend": "Keep it."})
         owner = ask(recommend="Allow it once.")
         bare = cmd_owner.add("headsdown", "Story #9 needs your decision: merge 9 into 10?",
                              extra={"key": "groom:o/a#9", "story": 9})
+        bare_owner = cmd_owner.add("headsdown", "Story #10 waits on your answer (release): ship?",
+                                   extra={"key": "settle:o/a#10", "story": 10})
         fix = cmd_owner.add("maintain", "maintain branches: x is off. Fix: `git config a b`")
-        cmd_headsdown.answer_own({**cmd_headsdown.read(), "autonomous": False})
-        self.assertEqual([scope["id"], owner["id"], bare["id"], fix["id"]],
-                         [i["id"] for i in cmd_owner.open_items()])  # off unless the flag is given
+        plain = cmd_owner.add("maintain", "maintain branches: y is stale")
+        cmd_headsdown.answer_own(io_, {**cmd_headsdown.read(), "autonomous": False})
+        ids = [scope["id"], owner["id"], bare["id"], bare_owner["id"], fix["id"], plain["id"]]
+        # off unless the flag is given
+        self.assertEqual(ids, [i["id"] for i in cmd_owner.open_items()])
         record = cmd_headsdown.read()
-        cmd_headsdown.answer_own(record)
+        cmd_headsdown.answer_own(io_, record)
         open_ids = [i["id"] for i in cmd_owner.open_items()]
-        self.assertEqual([owner["id"], bare["id"]], open_ids)  # owner-only items stay open
+        # owner-only items, and items with no story, stay open
+        self.assertEqual([owner["id"], bare_owner["id"], plain["id"]], open_ids)
+        # the story of a question with no recommendation is held once, and its question closes
+        self.assertEqual([(9, "Story #9 needs your decision: merge 9 into 10?")], held)
         self.assertEqual([(scope["id"], "Keep it."), (fix["id"], "git config a b")],
                          [(a["id"], a["answer"]) for a in record["answered"]])
         boards = {r["slug"]: ([], "") for r in record["repos"]}
