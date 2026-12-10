@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 from lib import agent_loop, update_state
@@ -45,11 +46,12 @@ def _shell_writes(command: str, cwd: Path) -> list[Path]:
 def reason(data: dict) -> str:
     """The refusal for an edit or commit made in the main checkout of OliverCode or a private repo, or an empty string."""
     from lib import repo_gates
-    # by path: maintain and health run with no hooks folder on the import path
-    hook = Path(__file__).resolve().parent.parent / "hooks" / "commit_guard.py"
-    spec = importlib.util.spec_from_file_location("commit_guard", hook)
-    commit_guard = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(commit_guard)
+    commit_guard = sys.modules.get("commit_guard")  # the hook loaded it already
+    if commit_guard is None:  # by path: maintain and health have no hooks folder on the path
+        hook = Path(__file__).resolve().parent.parent / "hooks" / "commit_guard.py"
+        spec = importlib.util.spec_from_file_location("commit_guard", hook)
+        commit_guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(commit_guard)
     tool_input = data.get("tool_input") or {}
     cwd = Path(data.get("cwd") or ".")
     command = tool_input.get("command") or ""

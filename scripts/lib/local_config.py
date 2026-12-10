@@ -11,6 +11,7 @@ say so once and move on; nothing guesses a location from the folder layout.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -47,6 +48,9 @@ BACKLOG_CONFIG = "docs/backlog-config.json"
 LOCAL_BACKLOG_CONFIG = "docs/backlog-config.local.json"  # git-ignored: the user's own repo and Project win over the tracked file
 
 
+_loaded: dict = {}  # one entry: the local file as last parsed, keyed by its path, mtime and size
+
+
 def load_local() -> dict:
     """The local file's contents. OLIVERCODE_LOCAL_CONFIG names another file; the test harness
     points it at /dev/null so no test reads this machine's real repo paths."""
@@ -55,8 +59,13 @@ def load_local() -> dict:
         raise RuntimeError(f"a test read the real {path}; import tests/_support.py or set OLIVERCODE_LOCAL_CONFIG")
     if not path.is_file():
         return {}
-    with open(path) as f:
-        return json.load(f)
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)  # parsed again only when the file changes
+    if key not in _loaded:
+        _loaded.clear()
+        with open(path) as f:
+            _loaded[key] = json.load(f)
+    return copy.deepcopy(_loaded[key])
 
 
 def _path(value: str | None) -> Path | None:

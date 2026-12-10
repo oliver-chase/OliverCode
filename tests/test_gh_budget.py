@@ -221,8 +221,16 @@ class TestPointsReserve(Isolated):
     def test_another_agents_spend_is_seen_on_the_next_call(self):
         readings = iter([{"remaining": 4000, "reset": time.time() + 600}, {"remaining": 120, "reset": time.time() + 600}])
         self.assertEqual("", gh_budget.points_refusal(fetch=lambda: next(readings)))
-        self.assertIn("120", gh_budget.points_refusal(fetch=lambda: next(readings)))
+        later = time.time() + gh_budget.REREAD_SECONDS + 1
+        self.assertIn("120", gh_budget.points_refusal(fetch=lambda: next(readings), now=later))
         self.assertEqual([], list(readings))  # both calls read GitHub, so no reading is left over
+
+    def test_a_reading_saved_seconds_ago_needs_no_new_read(self):
+        now = time.time()
+        gh_budget.points_reading(lambda: {"remaining": 4000, "reset": now + 600}, now, fresh=True)
+        low = mock.Mock(return_value={"remaining": 100, "reset": now + 600})
+        self.assertEqual("", gh_budget.points_refusal(fetch=low, now=now + 1))
+        low.assert_not_called()
 
     def test_a_failed_read_uses_the_last_reading_under_a_minute_old(self):
         now = time.time()
