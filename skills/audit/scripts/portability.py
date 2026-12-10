@@ -24,6 +24,7 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
     setup            an example config, dependency file, plist or job-loading script, and no setup step
     cache-folder     a `cache` or `.cache` folder that holds a file, ignored files included
     outside-read     a path that leaves the skill folder, or another skill's scripts or .env.local
+    org-name         an organization name in a skill when the owner's settings list it
 `metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
 <file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
 drops a skill row.
@@ -42,7 +43,8 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from _fleet import ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, quoted, read, scan_root, tracked
+from _fleet import (ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, load_local, quoted, read,
+                     scan_root, tracked)
 
 SECRET_NAME = re.compile(r"(^|/)(\.env(?!\.[^/]*(example|sample|template)$)(\.[^/]+)?|id_rsa(?![^/]*\.pub$)[^/]*|[^/]*\.(pem|key|p12)|([^/]*[-_.])?(token|credentials)s?([-_.][^/]*)?\.json)$", re.I)
 PLACEHOLDER_USERS = {"you", "name", "user", "username", "example", "me", "yourname", "your-name", "runner", "shared", "someone", "nobody", "public", "linuxbrew", "foo", "test", "x"}
@@ -228,6 +230,46 @@ def setup_finding(texts):
     return f"no setup step for {names}; add a `## Setup` heading to SKILL.md with the steps for each under it"
 
 
+def _check_text_file(rel, text, skill, skill_md, skill_root, inside_oc, org_names):
+    """Line-by-line findings for one text file."""
+    out = {}
+    if text is None:
+        return out
+    vendored = "vendor" in rel.split("/")[:-1]
+    mac_ok = (vendored or MAC_NAMED.search(skill_md) or MAC_NAMED.search(text) or
+              "darwin" in text.lower())
+    mac_fix = "add this line to SKILL.md: `Needs macOS.`"
+    if rel.endswith(".applescript") and not mac_ok:
+        out["platform", rel, 1, f"AppleScript runs on macOS only; {mac_fix}"] = None
+    for n, line in enumerate(text.splitlines(), 1):
+        for user in home_users(line):
+            out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
+        for address in EMAIL.findall(line):
+            if (address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and
+                    not SAFE_EMAIL.search(address) and not IMAGE_NAME.search(address)):
+                msg = "personal address; use an example.com one, or ask in chat"
+                out["email", rel, n, msg] = None
+        if not is_test(rel) and not EXAMPLE_CONFIG.search(rel) and org_names:
+            for name in org_names:
+                if name in line:
+                    msg = f"organization name `{name}`; ask in chat for it"
+                    out["org-name", rel, n, msg] = None
+        if vendored:
+            continue
+        for command in [] if mac_ok else MAC_COMMAND.findall(line):
+            out["platform", rel, n, f"`{command}` runs on macOS only; {mac_fix}"] = None
+        for token in PARENT.findall(line):
+            target = os.path.normpath(os.path.join((skill / rel).resolve().parent, token))
+            if target != skill_root and not target.startswith(skill_root + os.sep):
+                msg = f"`{token}` leaves the skill folder; copy it in"
+                out["outside-read", rel, n, msg] = None
+        for other in [] if inside_oc else OTHER_SKILL.findall(line):
+            if other not in (skill.name, skill.resolve().name):
+                msg = f"reads `{other}` skill files; copy what is needed"
+                out["outside-read", rel, n, msg] = None
+    return out
+
+
 def skill_findings(skill, memo=None, home=None):
     """[(kind, path in the skill, line or None, fix)] of every skill rule on one skill folder, whether or not the skill
     opted out or a row is accepted. `home` is the folder the skill sits in when `skill` is a copy of it."""
@@ -241,36 +283,14 @@ def skill_findings(skill, memo=None, home=None):
     skill_md = texts.get("SKILL.md") or ""
     inside_oc = Path(home or skill).resolve().is_relative_to(OC_SKILLS.resolve())
     skill_root = os.path.normpath(skill.resolve())
-    out = {}   # a dict, so one line reports one thing once
+    org_names = load_local().get("organizationNames", [])
+    out = {}
     for rel, text in texts.items():
-        if text is None:
-            continue
-        vendored = "vendor" in rel.split("/")[:-1]
-        mac_ok = vendored or MAC_NAMED.search(skill_md) or MAC_NAMED.search(text) or "darwin" in text.lower()
-        mac_fix = "add this line to SKILL.md: `Needs macOS.`"
-        if rel.endswith(".applescript") and not mac_ok:
-            out["platform", rel, 1, f"AppleScript runs on macOS only; {mac_fix}"] = None
-        for n, line in enumerate(text.splitlines(), 1):
-            for user in home_users(line):
-                out["home-path", rel, n, f"names {user}; write the path from `~` or `$HOME`"] = None
-            for address in EMAIL.findall(line):
-                if address.rsplit(".", 1)[1].isalpha() and not address.startswith("git@") and not SAFE_EMAIL.search(address) and not IMAGE_NAME.search(address):
-                    out["email", rel, n, "personal address; use an example.com one, or have the skill ask for it"] = None
-            if vendored:
-                continue
-            for command in [] if mac_ok else MAC_COMMAND.findall(line):
-                out["platform", rel, n, f"`{command}` runs on macOS only; {mac_fix}"] = None
-            for token in PARENT.findall(line):
-                target = os.path.normpath(os.path.join((skill / rel).resolve().parent, token))
-                if target != skill_root and not target.startswith(skill_root + os.sep):
-                    out["outside-read", rel, n, f"`{token}` leaves the skill folder; copy that file into the skill"] = None
-            for other in [] if inside_oc else OTHER_SKILL.findall(line):
-                if other not in (skill.name, skill.resolve().name):
-                    out["outside-read", rel, n, f"reads files of the `{other}` skill; copy what it needs into this skill"] = None
+        out.update(_check_text_file(rel, text, skill, skill_md, skill_root, inside_oc, org_names))
     fix = setup_finding(texts)
     if fix:
         out["setup", "SKILL.md", 1, fix] = None
-    for folder, dirs, _ in own(skill):   # no memo: a cache that git ignores still travels with a copied folder
+    for folder, dirs, _ in own(skill):
         for name in dirs:
             rel = (folder / name).relative_to(skill)
             if name in ("cache", ".cache") and "vendor" not in rel.parts and any(f for _, _, f in os.walk(folder / name)):

@@ -235,6 +235,40 @@ class SkillRulesTest(unittest.TestCase):
                 self.assertEqual({row}, found(skill(files)))
         self.assertEqual(set(), found(skill({"a.md": "Logo logo" + AT + "2x.png and icon" + AT + "3x.jpeg here.\n"})))  # an image name is no address
 
+    def test_org_name_in_skill_file_when_settings_list_it(self):
+        for name in ("Acme Corp", "org123"):
+            with self.subTest(name):
+                root = skill({"a.md": f"Works with {name} API.\n"})
+                with mock.patch("portability.load_local",
+                                return_value={"organizationNames": [name]}):
+                    self.assertEqual({("org-name", "a.md:1")}, found(root))
+
+    def test_org_name_not_reported_when_no_settings_list(self):
+        root = skill({"a.md": "Works with Acme Corp API.\n"})
+        with mock.patch("portability.load_local", return_value={}):
+            self.assertEqual(set(), found(root))
+
+    def test_org_name_not_reported_in_test_file(self):
+        root = skill({"tests/t.md": "Acme Corp test\n"})
+        with mock.patch("portability.load_local",
+                        return_value={"organizationNames": ["Acme Corp"]}):
+            self.assertEqual(set(), found(root))
+
+    def test_org_name_not_reported_in_config_example(self):
+        files = {"config.example.json": '{"org": "Acme Corp"}\n', "modes/setup.md": "x\n"}
+        root = skill(files)
+        with mock.patch("portability.load_local",
+                        return_value={"organizationNames": ["Acme Corp"]}):
+            self.assertEqual(set(), found(root))
+
+    def test_accepted_org_name_row_is_not_reported(self):
+        files = {"s/SKILL.md": HEAD + "Uses Acme Corp API.\n", "s/a.md": "Acme Corp\n",
+                 "docs/AUDIT-ACCEPTED.md": "Accepted: org-name s/a.md - allowed\n"}
+        root = repo(files, email=NOREPLY)
+        with mock.patch("portability.load_local",
+                        return_value={"organizationNames": ["Acme Corp"]}):
+            self.assertEqual({("org-name", "s/SKILL.md:5")}, found(root))
+
     def test_setup_is_needed_only_for_what_a_fresh_copy_lacks(self):
         needs = {".env.example": "A=\n", ".env.local.example": "A=\n", "settings.yaml.template": "a: 1\n", "Brewfile": "brew 'jq'\n",
                  "requirements.txt": "requests\n", "package.json": '{"dependencies": {"x": "1"}}', "job.plist": "<plist/>\n",
