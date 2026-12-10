@@ -15,12 +15,15 @@ sys.path.insert(0, str(findings.BACKLOG_SKILL / "scripts"))
 import check_story_format  # noqa: E402
 
 
-def fake_run(calls, issues=()):
-    """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n."""
+def fake_run(calls, issues=(), style=""):
+    """Stands in for findings.run: records each command, answers gh issue list with `issues`, files as issue 100+n,
+    and answers `cut_measure.py --style` with `style` (one `style\\t...` row per line)."""
     def run(args, cwd=None, input=None):
         calls.append(args)
         out = ""
-        if "cut_measure.py" in " ".join(args):  # an unflagged test row and a commit row: test necessity still gets its clean row
+        if "cut_measure.py" in " ".join(args) and "--style" in args:
+            out = style
+        elif "cut_measure.py" in " ".join(args):  # an unflagged test row and a commit row: test necessity still gets its clean row
             out = "test\tt.py\t9\t1\t0\t0\t0\t3\ncommit\tabc\t1\n"
         elif "sweep.py" in " ".join(args):  # debt only: over-engineering still gets its clean row
             out = "debt:\ndebt        a.py:1  shortcut: x\n"
@@ -401,6 +404,41 @@ class Pipeline(Base):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 0, out)
         self.assertFalse([c for c in calls if "POST" in c])
+
+    def test_style_groups_by_folder_and_measure_capped_at_five_and_skips_a_filed_pair(self):
+        files = "\t".join(f"a/f{i}.py" for i in range(7))
+        style = f"style\tfunction length\t9\t5\t{files}\nstyle\tcomment share\t50%\t10%\tb/g.py\n"
+        with mock.patch.object(findings, "run", fake_run([], style=style)):
+            groups = findings.style_groups("repo", {"a/f0.py|function length": 101})
+        self.assertEqual(sorted(len(g) for g in groups), [1, 1, 5])
+        a_group = next(g for g in groups if g[0]["where"][0].startswith("a/"))
+        self.assertIn("function length", a_group[0]["defect"])
+        self.assertIn("9 against the limit 5", a_group[0]["defect"])
+
+    def test_style_stories_files_one_story_per_breach_with_no_reader_or_verifier_and_skips_it_next_run(self):
+        style = "style\tfunction length\t9\t5\ta/f.py\nstyle\tcomment share\t50%\t10%\tb/g.py\n"
+        calls, bodies = [], []
+        base = fake_run(calls, style=style)
+
+        def run(args, cwd=None, input=None):  # read a posted story's body before its temp folder is cleaned up
+            for a in args:
+                if a.startswith("body=@"):
+                    bodies.append(Path(a[len("body=@"):]).read_text())
+            return base(args, cwd, input)
+
+        with mock.patch.object(findings, "run", run):
+            code, out = self.run_cli("style", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertIn("style: 2 filed, 2 issues", out)
+        led = findings.load(self.path)
+        self.assertEqual(led["findings"], [])  # no reader or verifier: nothing lands in the findings ledger
+        self.assertEqual(len(led["lean"]), 2)
+        self.assertTrue(any("lean baseline" in b and "no reader or" in b for b in bodies))
+        calls = []
+        with mock.patch.object(findings, "run", fake_run(calls, style=style)):
+            code, out = self.run_cli("style", "--epic", "1", "--session", "lead")
+        self.assertEqual(code, 0, out)
+        self.assertFalse([c for c in calls if "POST" in c])  # the same breaches are already filed
 
     def test_a_long_defect_becomes_a_title_cut_at_a_word(self):
         defect = "the count is wrong " * 8 + "so it reads the file once"

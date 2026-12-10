@@ -13,14 +13,16 @@ Usage:
     findings.py LEDGER report --brief --session S --epic N  # the verifier's brief
     findings.py LEDGER verdicts --from FILE --claims DIR --session S   # lines `ID | status | P | what I ran | fix`, claims DIR/ID.txt
     findings.py LEDGER stories --epic N --session S [--dry-run]        # file each group of confirmed findings as a story
+    findings.py LEDGER style --epic N --session S [--dry-run]  # file each --style breach, no reader
     findings.py LEDGER report --full --session S --prose PROSE.json [--target TARGET] [--final]
         # the report, delete ledger if --final
 
 LEDGER is one JSON file for the whole audit, outside every repo: ~/.olivercode/audits/<owner>__<repo>/AUDIT-FINDINGS.json.
 Ids run F1, F2 and so on across every chunk, and the scale is P0, P1 and P2 from SKILL.md. Only the
-coordinator named at start runs cross, file, verdicts, stories and report. Cross waits only for a
-chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait on a
-later, still-reading batch. The report --full prints the report and optionally deletes the ledger.
+coordinator named at start runs cross, file, verdicts, stories, style and report. Cross waits only
+for a chunk that holds a finding and is not done, so one batch's verdicts and filing do not wait
+on a later, still-reading batch. The report --full prints the report and optionally
+deletes the ledger.
 
 For reading in waves (SKILL.md step 3): Run `audit_ledger.py <target> --batches 3000` to split
 files into batches of ~3,000 lines (with `--all` for everything). Ask owner for AUDIT_READER_LIMIT
@@ -378,9 +380,11 @@ def _size_pri(cur):
     return min(f["priority"] for f in cur), "XS" if len(cur) == 1 else "S" if len(cur) <= 3 else "M"
 
 
-def body(epic, cur, files, near=(), new=()):
+def body(epic, cur, files, near=(), new=(), lens=None):
     """The story body. `near` names the open stories sharing a file, as Related, not blockers.
-    `new` names the files it creates."""
+    `new` names the files it creates. `lens` marks a breach cut_measure.py's style check files
+    directly: the coverage line names it and that no reader or verifier ran, since the measure
+    alone proves the breach."""
     pri, size = _size_pri(cur)
     head = _clean(cur[0]["defect"])
     scen = "".join(f"  Scenario: Finding {f['id']} is fixed\n    Given the audit's finding {f['id']}: {_clean(f['defect'])} {_clean(f['evidence'])}\n"
@@ -392,12 +396,17 @@ def body(epic, cur, files, near=(), new=()):
     fit = (f"Fit: no existing file fits {', '.join(new)}, so the fix adds {'that file' if len(new) == 1 else 'those files'}." if new
            else f"Fit: extends the existing code in {', '.join(files)} and adds no file.")
     creates = f"Creates: {', '.join(new)}\n" if new else ""
+    coverage = (f"cut_measure.py --style flags this breach directly under the {lens} lens, so no "
+                f"reader or verifier was spent on it. second opinion skipped: the measure is "
+                f"deterministic and reproducible" if lens else
+                f"the audit verified each defect by running it or reading the code "
+                f"(findings {', '.join(f['id'] for f in cur)}); "
+                f"{checked}. second opinion skipped: the verifier's run is the second reading")
     return (f"**As the owner**, I want {head.rstrip('.')} fixed, so that the audit's finding does not return.\n\n"
             f"```gherkin\nFeature: {head[:70]}\n{scen.rstrip()}\n```\n\n"
             f"Epic: #{epic}\nBlocked by: none.\n{related}"
             f"Priority: {pri}. Size: {size}. Work type: Story.\n\n"
-            f"Existing coverage checked: the audit verified each defect by running it or reading the code (findings {', '.join(f['id'] for f in cur)}); "
-            f"{checked}. second opinion skipped: the verifier's run is the second reading.\n\n"
+            f"Existing coverage checked: {coverage}.\n\n"
             f"{fit}\n\nRepeatable: no: one set of defects, one fix.\n\nLeft out: Anything beyond the findings named.\n\n"
             f"{creates}Files area: {', '.join(files)}\n")
 
@@ -463,11 +472,11 @@ def _epic_for(led, path, repo, epic, pri, size, opened):
         cur = str(nxt)
 
 
-def stories(path, led, session, epic, dry_run=False):
-    """File each group as a story under the epic, after the backlog's format, guard and fit checks, then set its fields.
-    A finding that already holds an issue is skipped, so a stopped run continues where it ended. An epic at its sub-issue
-    limit takes the story under its part-2 epic instead."""
-    config, repo, plan = _preflight(led, session, epic)
+def _file_each(led, path, config, repo, epic, plan, dry_run, lens, mark):
+    """File each (group, files) pair in plan under epic: a format/repo/fit check, then a dry-run
+    print or a post followed by mark(group, number). A failure partway still reaches _batch, so
+    stories already filed keep their board fields. Returns the filed (number, priority, size) rows
+    and the run's start time, for the caller's own summary line."""
     t0, filed, opened, failed = time.perf_counter(), [], [], False
     with tempfile.TemporaryDirectory() as tmp:
         try:
@@ -476,36 +485,51 @@ def stories(path, led, session, epic, dry_run=False):
                 pri, size = _size_pri(cur)
                 target = epic if dry_run else _epic_for(led, path, repo, epic, pri, size, opened)
                 text = Path(tmp) / "story.md"
-                _check(led, config, repo, text, cur, files, title, target)
+                _check(led, config, repo, text, cur, files, title, target, lens)
                 ids = ", ".join(f["id"] for f in cur)
                 if dry_run:
                     print(f"{ids} | {_folder(cur[0])} | {title} | {pri} | {size} | {', '.join(files)}")
                     continue
-                r = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-F", f"body=@{text}",
-                         "--jq", '"\\(.number) \\(.id)"'])
-                if r.returncode != 0:
-                    raise Refused(f"gh could not file {title!r}: {r.stderr.strip()}. Fix: check gh auth, then run again")
-                number, ident = r.stdout.split()
-                sub = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{target}/sub_issues", "-F", f"sub_issue_id={ident}"])
-                if sub.returncode != 0:
-                    raise Refused(f"#{number} is filed but not linked to #{target}: {sub.stderr.strip()}. Fix: link it by hand, then run again")
-                for f in cur:
-                    file_issue(led, session, f["id"], number)
+                number = _file(repo, target, title, text)
+                mark(cur, number)
                 save(path, led)
-                filed.append((int(number), pri, size))
+                filed.append((number, pri, size))
                 print(f"filed #{number} {title} ({ids}, {pri}, {size})")
         except BaseException:
             failed = True
             raise
         finally:
             _batch(config, led, filed, opened, failed)
-    _summary(plan, filed, dry_run, t0)
+    return filed, t0
+
+
+def stories(path, led, session, epic, dry_run=False):
+    """File each group as a story under the epic, after the backlog's format, guard and fit
+    checks, then set its fields. A finding that already holds an issue is skipped, so a stopped
+    run continues where it ended. An epic at its sub-issue limit takes the story under its
+    part-2 epic instead."""
+    config, repo, plan = _preflight(led, session, epic)
+
+    def mark(cur, number):
+        for f in cur:
+            file_issue(led, session, f["id"], number)
+
+    filed, t0 = _file_each(led, path, config, repo, epic, plan, dry_run, None, mark)
+    _summary("stories", len(plan), filed, sum(len(cur) for cur, _ in plan), dry_run, t0)
     return len(plan)
+
+
+def _preflight_common(led, session, epic):
+    """Owner, epic number and repo slug checks shared by every filing entry point."""
+    _owner(led, session)
+    if not str(epic).isdigit():
+        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
+    return _slug(led["target"])
 
 
 def _preflight(led, session, epic):
     """The config, repo slug and groups of a run, after the checks that refuse before filing."""
-    _owner(led, session)
+    config, repo = _preflight_common(led, session, epic)
     if not led["cross"]:
         raise Refused("the cross-cutting pass has not run. "
                       "Fix: run verdicts first, which crosses the findings")
@@ -513,9 +537,6 @@ def _preflight(led, session, epic):
     if unjudged:
         raise Refused(f"findings with no verdict: {', '.join(unjudged)}. "
                       "Fix: run verdicts for them")
-    if not str(epic).isdigit():
-        raise Refused(f"epic {epic!r} is not an issue number. Fix: pass --epic N")
-    config, repo = _slug(led["target"])
     return config, repo, group(led["findings"])
 
 
@@ -525,19 +546,18 @@ def _title(cur):
     return title[:80].rsplit(" ", 1)[0] if len(title) > 80 else title
 
 
-def _summary(plan, filed, dry_run, t0):
+def _summary(label, n, filed, grouped, dry_run, t0, unit="findings"):
     verb = "planned, nothing filed (dry run)" if dry_run else f"filed, {len(filed)} issues"
-    grouped = sum(len(cur) for cur, _ in plan)
-    print(f"stories: {len(plan)} {verb}, {grouped} findings, {time.perf_counter() - t0:.2f}s")
+    print(f"{label}: {n} {verb}, {grouped} {unit}, {time.perf_counter() - t0:.2f}s")
 
 
-def _check(led, config, repo, text, cur, files, title, target):
+def _check(led, config, repo, text, cur, files, title, target, lens=None):
     """Write the body, run its format, repo name and board fit checks; the first refusal raises."""
     new = [f for f in files if not (Path(led["target"]) / f).exists()]
-    text.write_text(body(target, cur, files, new=new), encoding="utf-8")
+    text.write_text(body(target, cur, files, new=new, lens=lens), encoding="utf-8")
     near = _near(text, title, led["target"])
     if near:
-        text.write_text(body(target, cur, files, near, new), encoding="utf-8")
+        text.write_text(body(target, cur, files, near, new, lens=lens), encoding="utf-8")
     _gate([sys.executable, str(BACKLOG_SKILL / "scripts/check_story_format.py"), str(text),
            "--title", title, "--new"], f"{title}: story format", led["target"])
     _gate([sys.executable, str(ROOT / "scripts/lib/repo_name_guard.py"), "--text-file", str(text),
@@ -546,6 +566,22 @@ def _check(led, config, repo, text, cur, files, title, target):
                  "--config", str(config)], f"{title}: board fit", led["target"])
     if fit.strip():
         print(fit.strip())
+
+
+def _file(repo, target, title, text):
+    """Post the story and link it under target as a sub-issue. Returns the issue number filed."""
+    r = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}",
+             "-F", f"body=@{text}", "--jq", '"\\(.number) \\(.id)"'])
+    if r.returncode != 0:
+        raise Refused(f"gh could not file {title!r}: {r.stderr.strip()}. "
+                      f"Fix: check gh auth, then run again")
+    number, ident = r.stdout.split()
+    sub = run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{target}/sub_issues",
+               "-F", f"sub_issue_id={ident}"])
+    if sub.returncode != 0:
+        raise Refused(f"#{number} is filed but not linked to #{target}: {sub.stderr.strip()}. "
+                      f"Fix: link it by hand, then run again")
+    return int(number)
 
 
 def _batch(config, led, filed, opened, failed):
@@ -569,6 +605,51 @@ def _batch(config, led, filed, opened, failed):
             print(f"REFUSED: {msg}", file=sys.stderr)
         else:
             raise Refused(msg)
+
+
+LEAN_LENS = "lean baseline"
+
+
+def style_groups(target, filed):
+    """Every breach cut_measure.py --style lists against docs/LIMITS.json, as story groups of at
+    most 5 files each, one group per folder and measure. A file:measure pair already a key of
+    `filed` is skipped, so a later run does not refile a breach it already holds a story for."""
+    cmd = [sys.executable, str(ROOT / "skills/audit/scripts/cut_measure.py"), "--style", target]
+    out = run(cmd).stdout
+    by, n = {}, 0
+    for p in (l.split("\t") for l in out.splitlines()):
+        if p[0] != "style":
+            continue
+        measure, figure, limit, files = p[1], p[2], p[3], p[4:]
+        for f in files:
+            key = f"{f}|{measure}"
+            if key in filed:
+                continue
+            n += 1
+            row = {"id": f"S{n}", "key": key, "where": [f], "priority": "P2",
+                   "defect": f"{f} breaks the {measure} baseline: {figure} against the limit {limit}",
+                   "evidence": f"cut_measure.py --style {target} lists {f} under {measure}",
+                   "fix": f"bring {f} under the {measure} limit of {limit}"}
+            by.setdefault((_folder(row), measure), []).append(row)
+    return [rows[i:i + 5] for rows in by.values() for i in range(0, len(rows), 5)]
+
+
+def style_stories(path, led, session, epic, dry_run=False):
+    """File every cut_measure.py --style breach as its own story, grouped by folder and measure
+    under the lean baseline lens: the measure alone proves the breach, so no reader or verifier is
+    spent on it. A breach already filed stays a key of led["lean"], so a later run skips it."""
+    config, repo = _preflight_common(led, session, epic)
+    filed_map = led.setdefault("lean", {})
+    groups = style_groups(led["target"], filed_map)
+    plan = [(cur, [r["where"][0] for r in cur]) for cur in groups]
+
+    def mark(cur, number):
+        for r in cur:
+            filed_map[r["key"]] = number
+
+    filed, t0 = _file_each(led, path, config, repo, epic, plan, dry_run, LEAN_LENS, mark)
+    _summary("style", len(groups), filed, sum(len(cur) for cur in groups), dry_run, t0, "breaches")
+    return len(groups)
 
 
 def _parse_verdict_lines(source, claims):
@@ -793,6 +874,9 @@ def _ledger_cmd(path, led, cmd, opts, flags):
     elif cmd == "stories":
         stories(path, led, opts.get("session", ""), opts.get("epic", ""),
                 dry_run="--dry-run" in flags)
+    elif cmd == "style":
+        style_stories(path, led, opts.get("session", ""), opts.get("epic", ""),
+                      dry_run="--dry-run" in flags)
 
 
 def main(argv):
@@ -811,7 +895,7 @@ def main(argv):
         led = load(path)
         if cmd == "report":
             return _report_cli(path, led, opts, flags)
-        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories"):
+        if cmd not in ("add", "done", "cross", "verdict", "file", "verdicts", "stories", "style"):
             print(__doc__.strip())
             return 2
         _ledger_cmd(path, led, cmd, opts, flags)
