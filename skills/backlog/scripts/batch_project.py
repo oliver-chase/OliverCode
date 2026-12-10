@@ -5,6 +5,7 @@ The input is JSON: {"issues": [{"number": 42, "fields": {"status": "Ready"}}]}.
 Several callers append to ~/.olivercode/gh-project-queue.json under one lock; the caller that
 can run drains compatible work in one add mutation and update chunks of fifteen. The gh-replay job calls
 replay() once a hold ends, so work queued during the hold is sent without another caller.
+Exits 0 (queued or applied with no drops), 1 (rate-limited or dropped), 2 (invalid input).
 """
 from __future__ import annotations
 

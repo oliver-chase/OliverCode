@@ -6,6 +6,7 @@ Usage:
     portability.py --skills [path]   # the skill rows alone, for a skill folder or any folder that holds skills
     portability.py --staged [repo]   # the skill rows of each skill that holds a path named on standard input, as the index holds it
     portability.py --help            # prints this text
+Exit codes: 0 for no blockers, 1 when any blocker is found, 2 when --skills finds no SKILL.md.
 Each blocker prints as one `kind  where  detail` row. The repo scan reads every ref of the repo's history (`git log --all`), so one run covers each branch and tag. The output holds
 counts and file paths only: never an address, a secret value or a commit hash. A path with a space prints in double quotes. A home-path row names the account folder.
 Kinds:
