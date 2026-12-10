@@ -243,7 +243,9 @@ def _retention(fix: bool, hub: Path) -> list[Problem]:
     rule = local_config.standing("maintain-backups")
     if rule and rule["action"] == BACKUP_ACTION:
         chosen = {p.name for p in old}
-        return sweep(fix, [hub], "old backup(s)", lambda p: p.name in chosen, remove_temp, BACKUP_STEP,
+        def ours(p: Path) -> bool:  # a backup touched after it was listed stays
+            return p.name in chosen and unchanged_since(p, time.time() - KEEP_SECONDS)
+        return sweep(fix, [hub], "old backup(s)", ours, remove_temp, BACKUP_STEP,
                               lambda paths: f" ({readable(_size(paths))})")
     listing = ", ".join(f"{p.name} {readable(measure(p))}" for p in old)
     return [Problem(BACKUP_STEP, f"{len(old)} dated backup(s) in {hub} past the newest {KEEP_NEWEST} and older than {KEEP_SECONDS // 86400} days, "

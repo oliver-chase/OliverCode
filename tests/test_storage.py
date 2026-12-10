@@ -279,6 +279,21 @@ class Sizes(Case):
         self.assertTrue(all(p.exists() for p in new))
         self.assertFalse(any(p.exists() for p in old))
 
+    def test_a_backup_touched_after_the_listing_stays(self):
+        for name, days in (("a", 1), ("b", 2), ("c", 3), ("e", 8), ("f", 30)):
+            self.aged(name, days)
+
+        def touch_f(paths):  # the owner opens f between the listing and its removal
+            self.ages["f"] = 0
+            return []
+        config = {"OLIVERCODE_LOCAL_CONFIG": str(self.tmp / "local.json")}
+        held = mock.patch.object(storage.run_scope, "held", side_effect=touch_f)
+        with mock.patch.dict(os.environ, config), held:
+            local_config.add_standing("maintain-backups", storage.BACKUP_ACTION, "2026-12-03")
+            storage._retention(True, self.home / "backups")
+        self.assertEqual((False, True), ((self.home / "backups" / "e").exists(),
+                                         (self.home / "backups" / "f").exists()))
+
     def test_under_the_floor_after_the_cleanups_one_line_says_builders_cannot_start_and_names_the_three_largest(self):
         self.free.return_value = 9 * GB
         self.file(self.user / ".npm" / "a", "x" * 5000)

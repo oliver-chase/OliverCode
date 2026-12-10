@@ -187,7 +187,11 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
     if not stuck and not on_tag and rewritten(root):  # origin replaced commits this checkout holds (#1032)
         saved = realign(root)
         if not saved:
-            print("olivercode update changed nothing: could not save the old main to a backup branch and realign.")
+            print("olivercode update changed nothing: could not save the old main to a backup "
+                  "branch and realign.")
+            q = shlex.quote(str(root))
+            print(f"Fix: git -C {q} branch {_free_branch(root)} && "
+                  f"git -C {q} reset --keep {upstream(root)}")
             return 1
         print(f"origin's history was rewritten. The old main is saved on branch {saved[0]}, and this checkout now matches {saved[1]}.")
     if stuck:
@@ -211,6 +215,8 @@ def _update(root: Path, story: str | None, at: list[str]) -> int:
         at[0] = "pull"
         pull_code = subprocess.run(["git", "-C", str(root), "pull", "--ff-only"]).returncode
         if pull_code != 0:
+            print("olivercode update stopped: git could not fast-forward this checkout.")
+            print(f"Fix: git -C {shlex.quote(str(root))} pull --ff-only")
             return pull_code
     launcher = [sys.executable, str(root / "scripts" / "olivercode")]
     at[0] = "install"

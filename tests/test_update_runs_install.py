@@ -77,7 +77,7 @@ class UpdateLeavesARow(Checkout):
                 raise result
             return mock.Mock(returncode=result)
         with mock.patch.object(update_state.subprocess, "run", side_effect=fake_run):
-            code = quiet(update_state.command_update, self.clone)[0]
+            code, self.said = quiet(update_state.command_update, self.clone)
         return code, ran
 
     def test_a_pull_is_followed_by_install_hook_sync_in_new_processes(self):
@@ -85,6 +85,15 @@ class UpdateLeavesARow(Checkout):
                                 ({"install": 1}, (1, ["pull", "install", "sync-hooks"]))):
             with self.subTest(codes=codes):
                 self.assertEqual(self.run_stubbed(codes), expected)
+        self.run_stubbed({"pull": 1})
+        self.assertIn("pull --ff-only\n", self.said.split("Fix: git -C ")[1])
+
+    def test_a_realign_git_refuses_prints_the_commands_that_finish_it(self):
+        with mock.patch("lib.update_state.rewritten", return_value=True), \
+                mock.patch("lib.update_state.realign", return_value=None):
+            code, said = quiet(update_state.command_update, self.clone)
+        self.assertEqual(1, code)
+        self.assertIn(" reset --keep ", said.split("Fix: git -C ")[1])
 
     def test_each_later_failure_names_its_step_and_the_first_one_wins(self):
         head = self.head()

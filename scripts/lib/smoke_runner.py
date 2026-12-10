@@ -16,8 +16,8 @@ running time, and again every HANG_SECONDS; it is left running.
 Each module runs as `python3 -m unittest -b MODULE` from its own folder, several at a time, largest file first so the slowest
 modules start first. OLIVERCODE_VALIDATE_JOBS sets how many. Unset, it is the core count less the larger of the processes other validations
 hold and the one-minute load rounded down (read once, when the run starts; #2420, #2576), and bounded by the available memory in whole GB
-divided by PROCESS_GB, the measured peak of one test process with its children (#1697), never under 2 on more than one core, and a
-memory read that fails leaves the core count. Each running unit holds a locked
+divided by PROCESS_GB, one test process's peak. With no other validation running, it is never
+under 2 on more than one core. A failed memory read leaves the core count. Each unit holds a locked
 file in $OLIVERCODE_HOME/validate-slots, so a runner takes only what the running ones leave, and at least 1. While units wait it
 counts again, so it starts more at once when another runner frees processes (#1684). A number the user set stays for the whole run.
 
