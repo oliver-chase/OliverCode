@@ -619,10 +619,9 @@ def answerable(record: dict, item: dict) -> bool:
 def holds(record: dict, item: dict) -> bool:
     """True when an autonomous run holds this item's story: the item names a story of its repos,
     is not owner-only and has no recommendation."""
-    key = settle_stopped.QUESTION_KEY.fullmatch(str(item.get("key")))
     return bool(record.get("autonomous") and not item.get("recommend")
-                and not OWNER_ONLY.search(str(item.get("step", ""))) and key
-                and key[1] in {r["slug"] for r in record["repos"]})
+                and not OWNER_ONLY.search(str(item.get("step", "")))
+                and settle_stopped.key_slug(item) in {r["slug"] for r in record["repos"]})
 
 
 def answer_own(io, record: dict) -> None:

@@ -975,6 +975,7 @@ QUEUE_POINTER = "- Every open question, with its full text: `olivercode owner su
 def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | None) -> list[str]:
     """What waits on the owner: the queued questions, the owner-gated stories the run skipped and a release allowed at the start. Each says what waits on it
     and a recommendation, or that either is unknown. Questions of one kind share a line once there are two of a kind (#2593)."""
+    from lib import settle_stopped  # it imports this module
     questions = ["- Queued questions: unknown, because the owner queue could not be read."] if queued is None else []
     groups: dict[str, list[dict]] = {}
     for item in queued or []:
@@ -987,8 +988,9 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
                              f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
             continue
         item = group[0]
-        key = re.search(r":([\w.-]+/[\w.-]+)#\d+$", str(item.get("key") or ""))
-        story = f"story #{item['story']}" + (f" in {key[1]}" if key else "") if item.get("story") else ""
+        named = settle_stopped.key_slug(item)
+        place = f" in {named}" if named else ""
+        story = f"story #{item['story']}{place}" if item.get("story") else ""
         waits = story or _safe(item.get("after"))
         advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
         tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""

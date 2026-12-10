@@ -71,13 +71,14 @@ def read_claims() -> dict:
 
 
 def _state() -> dict:
-    try:
-        return json.loads((home() / "gh-limit.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return failure_log.read_json(home() / "gh-limit.json")
 
 
 RESOURCES = ("rest", "graphql")
+
+
+def _clock(epoch: float) -> str:
+    return time.strftime("%H:%M", time.localtime(epoch))
 
 
 def blocked_until(resource: str = "", state: dict | None = None) -> float:
@@ -158,7 +159,7 @@ def refusal(resource: str = "") -> str:
     until = blocked_until(resource)
     if not until:
         return ""
-    when = time.strftime("%H:%M", time.localtime(until))
+    when = _clock(until)
     if resource == "graphql":
         return (f"GitHub's GraphQL rate limit is out until about {when}, and REST calls still run. Use `gh api`, or queue the call "
                 "with `olivercode gh-limit queue -- gh ...`. See docs/RULES.md, Execution.")
@@ -276,7 +277,7 @@ def _replay(run) -> str:
     if not rows:
         return ""
     if blocked_until("graphql"):
-        when = time.strftime("%H:%M", time.localtime(blocked_until("graphql")))
+        when = _clock(blocked_until("graphql"))
         return f"{len(rows)} queued gh command(s) wait for the GraphQL reset at about {when}."
     run = run or _run_gh
     lines, sent, owned = [], 0, 0
@@ -370,7 +371,7 @@ def reserve_write(now: float | None = None, lane: str = "", count: int = 1) -> s
     free_at, made, kind = _reserve("gh-writes.json", 3600, WRITES_PER_HOUR, now, share, count, WRITES_PER_MINUTE)
     if not free_at:
         return ""
-    when = time.strftime("%H:%M", time.localtime(free_at))
+    when = _clock(free_at)
     more = "one more" if count == 1 else f"{count} more"
     if kind == "minute":
         return (f"This machine has made {made} GitHub writes in the last minute, and {more} would pass the cap of "
@@ -432,10 +433,7 @@ def points_reading(fetch=None, now: float | None = None, fresh: bool = False) ->
     Fails open."""
     now = now or time.time()
     path = home() / "gh-points.json"
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
+    saved = failure_log.read_json(path)
     recent = now - saved.get("at", 0) <= POINTS_TTL
     if os.environ.get("OLIVERCODE_GH_PROBE", "1") == "0":
         return saved if recent else {}
@@ -463,7 +461,7 @@ def points_refusal(fetch=None, now: float | None = None) -> str:
     if now - data.get("at", 0) > REREAD_SECONDS:
         data = points_reading(fetch, now, fresh=True)
     if data.get("remaining", floor) < floor and data.get("reset", 0) > now:
-        when = time.strftime("%H:%M", time.localtime(data["reset"]))
+        when = _clock(data["reset"])
         return (f"GitHub has {data['remaining']} GraphQL points left, under the shared reserve of {floor}, so gh calls hold "
                 f"until about {when}. Queue the pending work. See docs/RULES.md, Execution.")
     return ""

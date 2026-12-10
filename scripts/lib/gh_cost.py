@@ -55,11 +55,7 @@ def note_before(key: str, fetch=None, now: float | None = None) -> None:
         if "remaining" not in left:  # the read failed, so there is nothing to measure this call against
             return
         with failure_log.locked(path):
-            try:
-                pending = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                pending = {}
-            pending = {k: v for k, v in pending.items() if now - v["t"] < 600}
+            pending = {k: v for k, v in failure_log.read_json(path).items() if now - v["t"] < 600}
             pending[key] = {"t": now, "remaining": left["remaining"], "rest": left.get("rest"), "reset": left.get("reset")}
             failure_log.write_private(path, json.dumps(pending))
     except Exception:  # noqa: BLE001 -- fail open
@@ -129,7 +125,7 @@ def report(now: float | None = None, fetch=None) -> str:
     now = now or time.time()
     left = gh_budget.points_reading(fetch, now, fresh=True)
     if "remaining" in left:
-        when = time.strftime("%H:%M", time.localtime(left["reset"])) if left.get("reset") else "an unknown time"
+        when = gh_budget._clock(left["reset"]) if left.get("reset") else "an unknown time"
         head = f"GitHub has {left['remaining']:,} of its {left.get('limit', HOURLY_LIMIT):,} GraphQL points left, and the hour resets at about {when}."
     else:
         head = "GitHub's GraphQL points could not be read just now."

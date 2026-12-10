@@ -172,6 +172,9 @@ class TestRunReport(unittest.TestCase):  # #1662
         self.assertIn("- 13 open questions of kind After-landing-step-pending-for-story-#N, the oldest #1: After-landing step pending for story #1: read it in the story.", section)
         self.assertTrue(section.rstrip().endswith(cmd_status.QUEUE_POINTER))
         self.assertIn("- Question 1: Pick a price. Recommendation: unknown.", self.report(queued=[{"id": 1, "step": "Pick a price"}]))
+        for kind, named in (("settle", " in o/a"), ("policy-stop", "")):
+            asked = [{"id": 1, "step": "Pick a price", "story": 5, "key": f"{kind}:o/a#5"}]
+            self.assertIn(f"Waits on it: story #5{named}.", self.report(queued=asked))
 
     def test_speed_and_cost_adds_a_line_per_model_largest_cost_first(self):
         calls = [{"story": "story-5", "round": 2, "kind": "build", "model": "haiku", "slug": "o/a",

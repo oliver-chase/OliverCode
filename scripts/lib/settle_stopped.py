@@ -44,6 +44,14 @@ from lib.open_issues import owner_gated, priority
 from check_story_format import check_body  # noqa: E402  the lib imports above put the backlog skill's scripts on the path
 
 QUESTION_KEY = re.compile(r"(?:settle(?:-again)?|groom):(.+)#(\d+)")  # the owner-queue key of a question about one story, a groom's too (#1788)
+
+
+def key_slug(item: dict) -> str:
+    """The 'owner/repo' a question about one story names in its key, or '' for any other line."""
+    key = QUESTION_KEY.fullmatch(str(item.get("key")))
+    return key[1] if key else ""
+
+
 FIELD_CHARS = 600  # the most of one line of a reply that is posted or queued
 FIELD = re.compile(r"^[ \t>*_-]*(RECOMMENDED|REASON|CHANGED|CATEGORY|QUESTION|EVIDENCE|WAITS ON)[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
 NO_CHANGE = re.compile(r"(?:none|nothing|no changes?|n/?a)\b|-*$", re.I)

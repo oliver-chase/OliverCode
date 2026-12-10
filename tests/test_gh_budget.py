@@ -809,6 +809,11 @@ class TestResourceHold(Isolated):
         state["graphql"] = time.time() - 1
         (self.home / "gh-limit.json").write_text(json.dumps(state))
         self.assertEqual("", gh_budget.refusal("graphql"))
+        for name in ("gh-limit.json", "gh-points.json"):  # a list is not a saved object
+            (self.home / name).write_text("[1]")
+        self.assertEqual(0.0, gh_budget.blocked_until("rest"))
+        with mock.patch.dict(os.environ, {"OLIVERCODE_GH_PROBE": "0"}):
+            self.assertEqual({}, gh_budget.points_reading())
 
     def test_a_queued_write_waits_for_the_reset_then_runs_once_and_is_reported(self):
         self._graphql_out()
