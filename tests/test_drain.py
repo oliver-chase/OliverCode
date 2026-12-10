@@ -212,26 +212,6 @@ class DrainCase(Patched):
                 self.assertEqual([(2, f"Drain blocked: Landing failed: RESULT {result}")], io.comments)
                 self.notify.assert_not_called()  # a story the drain retries sends nothing (#1950)
 
-    def test_small_growth_with_no_adds_line_is_declared_and_landed_again(self):
-        for name, body, net, line in (("small", "", 25, "Adds: about 25 lines"),
-                                      ("large", "", 26, ""), ("a cut", "Deletes: x.py", 8, "")):
-            with self.subTest(name):
-                io = FakeIo([issue(1, body)])
-                real_land = io.land
-                io.land = lambda wt, n: (real_land(wt, n) if getattr(io, "declared", [])
-                                         else (False, "RESULT cut-grew"))
-                land = cmd_drain.cmd_land
-                with mock.patch.object(land.gitfiles, "out", return_value="base") as out, \
-                        mock.patch.object(land.limits, "net_lines", return_value=net):
-                    _, _, st = self.run_drain(io)
-                # measured from the branch the story lands on, never main
-                if not body:
-                    out.assert_any_call(mock.ANY, "merge-base", f"origin/{io.branch()}", "HEAD")
-                self.assertEqual([(1, [line])] if line else [], getattr(io, "declared", []))
-                # a refusal that stays gets the one retry
-                self.assertEqual(([1], [1]) if line else ([], [1, 1]), (st["closed"], io.started))
-                self.assertIn(line or "Drain blocked", io.comments[0][1])
-
     def test_a_rebase_conflict_is_rebuilt_once_then_comments_its_refusal(self):  # #1539, #2448
         io = FakeIo([issue(1)])
         io.land = lambda wt, n: io.saved.add(n) or (False, f"{drain_io.REFUSED} rebase-conflict")

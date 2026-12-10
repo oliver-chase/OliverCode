@@ -17,7 +17,9 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from lib import agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log, gh_budget, gitfiles, intake, land_gate, local_config, maintain_state, model, policy, run_lock, storage, validated
+from lib import (agent_loop, bug_intake, cmd_dispatch, cmd_land, cmd_owner, failure_log,
+                 gh_budget, gitfiles, intake, land_gate, limits, local_config, maintain_state,
+                 model, policy, run_lock, storage, validated)
 from lib.open_issues import fetch as fetch_open, owner_gated
 from lib.validate_gates import PROGRESS
 from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, backlog_config
@@ -614,6 +616,12 @@ class Io:
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
             self.saved.add(n)
             out["reason"] = f"{CONFLICTED} {base} in: {', '.join(conflicts)}. {out['reason']}"
+        if (out.get("done") and (body := cmd_land.story_body(worktree, str(n))) is not None
+                and (net := cmd_land.small_growth(worktree, self.branch(), body))):
+            line = f"Adds: about {net} lines"  # declared now, so no landing slot is refused
+            self.declare(n, [line])
+            self.comment(n, f"The drain set `{line}` on this story, since its commit adds {net} "
+                            "net line(s) outside tests, a small growth past what it declared.")
         return out
 
     def read_report(self, issue: dict, worktree: Path, report: str) -> dict:
@@ -748,12 +756,17 @@ class Io:
         return out.returncode == 0, (out.stdout + out.stderr).strip()[-300:]
 
     def declare(self, n: int, lines: list[str]) -> None:
-        """Append the builder's Removes lines to story n's body, so the landing reads them. A test file they name that the Files area leaves out
-        joins that line in the same edit and a comment names it; any other file stays out, since the Files area bounds what the story changes."""
+        """Append the builder's Removes lines to story n's body, so the landing reads them. An Adds
+        line replaces the old one, since the landing reads the first. A test file they name that the
+        Files area leaves out joins that line in the same edit and a comment names it; any other
+        file stays out, since the Files area bounds what the story changes."""
         body = cmd_land.story_body(self.repo, str(n))
         if not lines or body is None:
             return
-        said, area = "\n".join(lines), intake.AREA.search(body)
+        said = "\n".join(lines)
+        if limits.ADDS.search(said):
+            body = "\n".join(row for row in body.splitlines() if not limits.ADDS.match(row))
+        area = intake.AREA.search(body)
         tests = intake.removed_tests(said) + intake.removed_assertions(said)
         tests += intake.named_tests(intake.PINS, said)
         named = dict.fromkeys(e.partition("::")[0] for e in tests)

@@ -115,7 +115,8 @@ class TestRealIo(unittest.TestCase):
         (repo / "tests" / "test_a.py").write_text(TWO_TESTS)
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "tests")
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        for base in ("main", "staging"):
+            git(repo, "update-ref", f"refs/remotes/origin/{base}", "HEAD")
         if base_moves:  # origin gains an assertion after the branch point, which a diff against origin's tip would read as removed
             git(repo, "checkout", "-qb", "ahead")
             (repo / "tests" / "test_b.py").write_text("assert True\n")
@@ -159,10 +160,26 @@ class TestRealIo(unittest.TestCase):
             with self.subTest(name):
                 sessions, out = self.read_commit(tests, **kwargs)
                 self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
-        grew = mock.patch.object(drain_io.cmd_land.limits, "size_refusal", return_value="Refused.")
-        with self.subTest("a small growth the drain declares at landing"), grew:
-            sessions, out = self.read_commit(TWO_TESTS)
-            self.assertEqual((["story-7", "story-7-review"], True), (sessions, out["done"]))
+        for body, net, declared in (("", 25, True), ("Adds: about 4 lines", 29, True),
+                                    ("", 26, False), ("Adds: about 4 lines", 30, False),
+                                    ("Deletes: scripts/a.py", 8, False)):
+            with self.subTest("growth past the Adds line", body=body, net=net), \
+                    mock.patch.object(drain_io.limits, "size_refusal", return_value="No."), \
+                    mock.patch.object(drain_io.cmd_land.limits, "net_lines", return_value=net), \
+                    mock.patch.object(drain_io.Io, "declare") as declare, \
+                    mock.patch.object(drain_io.Io, "branch", return_value="staging"), \
+                    mock.patch.object(drain_io.cmd_land, "small_growth",
+                                      wraps=drain_io.cmd_land.small_growth) as grew, \
+                    mock.patch.object(drain_io.Io, "comment") as comment:
+                sessions, out = self.read_commit(TWO_TESTS, body=body)
+                line = f"Adds: about {net} lines"
+                self.assertEqual([mock.call(7, [line])] if declared else [], declare.call_args_list)
+                self.assertEqual(declared, out["done"])
+                self.assertEqual("staging", grew.call_args.args[1])  # the landing branch
+                if declared:
+                    self.assertIn(line, comment.call_args.args[1])
+                else:  # the builder gets its fix round
+                    self.assertEqual("cut-grew", out["refused"].partition("\n")[0])
 
     def test_a_small_story_is_read_for_the_security_label_or_a_safety_file_its_build_changes(self):  # #1760
         for labels, code, read in (((), "scripts/a.py", False), ((), "scripts/lib/policy.py", True), (("security",), "scripts/a.py", True)):
@@ -1265,6 +1282,11 @@ class DrainCase(Patched):
                 body = calls[0][-1].removeprefix("body=")
                 self.assertEqual(["a.py", added] if added else ["a.py"], cmd_drain.intake.files_area(body))
                 self.assertEqual(2 if added else 1, len(calls))  # the body edit, then the comment naming the file
+        calls.clear()
+        sized = story + "Adds: about 4 lines"
+        with mock.patch.object(drain_io.cmd_land, "story_body", return_value=sized):
+            io.declare(7, ["Adds: about 29 lines"])
+        self.assertEqual(["29"], drain_io.limits.ADDS.findall(calls[0][-1].removeprefix("body=")))
 
     def test_the_files_area_call_is_logged_as_drain_overhead_and_never_as_a_build(self):  # #1660
         repo = temp_dir(self)
