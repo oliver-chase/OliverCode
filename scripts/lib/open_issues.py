@@ -39,7 +39,8 @@ def fetch(slug: str) -> list[dict] | None:
 
 
 def rank(issue: dict) -> tuple:
-    """Every XS story first, then the rest; each group by priority, then issue number (#1516)."""
+    """P0 first, then every XS story, then the rest; each group by priority, then issue number."""
     found = SIZE_LINE.search(issue.get("body") or "")
     not_xs = 0 if found and found.group(1) == "XS" else 1
-    return (not_xs, priority(issue) or "P9", issue.get("number", 0))
+    level = priority(issue) or "P9"
+    return (level != "P0", not_xs, level, issue.get("number", 0))

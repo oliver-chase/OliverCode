@@ -31,11 +31,32 @@ class TestOpenIssues(unittest.TestCase):
         self.assertFalse(open_issues.owner_gated(issue(3, body="Needs owner approval first")))
         self.assertFalse(open_issues.owner_gated(issue(4, body="a normal story", labels=["bug"])))
 
-    def test_rank_puts_xs_stories_first_then_orders_by_priority_then_number(self):
+    def test_rank_puts_p0_then_xs_stories_then_orders_by_priority_then_number(self):
         cases = {
-            "priority then number": ([issue(3, body="Priority: P2"), issue(2, body="Priority: P0"), issue(1)], [2, 3, 1]),
-            "XS first": ([issue(2, body="Priority: P0. Size: S."), issue(3, body="Priority: P2. Size: XS."), issue(1, body="Priority: P1. Size: XS.")], [1, 3, 2]),
-            "no size line ranks with the non-XS": ([issue(1, body="Priority: P1. Size: XS."), issue(2, body="Priority: P0"), issue(3, body="x" * 10)], [1, 2, 3]),
+            "priority then number": (
+                [issue(3, body="Priority: P2"), issue(2, body="Priority: P1"), issue(1)],
+                [2, 3, 1],
+            ),
+            "P0 M ahead of P1 XS": (
+                [issue(1, body="Priority: P1. Size: XS."), issue(2, body="Priority: P0. Size: M.")],
+                [2, 1],
+            ),
+            "XS first below P0": (
+                [
+                    issue(2, body="Priority: P1. Size: S."),
+                    issue(3, body="Priority: P2. Size: XS."),
+                    issue(1, body="Priority: P1. Size: XS."),
+                ],
+                [1, 3, 2],
+            ),
+            "no size line ranks with the non-XS": (
+                [
+                    issue(1, body="Priority: P1. Size: XS."),
+                    issue(2, body="Priority: P0"),
+                    issue(3, body="x" * 10),
+                ],
+                [2, 1, 3],
+            ),
         }
         for name, (stories, want) in cases.items():
             with self.subTest(name):
