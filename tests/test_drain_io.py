@@ -533,6 +533,8 @@ class TestRealIo(unittest.TestCase):
         log = temp_dir(self) / "land-r-7.log"
         rows = (("weakened-test", f"$ git rebase\n{weak}\nRESULT weakened-test\n", "Backlog", weak),
                 ("rebase-conflict", "$ git rebase origin/main\nCONFLICT (content): a.py\n$ git rebase --abort\nRESULT rebase-conflict\n", "Backlog", "CONFLICT (content): a.py"),
+                ("cut-grew", "Refused: 71.\nRESULT cut-grew\n", "Backlog", "Refused: 71."),
+                ("unplanned-file", "Refused: a\nRESULT unplanned-file\n", "Backlog", "Refused: a"),
                 ("push-failed", "! [remote rejected]\nRESULT push-failed\n", "Ready", ""),
                 ("main-kept-moving", "--- main moved again\nRESULT main-kept-moving\n", "Ready", ""),
                 ("pushed", "RESULT pushed abc1234\n", "Ready", ""))

@@ -29,6 +29,9 @@ from lib.local_config import BACKLOG_CONFIG, LOCAL_BACKLOG_CONFIG, OC_ROOT, back
 from lib import placement
 from lib.placement import config as placement_config
 
+_FIX = "validate-failed|cut-grew|unplanned-file|unproven-test"
+REDO = re.compile(rf"RESULT ({_FIX})\b|{REFUSED} ({_FIX}|rebase-conflict|weakened-test)\b")
+
 MOST = 1_000_000  # the largest number an option takes, so no end time overflows a date and no cap is endless
 HOLD_WAIT_MAX = 3600  # a GitHub hold that ends within this many seconds is waited out instead of ending the run
 FULL_WAITS = 12  # five-minute waits for another repo's run to free a builder before a full machine ends the drain
@@ -277,7 +280,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
             if status == "failed":  # the first landing that fails on the builder's work goes back to it with the reason
                 weak = f"{REFUSED} weakened-test" in note
                 stop = note.partition("\n\n")[2] if weak else note  # a weakened-test refusal's gate text follows its first line
-                if (weak or re.search(r"RESULT (validate-failed|cut-grew|unplanned-file|unproven-test)\b", note) or f"{REFUSED} rebase-conflict" in note) and retry(issue, f"{WAYS_OUT if weak else AGAIN}\n\n{stop}"):
+                if REDO.search(note) and retry(issue, f"{WAYS_OUT if weak else AGAIN}\n\n{stop}"):
                     continue
             if status == "closed":
                 state["closed"].append(n)
