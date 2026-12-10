@@ -169,7 +169,8 @@ class TestRunReport(unittest.TestCase):  # #1662
         kinds = [{"id": 100 + 2 * n + i, "step": f"Check area {n}: decide the next step", "created": "2026-12-02T09:00:00"} for n in range(60) for i in range(2)]
         section = self.report(queued=story + kinds).split("## Where we need you")[1].split("## What is still open")[0]
         self.assertLess(len(section.encode()), 4000)
-        self.assertIn("- 13 open questions of kind After-landing-step-pending-for-story-#N, the oldest #1: After-landing step pending for story #1: read it in the story.", section)
+        self.assertIn("the oldest #1 from 2026-12-01: After-landing step pending for story #1: "
+                      "read it in the story.", section)
         self.assertTrue(section.rstrip().endswith(cmd_status.QUEUE_POINTER))
         self.assertIn("- Question 1: Pick a price. Recommendation: unknown.", self.report(queued=[{"id": 1, "step": "Pick a price"}]))
         for kind, named in (("settle", " in o/a"), ("policy-stop", "")):

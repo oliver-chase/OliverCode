@@ -963,11 +963,17 @@ def _did_lines(record: dict, facts: dict) -> list[str]:
         if found is None:
             lines.append("- Landed stories: unknown, because the run log could not be read.")
         else:
-            lines += [f"- Landed #{_number(r)}." if r["stage"] == "landed"
-                else f"- Closed #{_number(r)}: {text(r.get('reason')) or 'it had already landed'}."
-                for r in found["done"]]
-            if not found["done"]:
-                lines.append("- The run log names no landed story.")
+            landed = sum(1 for r in found["done"] if r["stage"] == "landed")
+            closed = sum(1 for r in found["done"] if r["stage"] == "closed")
+            counts = []
+            if landed:
+                counts.append(f"Landed {landed}")
+            if closed:
+                counts.append(f"closed {closed}")
+            if found["stopped"]:
+                counts.append(f"stopped {len(found['stopped'])}")
+            if counts or not found["done"]:
+                lines.append(f"- {', '.join(counts) or 'The run log names no landed story'}.")
             if repo.get("landed", 0) > len(found["done"]):
                 lines.append(f"- The run record counts {repo['landed']} landed and the run log names {len(found['done'])}, so the count is unverified.")
             lines += [f"- Stopped #{n}: {_sentence(_safe(why, 300))}"  # all a stopped row keeps
@@ -994,12 +1000,20 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
     groups: dict[str, list[dict]] = {}
     for item in queued or []:
         groups.setdefault(cmd_owner.kind(item), []).append(item)
+    individual_questions = []
     for group in groups.values():
         if len(group) > 1:  # one line for a kind: how many, the oldest and the one command that answers them all (#2593)
             oldest = min(group, key=lambda i: (str(i.get("created") or ""), i["id"]))
             kind = cmd_owner.kind(oldest)
-            questions.append(f"- {len(group)} open questions of kind {kind}, the oldest #{oldest['id']}: {_sentence(_safe(oldest.get('step'), 120))} "
-                             f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
+            created = oldest.get("created", "").split("T")[0] if oldest.get("created") else ""
+            date_text = f" from {created}" if created else ""
+            q_count = len(group)
+            oldest_id = oldest['id']
+            step_text = _sentence(_safe(oldest.get('step'), 120))
+            group_line = (f"- {q_count} open questions of kind {kind}, the oldest #{oldest_id}"
+                          f"{date_text}: {step_text} "
+                          f"Answer them all: `olivercode owner done {kind} --answer \"WORD\"`.")
+            questions.append(group_line)
             continue
         item = group[0]
         named = settle_stopped.key_slug(item)
@@ -1009,7 +1023,10 @@ def _need_lines(record: dict, facts: dict, boards: dict, queued: list[dict] | No
         advice = f"{_safe(item['recommend'])} (unverified)" if item.get("recommend") else "unknown"
         tab = f" It is prepared at {_safe(item['tab'])}." if item.get("tab") else ""
         waited = f" Waits on it: {_sentence(waits or 'unknown')}" if waits or item.get("recommend") else ""
-        questions.append(f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} Recommendation: {_sentence(advice)}{waited}{tab}")  # the question leads (#2358)
+        q_line = (f"- Question {item['id']}: {_sentence(_safe(item.get('step'), None))} "
+                  f"Recommendation: {_sentence(advice)}{waited}{tab}")
+        individual_questions.append((q_line, item.get("created") or ""))
+    questions += [q for q, _ in sorted(individual_questions, key=lambda x: x[1], reverse=True)]
     lines = []
     for repo in record["repos"]:
         slug = repo["slug"]
