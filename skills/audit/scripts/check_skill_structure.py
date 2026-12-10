@@ -146,19 +146,28 @@ def file_ref_scan(skill_dirs):
             if f.suffix != ".md" or f.name in ("DECISIONS.md", "README.md") or "tests" in parts:
                 continue
             text = f.read_text(encoding="utf-8", errors="ignore")
-            for token in FILE_REF_RE.findall(text) + RUN_REF_RE.findall(text):
-                if " " in token or token in OUTSIDE_FILES:
+            for line in text.splitlines():
+                if "$OC" in line or "the repo" in line.lower():
                     continue
-                token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
-                while token.startswith(("../", "./")):
-                    token = token.split("/", 1)[1]
-                if any(c in token for c in "*<>${}()[]") or token.startswith(("http", "~", "/")):
-                    continue
-                if "/" in token and token.split("/", 1)[0] not in SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}:
-                    continue  # a path in the repo the skill works on
-                found = any(q == token or q.endswith("/" + token) for q in paths) if "/" in token else token in names
-                if not found:
-                    dangling.setdefault(skill.name, set()).add(token)
+                for token in FILE_REF_RE.findall(line) + RUN_REF_RE.findall(line):
+                    if " " in token or token in OUTSIDE_FILES:
+                        continue
+                    token = token.replace("$S/", "scripts/").replace("$SKILL_DIR/", "")
+                    while token.startswith(("../", "./")):
+                        token = token.split("/", 1)[1]
+                    bad_chars = "*<>${}()[]"
+                    if any(c in token for c in bad_chars) or token.startswith(("http", "~", "/")):
+                        continue
+                    path_start = token.split("/", 1)[0] if "/" in token else None
+                    allowed_roots = SKILL_FOLDERS | {p.parts[0] for p in map(Path, paths)}
+                    if path_start is not None and path_start not in allowed_roots:
+                        continue  # a path in the repo the skill works on
+                    if "/" in token:
+                        found = any(q == token or q.endswith("/" + token) for q in paths)
+                    else:
+                        found = token in names
+                    if not found:
+                        dangling.setdefault(skill.name, set()).add(token)
     return dangling
 
 

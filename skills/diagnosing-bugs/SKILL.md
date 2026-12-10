@@ -21,7 +21,7 @@ Ways to build one, roughly in this order:
 
 Then tighten it: faster (cache setup, narrow the scope), sharper (assert the specific wrong value, so a run that merely finishes cannot pass) and deterministic (pin time, seed RNG, isolate the filesystem, freeze the network). For a non-deterministic bug, raise the reproduction rate by looping the trigger 100 times, adding stress, narrowing timing windows and injecting sleeps. A 50% flake is debuggable and a 1% flake is not.
 
-**Redact secrets.** A repro that needs an API key or token reads it from an environment variable. Any command or captured log you show has the value replaced with `<REDACTED>`, including in the diagnosis and the commit message. `$OC/skills/diagnosing-bugs/scripts/hitl_loop.sh` does this for every variable named in `HITL_REDACT`.
+**Redact secrets.** A repro that needs an API key or token reads it from an environment variable. Any command or captured log you show has the value replaced with `<REDACTED>`, including in the diagnosis and the commit message. `hitl_loop.sh` hides the `HITL_REDACT` values in the steps it shows.
 
 When no loop can be built, stop and say so, list what you tried, and ask for access to an environment that reproduces it, a captured artifact (HAR, log dump, core dump, timestamped recording) or permission to add temporary production instrumentation. Do not hypothesise without a loop.
 

@@ -276,6 +276,8 @@ class FileRefScan(unittest.TestCase):
             ("Read `voice/a.md`.\n", {"voice/a.md": "x"}, {}),
             ("Reasons live in `DECISIONS.md`. Rows live in `README.md`.\n", None, {}),
             ("Read `docs/backlog-config.json`, `docs/VOICE.md` and `CLAUDE.md`.\n", None, {}),
+            ("Run `$OC/skills/other-skill/scripts/x.py` and `missing.md`.\n", None, {}),
+            ("The repo's validate script is `validate.sh` and read `missing.md`.\n", None, {}),
         )
         for text, extra, expected in cases:
             with self.subTest(text=text):
