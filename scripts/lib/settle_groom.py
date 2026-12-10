@@ -270,58 +270,103 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
     is written, and a reply with no verdict or a secret changes nothing; another repo's name in it is replaced by "another repo" first (#2554). `may_review` is asked before the reviewer starts. Where
     OliverCode may write nothing, one line says why, no reviewer starts and a later call tries again (#1744). Returns True when the reviewer was asked,
     which the growth groom counts as the run's one."""
-    state = repo.setdefault("groom", {})
     if gh_budget.refusal() or (issues := read_open(io)) is None:
         return False
-    count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
-    if not state:  # a restart: the last groom of this backlog is read back from disk (#2600)
-        state.update(recorded(io.slug))
-
-    def skip(why: str) -> bool:
-        state["skipped"] = why  # the run report says when a groom was skipped and why (#2600)
-        say(f"The backlog of {io.slug} was not groomed: {why}.")
+    if (changed := pending(repo, io, issues, may_review, say)) is None:
         return False
-
-    fresh = "count" in state and time.time() - state["at"] < DAY
-    grew = fresh and count > state["count"] and count >= state["count"] * GROW
-    if state.get("grown") or (fresh and not grew):
-        return skip("it was groomed once more already in this run" if state.get("grown") else
-                    f"it was groomed at {local_config.local_time(state['at'], '%H:%M %Z')}, less than a day ago, and has not grown by a quarter")
-    if why := io.write_refusal():
-        say(f"The backlog of {io.slug} is not groomed: {why}.")
-        return False
-    stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
-    if not stories:
-        return False
-    changed = {n: issue for n, issue in stories.items() if state.get("read", {}).get(str(n)) != digest(issue)}  # only these are read again (#2600)
-    if not changed:
-        return skip(f"none of its {len(stories)} stories changed since the groom at {local_config.local_time(state['at'], '%H:%M %Z')}")
-    if not may_review():
-        return False
-    # counted only once the reviewer may start, so a first groom without a budget is not spent (#1869)
-    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
-    state.pop("skipped", None)
-    if grew:
-        state["grown"] = True
-    grooms = failure_log.read_json(record_path())  # what the groom read and when, so a restart does not read the whole backlog again (#2600)
-    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
-    failure_log.write_private(record_path(), json.dumps(grooms))
     snapshot = {n: issue.get("body") or "" for n, issue in issues.items()}
     findings = sweep(repo)
-    tail = "The board sweep did not run." if findings is None else "\n".join(f"- {line}" for line in findings) or "The board sweep found nothing."
-    task = f"Repo: {io.slug}\n\n" + "\n\n".join(f"Story #{n}: {issue.get('title', '')}\nCard: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
-                                               for n, issue in sorted(changed.items()))
-    agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug  # so the reviewer's cost counts toward this repo's spending
-    reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF, attempts=1, model_name=agent_loop.READER)
-    reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))  # #2554: another repo's name is replaced before the reply is read
+    if findings is None:
+        tail = "The board sweep did not run."
+    else:
+        tail = "\n".join(f"- {line}" for line in findings) or "The board sweep found nothing."
+    stories = [f"Story #{n}: {issue.get('title', '')}\n"
+               f"Card: {issue.get('status') or 'none'}\n{issue.get('body') or ''}"
+               for n, issue in sorted(changed.items())]
+    task = f"Repo: {io.slug}\n\n" + "\n\n".join(stories)
+    # the reviewer's cost counts toward this repo's spending
+    agent_loop.STORY_SLUG[GROOM_SESSION] = io.slug
+    reply = review(task, io.repo, GROOM_SESSION, tail, say=lambda *_: None, brief=GROOM_BRIEF,
+                   attempts=1, model_name=agent_loop.READER)
+    # another repo's name is replaced before the reply is read
+    reply["text"] = repo_name_guard.scrub(reply["text"], others(repo))
     ops = None if reply["verdict"] == "none" else groom_ops(reply["text"])
     if ops is None:
         say(f"The backlog groom of {io.slug} gave no verdict, so nothing changed.")
         return True
+    remember(io, repo["groom"])  # a reply with no verdict leaves no record, so it is read again
     if why := unsafe(reply["text"], repo):
         say(f"The backlog groom of {io.slug} is not applied, since {why}.")
         return True
     changes = len(repo.get("changes", []))
+    apply_ops(io, repo, ops, snapshot, say)
+    if len(repo.get("changes", [])) > changes:
+        io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
+    return True
+
+
+def skip(state: dict, slug: str, why: str, say) -> None:
+    """Keep why the backlog was not groomed, for the run report, and say it."""
+    state["skipped"] = why
+    say(f"The backlog of {slug} was not groomed: {why}.")
+
+
+def due(state: dict, slug: str, count: int, say) -> bool | None:
+    """None when the backlog is skipped now, else whether it has grown by a quarter.
+    A groom less than a day old holds unless it has grown, and only one growth groom
+    runs in a run."""
+    fresh = "count" in state and time.time() - state["at"] < DAY
+    grew = fresh and count > state["count"] and count >= state["count"] * GROW
+    if state.get("grown") or (fresh and not grew):
+        when = local_config.local_time(state["at"], "%H:%M %Z")
+        why = ("it was groomed once more already in this run" if state.get("grown") else
+               f"it was groomed at {when}, less than a day ago, and has not grown by a quarter")
+        skip(state, slug, why, say)
+        return None
+    return grew
+
+
+def pending(repo: dict, io, issues: dict, may_review, say) -> dict | None:
+    """The stories the reviewer reads now, or None when no groom runs. The run's state is
+    set once the reviewer may start, so a first groom without a budget is not spent
+    and a restart reads the last groom back."""
+    state = repo.setdefault("groom", {})
+    count = sum(1 for issue in issues.values() if not cmd_drain.is_epic(issue))
+    if not state:  # a restart: the last groom of this backlog is read back from disk
+        state.update(recorded(io.slug))
+    if (grew := due(state, io.slug, count, say)) is None:
+        return None
+    if why := io.write_refusal():
+        say(f"The backlog of {io.slug} is not groomed: {why}.")
+        return None
+    stories = {n: issue for n, issue in issues.items() if not cmd_drain.is_epic(issue) and cmd_dispatch.own_people(issue)}
+    if not stories:
+        return None
+    changed = {n: issue for n, issue in stories.items()
+               if state.get("read", {}).get(str(n)) != digest(issue)}
+    if not changed:
+        when = local_config.local_time(state["at"], "%H:%M %Z")
+        skip(state, io.slug, f"none of its {len(stories)} stories changed since the groom at "
+             f"{when}", say)
+        return None
+    if not may_review():
+        return None
+    state.update(count=count, at=time.time(), read={str(n): digest(issue) for n, issue in stories.items()})
+    state.pop("skipped", None)
+    if grew:
+        state["grown"] = True
+    return changed
+
+
+def remember(io, state: dict) -> None:
+    """Keep what the groom read and when, so a restart does not read the whole backlog again."""
+    grooms = failure_log.read_json(record_path())
+    grooms[io.slug] = {key: state[key] for key in ("count", "at", "read")}
+    failure_log.write_private(record_path(), json.dumps(grooms))
+
+
+def apply_ops(io, repo: dict, ops: list[dict], snapshot: dict, say) -> None:
+    """Apply the reviewer's operations in order, reading the board again before each one."""
     for op in ops:
         if (fresh := read_open(io)) is None:
             say(f"The backlog groom of {io.slug} stopped: the board could not be read.")
@@ -337,7 +382,3 @@ def groom(repo: dict, io, may_review, review=agent_loop.review, sweep=sweep_find
             say(groom_unblock(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
         else:
             say(groom_duplicate(io, repo, fresh, snapshot, n, op["args"][1], op["reason"]))
-    if len(repo.get("changes", [])) > changes:
-        io.send_cards()  # the next drain reads the board, so the cards are sent before it starts
-    return True
-

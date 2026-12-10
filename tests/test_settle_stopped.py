@@ -620,6 +620,7 @@ class TestGroom(unittest.TestCase):
                 self.reply = reply
                 self.groom(io, may=may)
                 self.assertEqual(([], []), (io.writes, io.cards))
+                self.assertEqual({}, settle_groom.recorded(io.slug))
 
     def test_a_sweep_that_fails_is_none_and_one_with_findings_lists_them(self):
         with mock.patch.object(settle_groom.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "gh failed")):
