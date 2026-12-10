@@ -1,7 +1,4 @@
 """Tests for the launcher's root flag, an invalid command, `board`, `bootstrap`, and removed jobs.
-
-Argument handling gets tests because an ignored unknown flag is a wrong success:
-`sync-hooks --root /somewhere` would sync the default fleet and report that it worked.
 """
 
 import os

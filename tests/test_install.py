@@ -1,4 +1,4 @@
-"""Install asks nothing and makes no fleet repo, uninstall leaves nothing behind, the install log row says how install ended, and a failing session check still lets the session start (#993, #1282)."""
+"""Install and uninstall: links, settings, jobs, memory folders and the install log row."""
 
 import io
 import json

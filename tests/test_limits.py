@@ -74,5 +74,12 @@ class TestWarning(Repo):
         self.assertNotIn("warning", out)
 
 
+class TestUsage(unittest.TestCase):
+    def test_bad_argv_and_a_non_repo_root_both_exit_1(self):
+        self.assertEqual(1, quiet(limits.command_limits, [])[0])
+        outside = str(temp_dir(self))
+        self.assertEqual(1, quiet(limits.command_limits, ["check", "--root", outside])[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""Claims and shared state files keep both writes when two processes write at once."""
+"""Claims and shared state files keep both writes when two writers at once."""
 
 import json
 import os
@@ -71,7 +71,7 @@ class QueueAndTimings(StateCase):
         self.assertEqual(["1", "2", "3"], sorted(set(sent) | set(left)))  # each row was sent or is still queued
         self.assertIn("2", left)
 
-    def test_a_live_run_renews_its_claim_and_a_released_one_stops(self):
+    def test_a_live_run_renews_its_claim_after_an_hour(self):
         from lib import cmd_drain
         posted = []
         io = cmd_drain.Io(self.home, "o/r", "agent-x", runner=lambda a: subprocess.CompletedProcess(a, 0, "", ""))
