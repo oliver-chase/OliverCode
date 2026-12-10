@@ -66,7 +66,8 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "scripts" / "thing.py").write_text("def build_thing(x):\n    return x + 1\n\n\ndef other():\n    return 0\n", encoding="utf-8")
         (repo / "scripts" / "user.py").write_text("from thing import build_thing\n\nvalue = build_thing(2)\n", encoding="utf-8")
         long_one = "def long_one():\n" + "".join(f"    x{i} = {i}\n" for i in range(81))
-        (repo / "scripts" / "long.py").write_text(long_one, encoding="utf-8")
+        (repo / "scripts" / "long.py").write_text(long_one + f"y = '{'y' * 100}'\n" * 11, "utf-8")
+        (repo / "scripts" / "wide.sh").write_text(f"echo {'x' * 100}  # see #12\n", "utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "fixture")
         return repo
@@ -77,7 +78,7 @@ class TestFileExcerpts(unittest.TestCase):
         (repo / "docs" / "SYSTEM-MAP.md").write_text("| Folder | What it does |\n|---|---|\n| scripts | The helper scripts |\n", encoding="utf-8")
         sizes = '{"lineWidth": 100, "functionLines": 40}'
         (repo / "docs" / "LIMITS.json").write_text(sizes, encoding="utf-8")
-        body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py"
+        body = "Fix build_thing.\n\nFiles area: scripts/thing.py scripts/long.py scripts/wide.sh"
         out = cmd_dispatch.file_excerpts(body, repo)
         self.assertIn("def build_thing(x):", out)
         self.assertIn("scripts/user.py:3", out)
@@ -90,6 +91,9 @@ class TestFileExcerpts(unittest.TestCase):
         self.assertIn("so put added lines in a new or another function", out)
         self.assertIn("lineWidth 100, functionLines 40", out)
         self.assertIn("repo_checks.py style .`", out)
+        self.assertIn("scripts/wide.sh:1 line is 116 wide", out)
+        self.assertIn("scripts/wide.sh:1 comment names a story (#12)", out)
+        self.assertIn("scripts/long.py: 1 more rows not shown", out)
         spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
         body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
         with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:

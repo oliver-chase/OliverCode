@@ -91,9 +91,9 @@ def headless_brief(n: int, story: dict, extras: str = "", note: str = "") -> str
 EXCERPT_CHARS = 6000  # the most code a brief carries (#887)
 CALLERS_PER_FUNCTION = 4
 MAP_ROWS = 12  # the most docs/SYSTEM-MAP.md rows a brief carries (#2450)
-LONG_NOTE = ("Functions in the Files area over the cap. A commit that adds a line inside one is "
-             "refused unless the function is at or under the cap or the story's `Long function:` "
-             "line allows its length, so put added lines in a new or another function:\n")
+GATE_NOTE = ("Commit gate rows for the Files area. A commit that adds or edits a listed line is "
+             "refused, as is one adding to a listed function with no `Long function:` allowance, "
+             "so put added lines in a new or another function:\n")
 
 
 def _functions(path: Path, body: str) -> list[tuple[str, str]]:
@@ -148,19 +148,20 @@ def modules(created: list[str], repo) -> list[str]:
 
 
 def file_excerpts(body: str, repo) -> str:
-    """The brief's repo facts: long and named functions, map rows and size limits, or ''."""
-    repo, parts, long, total, out = Path(repo), [], [], 0, ""
-    cap = 2 * (declared := limits.read_limits(repo)).get("functionLines", 40)
+    """The brief's repo facts: commit gate rows, named code, map rows and size limits, or ''."""
+    repo, parts, gate, total, out = Path(repo), [], [], 0, ""
+    length = (declared := limits.read_limits(repo)).get("functionLines", 40)
+    note = f"(cap {2 * length}, twice functionLines in docs/LIMITS.json)"
     for rel in intake.files_area(body):
-        if not rel.endswith(".py"):
+        if not rel.endswith(repo_checks.STYLE_SUFFIXES):
             continue
-        try:
-            spans = repo_checks._py_spans((repo / rel).read_text(encoding="utf-8"))[1]
-        except (OSError, ValueError):
-            spans = []
-        note = f"(cap {cap}, twice functionLines in docs/LIMITS.json)"
-        long += [f"{rel}: {name} is {last - first + 1} lines {note}"
-                 for first, last, name in spans if last - first + 1 > cap]
+        text = (repo / rel).read_text("utf-8", "replace") if (repo / rel).is_file() else ""
+        rows, funcs = repo_checks._style_rows(rel, text, set(range(1, text.count("\n") + 2)),
+                                              declared.get("lineWidth", 100), length)
+        gate += rows[:10]  # a file full of old rows must not fill the brief
+        if len(rows) > 10:
+            gate.append(f"{rel}: {len(rows) - 10} more rows not shown")
+        gate += [f"{rel}: {name} is {n} lines {note}" for *_, name, n in funcs if n > 2 * length]
         for name, source in _functions(repo / rel, body):
             if total > EXCERPT_CHARS:  # the budget is full, so no further grep for callers
                 continue
@@ -174,7 +175,7 @@ def file_excerpts(body: str, repo) -> str:
             break
         out += part + "\n\n"
     rows = map_rows(body, repo)
-    sections = [LONG_NOTE + "\n".join(long) + "\n"] if long else []
+    sections = [GATE_NOTE + "\n".join(gate) + "\n"] if gate else []
     if out:
         sections.append(f"Code the story names:\n\n{out}")
     if rows:
