@@ -8,7 +8,9 @@ if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ] && ! command -v python3 >/dev/null
 fi
 if [ -f "$REPO_ROOT/docs/SUITE-CHECKS.json" ]; then
   echo "[pre-commit] Suite checks..."
-  STAGED_FILES="$STAGED_FILES" python3 -c '
+  # A BLOCKED line a python print writes bypasses the echo override that records a failure's
+  # reason, so the output is captured here and replayed through echo instead of printed directly.
+  SUITE_OUTPUT="$(STAGED_FILES="$STAGED_FILES" python3 -c '
 import fnmatch, json, os, shlex, subprocess, sys
 root = sys.argv[1]
 try:
@@ -28,7 +30,10 @@ for check in checks:
         print("  BLOCKED: suite check %s failed on %d staged file(s)." % (check.get("name", check["command"]), len(hit)))
         print("\n".join("  " + l for l in (done.stdout + done.stderr).strip().splitlines()[-20:]))
 sys.exit(1 if failed else 0)
-' "$REPO_ROOT" || exit 1
+' "$REPO_ROOT")" || SUITE_RC=$?
+  : "${SUITE_RC:=0}"
+  [ -z "$SUITE_OUTPUT" ] || echo "$SUITE_OUTPUT"
+  [ "$SUITE_RC" -eq 0 ] || exit 1
 fi
 # PORTABILITY-1. Each skill that holds a staged file is scanned as the index holds it.
 # The framework's own checkout runs its own scan, and any other repo the installed audit skill's.

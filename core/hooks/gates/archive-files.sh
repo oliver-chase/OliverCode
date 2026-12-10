@@ -31,6 +31,7 @@ if [ "${OLIVERCODE_SCAN_TREE:-}" != 1 ] && [ -z "${OLIVERCODE_SCAN_BASE:-}" ]; t
     STYLE_CHECKS="${STYLE_LINK:+$(dirname "$STYLE_LINK")/scripts/lib/repo_checks.py}"
   fi
   if command -v python3 >/dev/null 2>&1 && [ -f "$STYLE_CHECKS" ]; then
+    GATE_NAME="Code style"
     python3 "$STYLE_CHECKS" style "$REPO_ROOT" || {
       echo "  BLOCKED: added code breaks the lean baseline. Fix each row, then stage it."
       exit 1

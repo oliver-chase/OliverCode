@@ -145,6 +145,11 @@ class GateHarness(unittest.TestCase):
                 out = (self.assertAllowed() if code == 0 else self.assertBlocked(str(sorted(staged)))).stdout
                 for word in words:
                     self.assertIn(word, out)
+                if code != 0:
+                    # A BLOCKED line a python print writes must still reach the failure log as the
+                    # reason, not the bare "exit N" fallback the log uses when nothing was captured.
+                    reason = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[-1]
+                    self.assertNotEqual(f"exit {code}", reason, out)
 
 
 LOCAL_FAIL = {".githooks/pre-commit.local": "#!/usr/bin/env bash\nexit 1\n"}
@@ -222,6 +227,10 @@ class TestPublicHook(GateHarness):
                     self.assertAllowed(HOME=str(home))
                 else:
                     self.assertIn(words, self.assertBlocked("code style", HOME=str(home)).stdout)
+                    # The lean-baseline check logs under its own gate name, not the Archive files
+                    # gate whose body it runs in.
+                    gate = (self.tmp / "failures.log").read_text().rstrip("\n").split("\t")[2]
+                    self.assertEqual("Code style", gate)
 
     def test_a_broken_claude_symlink_does_not_fall_back_to_a_relative_style_check(self):
         # A readlink failure must not resolve to "." and pick up an unrelated repo_checks.py
