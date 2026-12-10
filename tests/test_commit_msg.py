@@ -80,9 +80,10 @@ TABLE = [
     # A rewrite that removes more code lines than it adds needs no test; one that adds as many as it removes does.
     ("Shrink the tool (#5)", {"old.py": "x = 1\n"}, 0, []),
     ("Rewrite the tool (#5)", {"old.py": "x = 1\ny = 3\nz = 3\n"}, 1, ["no test"]),
-    ("Docs only (#5)", dict.fromkeys(
-        ("docs/guide.md", "data.csv", "page.html", "LICENSE", "scripts/live-check.mjs"), "x\n"),
+    ("Docs only (#5)", dict.fromkeys(("docs/guide.md", "data.csv", "page.html", "LICENSE"), "x\n"),
      0, []),
+    # A check script counts as a test, so beside the files above it would let any of them through.
+    ("Add a check (#5)", {"scripts/live-check.mjs": "x\n"}, 0, []),
     # VOICE-1 warns and never blocks, and only in a repo with docs/VOICE.md.
     ("Use the cache rather than the API (#5)\n\n- did a thing.\nIt is a guide, not a rule.",
      VOICE, 0, ["WARNING", "voice", "rather than the API", "- did a thing.", "a guide, not a rule",
