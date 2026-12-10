@@ -129,7 +129,8 @@ class TestFindings(unittest.TestCase):
             self.assertEqual(2, read.call_count)
 
     def test_a_worktree_the_clean_removes_leaves_the_shared_list(self):
-        gone, kept = (mock.Mock(path=Path("/x") / n, merged=True, dirty=n == "kept", common=Path("/x")) for n in ("gone", "kept"))
+        gone, kept = (mock.Mock(path=Path("/x") / n, branch="", merged=True, dirty=n == "kept",
+                                common=Path("/x")) for n in ("gone", "kept"))
         with mock.patch.object(placement, "_read_worktrees", return_value=[gone, kept]), \
                 mock.patch.object(placement, "runs_olivercode", return_value=False), \
                 mock.patch.object(placement, "held_reason", return_value=""), \
@@ -159,11 +160,6 @@ class TestClean(unittest.TestCase):
             os.utime(stamped, (old, old))
         return path
 
-    def claims(self, claims):
-        home = temp_dir(self)
-        (home / "dispatch-claims.json").write_text(json.dumps(claims))
-        return mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(home)})
-
     def test_a_fresh_worktree_and_one_whose_builder_ran_git_lately_are_kept_by_apply(self):
         fresh, active = self.add("fresh", age_hours=0), self.add("active")
         os.utime(self.repo / ".git" / "worktrees" / "active" / "index")  # a git command just rewrote the index, though the folder is old
@@ -173,19 +169,6 @@ class TestClean(unittest.TestCase):
             self.assertTrue(path.exists())
             self.assertTrue(any(line.startswith(f"KEEP   {path}") and "used in the last" in line for line in lines))
         self.assertFalse(past.exists())
-
-    def test_a_worktree_whose_story_has_a_live_dispatch_claim_is_kept(self):
-        path = self.add("story-77", branch="story/77")
-        with self.claims({"OliverCode#77": {"agent": "builder", "at": time.time() - 1.9 * 3600}}):
-            lines = placement.clean(self.cfg, apply=True)
-        self.assertTrue(path.exists())
-        self.assertTrue(any("dispatch claim holds story #77" in line for line in lines))
-
-    def test_an_expired_dispatch_claim_does_not_keep_its_worktree(self):
-        path = self.add("story-78", branch="story/78")
-        with self.claims({"OliverCode#78": {"agent": "builder", "at": time.time() - 2.1 * 3600}}):
-            placement.clean(self.cfg, apply=True)
-        self.assertFalse(path.exists())
 
     def test_a_merged_clean_worktree_is_listed_and_kept_without_apply(self):
         path = self.add("done")
@@ -200,21 +183,24 @@ class TestClean(unittest.TestCase):
         self.assertIn(f"KEEP   {path}", " ".join(placement.clean(self.cfg)))
         self.assertIn(f"KEEP   {path} (uncommitted changes)", " ".join(placement.clean(self.cfg)))
 
-    def test_a_landed_story_is_removed_though_its_commits_are_no_ancestor_and_unlanded_work_stays(self):
-        landed, open_ = self.add("story-90", branch="story/90"), self.add("story-91", branch="story/91")
-        [git(path, "commit", "--allow-empty", "-q", "-m", "work") for path in (landed, open_)]
-        old = time.time() - 3 * 3600  # a commit may rewrite the worktree's index, so the age is set after it
-        for path in (landed, open_):
-            for stamped in (path, path / ".git", self.repo / ".git" / "worktrees" / path.name / "index"):
-                os.utime(stamped, (old, old))
-        git(self.repo, "commit", "--allow-empty", "-q", "-m", "Landed (#90)")  # the squash: a new hash, not the branch's
-        git(self.repo, "update-ref", "refs/remotes/origin/staging", "HEAD")  # origin/main stays behind: the engine branch is the landing branch
-        self.enterContext(mock.patch("lib.agent_loop.default_branch", return_value="staging"))
-        self.assertIn(f"REMOVE {landed}", " ".join(placement.clean(self.cfg)))
-        self.assertIn(f"KEEP   {open_} (finish or discard story #91: branch story/91 has commits not on origin/staging)", placement.clean(self.cfg))
+    def test_a_story_worktree_is_left_to_the_sweep_and_a_landed_one_can_be_removed(self):
+        story = self.add("story-90", branch="story/90")
+        backup = self.add("b", branch="backup/app-91")
+        git(story, "commit", "--allow-empty", "-q", "-m", "work")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "Landed (#90)")  # story/90 squashed
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        with mock.patch.object(placement, "remote_branches", return_value=[]), \
+                mock.patch.object(placement, "FRESH_HOURS", 0):
+            swept = {self.repo.resolve()}
+            with mock.patch.object(maintain, "swept_repos", return_value=swept):
+                self.assertEqual([], placement.clean(self.cfg, apply=True))
+            self.assertTrue(story.exists() and backup.exists())
+            placement.clean(self.cfg, apply=True)  # a repo the sweep never visits
+        self.assertFalse(story.exists() or backup.exists())
+        landed = self.add("landed")
         self.assertTrue(placement.remove_landed(landed))
         self.assertFalse(landed.exists())
-        self.assertFalse(placement.remove_landed(open_ / "missing"))
+        self.assertFalse(placement.remove_landed(landed / "missing"))
 
     def test_a_change_that_landed_under_another_name_counts_as_merged_and_one_that_never_landed_does_not(self):  # #2592
         landed, open_ = self.add("story-92", branch="story/92"), self.add("story-93", branch="story/93")
@@ -248,7 +234,9 @@ class TestClean(unittest.TestCase):
 
     def test_the_daily_tidy_keeps_the_engine_worktree_and_asks_nothing_about_it(self):  # #1724
         path = self.add("engine")
-        with mock.patch.object(placement, "OC_ROOT", path), mock.patch.object(placement, "remote_branches", return_value=[]):
+        with mock.patch.object(placement, "OC_ROOT", path), \
+                mock.patch.object(maintain, "OC_ROOT", path), \
+                mock.patch.object(placement, "remote_branches", return_value=[]):
             problems = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.cfg.root / "none")
         self.assertTrue(path.exists())
         self.assertEqual([], problems)

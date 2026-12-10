@@ -79,7 +79,7 @@ def stale_hook_text(path, why: str) -> str:
     base = install_base(path)
     return (f"{path} runs commit hooks older than {base} ({why}). Rebase it with "
             f"`git -C \"{path}\" rebase {base}`, then run `olivercode worktree fix \"{path}\"`. "
-            "Once it is merged, `olivercode clean --apply` removes it")
+            "Once merged (a story's: closed), `olivercode clean --apply` removes it")
 
 
 def _check_worktree_hooks() -> tuple[int, ...]:
@@ -226,7 +226,7 @@ def _branches_gap(repo: Path) -> Gap | None:
     if not others:
         return None
     return Gap("branches", f"origin has branches besides {default}: " + "; ".join(others),
-               "olivercode clean --apply deletes the story/* and refresh-* branches whose changes are on the default branch, with no open pull request; delete the rest with git push origin --delete <branch>", ())
+               "Run olivercode clean --apply, then git push origin --delete the rest", ())
 
 
 def file_gaps(repo: Path, oc_root: Path) -> list[Gap]:

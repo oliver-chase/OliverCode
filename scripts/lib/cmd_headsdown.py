@@ -17,7 +17,7 @@ each drain that builds nothing, it moves each repo's Backlog stories a drain can
 releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one
 reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of
 every repo to `headsdown/report.md` and prints its path, with that verdict.
-After that, `main` backs up and clears the worktrees the run left (`command_clean`).
+After that, `main` clears what closed stories left (`command_clean`).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
 (`held_seconds` is None).

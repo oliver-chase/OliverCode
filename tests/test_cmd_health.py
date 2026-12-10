@@ -11,7 +11,7 @@ from _fleet_case import ScratchHome
 from _support import REPO_ROOT, quiet
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import cmd_health, context_budget, placement  # noqa: E402
+from lib import cmd_health, context_budget, maintain, placement  # noqa: E402
 
 
 class BudgetLine(ScratchHome):
@@ -48,6 +48,9 @@ class SpentWorktrees(unittest.TestCase):
         self.assertIn("the daily job removes it", lines[0])
         with mock.patch.object(placement, "worktrees", return_value=[placement.Worktree(wt, "story/9", True, True, main)]):
             self.assertEqual([], cmd_health.spent_worktree_lines())
+        with mock.patch.object(placement, "worktrees", return_value=[spent]), \
+                mock.patch.object(maintain, "swept_repos", return_value={main}):
+            self.assertEqual([], cmd_health.spent_worktree_lines())  # goes when story 9 closes
 
 
 class TestPlacementDrift(ScratchHome):

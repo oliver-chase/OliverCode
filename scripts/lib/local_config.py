@@ -142,7 +142,7 @@ def setting(key: str):
     return settings().get(key)
 
 
-STANDING_ACTIONS = ("discard-after-snapshot", "keep-newest-3-and-7-days")
+STANDING_ACTIONS = ("keep-newest-3-and-7-days",)
 
 
 def standing(kind: str) -> dict | None:

@@ -132,9 +132,6 @@ def _base_ref(repo: Path) -> str | None:
     return None
 
 
-PARKED_BRANCH_DAYS = 14
-
-
 def _open_story_numbers(repo: Path) -> set[int] | None:
     """Numbers of the repo's open stories, or None when it has no backlog config or GitHub could not be read."""
     try:
@@ -148,20 +145,18 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
     """Merged local branches are clutter, and with --fix only those are deleted (`git branch -d` refuses an unmerged one).
     An unmerged branch older than 24 hours that no worktree has checked out has no live session, so it is reported and left."""
     now = time.time() if now is None else now
-    found = []
+    found, swept = [], swept_repos(cfg)
     for repo in _repos(cfg):
         if (base := _base_ref(repo)) is None:
             continue
         busy = placement.checked_out(gitfiles.run(repo, "worktree", "list", "--porcelain", timeout=60).stdout) | placement.PROTECTED_REMOTE_BRANCHES
         merged = set(gitfiles.run(repo, "branch", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split())
-        mergeable = sorted(merged - busy)
-        remote = sorted(b for b in gitfiles.run(repo, "branch", "-r", "--merged", base, "--format=%(refname:short)", timeout=60).stdout.split()
-                        if b.startswith("origin/story/"))
-        if mergeable or remote:
-            text = f"{repo.name}: {len(mergeable)} merged local branch(es)" + (f" ({', '.join(mergeable[:4])})" if mergeable else "")
-            text += f" and {len(remote)} merged remote branch(es) on origin, which the daily tidy deletes" if remote else ""
-            problem = Problem("branches", text, fixable=bool(mergeable))
-            if fix and mergeable:
+        theirs = placement.CLOSED_BRANCH.fullmatch if repo.resolve() in swept else lambda _: None
+        mergeable = sorted(b for b in merged - busy if not theirs(b))
+        if mergeable:
+            text = f"{len(mergeable)} merged local branch(es) ({', '.join(mergeable[:4])})"
+            problem = Problem("branches", f"{repo.name}: {text}", fixable=True)
+            if fix:
                 for name in mergeable:
                     gitfiles.run(repo, "branch", "-d", name, timeout=60)
                 after = set(gitfiles.run(repo, "branch", "--format=%(refname:short)", timeout=60).stdout.split())
@@ -174,22 +169,11 @@ def check_branches(cfg: placement.Config, fix: bool, now: float | None = None) -
             name, _, stamp = line.rpartition(" ")
             if name not in merged and name not in busy and stamp.isdigit() and now - int(stamp) > STALE_BRANCH_HOURS * 3600:
                 stale.append(name)
-        rule = local_config.standing("maintain-branches")
         open_now = _open_story_numbers(repo) if any(placement.STORY_BRANCH.fullmatch(n) for n in stale) else None  # None: not read, so nothing is judged closed
         waiting = sorted(n for n in stale if open_now is not None and (m := placement.STORY_BRANCH.fullmatch(n)) and int(m[1]) in open_now)
         if waiting:  # open work is asked about once per repo and never removed
             found.append(Problem("branches", f"{repo.name}: {len(waiting)} branch(es) hold commits not on main for a story still open ({', '.join(waiting[:4])}): land when validation passes"))
-            stale = [n for n in stale if n not in waiting]
-        if stale and fix and rule and rule["action"] == "discard-after-snapshot" and open_now is not None:
-            for name in sorted(stale):  # a recoverable ref first, then the branch
-                if not placement.STORY_BRANCH.fullmatch(name) or now - int(gitfiles.run(repo, "log", "-1", "--format=%ct", name, timeout=60).stdout.strip() or 0) < PARKED_BRANCH_DAYS * 86400:
-                    continue  # only a branch of a closed story, parked 14 days, is the rule's
-                tip = gitfiles.run(repo, "rev-parse", name, timeout=60).stdout.strip()
-                if gitfiles.run(repo, "update-ref", f"refs/olivercode/snapshots/{name}", tip, timeout=60).returncode == 0 \
-                        and gitfiles.run(repo, "branch", "-D", name, timeout=60).returncode == 0:
-                    agent_loop.append_run_log({"check": "standing-rule", "at": failure_log.stamp(), "repo": repo.name, "branch": name,
-                                               "rule": f"{rule['kind']} {rule['action']} {rule['date']}"})
-                    stale.remove(name)
+        stale = [n for n in stale if n not in waiting and not theirs(n)]
         if stale:
             found.append(Problem("branches", f"{repo.name}: {len(stale)} unmerged branch(es) older than {STALE_BRANCH_HOURS} hours with no worktree: {', '.join(sorted(stale)[:4])}"))
     return found
@@ -435,16 +419,18 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     worktrees that stay and why, branches with commits not on the default branch, claude, ffmpeg and python processes older than a day,
     and one-time scheduled tasks whose dated name has passed."""
     found: list[Problem] = []
-    removed, kept = [], []
+    removed, kept, asked = [], [], []  # asked: what the sweep queued for the owner itself
     found += stray_worktree_files(cfg, fix)
+    for repo in sorted(swept_repos(cfg)) if fix else []:  # before the read
+        swept = placement.sweep(repo)
+        found += [Problem("tidy", l, fixable=False) for l in swept if l.startswith("FAILED")]
+        asked += [l.rsplit(" (", 1)[0] for l in swept if l.endswith("with uncommitted changes)")]
+        if took := [l.split(": ", 1)[1] for l in swept if l.startswith("REMOVE")]:
+            what = f"{len(took)} item(s) of closed stories in {repo.name}: {'; '.join(took)}"
+            found.append(Problem("tidy", f"removed {what}", True, fixed=True, removed=what))
     trees = placement.worktrees(cfg)
     sizes = {str(wt.path): storage.measure(wt.path) for wt in trees if fix and wt.merged and not wt.dirty}  # read before the removal, for the space freed
     if fix:
-        reclaimed = placement.reclaim(cfg)  # before clean, so the shared list no longer holds what it took
-        found += [Problem("tidy", l, fixable=True) for l in reclaimed if l.startswith("FAILED")]
-        if gone_lines := [l[7:] for l in reclaimed if l.startswith("REMOVE")]:
-            what = f"{len(gone_lines)} finished worktree(s) and local branch(es): {'; '.join(gone_lines)}"
-            found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
         lines = placement.clean(cfg, apply=True)  # a branch whose changes main holds loses nothing
         removed = [l for l in lines if l.startswith("REMOVE") and " origin/" not in l]
         if branches := [l.split(" ", 2)[2].split(" (")[0] for l in lines if l.startswith("REMOVE") and " origin/" in l]:
@@ -455,7 +441,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     for wt in trees:
         if str(wt.path) in gone:
             continue
-        if placement.runs_olivercode(wt.path):  # the daily tidy never names the running checkout
+        if f"KEEP   {wt.path.resolve()}" in asked or placement.runs_olivercode(wt.path):
             continue
         if wt.dirty:
             why, owner = "uncommitted changes", True
@@ -467,8 +453,8 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
             age = gitfiles.run(wt.path, "log", "-1", "--format=%cr", timeout=60).stdout.strip() or "no commits"
             (kept if owner else busy).append(f"{wt.path} ({why}; last commit {age})")
     if removed:
-        freed = sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed)
-        what = f"{len(removed)} merged or landed and clean worktree(s), {storage.readable(freed)} freed"
+        freed = storage.readable(sum(sizes.get(l.split(" ", 1)[1], 0) or 0 for l in removed))
+        what = f"{len(removed)} merged or landed and clean worktree(s), {freed} freed"
         found.append(Problem("tidy", f"removed {what}", fixable=True, fixed=True, removed=what))
     if kept:
         found.append(Problem("tidy", f"{len(kept)} worktree(s) stay for the owner's decision:\n    " + "\n    ".join(kept)))
@@ -578,6 +564,11 @@ def _backlog_repos(cfg: placement.Config):
         if slug not in checked and slug == agent_loop.origin_of(repo):
             checked.add(slug)
             yield repo, board, slug
+
+
+def swept_repos(cfg: placement.Config) -> set[Path]:
+    """The main checkout of each repo whose closed stories `placement.sweep` clears."""
+    return {placement.main_checkout(r) or r.resolve() for r, _, s in _backlog_repos(cfg) if s}
 
 
 def check_pull_requests(cfg: placement.Config) -> list[Problem]:

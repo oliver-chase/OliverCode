@@ -178,11 +178,13 @@ class TestPreparedOwnerSteps(unittest.TestCase):
             self.assertEqual((1, "open"), (code, cmd_owner.open_items()[0]["status"]))
             self.assertIn("Refused", out)
             self.assertFalse(saved.exists())
-            self.assertEqual(0, self.run_cmd("done", "2", "--always", "discard-after-snapshot")[0])
-            self.assertEqual("discard-after-snapshot", local_config.standing("maintain-branches")["action"])
+            action = "keep-newest-3-and-7-days"
+            self.assertEqual(0, self.run_cmd("done", "2", "--always", action)[0])
+            self.assertEqual(action, local_config.standing("maintain-branches")["action"])
         rules = json.loads(saved.read_text())["standing"]
         self.assertNotIn("standing", policy.DEFAULT)
-        self.assertEqual([{"kind": "maintain-branches", "action": "discard-after-snapshot", "date": rules[0]["date"]}], rules)
+        rule = {"kind": "maintain-branches", "action": action, "date": rules[0]["date"]}
+        self.assertEqual([rule], rules)
         self.assertRegex(rules[0]["date"], r"^\d{4}-\d{2}-\d{2}$")
 
 

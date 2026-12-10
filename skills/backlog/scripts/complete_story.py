@@ -20,7 +20,7 @@ from lib import gh_budget  # noqa: E402
 from lib import repo_name_guard  # noqa: E402
 from lib import agent_loop  # noqa: E402
 from lib import rename_check  # noqa: E402
-from lib import cmd_dispatch  # noqa: E402
+from lib import cmd_dispatch, placement  # noqa: E402
 import log_action  # noqa: E402
 from live_check import _git, installed_root, is_olivercode, live_check  # noqa: E402  the done-means-live gate, and its git runner the close reuses
 from log_action import commit_pushed, gh_api, own_people, write_refusal  # noqa: E402  one gh runner, author rule and write rule for the backlog scripts
@@ -253,6 +253,8 @@ def close_story(args, cfg, repo, runner, out, err, pushed, live, oc):
     code = close(cfg, args.story, f"#{args.story}", evidence, runner, out, err)
     if code == 0:  # the story stays closed whatever the epic check meets
         close_epics(cfg, root, done=[args.story], runner=runner, out=out, err=err, pushed=pushed, live=live, oc=oc, allowed=True)
+        for line in placement.sweep(root, done=args.story):  # last: it may remove `root`
+            print(f"complete_story: {line}", file=out)
     return code
 
 

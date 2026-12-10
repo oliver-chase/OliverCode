@@ -21,7 +21,7 @@ Health checks its requirements on every adopted repo, which holds `QUALITY_BASEL
 | `unfinished-work-snapshot` | The Claude settings on this machine run `wip_save.py`, which saves work not yet landed; the check runs once, on the engine checkout | `olivercode health` | `olivercode install` |
 | `managed-files` | Managed files stay byte-identical to the templates the bootstrap manifest marks strict ("Project structure" in `docs/RULES.md`) | `olivercode health` | `olivercode bootstrap <repo>` |
 | `tests` | A repo with code has at least one tracked test file | `olivercode health` | Add a test for the code that matters most |
-| `branches` | origin holds only its default branch, so a stray branch is found within a day ("The backlog" in `docs/RULES.md`) | `olivercode health`, which reads origin with `git ls-remote` and skips when origin cannot be reached | `olivercode clean --apply` for the merged branches, and delete the rest |
+| `branches` | origin holds only its default branch, so a stray branch is found within a day ("The backlog" in `docs/RULES.md`) | `olivercode health`, which reads origin with `git ls-remote` and skips when origin cannot be reached | `olivercode clean --apply` for closed stories' and merged `refresh-*` branches, and delete the rest |
 | `delete-on-merge` | GitHub deletes a pull request's branch when it merges | `olivercode health`, which reads the repo's setting with `gh api` and skips while GitHub is on hold or a read fails | `gh repo edit OWNER/REPO --delete-branch-on-merge` |
 
 ## What repairs itself

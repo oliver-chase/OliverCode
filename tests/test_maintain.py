@@ -356,15 +356,17 @@ class TestBranches(Base):
         branches = git(repo, "branch", "--format=%(refname:short)").stdout.split()
         self.assertEqual(["main", "old"], sorted(branches))
 
-    def test_only_a_merged_story_branch_on_origin_counts_as_a_deletable_remote_branch(self):
+    def test_a_merged_story_or_backup_branch_is_left_to_the_sweep(self):
         repo = self.make()
-        tip = git(repo, "rev-parse", "main").stdout.strip()
-        for name in ("story/9", "someone/else"):
-            git(repo, "update-ref", f"refs/remotes/origin/{name}", tip)
-        git(repo, "branch", "-d", "done")
-        self.assertIn("1 merged remote branch", maintain.check_branches(self.cfg, False)[0].text)
-        git(repo, "update-ref", "-d", "refs/remotes/origin/story/9")
-        self.assertEqual([], maintain.check_branches(self.cfg, False))  # someone else's branch alone is no problem
+        git(repo, "branch", "-m", "done", "story/9")
+        git(repo, "branch", "backup/app-9", "main")
+        def left():
+            return sorted(git(repo, "branch", "--format=%(refname:short)").stdout.split())
+        with mock.patch.object(maintain, "swept_repos", return_value={repo.resolve()}):
+            self.assertEqual([], maintain.check_branches(self.cfg, True))
+        self.assertEqual(["backup/app-9", "main", "old", "story/9"], left())
+        maintain.check_branches(self.cfg, True)  # a repo the sweep never visits
+        self.assertEqual(["main", "old"], left())
 
     def test_an_unmerged_branch_older_than_a_day_with_no_worktree_is_reported_and_never_deleted(self):
         repo = self.make()
@@ -376,28 +378,21 @@ class TestBranches(Base):
         self.assertFalse(found[0].fixable)
         self.assertIn("old", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
-    def test_a_standing_rule_discards_an_old_unmerged_branch_after_a_snapshot_and_logs_it(self):
+    def test_an_old_story_branch_is_named_only_while_its_story_is_open(self):
         repo = self.make()
         git(repo, "branch", "-d", "done")
         git(repo, "branch", "-m", "old", "story/7")
-        tip = git(repo, "rev-parse", "story/7").stdout.strip()
-        old = time.time() + 15 * 86400
-        with mock.patch.object(maintain, "OC_ROOT", self.root / "oc"), mock.patch.object(maintain.agent_loop, "append_run_log"), \
-                mock.patch.object(maintain, "_open_story_numbers", return_value={7}):
-            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # story 7 is open: asked about, never removed
-            self.assertIn("land when validation passes", maintain.check_branches(self.cfg, True, now=old)[0].text)
-            self.assertIn("story/7", git(repo, "branch", "--format=%(refname:short)").stdout.split())
-        with mock.patch.dict(os.environ, {"OLIVERCODE_LOCAL_CONFIG": str(self.root / "local.json")}), mock.patch.object(maintain.agent_loop, "append_run_log") as log, \
-                mock.patch.object(maintain, "_open_story_numbers", return_value=set()):
-            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=time.time() + 25 * 3600)))  # closed but parked under 14 days
-            local_config.add_standing("maintain-placement", "discard-after-snapshot", "2026-12-03")
-            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=old)))  # no rule for this kind of branch yet
-            local_config.add_standing("maintain-branches", "discard-after-snapshot", "2026-12-03")
-            self.assertEqual(1, len(maintain.check_branches(self.cfg, True, now=time.time() + 14 * 86400 - 60)))  # a minute short of 14 days: kept
-            self.assertEqual([], maintain.check_branches(self.cfg, True, now=time.time() + 14 * 86400 + 60))  # a minute past: discarded
-        self.assertEqual(["main"], git(repo, "branch", "--format=%(refname:short)").stdout.split())
-        self.assertEqual(tip, git(repo, "rev-parse", "refs/olivercode/snapshots/story/7").stdout.strip())
-        self.assertEqual(("story/7", "maintain-branches discard-after-snapshot 2026-12-03"), (log.call_args[0][0]["branch"], log.call_args[0][0]["rule"]))
+        old = time.time() + 25 * 3600
+        with mock.patch.object(maintain, "_open_story_numbers", return_value={7}):
+            found = maintain.check_branches(self.cfg, True, now=old)
+            self.assertEqual(1, len(found))
+            self.assertIn("land when validation passes", found[0].text)
+        with mock.patch.object(maintain, "_open_story_numbers", return_value=set()):
+            with mock.patch.object(maintain, "swept_repos", return_value={repo.resolve()}):
+                self.assertEqual([], maintain.check_branches(self.cfg, True, now=old))
+            found = maintain.check_branches(self.cfg, True, now=old)  # never swept: reported
+            self.assertIn("story/7", found[0].text)
+        self.assertIn("story/7", git(repo, "branch", "--format=%(refname:short)").stdout.split())
 
     def test_a_branch_a_worktree_has_checked_out_is_left_alone(self):
         repo = self.make()
@@ -414,6 +409,130 @@ class TestBranches(Base):
         git(repo, "update-ref", "refs/remotes/origin/engine", git(repo, "rev-parse", "old").stdout.strip())
         with mock.patch.object(placement, "_default_ref", return_value="origin/engine"):
             self.assertIn("2 merged local branch", maintain.check_branches(self.cfg, False)[0].text)  # old is merged into the engine branch
+
+
+class TestClosedStorySweep(Base):
+    """Story 7 is closed and story 8 open. Each repo has a real bare origin, and GitHub is faked."""
+
+    def setUp(self):
+        super().setUp()
+        import log_action
+        self.trees = temp_dir(self).resolve()
+        slug = lambda repo, **kw: f"o/{Path(repo).name}"
+        for patch in (mock.patch.object(repo_state, "origin", side_effect=slug),
+                      mock.patch.object(open_issues, "fetch", return_value=[{"number": 8}]),
+                      mock.patch.object(placement, "_open_pr", return_value=False),
+                      mock.patch.object(log_action, "write_refusal", return_value=""),
+                      mock.patch.object(intake, "gh_api", return_value=mock.Mock(returncode=0))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def make(self, name="app", branches=("story/7", "story/8")):
+        """A repo under the root. Each branch is one commit past main, pushed, with a worktree."""
+        origin = scratch_repo(self.trees / f"{name}.git", bare=True, branch="main")
+        repo = scratch_repo(self.root / name, branch="main")
+        git(repo, "remote", "add", "origin", str(origin))
+        (repo / "docs").mkdir()
+        board = {"repoOwner": "o", "repoName": name}
+        (repo / "docs" / "backlog-config.json").write_text(json.dumps(board))
+        git(repo, "commit", "--allow-empty", "-q", "-m", "x")
+        git(repo, "push", "-q", "origin", "main")
+        for branch in branches:
+            tree = self.tree(name, branch)
+            git(repo, "worktree", "add", "-q", "-b", branch, str(tree), "main")
+            git(tree, "commit", "--allow-empty", "-q", "-m", branch)
+            git(repo, "push", "-q", "origin", branch)
+        return repo
+
+    def tree(self, name, branch):
+        return self.trees / f"{name}-{branch.replace('/', '-')}"
+
+    def left(self, repo):
+        """The branches still here and on origin, main aside."""
+        here = git(repo, "branch", "--format=%(refname:short)").stdout.split()
+        there = git(repo, "ls-remote", "--heads", "origin").stdout.split()[1::2]
+        there = [r.removeprefix("refs/heads/") for r in there]
+        return sorted(set(here) - {"main"}), sorted(set(there) - {"main"})
+
+    def test_the_daily_tidy_bundles_then_removes_what_closed_stories_left_in_every_repo(self):
+        every = ("story/7", "story/8", "backup/old-7")
+        repos = [self.make(n, every) for n in ("one", "two", "three")]
+        tips = {r.name: git(r, "rev-parse", "story/7").stdout.strip() for r in repos}
+        stranger = self.make("stranger", every)  # no backlog config, so never adopted
+        (stranger / "docs" / "backlog-config.json").unlink()
+        with mock.patch.object(placement, "FRESH_HOURS", 0):
+            found = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
+        removed = [p.removed for p in found if "of closed stories" in p.removed]
+        self.assertEqual([f"6 item(s) of closed stories in {n}" for n in ("one", "three", "two")],
+                         sorted((r.split(": ")[0] for r in removed), key=lambda r: r.split()[-1]))
+        bundles = {b.name.rsplit("-", 1)[0]: b for b in (self.home / "backups").glob("*.bundle")}
+        for repo in repos:
+            self.assertEqual((["story/8"], ["story/8"]), self.left(repo))
+            kept = [self.tree(repo.name, b).exists() for b in ("story/7", "story/8")]
+            self.assertEqual([False, True], kept)
+            heads = git(repo, "bundle", "list-heads", str(bundles[repo.name])).stdout
+            self.assertIn(f"{tips[repo.name]} refs/heads/story/7", heads)
+            self.assertIn("refs/remotes/origin/story/7", heads)
+        self.assertEqual(([*sorted(every)], [*sorted(every)]), self.left(stranger))
+        posts = [c.args[0] for c in intake.gh_api.call_args_list]
+        wanted = {f"repos/o/{r.name}/issues/7/comments" for r in repos}
+        self.assertEqual(wanted, {p[0] for p in posts})
+        said = next(p[2] for p in posts if "/one/" in p[0])
+        for named in ("local branch story/7", "origin branch backup/old-7",
+                      str(self.tree("one", "story/7")), str(bundles["one"])):
+            self.assertIn(named, said)
+
+    def test_uncommitted_claimed_and_freshly_used_work_stays_and_the_owner_is_asked_once(self):
+        repo = self.make(branches=("story/7", "story/9", "story/10"))
+        (self.tree("app", "story/7") / "note.txt").write_text("work")
+        claim = {"app#9": {"agent": "builder", "at": time.time()},
+                 "app#10": {"agent": "builder", "at": time.time() - 2.1 * 3600}}  # expired
+        (self.home / "dispatch-claims.json").write_text(json.dumps(claim))
+        for _ in range(2):
+            found = maintain.check_tidy(self.cfg, True, ps_text="", tasks_dir=self.root / "none")
+            quiet(maintain.report, found, True)
+        every = ["story/10", "story/7", "story/9"]
+        self.assertEqual((every, every), self.left(repo))  # 10 was used in the last two hours
+        note = str(self.tree("app", "story/7"))
+        asked = [i["step"] for i in cmd_owner.open_items() if note in i["step"]]
+        self.assertEqual(1, len(asked), asked)
+        self.assertIn("closed story #7", asked[0])
+        why = {line.split(" (", 1)[1] for line in placement.sweep(repo, apply=False)}
+        self.assertEqual({"story #7 is closed, with uncommitted changes)",
+                          "a dispatch claim holds story #9)",
+                          "used in the last 2 hours, so a builder may still be working in it)"},
+                         why)  # one line each, so no worktree is both kept and removed
+        placement.sweep(repo, done=10)  # a close does not wait out its builder's two hours
+        self.assertEqual(["story/7", "story/9"], self.left(repo)[0])
+
+    def test_a_just_closed_story_goes_and_a_preview_or_unread_list_removes_nothing(self):
+        repo = self.make()
+        git(repo, "branch", "backup/2026-12-10")  # a date, not story 10
+        with mock.patch.object(placement, "FRESH_HOURS", 0):
+            preview = "REMOVE app: branch story/7 (story #7 is closed; run with --apply)"
+            waits = [f"KEEP   {self.tree('app', f'story/{n}')} "
+                     f"(branch story/{n} goes only once its story closes)" for n in (7, 8)]
+            self.assertEqual([waits[1], preview], placement.sweep(repo, apply=False))
+            with mock.patch.object(open_issues, "fetch", return_value=None):
+                self.assertEqual(waits, placement.sweep(repo))
+        kept = ["backup/2026-12-10", "story/7", "story/8"]
+        self.assertEqual((kept, ["story/7", "story/8"]), self.left(repo))
+        with mock.patch.object(open_issues, "fetch", return_value=[{"number": 7}, {"number": 8}]):
+            placement.sweep(repo, done=8)
+        self.assertEqual((["backup/2026-12-10", "story/7"], ["story/7"]), self.left(repo))
+
+    def test_no_bundle_means_nothing_is_removed(self):
+        repo = self.make()
+        real = placement.gitfiles.run
+        full = subprocess.CompletedProcess([], 128, "", "disk full")
+        def no_bundle(path, *args, **kw):
+            return full if args[0] == "bundle" else real(path, *args, **kw)
+        with mock.patch.object(placement, "FRESH_HOURS", 0), \
+                mock.patch.object(placement.gitfiles, "run", side_effect=no_bundle):
+            lines = placement.sweep(repo)
+        self.assertEqual("FAILED app: no bundle, nothing was removed: disk full", lines[-1])
+        self.assertEqual((["story/7", "story/8"], ["story/7", "story/8"]), self.left(repo))
+        self.assertTrue(self.tree("app", "story/7").exists())
 
 
 class TestIcloud(Base):

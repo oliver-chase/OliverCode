@@ -73,9 +73,14 @@ class CompleteStory(unittest.TestCase):
             logged.append(story)
             comments.append(self.entry("abc1234", "OWNER"))
             return True
-        with unittest.mock.patch.object(cs, "log_landed_builder", side_effect=write_entry):
+        with unittest.mock.patch.object(cs, "log_landed_builder", side_effect=write_entry), \
+                unittest.mock.patch.object(
+                    cs.placement, "sweep",
+                    return_value=["REMOVE r: local branch story/54"]) as sweep:
             code, text, calls = self.run_it(comments)
         self.assertEqual((0, [54]), (code, logged), text)
+        self.assertEqual(54, sweep.call_args.kwargs["done"])  # the close sweeps its own story
+        self.assertIn("complete_story: REMOVE r: local branch story/54", text)
         self.assertTrue(any("state=closed" in c for c in calls))
 
     def test_a_failed_read_right_after_a_landed_entry_is_refused_not_raised(self):  # F218
@@ -447,7 +452,9 @@ class CloseEpics(unittest.TestCase):
     def test_the_last_sub_story_closing_through_the_script_closes_the_epic_and_calls_no_model(self):
         self.issue(5, [(54, "open"), (7, "completed")])
         self.issue(54, body="Epic: #5")
-        with unittest.mock.patch.object(subprocess, "Popen", side_effect=AssertionError("no process, so no model")):
+        no_process = AssertionError("no process, so no model")
+        with unittest.mock.patch.object(subprocess, "Popen", side_effect=no_process), \
+                unittest.mock.patch.object(cs.placement, "sweep", return_value=[]):  # git only
             code, out, err = self.close_story(54)
         self.assertEqual((0, ""), (code, err), out)
         self.assertIn("o/r#5 is Complete, commented, closed and archived", out)

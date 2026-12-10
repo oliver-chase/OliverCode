@@ -90,6 +90,7 @@ Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform re
 Accepted: one-caller skills/audit/scripts/findings_report.py - _owner_held, _findings_lines_full, _board_and_coverage, _git_commit and _record_data are named steps of brief, report_full and _save_record, moved whole from findings.py so each file stays under 400 lines
 Accepted: one-caller skills/audit/scripts/findings_stories.py - _near, _epic_for, _file, _preflight, _check, _batch and _extract_files_from_text are named steps of filing, moved whole from findings.py so each file stays under 400 lines
 Accepted: one-caller scripts/lib/agent_loop.py - build_attempt and after_pass are named steps of run_loop, kept apart so run_loop stays under the 80-line cap the gate enforces (#2770)
+Accepted: one-caller scripts/lib/placement.py - _remove_closed is the removal half of sweep, kept apart so sweep stays under the 80-line cap the gate enforces (#2783)
 
 ## Heads down start joins the live run (#2763)
 

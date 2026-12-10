@@ -63,7 +63,7 @@ RETIRED_ALLOW = (
 # One line per ALLOW entry on what it permits, shown by `olivercode install --show-allow` before install writes them.
 ALLOW_WHY = {
     "SendMessage": "continue a subagent that already ran",
-    "Bash(olivercode clean*)": "remove the merged, clean worktrees, and keep any that hold unlanded work",
+    "Bash(olivercode clean*)": "remove closed stories' work, bundled first, and merged worktrees",
     "Bash(git worktree prune*)": "clear the records of worktrees already deleted",
 }
 

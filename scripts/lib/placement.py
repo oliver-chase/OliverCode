@@ -29,6 +29,7 @@ FRESH_HOURS = 2
 
 SKIP_DIRS = {"node_modules", ".git", "Library", ".Trash", ".venv", "venv", "__pycache__", ".next", "dist", "build"}
 STORY_BRANCH = re.compile(r"story/(\d+)")
+CLOSED_BRANCH = re.compile(r"(?:story/|backup/(?:.*\D-)?)(\d+)")  # a story's, never a date's
 BACKUP_NAME = re.compile(r"(backup|\.bak$|-old$|-copy$)", re.IGNORECASE)
 MAX_DEPTH = 3
 WORKTREES = "_worktrees.noindex"
@@ -311,27 +312,17 @@ def held_reason(wt: Worktree) -> str:
     story = STORY_BRANCH.fullmatch(wt.branch or "")
     if story and _claimed(story.group(1)):
         return f"a dispatch claim holds story #{story.group(1)}"
-    touched = last_touched(wt)
-    if not touched:
+    found = gitfiles.run(wt.path, "rev-parse", "--git-dir", timeout=30)
+    stamps = []
+    index = wt.path / found.stdout.strip() / "index"  # any git command a builder runs rewrites it
+    for path in () if found.returncode else (wt.path, wt.path / ".git", index):
+        with contextlib.suppress(OSError):
+            stamps.append(path.stat().st_mtime)
+    if not stamps:
         return "its folder cannot be read"
-    if time.time() - touched < FRESH_HOURS * 3600:
+    if time.time() - max(stamps) < FRESH_HOURS * 3600:
         return f"used in the last {FRESH_HOURS} hours, so a builder may still be working in it"
     return ""
-
-
-def last_touched(wt: Worktree) -> float:
-    """The newest change time of the folder, its .git file and the index git keeps for it. Any git command a builder runs
-    rewrites that index, so an idle worktree shows its age and an active one shows it. 0 when none of them can be read."""
-    found = gitfiles.run(wt.path, "rev-parse", "--git-dir", timeout=30)
-    if found.returncode:
-        return 0.0  # without the index's age an active worktree looks idle
-    stamps = []
-    for path in (wt.path, wt.path / ".git", wt.path / found.stdout.strip() / "index"):
-        try:
-            stamps.append(path.stat().st_mtime)
-        except OSError:
-            pass
-    return max(stamps, default=0.0)
 
 
 def _claimed(number: str) -> bool:
@@ -346,12 +337,19 @@ def runs_olivercode(path: Path) -> bool:
     return inside(OC_ROOT, path) or inside(claude_dir() / "CLAUDE.md", path)
 
 
+def sweeps(wt: Worktree, swept: set[Path]) -> bool:
+    """True for a story's worktree in a repo of `swept`: `sweep` alone removes and reports it."""
+    return bool(CLOSED_BRANCH.fullmatch(wt.branch or "")) and wt.common in swept
+
+
 def clean(cfg: Config | None = None, apply: bool = False) -> list[str]:
-    """Lines saying what happens to each worktree: merged and clean ones are removed unless OliverCode runs from them or held_reason
-    keeps them, and the rest are kept and why. The origin branches remote_branches finds follow."""
+    """What happens to each worktree `sweeps` leaves and why, then the merged origin branches."""
+    from lib import maintain
     cfg = cfg or config()
-    lines = []
+    swept, lines = maintain.swept_repos(cfg), []
     for wt in list(worktrees(cfg)):
+        if sweeps(wt, swept):
+            continue
         if runs_olivercode(wt.path):
             lines.append(f"KEEP   {wt.path} (OliverCode runs from it)")
         elif wt.dirty:
@@ -374,30 +372,95 @@ def checked_out(listing: str) -> set[str]:  # branches `git worktree list --porc
     return {l[len("branch refs/heads/"):] for l in listing.splitlines() if l.startswith("branch refs/heads/")}
 
 
-def reclaim(cfg: Config | None = None) -> list[str]:
-    """Remove each story/N worktree and its local branch when story N is closed, the worktree is clean, nothing holds it and every commit on its branch has an
-    equivalent change on the engine branch (`git cherry` lists none unmatched). A story GitHub cannot say is closed stays. One line `REMOVE path (branch b)` or
-    `FAILED path: why` per worktree."""
-    opened: dict[Path, set[str] | None] = {}
-    lines = []
-    for wt in list(worktrees(cfg or config())):
-        story = STORY_BRANCH.fullmatch(wt.branch)
-        if not story or wt.dirty or runs_olivercode(wt.path) or held_reason(wt):
-            continue
-        if wt.common not in opened:
-            slug = repo_state.origin(wt.common, timeout=30)
-            rows = open_issues.fetch(slug) if slug else None
-            opened[wt.common] = None if rows is None else {str(r["number"]) for r in rows}
-        if opened[wt.common] is None or story.group(1) in opened[wt.common]:
-            continue
-        if not held_by_default(wt.path, "HEAD", _default_ref(wt.path)):
-            continue
-        done = gitfiles.run(wt.common, "worktree", "remove", str(wt.path), timeout=30)
-        if done.returncode == 0:
-            done = gitfiles.run(wt.common, "branch", "-D", wt.branch, timeout=30)  # -D: a squashed land never makes the branch an ancestor
-        lines.append(f"REMOVE {wt.path} (branch {wt.branch})" if done.returncode == 0 else f"FAILED {wt.path}: {done.stderr.strip()[:80]}")
-        if _reading and _reading[-1] is not None and not os.path.lexists(wt.path):  # the shared list no longer holds it
-            _reading[-1] = [w for w in _reading[-1] if w is not wt]
+def sweep(repo: Path, apply: bool = True, done: int = 0) -> list[str]:
+    """Bundle and remove closed stories' worktrees and branches, `done` the just closed one's."""
+    from lib import cmd_owner
+    slug = repo_state.origin(repo, timeout=30)
+    if not slug:
+        return []
+    if apply and gitfiles.run(repo, "fetch", "--prune", "--quiet", "origin", timeout=60).returncode:
+        return [f"FAILED {repo.name}: origin was not fetched, so nothing was removed"]
+    main = main_checkout(repo) or repo.resolve()
+    found, trees = {}, {}
+    heads = ("for-each-ref", "--format=%(refname)%09%(worktreepath)", "refs/heads", "refs/remotes")
+    for row in gitfiles.out(repo, *heads, timeout=30).splitlines():
+        ref, _, tree = row.partition("\t")
+        branch = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+        if CLOSED_BRANCH.fullmatch(branch):
+            found.setdefault(branch, []).append(ref)
+            trees.update({branch: Path(tree)} if tree else {})
+    if not found:
+        return []
+    rows = open_issues.fetch(slug)
+    still_open = None if rows is None else {r["number"] for r in rows}
+    lines, gone = [], []
+    for branch, refs in found.items():
+        n, path, why = int(CLOSED_BRANCH.fullmatch(branch)[1]), trees.get(branch), ""
+        if not (n == done or still_open is not None and n not in still_open):
+            if done:
+                continue
+            why = f"branch {branch} goes only once its story closes"
+        elif _claimed(str(n)):
+            why = f"a dispatch claim holds story #{n}"
+        elif path:
+            if path == main or (dirty := uncommitted(path)) is None:
+                continue
+            if runs_olivercode(path):
+                why = "OliverCode runs from it"
+            elif dirty:
+                why = f"story #{n} is closed, with uncommitted changes"
+                if apply:
+                    ask = f"{path} stays: closed story #{n} left changes. Keep or drop them."
+                    cmd_owner.add("clean", ask, key=f"dirty-closed:{path}")
+            elif n != done:
+                why = held_reason(Worktree(path, branch, False, False, main))
+        if not why and f"refs/remotes/origin/{branch}" in refs and _open_pr(repo, branch):
+            why = f"an open pull request holds branch {branch}"
+        if not why:
+            gone.append((n, branch, refs, path))
+        elif path and path != main:
+            lines.append(f"KEEP   {path} ({why})")
+    if apply:
+        return lines + (_remove_closed(main, slug, gone) if gone else [])
+    return lines + [f"REMOVE {main.name}: branch {branch} (story #{n} is closed; run with --apply)"
+                    for n, branch, _, _ in gone]
+
+
+def _remove_closed(main: Path, slug: str, gone: list[tuple]) -> list[str]:
+    """Bundle the refs of `gone`, `sweep`'s rows, then remove them. No bundle, no removal."""
+    from log_action import write_refusal  # noqa: PLC0415 -- log_action reaches this module
+    from lib import failure_log, intake
+    bundle = failure_log.home() / "backups" / f"{main.name}-{time.time_ns()}.bundle"
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    every = (ref for row in gone for ref in row[2])
+    saved = gitfiles.run(main, "bundle", "create", str(bundle), *every, timeout=600)
+    if saved.returncode:
+        return [f"FAILED {main.name}: no bundle, nothing was removed: {saved.stderr.strip()[:80]}"]
+    lines, told = [], {}
+    for n, branch, refs, path in gone:
+        steps = [(f"worktree {path}", ("worktree", "remove", str(path)))] if path else []
+        if f"refs/heads/{branch}" in refs:  # -D: a squashed land never makes it an ancestor
+            steps.append((f"local branch {branch}", ("branch", "-D", branch)))
+        if (remote := f"refs/remotes/origin/{branch}") in refs:  # leased: a moved branch stays
+            sha = gitfiles.out(main, "rev-parse", remote, timeout=30).strip()
+            lease = f"--force-with-lease=refs/heads/{branch}:{sha}"
+            steps.append((f"origin branch {branch}", ("push", lease, "origin", "--delete", branch)))
+        for what, args in steps:
+            ran = gitfiles.run(main, *args, timeout=60)
+            if ran.returncode:
+                lines.append(f"FAILED {main.name}: {what}: {ran.stderr.strip()[:80]}")
+                break
+            lines.append(f"REMOVE {main.name}: {what}")
+            told.setdefault(n, []).append(what)
+        if _reading and _reading[-1] is not None and path and not path.exists():
+            _reading[-1] = [w for w in _reading[-1] if w.path.resolve() != path.resolve()]
+    refused = write_refusal(slug, main, intake.gh_api) if told else ""
+    for n, removed in told.items():
+        text = (f"OliverCode removed {', '.join(removed)} for this closed story. "
+                f"The refs are saved in {bundle}.").replace(str(Path.home()), "~")  # no home path
+        post = [f"repos/{slug}/issues/{n}/comments", "-f", f"body={text}"]
+        if refused or intake.gh_api(post).returncode:
+            lines.append(f"FAILED {main.name}: no comment on story #{n}; bundle {bundle}")
     return lines
 
 
