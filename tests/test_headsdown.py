@@ -32,6 +32,8 @@ class TestHeadsDown(HeadsDownCase):
         quiet(cmd_headsdown.run, io)
         self.assertEqual(["b", "a", "b", "a"], io.started())
         self.assertEqual([("b", 0), ("a", 1), ("b", 2), ("a", 3), ("b", 4), ("a", 4)], io.sent)  # a send before each of the four drains, and one before each repo's reread at its end (#2096)
+        # a promote before each repo's first drain, and again at each drain that builds nothing
+        self.assertEqual([("b", 0), ("a", 0), ("b", 2), ("a", 2), ("b", 4), ("a", 4)], io.promoted)
         for _, kwargs in io.drains:
             self.assertTrue(kwargs["start_new_session"])
             self.assertEqual(str(cmd_headsdown.end_path()), kwargs["env"][cmd_drain.END_ENV])
@@ -51,6 +53,9 @@ class TestHeadsDown(HeadsDownCase):
         a, b = record["repos"]
         self.assertEqual((1, 3, 4, cmd_headsdown.NO_PROGRESS), (a["landed"], a["stopped"], a["starts"], a["why"]))
         self.assertEqual((2, cmd_headsdown.NO_PROGRESS), (b["starts"], b["why"]))
+        # the landing drain of a, started at 3, promotes nothing
+        self.assertEqual([("a", 0), ("b", 0), ("a", 2), ("b", 2),
+                          ("b", 4), ("a", 5), ("a", 6)], io.promoted)
         self.assertEqual([("a", [9, 8])], io.relaunched)  # the second empty drain ends the repo without returning its stopped story
         self.assertEqual([9, 8], a["relaunched"])
 
@@ -563,7 +568,8 @@ class TestHeadsDownHeld(HeadsDownCase):
         rows = [{"number": 4, "status": "Backlog", "labels": [], "body": ""},
                 {"number": 5, "status": "Backlog", "labels": [{"name": "owner"}], "body": ""},
                 {"number": 6, "status": "Backlog", "labels": [{"name": "epic"}], "body": ""},
-                {"number": 7, "status": "Ready", "labels": [], "body": ""}]
+                {"number": 7, "status": "Ready", "labels": [], "body": ""},
+                {"number": 8, "status": "Backlog", "labels": [], "body": "", "blocked_by": [4]}]
         for name, issues, moved, said in (("promotes", rows, [4], "o/r moves #4 from Backlog to Ready"), ("nothing", [rows[3]], [], "")):
             with self.subTest(name), mock.patch.object(cmd_drain.Io, "set_card") as card, mock.patch.object(cmd_drain.Io, "send_cards") as send:
                 board = cmd_headsdown.Io()

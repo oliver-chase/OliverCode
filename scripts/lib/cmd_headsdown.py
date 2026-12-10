@@ -12,8 +12,11 @@ Between drains a second reviewer, one model call a story, judges the stories the
 a rewrite before it replaces a body. Before the first drain one reviewer grooms the backlog (settle_groom.groom), reading only the stories that changed
 since the last groom, and that groom is skipped when it ran less than a day ago and the backlog has not grown by a quarter; once a repo's open stories have
 grown by a quarter, one more groom runs. The run ends when every repo is done, or after the work in progress once its time or its spending cap is
-reached, the usage limit cannot be waited out or `stop` is called. Before the first drain it moves each repo's Backlog stories a drain can build to Ready, and releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of every repo
-to `headsdown/report.md` and prints its path, with that verdict.
+reached, the usage limit cannot be waited out or `stop` is called. Before the first drain, and after
+each drain that builds nothing, it moves each repo's Backlog stories a drain can build to Ready, and
+releases nothing. The record sits in `headsdown/run.json` in the OliverCode home. As it ends, one
+reviewer judges the run's stated goal (settle_stopped.goal_check). The run then writes one report of
+every repo to `headsdown/report.md` and prints its path, with that verdict.
 After that, `main` backs up and clears the worktrees the run left (`command_clean`).
 `start` holds the computer awake with `caffeinate -i -s -w <run pid>`, which lets go when the run's process exits, ends or dies. The record notes
 whether that hold was taken and the held seconds of an ended run; a run that died is ended by the next read of its state (`reap`), so its held time is unknown
@@ -196,7 +199,7 @@ class Io:
         cmd_drain.Io(Path(repo["path"]), repo["slug"], "headsdown").send_cards()
 
     def promote(self, repo: dict) -> list[int]:
-        """Move the repo's Backlog stories that are not epics and not owner-gated to Ready before its first drain, and name them. The rest stay in Backlog, and the report names them."""
+        """Move the repo's Backlog stories a drain can build to Ready, and name them."""
         try:
             stories, why = self.open_stories(repo)
         except Exception as exc:  # noqa: BLE001 -- a board that raises never ends the run
@@ -204,11 +207,13 @@ class Io:
         if stories is None:
             print(f"{repo['slug']} keeps its Backlog: its stories were not read, since {why}.")
             return []
-        numbers = [s["number"] for s in stories if s.get("status") == "Backlog" and not cmd_drain.is_epic(s) and not cmd_drain.owner_gated(s)]
+        numbers = [s["number"] for s in stories
+                   if s.get("status") == "Backlog" and not cmd_drain.is_epic(s)
+                   and not cmd_drain.owner_gated(s) and not s.get("blocked_by")]
         if not numbers:
             return []
         _to_ready(repo, numbers)
-        print(f"{repo['slug']} moves {', '.join(f'#{n}' for n in numbers)} from Backlog to Ready before its first drain.")
+        print(f"{repo['slug']} moves {', '.join(f'#{n}' for n in numbers)} from Backlog to Ready.")
         return numbers
 
     def clean(self) -> None:
@@ -552,6 +557,7 @@ def drain_ended(io, record: dict, counted: set, repo: dict, drain: dict) -> None
     io.groom(repo, partial(may_review, io, record, counted, pause))  # the backlog is groomed again once it has grown by a quarter (#1667)
     if landed:
         repo["empty"] = 0  # a landing starts the count of empty drains again
+    if not landed: io.promote(repo)  # nothing built, so buildable Backlog stories go to Ready
     repo["state"], repo["why"] = "waiting", ""
     if reset and drain["after_hold"] and not landed and not drain["lost"]:
         done(repo, STILL_HELD)

@@ -40,6 +40,7 @@ class FakeDrains(cmd_headsdown.Io):
         self.holds, self.sent = [], []  # `sent`: (repo name, drains started so far) at each send of queued board writes (#2096)
         self.flags, self.reading = [], {}  # each drain's flags after the repo, and what a fresh GitHub points reading says
         self.grooms = []  # (repo name, drains started so far) for each groom the run asks for (#1667)
+        self.promoted = []  # (repo name, drains started so far) for each promote
         self.stops, self.judging, self.relaunched = stops or {}, {}, []  # each drain's stopped stories, the ones its settle judges to be left, and each relaunch (#1952)
 
     def now(self):
@@ -48,6 +49,10 @@ class FakeDrains(cmd_headsdown.Io):
     def groom(self, repo, may_review):
         self.grooms.append((repo["name"], len(self.drains)))
         return False
+
+    def promote(self, repo):
+        self.promoted.append((repo["name"], len(self.drains)))
+        return []
 
     def keep_awake(self, pid):
         self.holds.append(pid)
