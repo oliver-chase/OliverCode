@@ -170,7 +170,7 @@ def day_spend(state: dict, since: float, seconds: float) -> tuple[dict, bool]:
     if state.get("since") != since:
         state = {"since": since, "read": {}, "seen": {}, "sessions": {}, "unpriced": False}
     failed, late = [], False
-    recent = list(_recent(projects, since, [], failed))
+    recent = list(_recent(projects, since, [since], failed))
     deadline = time.monotonic() + seconds
     for path in recent:
         key = str(path)

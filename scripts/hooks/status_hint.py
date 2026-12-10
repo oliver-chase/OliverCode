@@ -1,25 +1,16 @@
 #!/usr/bin/env python3
-"""Claude Code UserPromptSubmit hook: the owner's next prompt carries what the drain handed back and a day's spend warning.
-
-It names each story the drain handed back (#1532): the owner's next prompt in an interactive chat gets one line per open owner-queue item that
-names a story, with its number, title and stop reason, and one per open slowdown bug intake queued, with its figures and proposed fix (#1695). A marker in
-the same folder keeps it to once per item.
-
-It warns of a costly day (#1815): the first prompt the user types after the sessions on this computer record more than the daily cap at API prices since
-local midnight gets one line with the total and its chat and build parts, once a day. It stops nothing.
-
-It names a long chat and a long uptime (#2577): a prompt in a chat with 2 or more auto-compaction summaries or a first entry a day old gets one line
-recommending a handoff, again after each further summary and every 6 hours, and one in a computer up 7 days gets a restart line, once a day.
-"""
+"""Claude Code UserPromptSubmit hook: hand-backs, warnings and a digest on the owner's prompt."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
 import sys
 import time
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -44,6 +35,14 @@ def mark_path(name: str) -> Path:
     folder = failure_log.home() / "marks"
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder / name
+
+
+def first_shown(marker: Path) -> bool:
+    """True for the one prompt that makes MARKER, so another chat's prompt shows nothing again."""
+    with contextlib.suppress(FileExistsError):
+        marker.touch(exist_ok=False)
+        return True
+    return False
 
 
 def handed_back(data: dict) -> list[tuple[Path, dict]]:
@@ -74,9 +73,7 @@ def stop_note(data: dict) -> str:
     found = [(marker, item, story_title(item) if item.get("story") else "") for marker, item in handed_back(data)]
     lines = []
     for marker, item, title in found:  # marked after every title read, so a hook cut off during a read marks nothing
-        try:
-            marker.touch(exist_ok=False)
-        except FileExistsError:  # another chat's prompt showed it first
+        if not first_shown(marker):
             continue
         if item.get("slowdown"):
             lines.append(f"Tell the user the figures and the proposed fix of this confirmed slowdown: {cmd_status._text(item.get('step'), 700)}")
@@ -111,14 +108,49 @@ def spend_line(data: dict) -> str:
         builds = set()
     builds |= {row.get("session") for row in agent_loop.run_log_rows() if intake.runner(row) == "drain"}
     built = sum(dollars for session, dollars in state["sessions"].items() if session in builds)
-    try:
-        mark_path(shown).touch(exist_ok=False)
-    except FileExistsError:  # another chat's prompt showed it first
+    if not first_shown(mark_path(shown)):
         return ""
     money = cmd_status._dollar_words
     return (f"Tell the user in one line: today's total on this computer is {money(total)}{' (a partial total)' if partial else ''}, past the daily cap of "
             f"{money(cap)}. Chats and their helpers spent {money(total - built)} and builds {money(built)}. The figure is at API prices and is not a bill, "
             "and nothing is stopped.")
+
+
+def digest(data: dict) -> str:
+    """What waits on the owner and what is slipping, for the day's first typed prompt, or ''."""
+    shown = failure_log.home() / "marks" / f"digest-shown-{date.today()}"
+    typed = interactive_session(data) and from_owner(str(data.get("prompt") or ""))
+    if shown.exists() or not typed:
+        return ""
+    from lib import slowdowns, usage_sessions
+    rows, since = cmd_status.kept_rows(), time.time() - 86400
+    recent = [(repo, r) for repo, r in cmd_status.tag_repos(rows)
+              if cmd_status._epoch(r.get("at")) >= since]
+    ended = Counter(s for *_, s in {(repo, r.get("story"), r.get("stage")) for repo, r in recent})
+    yesterday = datetime.combine(date.today() - timedelta(days=1), datetime.min.time()).timestamp()
+    state = failure_log.read_json(shown.with_name("spend-day.json"))  # read on before spend_line
+    state, partial = usage_sessions.day_spend(state, yesterday, SPEND_SECONDS)
+    waiting = [i for i in cmd_owner.open_items() if not i.get("slowdown")]  # oldest first
+    slow = [line for line, one in slowdowns.confirmed(slowdowns.figure_series(rows))
+            if one["what"].endswith(" minutes")]
+    lines = []
+    if waiting:
+        oldest, kinds = waiting[0], Counter(map(cmd_owner.kind, waiting)).most_common(3)
+        age = (datetime.now().astimezone() - datetime.fromisoformat(oldest["created"])).days
+        named = ", ".join(f"{n} {cmd_status._text(kind, 60)}" for kind, n in kinds)
+        lines = [f"{len(waiting)} open decisions, the largest kinds {named}; the oldest, "
+                 f"#{oldest['id']}, is {age} days old, recommendation: "
+                 f"{cmd_status._text(oldest.get('recommend') or 'none', 200)}"]
+    lines.append(f"Stories in the last day: {ended['landed']} landed, {ended['closed']} closed.")
+    if waiting or slow:
+        stops = Counter(cmd_status.stop_kind(str(r.get("reason", "")))
+                        for _, r in cmd_status.usage_stops(recent))
+        lines += [f"Top stop reason: {kind}, {n} time(s)." for kind, n in stops.most_common(1)]
+        lines += ["Slower than usual: " + " ".join(slow)] if slow else []
+    total = cmd_status._dollar_words(sum(state["sessions"].values()))
+    lines.append(f"Spend since yesterday: {total}{' (partial)' if partial else ''} at API prices.")
+    text = ("\n" if waiting or slow else " ").join(lines)
+    return f"Tell the owner this daily digest. {text}" if first_shown(mark_path(shown.name)) else ""
 
 
 def uptime(now: float) -> float:
@@ -142,7 +174,7 @@ def main() -> int:
         return 0
     if not isinstance(data, dict):
         return 0
-    notes, session, now = [spend_line(data)], interactive_session(data), time.time()
+    notes, session, now = [digest(data), spend_line(data)], interactive_session(data), time.time()
     if session and from_owner(str(data.get("prompt") or "")):  # a headless chat's lines wait for the next prompt a person types (#2577)
         count, first = 0, None
         try:
@@ -164,12 +196,10 @@ def main() -> int:
             notes.append(f"Tell the user in one line: this chat has been summarized {count} time(s) by auto-compaction and its first entry is "
                          f"{int(age // 3600)} hours old, so detail may be lost. Recommend a handoff to a new thread.")
         restart = f"restart-shown-{date.today()}"
-        if not (failure_log.home() / "marks" / restart).exists() and uptime(now) >= UPTIME_LIMIT:
-            try:
-                mark_path(restart).touch(exist_ok=False)
-                notes.append("Tell the user in one line: this computer has been up 7 days or more, so recommend a restart between drains.")
-            except FileExistsError:  # another chat's prompt showed it first
-                pass
+        seen = (failure_log.home() / "marks" / restart).exists()
+        if not seen and uptime(now) >= UPTIME_LIMIT and first_shown(mark_path(restart)):
+            notes.append("Tell the user in one line: this computer has been up 7 days or more, "
+                         "so recommend a restart between drains.")
     # stop_note comes last: it marks nothing shown if an earlier part fails.
     text = "\n".join(part for part in (*notes, stop_note(data)) if part)
     if text:

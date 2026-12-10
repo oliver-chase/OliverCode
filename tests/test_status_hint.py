@@ -1,4 +1,4 @@
-"""The prompt hook: a handed-back story and a costly day."""
+"""The prompt hook: a handed-back story, a costly day and the daily digest."""
 
 import contextlib
 import io
@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 from _support import REPO_ROOT, load_script, quiet, temp_dir  # noqa: E402
@@ -37,6 +37,7 @@ class DailySpend(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "HOME": str(self.tmp), "OLIVERCODE_LOCAL_CONFIG": str(self.config)}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
+        self.enterContext(mock.patch.object(hint, "digest", return_value=""))
         self.midnight = datetime.combine(date.today(), datetime.min.time()).timestamp()
 
     def reply(self, session, mid, dollars, model="claude-sonnet-5-5", at=None, end="\n"):
@@ -90,6 +91,7 @@ class DailySpend(unittest.TestCase):
 
     def test_a_prompt_stops_reading_at_its_time_limit_and_the_next_reads_only_what_is_new(self):
         path = self.reply("chat", "a", 101)
+        os.utime(self.reply("earlier", "z", 1), (self.midnight - 1,) * 2)  # skipped by its age
         with mock.patch.object(hint, "SPEND_SECONDS", 0):
             self.assertEqual("", self.added())
         self.reply("chat", "b", 1, end="")  # still being written
@@ -110,6 +112,7 @@ class LongChat(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp)}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))  # no computer has been up that long
+        self.enterContext(mock.patch.object(hint, "digest", return_value=""))
         self.now = datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()
         self.transcript = self.tmp / "t.jsonl"
 
@@ -155,6 +158,73 @@ class LongChat(unittest.TestCase):
         self.assertEqual(1, up.call_count)  # a shown day reads no uptime
 
 
+class DailyDigest(unittest.TestCase):
+    """The day's first typed prompt says what waits on the owner and what is slipping."""
+
+    def setUp(self):
+        self.tmp = temp_dir(self, resolve=True)
+        home = str(self.tmp)
+        self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": home, "HOME": home}))
+        os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
+        self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
+
+    def added(self, session="s1"):
+        out = run_in_process(self, {"prompt": "fix the parser", "session_id": session})
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def log(self, building):
+        """Log a landed story per build time in BUILDING, one closed and one stopped."""
+        at = datetime.now(timezone.utc).isoformat()
+        rows = []
+        for n, seconds in enumerate(building):
+            stages = (("claimed", 0), ("building", 0), ("validating", seconds), ("landing", 30),
+                      ("landed", 10))
+            rows += [{"story": str(n), "repo": "o", "stage": stage, "seconds": took, "size": "S",
+                      "at": at} for stage, took in stages]
+        rows += [{"story": "900", "repo": "o", "stage": "closed", "at": at},
+                 {"story": "901", "repo": "o", "stage": "stopped", "reason": "the reader failed",
+                  "at": at}]
+        text = "".join(json.dumps(row) + "\n" for row in rows)
+        (self.tmp / "run-log.jsonl").write_text(text, encoding="utf-8")
+
+    def spend(self):
+        """A reply of $3 at Sonnet's output rate written yesterday."""
+        path = self.tmp / ".claude" / "projects" / "p" / "chat.jsonl"
+        path.parent.mkdir(parents=True)
+        yesterday = date.today() - timedelta(days=1)
+        when = datetime.combine(yesterday, datetime.min.time()).astimezone().isoformat()
+        message = {"id": "a", "model": "claude-sonnet-5-5", "usage": {"output_tokens": 300_000}}
+        row = {"type": "assistant", "timestamp": when, "message": message}
+        path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    def test_the_first_prompt_of_the_day_names_what_waits_and_slips_in_five_lines_once(self):
+        self.log([240] * 15 + [480] * 15)
+        self.spend()
+        first = cmd_owner.add("maintain", "maintain branches: delete one?",
+                              extra={"recommend": "delete it"})
+        for step in ("branches: two?", "branches: three?", "tidy: a?", "tidy: b?", "hooks: c?",
+                     "hooks: d?", "backups: e?"):
+            cmd_owner.add("maintain", f"maintain {step}")
+        lines = self.added().split("\n")
+        self.assertEqual(["Tell the owner this daily digest. 8 open decisions, the largest kinds "
+                          "3 maintain-branches, 2 maintain-tidy, 2 maintain-hooks; the oldest, "
+                          f"#{first['id']}, is 0 days old, recommendation: delete it",
+                          "Stories in the last day: 30 landed, 1 closed.",
+                          "Top stop reason: reader failed, 1 time(s).",
+                          "Spend since yesterday: $3.00 at API prices."],
+                         lines[:3] + lines[4:])
+        self.assertRegex(lines[3], "^Slower than usual: o, S stories, building minutes rose: "
+                         "median 8.0 minutes .* against 4.0 minutes ")
+        self.assertEqual("", self.added("s2"))
+
+    def test_nothing_waiting_gives_one_line_with_the_landings_and_spend(self):
+        self.log([240] * 2)
+        self.spend()
+        self.assertEqual("Tell the owner this daily digest. Stories in the last day: 2 landed, "
+                         "1 closed. Spend since yesterday: $3.00 at API prices.",
+                         self.added())
+
+
 class HandedBack(unittest.TestCase):
     """#1532: the owner's next prompt in an OliverCode chat names each story the drain handed back, once."""
 
@@ -166,6 +236,7 @@ class HandedBack(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(self.tmp), "PATH": f"{self.tmp}{os.pathsep}{os.environ['PATH']}"}))
         os.environ.pop("OLIVERCODE_HEADLESS", None)  # restored with the patch
         self.enterContext(mock.patch.object(hint, "UPTIME_LIMIT", 10**12))
+        self.enterContext(mock.patch.object(hint, "digest", return_value=""))
         (self.tmp / "t.jsonl").write_text(json.dumps({"message": {"usage": {"input_tokens": 50}}}) + "\n", encoding="utf-8")
 
     def hand_back(self, n):
