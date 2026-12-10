@@ -121,6 +121,20 @@ def spend_line(data: dict) -> str:
             "and nothing is stopped.")
 
 
+def uptime(now: float) -> float:
+    """Seconds this computer has been up: /proc/uptime on Linux, then sysctl's
+    kern.boottime on macOS. 0 when neither can say."""
+    try:
+        boot = Path("/proc/uptime")
+        if boot.exists():
+            return float(boot.read_text(encoding="utf-8").split()[0])
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True,
+                             text=True, timeout=2).stdout
+        return now - int(re.search(r"sec = (\d+)", out)[1])
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, IndexError):
+        return 0
+
+
 def main() -> int:
     try:
         data = json.load(sys.stdin)
@@ -150,13 +164,7 @@ def main() -> int:
             notes.append(f"Tell the user in one line: this chat has been summarized {count} time(s) by auto-compaction and its first entry is "
                          f"{int(age // 3600)} hours old, so detail may be lost. Recommend a handoff to a new thread.")
         restart = f"restart-shown-{date.today()}"
-        try:  # uptime from Linux, then macOS
-            boot = Path("/proc/uptime")
-            up = float(boot.read_text(encoding="utf-8").split()[0]) if boot.exists() else \
-                now - int(re.search(r"sec = (\d+)", subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2).stdout)[1])
-        except (OSError, subprocess.TimeoutExpired, TypeError, ValueError, IndexError):
-            up = 0
-        if up >= UPTIME_LIMIT and not (failure_log.home() / "marks" / restart).exists():
+        if not (failure_log.home() / "marks" / restart).exists() and uptime(now) >= UPTIME_LIMIT:
             try:
                 mark_path(restart).touch(exist_ok=False)
                 notes.append("Tell the user in one line: this computer has been up 7 days or more, so recommend a restart between drains.")

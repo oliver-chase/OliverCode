@@ -75,3 +75,4 @@ Accepted: one-caller scripts/lib/local_config.py - audit_reader_limit is a confi
 ## Test file lengths (#2722)
 Accepted: oversized tests/test_drain_io.py:1 - the story's Fit adds no file, and a split would make the commit gate read its moved lines as new, over the width and story-number rules (#2722)
 Accepted: oversized tests/test_gh_budget.py:1 - the same: one isolated base serves its budget, hook and replay tests, and a split adds files (#2722)
+Accepted: one-caller scripts/hooks/status_hint.py - uptime holds the platform read apart so main stays within the 40-line limit and a test can see it is skipped (#2655)

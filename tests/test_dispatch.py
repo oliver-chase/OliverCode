@@ -84,6 +84,11 @@ class TestFileExcerpts(unittest.TestCase):
         row = "scripts/long.py: long_one is 42 lines (functionLines 40 in docs/LIMITS.json)"
         self.assertIn(row, out)
         self.assertLess(out.index(row), out.index("Code the story names"))
+        spy = mock.patch.object(cmd_dispatch, "_callers", wraps=cmd_dispatch._callers)
+        body = "Fix build_thing and other.\n\nFiles area: scripts/thing.py"
+        with mock.patch.object(cmd_dispatch, "EXCERPT_CHARS", 1), spy as callers:
+            cmd_dispatch.file_excerpts(body, repo)
+        self.assertEqual(1, callers.call_count)  # a full budget stops the grep for the rest
 
     def test_a_story_that_names_no_function_or_file_adds_nothing(self):
         repo = self.make_repo()

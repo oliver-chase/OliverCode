@@ -320,11 +320,27 @@ def cap_change(amount: float, io=None) -> int:
     return 0
 
 
+_rows_cache: dict = {}
+
+
+def _rows() -> list[dict]:
+    """agent_loop.run_log_rows(), parsed again only when the live log has changed."""
+    path = failure_log.home() / "run-log.jsonl"
+    try:
+        stat = path.stat()
+    except OSError:
+        return agent_loop.run_log_rows()
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    if _rows_cache.get("key") != key:
+        _rows_cache.update(key=key, rows=agent_loop.run_log_rows())
+    return _rows_cache["rows"]
+
+
 def read_spend(record: dict, counted: set) -> None:
     """Add to the record's total each builder and reader row written since the start, for a repo in scope or naming none, that `counted` does not hold yet.
     The total is kept, so a row the run log later rolls away stays counted. A row with no cost marks the total partial."""
     scope = {"", *(repo["slug"] for repo in record["repos"])}
-    for row in agent_loop.run_log_rows():
+    for row in _rows():
         if "round" not in row or row.get("slug", "") not in scope or cmd_status._epoch(row.get("at")) < int(record["start"]):
             continue
         if (key := json.dumps(row, sort_keys=True)) in counted:
@@ -381,14 +397,16 @@ def close_answers(io, record: dict, offered: set[int]) -> bool:
 
 
 def end_rows(repo: dict) -> list[dict]:
-    return [row for row in agent_loop.run_log_rows() if row.get("stage") == "run-end" and row.get("slug") == repo["slug"]]
+    return [row for row in _rows()
+            if row.get("stage") == "run-end" and row.get("slug") == repo["slug"]]
 
 
 def drain_running(io, repo: dict, process, before: list[dict]) -> bool:
     """True while the drain the run started works the repo: its process lives, or it restarted itself on new code and the new drain has not ended."""
     if process.poll() is None:
         return True
-    rows = [row for row in agent_loop.run_log_rows() if row.get("repo") == repo["name"] and row.get("stage") and row.get("slug", repo["slug"]) == repo["slug"]]
+    rows = [row for row in _rows() if row.get("repo") == repo["name"] and row.get("stage")
+            and row.get("slug", repo["slug"]) == repo["slug"]]
     last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i]["stage"] == "run-end" and rows[i] not in before), None)
     if last is None or not cmd_status._restarting(rows[:last + 1]):
         return False
@@ -445,8 +463,8 @@ def wait(repo: dict, state: str, why: str) -> None:
 
 
 def landed_rows(repo: dict) -> list[dict]:
-    return [row for row in agent_loop.run_log_rows() if row.get("stage") == "landed" and intake.runner(row) == "drain" and row.get("repo") == repo["name"]
-            and row.get("slug", repo["slug"]) == repo["slug"]]
+    return [row for row in _rows() if row.get("stage") == "landed" and intake.runner(row) == "drain"
+            and row.get("repo") == repo["name"] and row.get("slug", repo["slug"]) == repo["slug"]]
 
 
 def when(at: float) -> str:

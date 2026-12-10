@@ -8,6 +8,7 @@ calls maintain_state.clear_leftovers, which clears no tool cache. `sweep` and `P
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -30,7 +31,8 @@ KEEP_NEWEST = 3
 KEEP_SECONDS = 7 * 86400
 LOG_SECONDS = 14 * 86400  # a land log is unchanged this long before it is removed
 BASE_SECONDS = 3 * 86400  # and a base worktree this long
-LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")  # land-REPO-STORY.log, and landSTORY.log. Lock files stay: removing one lets two lands of a story run
+# land-REPO-STORY.log, and landSTORY.log. Its .lock goes with it unless a land holds it.
+LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name drain_io gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
@@ -189,13 +191,27 @@ def _remove_worktree(path: Path) -> None:
         gitfiles.run(owner, "worktree", "remove", str(path), timeout=120)  # no --force, so git keeps one that changed since it was judged
 
 
+def _remove_land_log(path: Path) -> None:
+    """Remove a land log, and its lock file under flock, so a lock a land holds stays.
+    shortcut: a land that opened the lock just before the unlink locks a removed file,
+    check the inode in cmd_land._claim if two lands of a story ever run."""
+    path.unlink()
+    lock = path.with_suffix(".lock")
+    try:
+        with open(lock, "r+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock.unlink()
+    except OSError:
+        pass
+
+
 def prune(fix: bool, land: Path, worktrees: Path) -> list[Problem]:
     """The old land logs in `land` and the base worktrees left in `worktrees` that no process holds. With `fix` each is removed and counted, and
     without it they are named with their size, on a line that counts as no failure."""
     def size(paths: list[Path]) -> str:
         return f" ({readable(_size(paths))})"
 
-    kinds = ((land, "old land log(s)", _old_land_log, Path.unlink),
+    kinds = ((land, "old land log(s)", _old_land_log, _remove_land_log),
              (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
     return [problem for folder, what, ours, remove in kinds
             for problem in sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else STORAGE_STEP, size)]

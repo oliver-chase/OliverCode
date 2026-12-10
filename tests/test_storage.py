@@ -1,6 +1,7 @@
 """Daily maintenance prunes what runs leave and reports the rest (#1671). Every test builds its own folders and fake commands, so nothing on this computer
 is measured or removed."""
 
+import fcntl
 import json
 import os
 import subprocess
@@ -80,11 +81,18 @@ class Prune(Case):
 
     def test_an_old_land_log_of_either_name_is_removed_and_counted(self):
         logs = [self.file(self.land / "land-shop-12.log"), self.file(self.land / "land-my-shop-3.log"), self.file(self.land / "land14.log")]
+        free_locks = [self.file(self.land / f"{stem}.lock") for stem in ("land-shop-12", "land14")]
+        held_lock = self.file(self.land / "land-my-shop-3.lock")
+        handle = held_lock.open("r+")
+        self.addCleanup(handle.close)
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a land still holds this lock
         self.later(15)
         [problem] = self.prune()
         self.assertEqual((True, "3 old land log(s) removed: land-my-shop-3.log, land-shop-12.log, land14.log"), (problem.fixed, problem.text))
         self.assertEqual("3 old land log(s): land-my-shop-3.log, land-shop-12.log, land14.log", problem.removed)
         self.assertFalse(any(p.exists() for p in logs))
+        self.assertFalse(any(p.exists() for p in free_locks))  # a free lock goes too
+        self.assertTrue(held_lock.exists())  # a lock a land still holds stays
         self.assertEqual([], self.prune())
 
     def test_an_old_log_with_another_name_a_folder_and_a_link_stay(self):

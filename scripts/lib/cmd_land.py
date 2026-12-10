@@ -561,8 +561,9 @@ def _repo_name(wt: Path) -> str:
 
 @contextlib.contextmanager
 def _claim(lock: Path):
-    """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid of the land that holds it. The kernel drops a
-    flock when its holder exits, so no lock goes stale. The file stays, since removing it would let two lands each lock their own copy."""
+    """Hold the story's lock while the block runs. Yields "" once it is held here, else the pid
+    of the land that holds it. The kernel drops a flock when its holder exits, so no lock goes
+    stale. A land never removes the file, since two lands could then each lock their own copy."""
     with open(lock, "a+") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

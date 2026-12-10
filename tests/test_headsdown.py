@@ -658,8 +658,11 @@ class TestHeadsDownCap(HeadsDownCase):
         cost_row(1000, slug="o/other")
         cost_row(3)
         cost_row(2, story="story-1-review")
-        cmd_headsdown.read_spend(record, counted)
-        cmd_headsdown.read_spend(record, counted)
+        loop = cmd_headsdown.agent_loop
+        with mock.patch.object(loop, "run_log_rows", wraps=loop.run_log_rows) as parsed:
+            cmd_headsdown.read_spend(record, counted)
+            cmd_headsdown.read_spend(record, counted)
+        self.assertEqual(1, parsed.call_count)  # an unchanged log is parsed once
         self.assertEqual((5.0, False), (record["spent"], record["partial"]))
         (Path(os.environ["OLIVERCODE_HOME"]) / "run-log.jsonl").unlink()
         cost_row(None, story="story-2")

@@ -149,7 +149,7 @@ def file_excerpts(body: str, repo) -> str:
     """The Files area's long functions, then the named functions with their callers,
     bounded to EXCERPT_CHARS. Then the docs/SYSTEM-MAP.md row of each folder the Files area
     sits in, at most MAP_ROWS. '' when none of these applies."""
-    repo, parts, long = Path(repo), [], []
+    repo, parts, long, total = Path(repo), [], [], 0
     limit = limits.read_limits(repo).get("functionLines", 40)
     for rel in intake.files_area(body):
         if not rel.endswith(".py"):
@@ -162,8 +162,13 @@ def file_excerpts(body: str, repo) -> str:
         long += [f"{rel}: {name} is {last - first + 1} lines {note}"
                  for first, last, name in spans if last - first + 1 > limit]
         for name, source in _functions(repo / rel, body):
+            if total > EXCERPT_CHARS:  # the budget is full, so no further grep for callers
+                continue
             callers = _callers(repo, name, rel)
-            parts.append(f"{rel}: {name}\n```python\n{source}\n```" + ("\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""))
+            shown = "\nCallers:\n" + "\n".join(f"  {c}" for c in callers) if callers else ""
+            part = f"{rel}: {name}\n```python\n{source}\n```" + shown
+            parts.append(part)
+            total += len(part)
     out = ""
     for part in parts:
         if len(out) + len(part) > EXCERPT_CHARS:

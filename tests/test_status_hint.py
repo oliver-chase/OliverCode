@@ -146,10 +146,13 @@ class LongChat(unittest.TestCase):
 
     def test_a_week_up_gets_one_restart_line_a_day(self):
         self.assertEqual("", self.thread(session="s1"))
-        with mock.patch.object(hint, "UPTIME_LIMIT", -10**12):  # the faked clock may precede the real boot
+        # the faked clock may precede the real boot
+        limit = mock.patch.object(hint, "UPTIME_LIMIT", -10**12)
+        with limit, mock.patch.object(hint, "uptime", wraps=hint.uptime) as up:
             self.assertIn("recommend a restart", self.thread())
             self.assertEqual("", self.thread())
             self.assertEqual("", self.thread(session="s2"))
+        self.assertEqual(1, up.call_count)  # a shown day reads no uptime
 
 
 class HandedBack(unittest.TestCase):
