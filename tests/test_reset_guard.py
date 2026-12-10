@@ -36,6 +36,9 @@ class TestResetGuard(unittest.TestCase):
         (self.wt / "f").write_text("b\n", encoding="utf-8")
         self.assertIn("uncommitted", reset_guard.reason(f"git -C {self.wt} reset --hard", self.main.parent))
         self.assertIn("uncommitted", reset_guard.reason("echo x && git reset --hard HEAD", self.wt))
+        links = " ".join(f"-c alias.a{k}=a{k + 1}" for k in range(250))
+        deep = f"git {links} -c alias.a250='reset --hard' a0"
+        self.assertIn("too deep", reset_guard.reason(deep, self.wt))
 
     def test_keywords_and_shortened_flags_are_read(self):
         # A verb split by quoting (git "re""set" --hard) still reaches the guard.

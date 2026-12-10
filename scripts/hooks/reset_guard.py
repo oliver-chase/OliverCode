@@ -24,6 +24,9 @@ def reason(command: str, cwd: Path) -> str:
     # No raw-text prefilter here: _commits parses the shell line itself, so a verb split by
     # quoting still reaches it.
     for where, _keys, _env, args in commit_guard._commits(command, cwd, verbs=("reset",)):
+        if args is None:  # an alias chain too deep to follow, refused as commit_guard refuses it
+            return ("Refused: an alias chain is too deep to check for `git reset --hard`. "
+                    f"Shorten it and run again. {RULES_DOC}")
         if not any(len(a) > 3 and "--hard".startswith(a) for a in args):  # git takes any unambiguous prefix
             continue
         while not where.is_dir() and where != where.parent:

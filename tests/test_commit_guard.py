@@ -20,7 +20,8 @@ class TestCommitGuard(RepoCase):
         self.gates(point_git_at_them=True)
         chain = lambda n: "git " + " ".join(f"-c alias.a{k}=a{k + 1}" for k in range(n)) + f" -c alias.a{n}='commit -n' a0 -m x"
         self.assertIn("skips the repo's commit gates", guard.reason(chain(50), self.repo))
-        self.assertEqual("", guard.reason(chain(250), self.repo))  # past the limit of 200 expansions, the chain is not followed
+        # past the limit of 200 expansions, the chain is refused
+        self.assertIn("alias chain is too deep to check", guard.reason(chain(250), self.repo))
 
     def test_allows_a_commit_when_the_gates_run(self):
         self.gates(point_git_at_them=True)

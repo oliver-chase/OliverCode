@@ -2,12 +2,13 @@
 """Claude Code PreToolUse hook helper (Bash): refuses a `git commit` that would skip the repo's gates.
 
 Git's own pre-commit hook cannot catch the case where it never runs. This hook sits one
-level up, in Claude Code, and refuses a commit in four cases:
+level up, in Claude Code, and refuses a commit in five cases:
 
 - the repo ships `.githooks/pre-commit` but git is not pointed at it (see repo_gates)
 - the commit passes `--no-verify` or `-n`, which skips every hook
 - the commit is wrapped in `bash -c`, `sh -c`, `zsh -c` or `eval`; the wrapped string is read as a command line
 - the command overrides `core.hooksPath`: `git -c`, `--config-env`, a `GIT_CONFIG_*` variable, or an earlier `git config` in the same line
+- an alias chain is deeper than 200 expansions, too deep to follow to its end
 
 A repo with no gates of its own commits normally, with any flags, since there is nothing to
 skip; the session-start check names that gap.
@@ -156,7 +157,8 @@ def _segments_and_heredocs(command: str, here: Path, aliases_in: dict | None, de
         return None, []
     found = []
     if depth > 200:
-        return None, found  # far past any real alias chain; loops end below by name
+        # far past any real alias chain; a None args entry is refused
+        return None, [(here, [], [], None)]
     if depth < 2:
         for body in policy._shell_heredoc_bodies(command, True):  # `bash <<EOF` runs its body
             found += _commits(body, here, aliases_in, depth + 1, seen, verbs)
@@ -164,9 +166,11 @@ def _segments_and_heredocs(command: str, here: Path, aliases_in: dict | None, de
 
 
 def _commits(command: str, cwd: Path, aliases_in: dict | None = None, depth: int = 0,
-             seen: frozenset = frozenset(), verbs: tuple = ("commit",)) -> list[tuple[Path, list[str], list[str], list[str]]]:
+             seen: frozenset = frozenset(), verbs: tuple = ("commit",)
+             ) -> list[tuple[Path, list[str], list[str], list[str] | None]]:
     """Each `git ... commit ...` (or any verb in `verbs`) in the command: (directory it runs in, config keys it sets,
-    environment assignments before it, commit args). Anything unparseable yields nothing."""
+    environment assignments before it, commit args). Anything unparseable yields nothing.
+    Args None means an alias chain too deep to follow, which the caller refuses."""
     here = cwd
     exported: list[str] = []  # `export NAME=value` reaches every later command in the line
     hooks_path_changed = False  # an earlier `git config core.hooksPath ...` reaches every later commit
@@ -272,6 +276,10 @@ def reason(command: str, cwd: Path) -> str:
         root = repo_gates.repo_root(where)
         if not (root and repo_gates.has_gates(root)):
             continue
+        if args is None:
+            return ("Refused: an alias chain is too deep to check whether it skips the repo's "
+                    "commit gates. Shorten the chain and commit again. "
+                    "See docs/GATES.md, Commit guard limits.")
         if _skips_hooks(args):
             return "This commit passes --no-verify, which skips the repo's commit gates. Commit without it and fix what the gates report. See docs/GATES.md, Commit guard limits."
         if _overrides_hooks_path(keys, env):
