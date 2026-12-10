@@ -165,7 +165,7 @@ class TestFit(unittest.TestCase):
                              area := intake.files_area("Files area: `Operations Vault/01 - Skills/scripts/validate.sh`, README.md\n"))
             self.assertTrue(intake.in_area("Operations Vault/01 - Skills/scripts/validate.sh", area))
             self.assertFalse(intake.in_area("Operations Vault/other.sh", area))
-        with self.subTest("a line without backticks reads as before"):
+        with self.subTest("a line without backticks reads as a plain list"):
             self.assertEqual(["a.py", "b/c.py", "d.md"], intake.files_area("Files area: a.py, b/c.py; d.md\n"))
 
     def test_every_test_file_is_inside_the_area_and_an_unlisted_code_file_is_not(self):
@@ -926,7 +926,7 @@ class TestOwnRepoOnly(unittest.TestCase):
         self.nothing_sent("push access to o/r could not be read: HTTP 502", may=failed)
         self.assertEqual([["repos/o/r"]], self.calls)
 
-    def test_the_users_own_repo_files_as_before_after_one_read_of_its_access(self):
+    def test_the_users_own_repo_files_after_one_read_of_its_access(self):
         self.origin("ssh://github.com/O/R.git")
         filed, err, sent = self.bugs()
         self.assertEqual((1, "", 1), (filed, err, len(sent)))

@@ -111,9 +111,12 @@ class HealthTally(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             tally.ok("one")
             tally.warn("no policy")
-        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above); nothing failed", tally.summary())
+        expected_one = "HEALTHY — 1 check passed, 1 warning (see WARN above); nothing failed"
+        self.assertEqual(expected_one, tally.summary())
         tally.add(0, 0, 2)
-        self.assertEqual("HEALTHY — 1 checks passed, 1 warning (see WARN above), 2 skipped for missing context; nothing failed", tally.summary())
+        expected_two = ("HEALTHY — 1 check passed, 1 warning (see WARN above), "
+                        "2 skipped for missing context; nothing failed")
+        self.assertEqual(expected_two, tally.summary())
         tally.add(0, 1, 0)
         self.assertTrue(tally.summary().startswith("UNHEALTHY — 1 failed, 1 passed, 1 warning"))
         tally.add(0, 0, 0, 1)  # a check's warned count is a warning, not a skip

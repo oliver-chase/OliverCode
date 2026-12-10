@@ -72,9 +72,11 @@ class _HealthTally:
             notes.append(f"{self.skipped} skipped for missing context")
         if self.failed:
             return f"UNHEALTHY — {self.failed} failed, {self.passed} passed" + "".join(f", {note}" for note in notes)
+        check_word = "check" if self.passed == 1 else "checks"
         if notes:
-            return f"HEALTHY — {self.passed} checks passed, {', '.join(notes)}; nothing failed"
-        return f"HEALTHY — {self.passed} checks passed"
+            joined = ", ".join(notes)
+            return f"HEALTHY — {self.passed} {check_word} passed, {joined}; nothing failed"
+        return f"HEALTHY — {self.passed} {check_word} passed"
 
 
 def command_health(daily_run: bool = False) -> int:
