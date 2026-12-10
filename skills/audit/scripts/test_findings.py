@@ -41,6 +41,69 @@ def confirm(led, fid, priority="P1"):
     findings.verdict(led, "lead", fid, "fresh-reader", "confirmed", priority)
 
 
+def batch_link_run(links, base):
+    def run(args, cwd=None, input=None):
+        if "batch_project.py" in " ".join(args):
+            return subprocess.CompletedProcess(args, 1, "", "board refused")
+        if any("sub_issues" in a for a in args):
+            links.append(args)
+            code = 1 if len(links) == 2 else 0
+            return subprocess.CompletedProcess(args, code, "", "link refused")
+        return base(args, cwd, input)
+    return run
+
+
+def story_check_run(checks, posted, guards, open_stories, base):
+    def run(args, cwd=None, input=None):
+        if "repo_name_guard.py" in " ".join(args):
+            guards.append(args)
+        if "check_story_format.py" in " ".join(args):
+            text = Path(args[2]).read_text(encoding="utf-8")
+            fmt = check_story_format.check_body(text, line_numbers=True, files=True,
+                                                 fit=True, title=args[4], new=True)
+            problems = fmt + check_story_format.overlap_problems(text, open_stories)
+            checks.append(problems)
+            out = "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems)
+            code = 1 if problems else 0
+            return subprocess.CompletedProcess(args, code, out, "")
+        for a in args:
+            if a.startswith("body=@"):
+                posted.append(Path(a[len("body=@"):]).read_text(encoding="utf-8"))
+        return base(args, cwd, input)
+    return run
+
+
+def epic_run(epics, comments, links, stories_text, base):
+    def run(args, cwd=None, input=None):
+        if args == ["gh", "api", "repos/acme/widgets/issues/1"]:
+            data = {"title": "Audit", "body": "Goal: fix it",
+                    "sub_issues_summary": {"total": 100}}
+            return subprocess.CompletedProcess(args, 0, json.dumps(data), "")
+        if "title=Audit (part 2)" in args:
+            epics.append(args)
+            return subprocess.CompletedProcess(args, 0, "500\n", "")
+        if any(a.endswith("/issues/1/comments") for a in args):
+            comments.append(args)
+        if any("sub_issues" in a for a in args):
+            links.append(args)
+        for a in args:
+            if a.startswith("body=@"):
+                path = Path(a[len("body=@"):])
+                stories_text.append(path.read_text(encoding="utf-8"))
+        return base(args, cwd, input)
+    return run
+
+
+def scripts_print_run(base):
+    def run(args, cwd=None, input=None):
+        if "sweep.py" in " ".join(args):
+            return subprocess.CompletedProcess(args, 0, "orphan  a.py:1  unused\n", "")
+        if "cut_measure.py" in " ".join(args):
+            return subprocess.CompletedProcess(args, 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", "")
+        return base(args, cwd, input)
+    return run
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -342,18 +405,8 @@ class Pipeline(Base):
 
     def test_a_batch_failure_after_an_error_keeps_the_first_error(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
-        base = fake_run([])
         links = []
-
-        def run(args, cwd=None, input=None):  # the first story files and links; the second fails to link, then the batch fails
-            if "batch_project.py" in " ".join(args):
-                return subprocess.CompletedProcess(args, 1, "", "board refused")
-            if any("sub_issues" in a for a in args):
-                links.append(args)
-                return subprocess.CompletedProcess(args, 1 if len(links) == 2 else 0, "", "link refused")
-            return base(args, cwd, input)
-
-        with mock.patch.object(findings, "run", run):
+        with mock.patch.object(findings, "run", batch_link_run(links, fake_run([]))):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 1)
         self.assertIn("not linked to #1", out)
@@ -365,25 +418,11 @@ class Pipeline(Base):
         self.judged("skills/a.md:1", "scripts/new.py:2")
         open_stories = {77: {"title": "Edit a.md", "body": "Files area: skills/a.md\n"}}
         checks, posted, guards = [], [], []
-        base = fake_run([])
-
-        def run(args, cwd=None, input=None):  # the board: the real format and overlap checks on the body, and gh's open stories
-            if "repo_name_guard.py" in " ".join(args):
-                guards.append(args)
-            if "check_story_format.py" in " ".join(args):
-                text = Path(args[2]).read_text(encoding="utf-8")
-                problems = (check_story_format.check_body(text, line_numbers=True, files=True, fit=True, title=args[4], new=True)
-                            + check_story_format.overlap_problems(text, open_stories))
-                checks.append(problems)
-                out = "".join(f"MISSING {part}. Fix: {fix}\n" for part, fix in problems)
-                return subprocess.CompletedProcess(args, 1 if problems else 0, out, "")
-            posted.extend(Path(a[len("body=@"):]).read_text(encoding="utf-8") for a in args if a.startswith("body=@"))
-            return base(args, cwd, input)
-
-        with mock.patch.object(findings, "run", run):
+        run_fn = story_check_run(checks, posted, guards, open_stories, fake_run([]))
+        with mock.patch.object(findings, "run", run_fn):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 0, out)
-        self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))  # the first check named the overlap
+        self.assertTrue(any("Open story #77" in part for c in checks for part, _ in c))
         self.assertEqual([g[-2:] for g in guards], [["--repo", "acme/widgets"]] * 2)
         skill = next(b for b in posted if "Files area: skills/a.md" in b)
         self.assertIn("Blocked by: none.", skill)
@@ -395,25 +434,9 @@ class Pipeline(Base):
 
     def test_a_full_epic_continues_under_one_part_2_epic_filed_once(self):
         self.judged("skills/a.md:1", "scripts/b.py:2")
-        base = fake_run([])
         epics, comments, links, stories_text = [], [], [], []
-
-        def run(args, cwd=None, input=None):  # the parent 1 holds 100 sub-issues; its part 2 is #500
-            if args == ["gh", "api", "repos/acme/widgets/issues/1"]:
-                return subprocess.CompletedProcess(args, 0, json.dumps({"title": "Audit", "body": "Goal: fix it",
-                                                                        "sub_issues_summary": {"total": 100}}), "")
-            if "title=Audit (part 2)" in args:
-                epics.append(args)
-                return subprocess.CompletedProcess(args, 0, "500\n", "")
-            if any(a.endswith("/issues/1/comments") for a in args):
-                comments.append(args)
-            if any("sub_issues" in a for a in args):
-                links.append(args)
-            if any(a.startswith("body=@") for a in args):
-                stories_text.append(Path(next(a for a in args if a.startswith("body=@"))[len("body=@"):]).read_text(encoding="utf-8"))
-            return base(args, cwd, input)
-
-        with mock.patch.object(findings, "run", run):
+        run_fn = epic_run(epics, comments, links, stories_text, fake_run([]))
+        with mock.patch.object(findings, "run", run_fn):
             code, out = self.run_cli("stories", "--epic", "1", "--session", "lead")
         self.assertEqual(code, 0, out)
         self.assertEqual(len(epics), 1)
@@ -442,29 +465,26 @@ class Pipeline(Base):
         self.assertIn("goal", out)
         self.assertIn("accuracy", out)
         prose_file.write_text(json.dumps(prose))
-        issues = [{"number": 900, "state": "OPEN", "stateReason": None}, {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
+        issues = [{"number": 900, "state": "OPEN", "stateReason": None},
+                  {"number": 901, "state": "CLOSED", "stateReason": "COMPLETED"}]
         calls = []
         with mock.patch.object(findings, "run", fake_run(calls, issues)):
-            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+            code, out = self.run_cli("report", "--full", "--session", "lead",
+                                     "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
         listing = next(c for c in calls if c[:2] == ["gh", "issue"])
         self.assertGreaterEqual(int(listing[listing.index("--limit") + 1]), 600)
-        self.assertEqual([sum(s in " ".join(c) for c in calls) for s in ("sweep.py", "cut_measure.py")], [1, 1])  # each script runs once
+        script_counts = [sum(s in " ".join(c) for c in calls)
+                         for s in ("sweep.py", "cut_measure.py")]
+        self.assertEqual(script_counts, [1, 1])
         self.assertIn("| a \\| b c |", out)
         self.assertEqual(check_report.check(out), [])
-        self.assertFalse(Path(self.path).exists())  # the printed report took the ledger with it
+        self.assertFalse(Path(self.path).exists())
         findings.save(self.path, self.led)
-        base = fake_run([], issues)
-
-        def scripts_print(args, cwd=None, input=None):  # a sweep row and a flagged test row give their lenses no clean row, so the check refuses
-            if "sweep.py" in " ".join(args):
-                return subprocess.CompletedProcess(args, 0, "orphan  a.py:1  unused\n", "")
-            if "cut_measure.py" in " ".join(args):
-                return subprocess.CompletedProcess(args, 0, "test\tt.py\t9\t1\t2\t0\t0\t3\n", "")
-            return base(args, cwd, input)
-
-        with mock.patch.object(findings, "run", scripts_print):
-            code, out = self.run_cli("report", "--full", "--session", "lead", "--prose", str(prose_file))
+        run_fn = scripts_print_run(fake_run([], issues))
+        with mock.patch.object(findings, "run", run_fn):
+            code, out = self.run_cli("report", "--full", "--session", "lead",
+                                     "--prose", str(prose_file))
         self.assertEqual(code, 0, out)
         self.assertTrue(any("findings never mention the lens: leftovers" in p for p in check_report.check(out)))
         self.assertTrue(any("findings never mention the lens: test necessity" in p for p in check_report.check(out)))
