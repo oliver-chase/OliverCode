@@ -25,7 +25,9 @@ git ignores and tests, fixtures, node_modules, .venv, __pycache__ and dot folder
     setup            an example config, dependency file, plist or job-loading script, and no setup step
     cache-folder     a `cache` or `.cache` folder that holds a file, ignored files included
     outside-read     a path that leaves the skill folder, or another skill's scripts or .env.local
-    org-name         an organization name in a skill when the owner's settings list it
+    org-name         a company name its org or brand config holds (company_name, company.name,
+                     company.aliases) or the owner's settings list; --staged flags only added lines
+    note             no company name is known, so the org-name check had nothing to look for
 `metadata:` with `portable: "false"` in a SKILL.md's frontmatter opts that skill out of the skill rows. An `Accepted: <kind>
 <file> - <reason>` row in docs/AUDIT-ACCEPTED.md of the repo that holds the skill, the file path from that repo's root,
 drops a skill row.
@@ -44,6 +46,7 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from org_names import NO_NAMES, ORG_FILE, added_lines, company_names
 from _fleet import (ACCEPTED, ACCEPTED_FILE, accepted, git, is_test, load_local, quoted, read,
                      scan_root, tracked)
 
@@ -250,7 +253,8 @@ def _check_text_file(rel, text, skill, skill_md, skill_root, inside_oc, org_name
                     not SAFE_EMAIL.search(address) and not IMAGE_NAME.search(address)):
                 msg = "personal address; use an example.com one, or ask in chat"
                 out["email", rel, n, msg] = None
-        if not is_test(rel) and not EXAMPLE_CONFIG.search(rel) and org_names:
+        if (not is_test(rel) and not EXAMPLE_CONFIG.search(rel) and
+                not ORG_FILE.search(Path(rel).name) and org_names):
             for name in org_names:
                 if name in line:
                     msg = f"organization name `{name}`; ask in chat for it"
@@ -284,10 +288,12 @@ def skill_findings(skill, memo=None, home=None):
     skill_md = texts.get("SKILL.md") or ""
     inside_oc = Path(home or skill).resolve().is_relative_to(OC_SKILLS.resolve())
     skill_root = os.path.normpath(skill.resolve())
-    org_names = load_local().get("organizationNames", [])
+    org_names = company_names(texts) | set(load_local().get("organizationNames", []))
     out = {}
     for rel, text in texts.items():
         out.update(_check_text_file(rel, text, skill, skill_md, skill_root, inside_oc, org_names))
+    if not org_names:
+        out["note", "SKILL.md", None, NO_NAMES] = None
     fix = setup_finding(texts)
     if fix:
         out["setup", "SKILL.md", 1, fix] = None
@@ -327,8 +333,9 @@ def skill_scan(target):
 
 
 def staged_scan(repo, paths):
-    """(rows, opted-out skills) for each skill of the repo that holds one of `paths`, read from the index."""
+    """(rows, opted-out skills) per skill holding one of `paths`, in the index."""
     held = set(git(repo, "ls-files", "-z").split("\0")) - {""}
+    added = added_lines(repo)
     # The folder of the nearest SKILL.md above a path, "." for the repo's root, or None.
     skill_of = lambda path: next((p for p in PurePosixPath(path).parents if (p / "SKILL.md").as_posix() in held), None)
     skills = {skill_of(p) for p in paths if p} - {None}
@@ -358,7 +365,7 @@ def staged_scan(repo, paths):
                     link.unlink()
             for kind, rel, line, fix in skill_findings(copy / folder, home=repo / folder):
                 where = (folder / rel).as_posix()
-                if (kind, where) not in kept:
+                if (kind, where) not in kept and (kind != "org-name" or line in added[where]):
                     rows.append((kind, f"{where}:{line}" if line else where, fix))
     return rows, opted
 
@@ -384,8 +391,9 @@ def main(argv):
         print(f"opted-out: {quoted(path)}")
     if not skills_only:
         print("signals: " + (", ".join(f"{k} x{v}" for k, v in sorted(signals.items())) or "none"))
-    print(f"portability: {len(rows)} blocker(s)")
-    return 1 if rows else 0
+    blockers = [r for r in rows if r[0] != "note"]
+    print(f"portability: {len(blockers)} blocker(s)")
+    return 1 if blockers else 0
 
 
 if __name__ == "__main__":

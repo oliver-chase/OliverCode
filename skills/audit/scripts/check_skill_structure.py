@@ -248,6 +248,8 @@ def baseline_findings(skill_dir):
             for m in SAMPLE_NAME_RE.findall(line):
                 out.append(("baseline-sample-name", f"{where} sample name `{m}`"))
     for kind, rel, n, fix in portability.skill_findings(skill_dir):
+        if kind == "note":   # a notice, never a finding
+            continue
         out.append((SKILL_RULE_NAMES.get(kind, f"baseline-{kind}"), f"{rel}:{n} {fix}" if n else f"{rel} {fix}"))
     skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
     ships_scripts = any(p.suffix in (".py", ".sh", ".js") and p.relative_to(skill_dir).parts[0] == "scripts" for p in files)

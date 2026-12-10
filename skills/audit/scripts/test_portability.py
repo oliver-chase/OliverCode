@@ -177,7 +177,7 @@ def skill(files, body=""):
 
 
 def found(root):
-    return {(kind, where) for kind, where, _ in portability.skill_scan(root)[0]}
+    return {(kind, where) for kind, where, _ in portability.skill_scan(root)[0] if kind != "note"}
 
 
 def run_main(*argv):
@@ -247,6 +247,19 @@ class SkillRulesTest(unittest.TestCase):
         root = skill({"a.md": "Works with Acme Corp API.\n"})
         with mock.patch("portability.load_local", return_value={}):
             self.assertEqual(set(), found(root))
+            code, out = run_main("--skills", root)
+        self.assertRegex(out, r"note +SKILL.md  org-name check had no names to look for")
+        self.assertEqual(0, code, out)
+
+    def test_org_name_read_from_the_skills_own_org_config_and_the_config_is_not_flagged(self):
+        cases = (('{"company_name": "Acme Corp"}', "Works with Acme Corp.\n"),
+                 ('{"company": {"name": "Acme Corp"}}', "Works with Acme Corp.\n"),
+                 ('{"company": {"name": "Acme Corp", "aliases": ["ACME"]}}', "Works with ACME.\n"))
+        for config, text in cases:
+            with self.subTest(config):
+                root = skill({"org.json": config, "a.md": text})
+                with mock.patch("portability.load_local", return_value={}):
+                    self.assertEqual({("org-name", "a.md:1")}, found(root))
 
     def test_org_name_not_reported_in_test_file(self):
         root = skill({"tests/t.md": "Acme Corp test\n"})
@@ -282,7 +295,9 @@ class SkillRulesTest(unittest.TestCase):
                 with self.subTest(name, text=text):
                     self.assertEqual(set(), found(skill({name: body, **files}, text)))
         self.assertEqual({("setup", "SKILL.md:1")}, found(skill({"requirements.txt": "x\n", "modes/setup.md": "\n"})))
-        rows = portability.skill_scan(skill({"requirements.txt": "x\n", ".env.example": "A=\n"}, "Reads requirements.txt.\n"))[0]
+        files = {"requirements.txt": "x\n", ".env.example": "A=\n"}
+        found_rows = portability.skill_scan(skill(files, "Reads requirements.txt.\n"))[0]
+        rows = [r for r in found_rows if r[0] != "note"]
         self.assertEqual(1, len(rows))
         self.assertIn(".env.example, requirements.txt", rows[0][2])
         plain = {"package.json": '{"name": "x"}', "report.md.template": "x\n", "a.sh": "crontab -l\n", "config.json": "{}\n"}
@@ -298,7 +313,9 @@ class SkillRulesTest(unittest.TestCase):
         for rel in ("s/.env.local", "s/.env", "s/run.log", "s/out/a.md", "built/SKILL.md", "built/a.md"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(MAC_HOME + "\n")
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), run_main("--skills", root))
+        code, out = run_main("--skills", root)
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
         (root / "s" / "out" / "cache").mkdir()
         (root / "s" / "out" / "cache" / "a").write_text("x")
         self.assertEqual({("cache-folder", "s/out/cache")}, found(root))
@@ -334,7 +351,8 @@ class SkillRulesTest(unittest.TestCase):
 
     def test_the_shipped_skills_have_no_finding(self):
         code, out = run_main("--skills", Path(__file__).resolve().parents[2])
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), (code, out))
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
 
 
 OPT_OUT = 'metadata:\n  portable: "false"\n'
@@ -373,7 +391,22 @@ class StagedTest(unittest.TestCase):
         self.assertIn("portability: 1 blocker(s)", out)
         change(root, {"a/deep/er/notes.md": "clean\n"})
         (root / "a/deep/er/notes.md").write_text(FINDING)
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+        code, out = staged(root)
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
+
+    def test_an_org_name_refuses_the_commit_only_on_a_line_it_adds(self):
+        files = {"s/SKILL.md": HEAD, "s/org.json": '{"company_name": "Acme Corp"}\n',
+                 "s/a.md": "Works with Acme Corp.\n"}
+        root = repo(files)
+        with mock.patch("portability.load_local", return_value={}):
+            change(root, {"s/a.md": "Works with Acme Corp.\nA new line.\n"})
+            self.assertEqual(0, staged(root)[0])
+            change(root, {"s/b.md": "Acme Corp again\n"})
+            code, out = staged(root)
+        self.assertEqual(1, code, out)
+        self.assertRegex(out, r"org-name +s/b.md:1 ")
+        self.assertNotIn("s/a.md", out)
 
     def test_a_root_skill_and_a_nested_skill_are_each_scanned_alone(self):
         root = repo({"SKILL.md": HEAD, "in/SKILL.md": HEAD + FINDING})
@@ -385,7 +418,9 @@ class StagedTest(unittest.TestCase):
     def test_the_folders_the_scan_skips_are_skipped(self):
         root = repo({"README.md": "x\n"})
         change(root, {f"{top}/s/SKILL.md": HEAD + FINDING for top in ("tests", "fixtures", ".claude", "node_modules")})
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+        code, out = staged(root)
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
 
     def test_a_cache_folder_and_a_missing_setup_step_are_found_in_the_index(self):
         root = repo({"s/SKILL.md": HEAD})
@@ -442,7 +477,9 @@ class StagedTest(unittest.TestCase):
         self.assertEqual(1, staged(root)[0])
         held = repo({"s/SKILL.md": HEAD, **row})
         change(held, {"s/a.md": FINDING})
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(held))
+        code, out = staged(held)
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
 
     def test_a_byte_that_is_not_utf8_neither_stops_the_scan_nor_drops_a_row(self):
         bad = b"\x93quoted\x94\n"
@@ -451,7 +488,9 @@ class StagedTest(unittest.TestCase):
                       "s/SKILL.md": HEAD.encode() + bad, "o/SKILL.md": OPTED.encode() + bad})
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "bad"], check=True, capture_output=True, env=ENV)
         change(root, {"s/a.md": FINDING, "o/a.md": FINDING})
-        self.assertEqual((0, "opted-out: o/SKILL.md\nportability: 0 blocker(s)\n"), staged(root))
+        code, out = staged(root)
+        self.assertEqual(0, code, out)
+        self.assertIn("opted-out: o/SKILL.md\n", out)
         change(root, {"s/b.md": FINDING})
         self.assertRegex(staged(root)[1], r"home-path +s/b.md:1 ")
 
@@ -465,7 +504,9 @@ class StagedTest(unittest.TestCase):
         change_paths = [f"s/{name}" for name in links]
         subprocess.run(["git", "-C", str(root), "add", "--", *change_paths], check=True, capture_output=True, env=ENV)
         (root / "s/own.md").write_text(FINDING)
-        self.assertEqual((0, "portability: 0 blocker(s)\n"), staged(root))
+        code, out = staged(root)
+        self.assertEqual(0, code, out)
+        self.assertIn("portability: 0 blocker(s)", out)
 
     def test_olivercodes_own_skills_may_read_each_other(self):
         root = repo({"skills/s/SKILL.md": HEAD})
