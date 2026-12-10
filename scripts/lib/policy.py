@@ -48,7 +48,8 @@ DEFAULT = {
         "allow": [],
         # A downloaded script piped into a shell, and a command that points git's hooks anywhere but .githooks.
         "deny": [
-            r"(curl|wget)\s+.*\|\s*(ba|z)?sh",
+            r"(curl|wget)\b.*\|\s*(\S*/)?((sudo|env)\s+)*(ba|z|da|k)?sh\b",
+            r"(ba|z)?sh\s+<\s*\(\s*(curl|wget)",  # the view spaces out <(
             r"git\s+-c\s+core\.hooksPath=(?!(\./)?\.githooks\b)",
             r"git\s+config\s+(\S+\s+)*--unset(-all)?\s+core\.hooksPath",
             r"git\s+config\s+(\S+\s+)*core\.hooksPath\s+(?!(\./)?\.githooks\b)[^\s;&|]",

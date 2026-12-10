@@ -163,7 +163,7 @@ The rule is a pattern check with these limits:
 | Key | What it does | Default |
 |-----|--------------|---------|
 | `commands.allow` | When not empty, a Bash command whose name is not listed is denied | `[]` |
-| `commands.deny` | Regexes. A command that matches one is denied | A download piped into `sh`, and a command that points `core.hooksPath` anywhere but `.githooks` |
+| `commands.deny` | Regexes. A command that matches one is denied | A download piped into a shell (`sh`, `bash`, `dash`, through `sudo`, `env` or a path) or run as `bash <(curl ...)`, and a command that points `core.hooksPath` anywhere but `.githooks` |
 | `installs.deny` | Entries `{"manager", "package", "reason"}`, where manager is `pip`, `brew`, `npm` or `*` and package is a glob. A matching install is denied | `[]` |
 | `paths.allow` | Globs. An edit outside them is denied | `["**"]` |
 | `paths.deny` | Globs. An edit or a Bash write to one is denied | `.git/**`, `.env`, `.env.*`, `.secrets/**`, `.githooks/**`, `.olivercode/**` |
