@@ -49,7 +49,7 @@ def _check_vault_skill_links(skills_root: Path | None, oc_skills: Path | None = 
         print(f"  [WARN] skills folder {skills_root} was not found, so none was checked.")
         return 0, 0, 0, 1
     if not target_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ is not present, so no link was checked.")
+        print("  [WARN] ~/.claude/skills/ not present, so no link was checked.")
         return 0, 0, 0, 1
 
     non_skill_dirs = {"docs"}
@@ -126,7 +126,7 @@ def _check_voice_copies(oc_root: Path, skills_dir: Path) -> tuple[int, ...]:
               "CLAUDE.md imports it through ~/.claude/VOICE.md.")
         return 0, 1, 0
     if not skills_dir.is_dir():
-        print("  [INFO] ~/.claude/skills/ is not present, so no copy was checked.")
+        print("  [INFO] ~/.claude/skills/ not present, so no copy was checked.")
         return 0, 0, 0
     suites = set()
     all_roots = set()
@@ -178,7 +178,7 @@ def _check_placement_drift(oc_root: Path) -> tuple[int, ...]:
     # GTM and vendor content -- only the symlinked half is checkable from here.
     claude_skills_dir = _claude_dir() / "skills"
     if not claude_skills_dir.is_dir():
-        print("  [WARN] ~/.claude/skills/ is not present, so no link was checked.")
+        print("  [WARN] ~/.claude/skills/ not present, so no link was checked.")
         warned += 1
     else:
         skills_dir = oc_root / "skills"
