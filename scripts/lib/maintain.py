@@ -23,7 +23,7 @@ from pathlib import Path
 from lib.cli import MIN_PYTHON, python_version
 from lib import gh_budget
 from lib import agent_loop, failure_log, health_machine, hygiene, intake, launchd, placement
-from lib import repo_gates, repo_repair, repo_state, run_lock
+from lib import process_table, repo_gates, repo_repair, repo_state, run_lock
 from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
@@ -522,9 +522,7 @@ def check_tidy(cfg: placement.Config, fix: bool, ps_text: str | None = None, tas
     if busy:
         found.append(Problem(IN_USE_STEP, f"{len(busy)} worktree(s) stay while in use:\n    " + "\n    ".join(busy)))
     if ps_text is None:
-        fields = health_machine.CLAUDE_PS_FIELDS
-        ps_text = subprocess.run(["ps", "-axo", fields], capture_output=True,
-                                  text=True, timeout=20).stdout
+        ps_text = process_table.listing("-axo", health_machine.CLAUDE_PS_FIELDS)
     stray = _stray_processes(ps_text, os.getpid())
     if stray:
         found.append(Problem("tidy", f"{len(stray)} long-running process(es), none stopped:\n    " + "\n    ".join(stray)))

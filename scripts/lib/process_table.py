@@ -62,6 +62,16 @@ def _ps(*args: str) -> str:
     ).stdout
 
 
+def listing(*args: str) -> str:
+    """What `ps` prints for ARGS even when it exits nonzero, or "" where it cannot run."""
+    try:
+        return _ps(*args)
+    except subprocess.CalledProcessError as failed:
+        return failed.stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def table() -> dict[int, tuple[int, int, str]]:
     """pid -> (parent, process group, program) for each live process."""
     ps_out = _ps("-A", "-ww", "-o", "pid=,ppid=,pgid=,state=,comm=")

@@ -15,7 +15,7 @@ from unittest import mock
 from _support import REPO_ROOT, temp_dir
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from lib import agent_loop, cmd_drain, cmd_land, model, run_scope  # noqa: E402
+from lib import agent_loop, cmd_drain, cmd_land, model, process_table, run_scope  # noqa: E402
 from _drain_case import FakeIo, issue  # noqa: E402
 
 # a test that makes temp files and deletes none, then notes where its three variables pointed
@@ -63,8 +63,14 @@ with mock.patch.object(cmd_drain, "resolve_repo", return_value=Path.cwd()), mock
 
 
 def alive(pid: int) -> bool:
-    state = subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return bool(state) and not state.startswith("Z")
+    state = process_table.listing("-o", "state=", "-p", str(pid)).strip()
+    if state:
+        return not state.startswith("Z")
+    try:  # a refused `ps` lists nothing, so the process itself answers
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 class Base(unittest.TestCase):

@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep  # bound here, so a test that fakes the landing's clock does not feed this one
 
-from lib import run_lock
+from lib import process_table, run_lock
 from lib.cli import MIN_PYTHON, python_version
 
 BASE = "/tmp"  # short, so a socket under the run folder stays within the system's path limit, and a run inside a run grows no longer
@@ -41,10 +41,7 @@ _stopped = False  # True once stop_all ran
 
 
 def _table(*args: str) -> list[str]:
-    try:
-        return subprocess.run(["ps", "-A", *args], capture_output=True, text=True, errors="replace").stdout.splitlines()
-    except OSError:
-        return []
+    return process_table.listing("-A", *args).splitlines()
 
 
 def _marked(folder: str) -> set[int]:

@@ -20,6 +20,14 @@ from _support import REPO_ROOT, git, quiet, refusing_git, scratch_repo, ship_ear
 from lib import cmd_fleet, cmd_health, cmd_install, cmd_owner, failure_log, health_checks, health_machine, health_standards, hygiene, intake, local_config, maintain, maintain_state, open_issues, outsiders, placement, repo_repair, repo_state, run_scope, smoke_runner
 
 
+def setUpModule():
+    """No test here reads the live process table: a sandbox that blocks `ps` fails none of them."""
+    from lib import process_table
+    patch = mock.patch.object(process_table, "_ps", lambda *args: "")
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 def committed_repo(path):
     """A scratch repo at PATH whose one commit holds a.txt."""
     repo = scratch_repo(path)

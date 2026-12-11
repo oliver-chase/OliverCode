@@ -705,13 +705,12 @@ class TestSyncHooksAdopted(FleetCase):
         self.assertEqual(["sync-hooks"], [last for last, env in seen if env.get(cmd_fleet.FROM_UPDATE_ENV)])
 
     def test_an_update_from_an_older_release_is_known_by_its_command_line(self):
-        parent = self.tmp / "olivercode"
-        child = (f"import sys; sys.path.insert(0, {str(REPO_ROOT / 'scripts')!r}); "
-                 "from lib import cmd_fleet; print(cmd_fleet._run_by_update())")
-        parent.write_text(f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}], check=True)\n")
-        for args, expected in ((["update"], "True"), (["update", "--story", "acme/widgets#7"], "True"), (["sync-hooks"], "False")):
-            ran = subprocess.run([sys.executable, str(parent), *args], capture_output=True, text=True, check=True)
-            self.assertEqual(expected, ran.stdout.strip(), args)
+        for command, expected in (("python3 /x/olivercode update", True), ("python3 /x/olivercode update --story acme/widgets#7", True),
+                                  ("python3 /x/olivercode sync-hooks", False)):
+            with self.subTest(command=command), mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(cmd_fleet.process_table, "_ps", return_value=command + "\n"):
+                os.environ.pop(cmd_fleet.FROM_UPDATE_ENV, None)
+                self.assertEqual(expected, cmd_fleet._run_by_update())
 
     def test_a_synced_repo_refuses_a_planted_key_and_takes_an_ordinary_change(self):
         repo = self.repo("sandbox")

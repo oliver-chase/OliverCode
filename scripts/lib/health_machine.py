@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib import launchd
+from lib import launchd, process_table
 from lib.health_report import NOTHING, Tally, fail, info, ok, section, warn
 from lib.health_standards import install_linked
 from lib.local_config import OC_ROOT
@@ -121,7 +121,7 @@ def _memory(kb: int) -> str:
 
 
 def _ps_text() -> str:
-    return subprocess.run(["ps", "-axo", CLAUDE_PS_FIELDS], capture_output=True, text=True, timeout=20, check=True).stdout
+    return process_table._ps("-axo", CLAUDE_PS_FIELDS)
 
 
 # `top` prints a process's footprint, which counts the compressed and swapped pages that a resident size leaves out (#1637).
@@ -216,8 +216,7 @@ def pressure_text(level: int | None, swap: str) -> str:
 
 
 def _names_text() -> str:
-    return subprocess.run(["ps", "-axww", "-o", "pid=,rss=,comm="], capture_output=True, text=True, errors="replace",
-                          timeout=20, check=True).stdout
+    return process_table._ps("-axww", "-o", "pid=,rss=,comm=")
 
 
 def _program_name(comm: str) -> str:
@@ -242,7 +241,6 @@ def _work_in_progress() -> tuple[dict[int, str], set[int]] | None:
     the list cannot be read. A process is part of work when process_table's work
     rule matches it, when it runs under a match or when it started one. No land
     lock is tested."""
-    from lib import process_table
     try:
         rows, run = process_table.table(), process_table.commands()
     except (OSError, subprocess.SubprocessError, ValueError):

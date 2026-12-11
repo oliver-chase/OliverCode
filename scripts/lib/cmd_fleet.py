@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lib import backlog_setup as _backlog_setup
-from lib import gitfiles, placement, repo_gates
+from lib import gitfiles, placement, process_table, repo_gates
 from lib import repo_state as _repo_state
 from lib.cli import require_dir, take_flag, take_value
 from lib.cmd_repo import hand_changes, repo_visibility
@@ -270,11 +270,8 @@ def _run_by_update() -> bool:
     this code in, sets no variable, so the parent's command line is read too (#1599)."""
     if os.environ.get(FROM_UPDATE_ENV):
         return True
-    try:
-        parent = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(os.getppid())], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return False  # shortcut: an older update on a machine with no usable ps syncs like sync-hooks, drop the ps read once no release lacks the variable
-    return bool(UPDATE_COMMAND.search(parent.stdout.strip()))
+    # shortcut: an older update on a machine with no usable ps syncs like sync-hooks, drop the ps read once no release lacks the variable
+    return bool(UPDATE_COMMAND.search(process_table.listing("-ww", "-o", "command=", "-p", str(os.getppid())).strip()))
 
 
 def _repos_under_root(oc_root: Path) -> list[Path]:

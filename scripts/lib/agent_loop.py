@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from lib import cmd_owner, failure_log, gitfiles, model, repo_state, run_scope, smoke_runner, standard, usage_sessions, validated
+from lib import cmd_owner, failure_log, gitfiles, model, process_table, repo_state, run_scope, smoke_runner, standard, usage_sessions, validated
 from lib import health_checks
 from lib import local_config
 from lib.local_config import OC_ROOT, setting
@@ -292,9 +292,9 @@ def processes() -> list[tuple[str, float, bool]]:
     story number) in their command or environment, as a landing's validation does through PWD."""
     from lib import placement
     worktree = re.compile(rf"/_worktrees(?:\.noindex)?/{re.escape((placement.main_checkout(OC_ROOT) or OC_ROOT).name)}-\d+(?![^/\s])")
-    rows = [r.split(None, 3) for r in subprocess.run(["ps", "-Ao", "pid=,ppid=,pcpu=,comm="], capture_output=True, text=True).stdout.splitlines()]
-    rows = [r for r in rows if len(r) == 4]
-    shown = subprocess.run(["ps", "-E", "-ww", "-Ao", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+    listed = process_table.listing("-Ao", "pid=,ppid=,pcpu=,comm=").splitlines()
+    shown = process_table.listing("-E", "-ww", "-Ao", "pid=,command=").splitlines()
+    rows = [r for r in (line.split(None, 3) for line in listed) if len(r) == 4]
     marked = {line.split(None, 1)[0] for line in shown if worktree.search(line)}
     parent = {int(r[0]): int(r[1]) for r in rows}
     def ours(pid):

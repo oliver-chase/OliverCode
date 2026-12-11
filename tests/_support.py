@@ -63,6 +63,23 @@ for _tool in ("gh", "claude", "osascript"):
     _guard.chmod(0o755)
 os.environ["PATH"] = GUARD_DIR + os.pathsep + os.environ.get("PATH", "")
 
+# A sandbox that refuses `ps` fails no test: every reader of the process table goes through process_table._ps, and here a refused
+# `ps` reads as an empty table. A test that wants rows patches _ps itself, and where `ps` runs the real table is read.
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from lib import process_table  # noqa: E402
+
+_real_ps = process_table._ps
+
+
+def _ps_or_nothing(*args):
+    try:
+        return _real_ps(*args)
+    except PermissionError:
+        return ""
+
+
+process_table._ps = _ps_or_nothing
+
 # The built hooks are untracked (HOOK-OUTPUTS-1), and many tests copy or run them, so a fresh clone
 # builds them before any test reads one. The build rewrites only a hook that changed.
 subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "build-hooks.py")], check=True)
