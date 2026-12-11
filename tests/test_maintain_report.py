@@ -17,7 +17,9 @@ class TestReport(Base):
     def test_an_unfixable_problem_is_logged_and_the_exit_code_is_one(self):
         problems = [maintain.Problem("placement", "repo out of place: /x. move it")]
         self.assertEqual(quiet(maintain.report, problems, True)[0], 1)
-        self.assertEqual(failure_log.entries()[0][2], "maintain")
+        self.assertEqual(failure_log.entries(), [])  # a health note is no gate block
+        notes = failure_log.log_path().with_name("health-notes.log").read_text()
+        self.assertIn("\tmaintain\tplacement: repo out of place", notes)
         self.assertIn("NEEDS A DECISION", (self.home / "maintenance.log").read_text())
 
     def test_a_check_only_run_names_a_decision_and_asks_the_owner_nothing(self):  # #1840

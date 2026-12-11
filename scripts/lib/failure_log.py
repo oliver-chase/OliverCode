@@ -105,8 +105,9 @@ def stamp() -> str:
 
 
 def record(gate: str, reason: str, repo: str = "") -> None:
-    """Append one finding, the way the hooks do."""
-    path = log_path()
+    """Append one finding, the way the hooks do. A maintain row is a health note, kept beside the
+    failure log in health-notes.log, so that log holds gate blocks only."""
+    path = log_path().with_name("health-notes.log") if gate == "maintain" else log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     when = stamp()
     clean = " ".join(reason.split())[:200]
