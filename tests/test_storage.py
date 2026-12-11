@@ -442,6 +442,49 @@ class ToolCaches(Case):
         self.assertEqual(1, len(failure_log.entries()))
 
 
+class Retention(Case):
+    LOG = "line\n" * (storage.REPO_LOG_BYTES // 5 + 300)  # more than the cut keeps
+
+    def retain(self, fix):
+        return storage.prune(fix, self.tmp / "land", self.tmp / "trees", [self.repo])
+
+    def setUp(self):
+        super().setUp()
+        self.repo = scratch_repo(self.tmp / "shop", branch="main")
+        self.file(self.repo / ".gitignore", "*.log\n")
+        retention = {"retention": [{"path": "data/clips/work", "days": 7}]}
+        self.file(self.repo / "docs" / "backlog-config.json", json.dumps(retention))
+        self.work = self.repo / "data" / "clips" / "work"
+        self.file(self.work / "kept.mp4")  # tracked, so git owns it and it stays
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "x")
+
+    def test_declared_entries_and_ignored_logs_are_enforced_and_each_repo_gets_its_bytes(self):
+        clip = self.file(self.work / "clip.mp4", "x" * 1000)
+        fresh = self.file(self.work / "day" / "new.mp4")
+        log = self.file(self.repo / "server.log", self.LOG)
+        self.later(8)
+        # changed today, so its folder stays
+        os.utime(fresh, (time.time() + 8 * DAY, time.time() + 8 * DAY))
+        problem = self.retain(True)[-1]
+        self.assertEqual((storage.LEFT_STEP, True), (problem.step, problem.fixed))
+        self.assertFalse(clip.exists())
+        self.assertEqual((True, True), (fresh.exists(), (self.work / "kept.mp4").exists()))
+        self.assertTrue(log.read_text().endswith("line\n"))
+        self.assertLessEqual(log.stat().st_size, storage.REPO_LOG_BYTES)
+        self.assertEqual([], self.retain(True))
+
+    def test_check_only_names_each_repos_reclaimable_bytes_and_changes_nothing(self):
+        clip = self.file(self.work / "clip.mp4", "x" * 1000)
+        log = self.file(self.repo / "server.log", self.LOG)
+        size = log.stat().st_size
+        self.later(8)
+        problem = self.retain(False)[-1]
+        self.assertEqual((storage.STORAGE_STEP, False), (problem.step, problem.fixed))
+        self.assertTrue(problem.text.startswith("shop: "))
+        self.assertEqual((True, size), (clip.exists(), log.stat().st_size))
+
+
 class DailyRun(Case):
     def test_only_a_run_with_no_home_folder_prunes_clears_and_measures(self):
         limits = {"stateLogBytes": 0}
@@ -452,7 +495,7 @@ class DailyRun(Case):
             maintain_state.check_state(True, self.home, limits)
             self.assertEqual([0, 0, 0], [prune.call_count, clear.call_count, sizes.call_count])
             maintain_state.check_state(True, limits=limits)
-        prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees")
+        prune.assert_called_once_with(True, self.home / "land", self.tmp / "_worktrees", [])
         clear.assert_called_once_with(True)
         sizes.assert_called_once_with(self.tmp, True)
 

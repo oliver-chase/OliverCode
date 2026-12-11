@@ -36,6 +36,7 @@ LAND_LOG = re.compile(r"land(-.+-)?\d+\.log")
 BASE_NAME = re.compile(r"(.+)-base-[a-z0-9_]{8}")  # the name drain_io gives its base worktree: 8 characters as tempfile draws them
 CACHE_BYTES = 2 * 1024 ** 3  # a chosen tool cache over this is cleared
 DISK_FLOOR = 10 * 1024 ** 3  # free bytes on the worktrees' disk under which a drain starts no builder, and a chosen cache is cleared whatever its size (#2153)
+REPO_LOG_BYTES = 1024 ** 2  # a git-ignored log with no retention keeps its last 1 MB
 CLEAN_SECONDS = 900
 CLEANUPS = {"npm": ["npm", "cache", "clean", "--force"], "pip": ["python3", "-m", "pip", "cache", "purge"], "brew": ["brew", "cleanup"]}
 
@@ -205,16 +206,67 @@ def _remove_land_log(path: Path) -> None:
         pass
 
 
-def prune(fix: bool, land: Path, worktrees: Path) -> list[Problem]:
-    """The old land logs in `land` and the base worktrees left in `worktrees` that no process holds. With `fix` each is removed and counted, and
-    without it they are named with their size, on a line that counts as no failure."""
+def _listed(repo: Path, *args: str) -> list[str]:
+    """The NUL-separated paths git lists in `repo`. A failed listing raises OSError."""
+    ran = gitfiles.run(repo, *args, timeout=300)
+    if ran.returncode:
+        raise OSError(ran.stderr.strip() or "git ls-files failed")
+    return [t for t in ran.stdout.split("\0") if t]
+
+
+def prune(fix: bool, land: Path, worktrees: Path, repos: tuple | list = ()) -> list[Problem]:
+    """The old land logs in `land` and the base worktrees in `worktrees` that no process holds.
+    For each of `repos`, what its declared `retention` (REFERENCE.md) allows, with the bytes."""
     def size(paths: list[Path]) -> str:
         return f" ({readable(_size(paths))})"
 
+    step = LEFT_STEP if fix else STORAGE_STEP
     kinds = ((land, "old land log(s)", _old_land_log, _remove_land_log),
              (worktrees, "base worktree(s) left behind", _old_base_worktree, _remove_worktree))
-    return [problem for folder, what, ours, remove in kinds
-            for problem in sweep(fix, [folder], what, ours, remove, LEFT_STEP if fix else STORAGE_STEP, size)]
+    found = [problem for folder, what, ours, remove in kinds
+             for problem in sweep(fix, [folder], what, ours, remove, step, size)]
+    from lib.maintain_state import LOG_QUIET_SECONDS, cut_log  # lazy: it imports this module
+    for repo in repos:
+        repo, freed, folders = repo.resolve(), 0, []
+        try:
+            config = local_config.has_backlog_config(repo) and local_config.backlog_config(repo)
+            for rule in (config or {}).get("retention", []):
+                folder = (repo / rule["path"]).resolve()
+                rel = folder.relative_to(repo).as_posix() if folder.is_relative_to(repo) else ""
+                if rel in ("", ".") or ".git" in rel.split("/"):
+                    raise ValueError(f"{rule['path']} is not a folder of the repo")
+                folders.append(folder)
+                tracked = {t[len(rel) + 1:].split("/")[0]
+                           for t in _listed(repo, "ls-files", "-z", "--", rel)}
+
+                def ours(p: Path) -> bool:  # an entry git tracks stays
+                    cutoff = time.time() - rule["days"] * 86400
+                    return p.name not in tracked and unchanged_since(p, cutoff)
+
+                here = folder.iterdir() if folder.is_dir() else []
+                sized = {p: _size([p]) or 0 for p in here if ours(p)}
+                what = f"entry(ies) past {rule['days']} days in {repo.name}/{rel}"
+                found += sweep(fix, [folder], what, ours, remove_temp, step)
+                freed += sum(n for p, n in sized.items() if not fix or not os.path.lexists(p))
+            ignored = ["ls-files", "-o", "-i", "--exclude-standard", "-z", "--", "*.log"]
+            for listed in _listed(repo, *ignored):
+                path = repo / listed
+                info = path.lstat()
+                quiet = time.time() - info.st_mtime >= LOG_QUIET_SECONDS
+                if not stat.S_ISREG(info.st_mode) or any(path.is_relative_to(f) for f in folders):
+                    continue
+                if info.st_size <= REPO_LOG_BYTES or not quiet:
+                    continue
+                if fix:
+                    cut_log(path, REPO_LOG_BYTES)
+                freed += info.st_size - (path.stat().st_size if fix else REPO_LOG_BYTES)
+            if freed:
+                verb = "freed" if fix else "reclaimable"
+                text = f"{repo.name}: {readable(freed)} {verb} by retention"
+                found.append(Problem(step, text, True, fix, text if fix else ""))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            found.append(Problem(LEFT_STEP, f"{repo.name} retention failed: {exc}", fixable=True))
+    return found
 
 
 def tool_cache(tool: str) -> Path:

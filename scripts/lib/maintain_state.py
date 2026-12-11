@@ -55,7 +55,7 @@ def _size_mtime(path: Path) -> tuple[int, float]:
     return info.st_size, info.st_mtime
 
 
-def _cut_log(path: Path, cap: int) -> None:
+def cut_log(path: Path, cap: int) -> None:
     """Keep the newest whole lines of a log within `cap` bytes. The file is rewritten in place, so a process that holds it open keeps its handle. The failure
     log's cut lines are saved in its backups folder first, and a cut that cannot save them leaves the log whole."""
     data = path.read_bytes()
@@ -108,14 +108,16 @@ def check_state(fix: bool, home: Path | None = None, limits: dict | None = None)
     if big:
         if fix:
             for path in big:
-                _cut_log(path, cap)
+                cut_log(path, cap)
         cut = [p for p in big if _size_mtime(p)[0] <= cap]
         found.append(Problem(STATE_STEP, f"{len(big)} log(s) over {cap} bytes: {names(big)}", fixable=True, fixed=fix and cut == big,
                              removed=f"the oldest lines of {len(cut)} log(s): {names(cut)}" if cut else ""))
     if real:
         found += sweep_test_leftovers(fix, [run_scope.user_temp(), run_scope.BASE])
         cfg = placement.config()
-        found += [*storage.prune(fix, home / "land", cfg.worktrees), *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last, after what was cleared
+        from lib.maintain import _repos  # lazy: maintain imports this module
+        found += [*storage.prune(fix, home / "land", cfg.worktrees, _repos(cfg)),
+                  *storage.clear_tool_caches(fix), *storage.sizes(cfg.root, fix)]  # sizes last
     return found
 
 
