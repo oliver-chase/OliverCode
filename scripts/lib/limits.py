@@ -40,25 +40,30 @@ def read_limits(root: Path) -> dict:
     return failure_log.read_json(root / LIMITS_FILE)
 
 
-def net_lines(root: Path, since: str) -> int:
-    """The lines HEAD adds since `since`, less those it removes, outside test files and the files
-    line_totals leaves out."""
+def net_lines(root: Path, since: str, tests: bool = False) -> int:
+    """The lines HEAD adds since `since`, less those it removes, outside the files line_totals
+    leaves out. Test files count only with `tests`."""
     diff = gitfiles.out(root, "diff", "--no-renames", "--numstat", since, "HEAD", timeout=60)
     rows = (line.split("\t") for line in diff.splitlines())
     return sum(int(a) - int(d) for a, d, p in rows
                if a.isdigit() and d.isdigit() and p not in (LIMITS_FILE, "CHANGELOG.md")
-               and not TEST_FILE.search(p))
+               and (tests or not TEST_FILE.search(p)))
 
 
 def size_refusal(root: Path, since: str, body: str) -> str:
     """The refusal of a story whose net lines pass its `Adds: about N lines` line, in a repo with a
-    ceiling. Else ""."""
-    declared = ADDS.search(body or "")
-    if not declared or not isinstance(read_limits(root).get("limit"), int):
+    ceiling. A repo whose ceiling file sets `noGrowth` allows a story with no such line no net
+    lines, tests included. Else ""."""
+    declared, data = ADDS.search(body or ""), read_limits(root)
+    if not isinstance(data.get("limit"), int) or not (declared or data.get("noGrowth")):
         return ""
-    net, budget = net_lines(root, since), int(declared[1].replace(",", ""))
+    net = net_lines(root, since, tests=not declared)
+    budget = int(declared[1].replace(",", "")) if declared else 0
     if net <= budget:
         return ""
+    if not declared:
+        return (f"Refused: this commit adds {net} net line(s), tests included, with no "
+                "`Adds: about N lines` line, so nothing landed. Delete what it makes unneeded.")
     return (f"Refused: this commit adds {net} net line(s) outside tests and {net - budget} over "
             f"its `Adds: about {budget} lines`, so nothing landed.")
 

@@ -958,6 +958,10 @@ class TestStorySizeGate(Base):
                 refused = cmd_land.growth(self.wt, "origin/main", line)
                 self.assertIn(reason, refused)
                 self.assertEqual(not reason, not refused)
+        self.put("docs/LIMITS.json", json.dumps({"limit": 100, "noGrowth": True}))
+        refused = cmd_land.growth(self.wt, "origin/main", "")
+        self.assertIn("adds 3 net line(s), tests included", refused)
+        self.assertEqual(0, cmd_land.small_growth(self.wt, "main", ""))
 
     def test_a_landing_warns_and_leaves_the_ceiling_to_hand_edits(self):
         self.body = ("Files area: new.py\nCreates: new.py\n"

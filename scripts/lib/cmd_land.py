@@ -432,11 +432,13 @@ def growth(wt: Path, since: str, body: str) -> str:
 def small_growth(wt: Path, branch: str, body: str) -> int:
     """The net lines since origin/`branch`, the branch the story lands on, when the size gate
     refuses them and they pass the story's Adds line, or it has none, by SMALL_GROWTH or fewer.
-    Else 0, as for a story with a Deletes line."""
+    Else 0, as for a story with a Deletes line, or with no Adds line under `noGrowth`."""
     since = gitfiles.out(wt, "merge-base", f"origin/{branch}", "HEAD").strip()
-    if CUT_LINE.search(body) or not since or not limits.size_refusal(wt, since, body):
+    declared = limits.ADDS.search(body)
+    unpaid = not declared and limits.read_limits(wt).get("noGrowth")
+    if CUT_LINE.search(body) or unpaid or not since or not limits.size_refusal(wt, since, body):
         return 0
-    net, declared = limits.net_lines(wt, since), limits.ADDS.search(body)
+    net = limits.net_lines(wt, since)
     over = net - (int(declared[1].replace(",", "")) if declared else 0)
     return net if over <= SMALL_GROWTH else 0
 
