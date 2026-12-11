@@ -198,6 +198,41 @@ class TestOwnerLines(Base):
         self.assertCountEqual(["maintain health: 1 repo(s) fail the hooks requirement, each fixed with its command: other (`fix other`)",
                                f"maintain health: {docs}"], self.lines())
         self.assertEqual({GONE}, {i["reason"] for i in cmd_owner.items() if i["status"] == "done"})
+        self.assertEqual(
+            {"do what its Fix says, olivercode sync, since the check that found it names it",
+             "run each named command, since each is the fix its check names"},
+            {i["recommend"] for i in cmd_owner.open_items()})
+
+    def test_a_failure_a_commit_fixes_is_filed_once_and_asks_the_owner_nothing(self):
+        mine = self.root / "mine"
+        (mine / "docs").mkdir(parents=True)
+        (mine / "docs" / "backlog-config.json").write_text("{}")
+
+        def health(**_):
+            print("  [FAIL] mine: hooks: core.hooksPath is unset. Fix: fix mine")
+            print("  [FAIL] mine: tests: no test file. Fix: add one")
+            return 1
+
+        epic = ("o/r", 9, "open")
+        hooks = "- hooks: core.hooksPath is unset. Fix: `fix mine`"
+        tests = "- tests: no test file. Fix: `add one`"
+        story = {"number": 7, "title": "Repair the setup of mine"}
+        held, part = ([{**story, "body": body}] for body in (f"{hooks}\n{tests}", hooks))
+        for name, found, opened, files, asks in (
+                ("none open", epic, [], 1, 0), ("story holds both", epic, held, 0, 0),
+                ("story holds one", epic, part, 1, 0),
+                ("GitHub failed", epic, None, 0, 2), ("no epic", None, [], 0, 2)):
+            with self.subTest(name), mock.patch("lib.cmd_health.command_health", health), \
+                    mock.patch.object(repo_repair, "adopted", return_value=[mine]), \
+                    mock.patch.object(maintain.intake, "epic_of", return_value=found), \
+                    mock.patch.object(repo_repair.open_issues, "fetch", return_value=opened), \
+                    mock.patch.object(maintain.intake, "file_story", return_value=42) as filed:
+                self.daily(real=("health",))
+                self.assertEqual((files, asks), (filed.call_count, len(cmd_owner.open_items())))
+                if files:
+                    body = filed.call_args.args[3]
+                    self.assertEqual(opened != part, hooks in body)
+                    self.assertIn(tests, body)
 
     def test_a_stale_worktree_is_reported_once_under_the_hooks_step(self):
         cmd_owner.add("maintain", "maintain gaps: o/r: Rebase w onto origin/main to refresh its commit hooks. Fix: x")

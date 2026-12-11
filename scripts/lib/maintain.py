@@ -421,9 +421,9 @@ def check_update(start: str) -> list[Problem]:
     return [problem]
 
 
-def check_health(daily: dict | None = None) -> list[Problem]:
-    """Anything `olivercode health` fails on that the steps above did not repair, and its temp folder warning. `daily` is given each failure
-    and warning health printed."""
+def check_health(daily: dict | None = None, cfg: placement.Config | None = None) -> list[Problem]:
+    """Anything `olivercode health` fails on that the steps above did not repair, and its temp
+    folder warning. `daily` gets each failure and warning. `cfg` files those a commit fixes."""
     from lib.cmd_health import command_health
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
@@ -441,10 +441,19 @@ def check_health(daily: dict | None = None) -> list[Problem]:
     lines, warnings = ([l[7:] for l in printed if l.startswith(tag)] for tag in ("[FAIL]", "[WARN]"))
     if daily is not None:
         daily.update(health_failures=lines, health_warnings=warnings)
-    failed = []
+    failed, filed = [], []
     if code:
-        hooks = [l for l in lines if l.split(": ", 2)[1:2] == ["hooks"]]
-        failed = [Problem(repo_repair.STEP if repo_repair.handles(l) else "health", l) for l in lines if l not in hooks]
+        from lib.health_standards import Gap
+        for repo in repo_repair.adopted(cfg) if cfg else []:
+            starts = tuple(f"{repo.name}: {r}: " for r in ("hooks", "validation", "tests"))
+            held = [l for l in lines if l.startswith(starts) and ". Fix: " in l]
+            gaps = [Gap(r, *why.rsplit(". Fix: ", 1), ())
+                    for _, r, why in (l.split(": ", 2) for l in held)]
+            if repo_repair._file_repair(repo, gaps, True, failed, each=True) is not None:
+                filed += held
+        hooks = [l for l in lines if l.split(": ", 2)[1:2] == ["hooks"] and l not in filed]
+        failed += [Problem(repo_repair.STEP if l in filed or repo_repair.handles(l) else "health",
+                           l) for l in lines if l not in hooks]
         if hooks:  # every repo whose hooks fail is one owner question, naming each with its fix
             failed.append(Problem("health", _hooks_question(hooks)))
     return failed + [Problem(TEMP_STEP, l) for l in warnings if l.startswith(TEMP_LINE)]
@@ -878,7 +887,7 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
         sync_restart(health_machine.restart_text([p.text for p in problems if p.step == "memory"]))
     if health:  # health names what the steps above already named only once
         seen = {p.text for p in problems}
-        problems += [p for p in check_health(daily) if p.text not in seen]
+        problems += [p for p in check_health(daily, cfg if fix else None) if p.text not in seen]
         if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
     if start:  # last, so the steps above ran on one version of the code
@@ -916,6 +925,16 @@ def _hooks_step(problems: list[Problem]) -> str:
 
 
 RESTART_STEP = "maintain restart:"
+KEEP = "keep it until you have checked it, since removing or stopping it can lose work"
+# By the step an owner line names. An autonomous run answers with these, so none deletes.
+RECOMMEND = {
+    "pull requests": "merge it if its checks pass and you want it, else close it, as it only ages",
+    "tidy": KEEP, "branches": KEEP, "stashes": KEEP,
+    "docs": "update the document to match the code, since the code is what runs",
+    "dead weight": "archive them, since an archive can be undone and a delete cannot",
+    "hooks": "rebase each named worktree, since that alone refreshes its hooks",
+    "restart": "restart once your work is saved, since only a restart clears it",
+}
 
 
 def sync_restart(text: str) -> None:
@@ -925,7 +944,8 @@ def sync_restart(text: str) -> None:
     opened = [i for i in cmd_owner.items() if i["status"] == "open" and str(i.get("step", "")).startswith(RESTART_STEP)]
     if text and not opened:
         with contextlib.suppress(ValueError):
-            cmd_owner.add("maintain", f"{RESTART_STEP} {text}")
+            cmd_owner.add("maintain", f"{RESTART_STEP} {text}",
+                          extra={"recommend": RECOMMEND["restart"]})
     for item in opened if not text else []:
         cmd_owner.close(item["id"], GONE_REASON)
 
@@ -937,8 +957,14 @@ def _queue_decision(step: str) -> None:
     same = [i for i in cmd_owner.items() if _same(str(i.get("step", ""))) == _same(step)]
     if any(i["status"] == "open" for i in same) or (same and same[-1].get("answer") and not same[-1].get("gone")):
         return
+    name = step.removeprefix("maintain ").partition(":")[0]
+    advice = RECOMMEND.get(name, "leave it until you have read it, since no safe change is known")
+    if fix := cmd_owner._FIX.search(step):
+        advice = f"do what its Fix says, {fix[1]}, since the check that found it names it"
+    elif "fail the hooks requirement" in step:
+        advice = "run each named command, since each is the fix its check names"
     with contextlib.suppress(ValueError):  # a first line the queue refuses too stays in the report alone
-        cmd_owner.add("maintain", step)
+        cmd_owner.add("maintain", step, extra={"recommend": advice})
 
 
 def _close_gone(cfg: placement.Config, ran: set[str], problems: list[Problem]) -> None:

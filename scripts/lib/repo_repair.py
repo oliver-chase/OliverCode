@@ -33,6 +33,7 @@ from lib import agent_loop, gitfiles, intake, local_config, open_issues, placeme
 STANDARDS_FILE = "QUALITY_BASELINE.md"
 STEP = "repair"  # a REPORT_ONLY step in maintain: the report names it and no owner queue line asks about it
 TITLE = "Repair the setup of {name}"
+LINE = "- {0.requirement}: {0.why}. Fix: `{0.fix}`"  # one gap in a repair story's body
 REPAIRED = ("managed-files", "permission-policy", "ignore")  # the requirements of docs/CONTRACT.md that repair themselves
 SUBJECT = "Repair the setup files from OliverCode"  # begins each repair commit, which is how a waiting one is found
 
@@ -126,15 +127,15 @@ def _fast_forward(path: Path, fix: bool, problems: list) -> bool:
 
 
 def _body(path: Path, gaps: list, epic: int) -> str:
-    lines = [f"- {gap.requirement}: {gap.why}. Fix: `{gap.fix}`" for gap in gaps]
+    lines = [LINE.format(gap) for gap in gaps]
     return (f"Daily maintenance finds {path} short of the repo standards in docs/CONTRACT.md, so its repair needs a story to cite:\n\n"
             + "\n".join(lines)
             + f"\n\nFit: make each fix above in {path} and commit it through that repo's own gates.\n\nEpic: #{epic}\nBlocked by: none.\nPriority: P2.\nSize: S\n")
 
 
-def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | None:
+def _file_repair(path: Path, gaps: list, fix: bool, problems: list, each=False) -> int | None:
     """File one repair story for the setup gaps, under the repo's errorEpic, and return the number of the filed or already open one.
-    A missing epic is named by its config key, and a repo OliverCode may not write in by the reason (#1744)."""
+    A missing epic is named by its config key, a refusal by its reason. EACH files unheld gaps."""
     if not gaps:
         return None
     asked: dict = {}
@@ -151,15 +152,18 @@ def _file_repair(path: Path, gaps: list, fix: bool, problems: list) -> int | Non
     title = TITLE.format(name=path.name)
     opened = open_issues.fetch(slug)
     waiting = [issue for issue in opened or [] if str(issue.get("title", "")).startswith(title)]
+    held = "".join(str(issue.get("body")) for issue in waiting)
+    new = [gap for gap in gaps if LINE.format(gap) not in held] if each or not waiting else []
     if opened is None:
         problems.append(_problem(f"{path.name}: the open issues of {slug} could not be read, so no repair story was filed", fixable=True))
-    elif waiting:
+    elif not new:
         problems.append(_problem(f"{path.name}: a repair story is already open, so none is filed"))
         return waiting[0].get("number")
     elif not fix:
         problems.append(_problem(f"{path.name}: a repair story would be filed in Backlog (run with --fix)", fixable=True))
     else:
-        number = intake.file_story(slug, path, title, _body(path, gaps, epic), intake.gh_api, status="Backlog")
+        number = intake.file_story(slug, path, title, _body(path, new, epic),
+                                   intake.gh_api, status="Backlog")
         problems.append(_problem(f"{path.name}: filed repair story #{number} in Backlog" if number
                                          else f"{path.name}: the repair story could not be filed", fixable=True, fixed=bool(number)))
         return number

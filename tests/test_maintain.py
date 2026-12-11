@@ -196,6 +196,8 @@ class TestPullRequests(Base):
             self.daily()
         self.assertEqual(1, len(self.lines()))
         self.assertIn("o/r#12", self.lines()[0])
+        [item] = cmd_owner.open_items()
+        self.assertEqual(maintain.RECOMMEND["pull requests"], item["recommend"])
         self.assertEqual({"repos/o/r/pulls?state=open&per_page=100"}, {c.args[0] for c in read.call_args_list})
 
     def test_a_queued_pull_request_closes_once_it_is_merged_or_closed(self):
