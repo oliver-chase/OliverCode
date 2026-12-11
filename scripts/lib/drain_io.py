@@ -929,8 +929,8 @@ class Io:
         self.set_card(n, {"status": status})
 
     def save_work(self, worktree: Path, n: int) -> list[str]:
-        """Commit and push what a stopped builder left uncommitted in its worktree to story/N, and return the files changed. A clean worktree
-        makes no commit and returns []. The push is the branch only, so nothing lands until a story built from it passes validation and review.
+        """Commit what a stopped builder left uncommitted in its worktree to the local branch story/N, and return the files changed. A clean worktree
+        makes no commit and returns []. Nothing is pushed, and nothing lands until a story built from it passes validation and review.
         shortcut: --no-verify, since partial work cannot pass the commit hooks, and the landing runs validation and review before anything reaches main."""
         status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain", "-z"], capture_output=True, text=True)
         entries, files = iter(status.stdout.split("\0") if status.returncode == 0 else []), []
@@ -941,7 +941,7 @@ class Io:
                     next(entries, None)  # a rename or copy is followed by its old path, which is not a file changed
         if not files:
             return []
-        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"], ["push", "--no-verify", "origin", f"HEAD:refs/heads/story/{n}"])
+        steps = (["add", "-A"], ["commit", "-q", "--no-verify", "-m", f"{cmd_land.PARTIAL} (#{n})"])
         for step in steps:
             done = subprocess.run(["git", "-C", str(worktree), *step], capture_output=True, text=True)
             if done.returncode != 0:

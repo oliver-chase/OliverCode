@@ -510,8 +510,8 @@ class TestRealIo(unittest.TestCase):
             self.io.keep_open(9)
         self.assertEqual("Backlog", queued[0]["issues"][0]["fields"]["status"])
 
-    def test_a_stopped_builders_uncommitted_work_is_committed_and_pushed_to_its_branch(self):
-        """#1328: the changes go to story/N by one commit that names the story, and the card then moves to Backlog."""
+    def test_a_stopped_builders_uncommitted_work_is_committed_on_its_branch_and_not_pushed(self):
+        """#1328, #2854: the changes go to one local commit that names the story, nothing is pushed, and the card then moves to Backlog."""
         remote = scratch_repo(temp_dir(self), bare=True)
         git(self.repo, "remote", "add", "origin", str(remote))
         (self.repo / "old.py").write_text("x = 0\n")
@@ -521,7 +521,7 @@ class TestRealIo(unittest.TestCase):
         (self.repo / "half one.py").write_text("x = 1\n")
         self.assertEqual(["new.py", "half one.py"], self.io.save_work(self.repo, 7))  # a rename names its new path once, and a spaced path has no quotes
         self.assertIn("Partial work from a stopped builder (#7)", git(self.repo, "log", "-1", "--format=%s").stdout)
-        self.assertIn("refs/heads/story/7", git(remote, "for-each-ref").stdout)
+        self.assertEqual("", git(remote, "for-each-ref").stdout)
         self.assertEqual("", git(self.repo, "status", "--porcelain").stdout.strip())
         with mock.patch.object(cmd_drain.cmd_dispatch, "gh", lambda a: subprocess.CompletedProcess(a, 0, "open\n", "")), queued_stories() as queued:
             self.io.keep_open(7)

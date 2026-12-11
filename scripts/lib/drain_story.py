@@ -315,7 +315,7 @@ def _rounds(io, issue: dict, worktree: Path, state: dict, queue,
         note, free = result
         tries += not free
     if saved := io.save_work(worktree, n):  # the comment names where the work is, for a split
-        return _stop(io, n, f"{SAVED} story/{n}, which no drain lands by itself.\n"
+        return _stop(io, n, f"{SAVED} story/{n} on this computer, which no drain lands by itself.\n"
                             f"- Stop reason: {note}\n- Files changed: {', '.join(saved)}"), tokens
     return _stop(io, n, "Drain blocked: the builder crashed or timed out again after its one "
                         f"restart. Last reason: {note} Worktree: {worktree}"), tokens
