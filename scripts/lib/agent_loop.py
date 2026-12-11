@@ -586,6 +586,13 @@ def review_brief(task: str, cwd: str | Path, finding: str) -> str:
             f"{story_and_diff(task, cwd)}\n\nThe reader's finding:\n{finding}")
 
 
+PLAN_ASK = ("This story is large, so plan it before any code is written. Read what you need, change nothing, and reply with a short plan: the commits in "
+            "order, each of which passes the tests on its own, and the tests the story needs.\n\nThe story:\n{task}")
+PLAN_BRIEF = ("You are a fresh reader. You get the story and the builder's plan below, before any code is written, and you may read and search the worktree. "
+              "Answer PASS on the first line when the plan delivers every scenario, each commit it names passes the tests on its own and it names the tests "
+              "the story needs. Otherwise list each finding on its own line. " + VERDICT_FIRST + "\n\nThe story:\n{task}\n\nThe plan:\n{tail}")
+
+
 def verdict_line(text: str, answers: str) -> tuple[str, str]:
     """(the verdict line, the text after it) of a reader's reply, or ('', '') when it gives none. The verdict opens the first line, or is the whole
     second line after one line of progress note. `answers` is a regex of the verdicts, matched in lower case with each run of markdown and punctuation read as one space."""
@@ -990,7 +997,7 @@ def build_attempt(run, prompt: str, cwd: str, session: str, model_name: str, cla
             prompt = CONTINUE.format(why="it ran past the time limit")
             continue
         except (model.ModelError, OSError, subprocess.SubprocessError) as exc:
-            return failed(str(exc), rounds=n - 1)
+            return failed(str(exc), rounds=max(n - 1, 0))
         reply = {**reply, "resumed": resumes > 0}
         total = reply.get("cost_usd") or 0.0
         if total > 0 and total >= earlier:  # a resumed session reports its total, earlier rows too
@@ -1049,8 +1056,44 @@ def after_pass(task: str, cwd: str, session: str, tail: str, run, say, model_nam
     return {"finding": verdict["text"]}
 
 
+def planned_before(session: str) -> bool:
+    """True when the run log holds a checked plan for this repo's story, so a later build starts no second plan."""
+    slug = STORY_SLUG.get(session)
+    return any(row.get("planned") and row.get("story") == session and (not slug or row.get("slug", slug) == slug) for row in run_log_rows())
+
+
+def plan_first(task: str, cwd: str, session: str, run, say, tell, model_name: str, why: str, turns: int, system: str, post) -> dict:
+    """The plan step of an L or XL story, logged as round 0: the builder's model plans with read-only tools, `post` publishes the plan and a fresh
+    reader checks it against the story. Returns the loop's result, with 'done', when either call fails, else {'prompt', 'tokens'} for the first build
+    round, whose prompt holds the plan and any findings. `post` publishes the findings too, since a later build reads them there and plans nothing."""
+    so_far = {"rounds": 0, "tokens": 0, "summary": ""}
+    planned = build_attempt(functools.partial(run, allowed_tools=READER_TOOLS), PLAN_ASK.format(task=task), cwd, session, model_name, "", why,
+                            tell, so_far, turns, system)
+    if "done" in planned:
+        return planned
+    plan = planned["summary"]
+    if post:
+        post(f"Plan before building:\n\n{plan}")
+    verdict = review(task, cwd, session, plan, run=run, say=say, model_name=reader_for(model_name), brief=PLAN_BRIEF)
+    if verdict["verdict"] == "none":  # an unchecked plan builds nothing
+        failed = ({k: verdict[k] for k in ("usage_limit", "reset") if k in verdict} if verdict.get("usage_limit")
+                  else {"reader_failed": verdict["text"]})
+        why_not = USAGE_LIMIT_REASON if verdict.get("usage_limit") else "The reader failed"
+        return {"done": False, **failed, **so_far, "tokens": planned["tokens"],
+                "reason": f"{why_not}, so the plan is unchecked and no code is written: {verdict['text']}"}
+    prompt = f"{task}\n\nYour plan:\n{plan}"
+    if verdict["verdict"] == "findings":
+        findings = f"A fresh reader checked the plan against the story. Correct the plan for these findings before you write code:\n{verdict['text']}"
+        prompt += f"\n\n{findings}"
+        if post:
+            post(findings)
+    append_run_log({"story": session, "planned": True, "at": failure_log.stamp(),
+                    **({"slug": STORY_SLUG[session]} if STORY_SLUG.get(session) else {})})
+    return {"prompt": prompt, "tokens": planned["tokens"]}
+
+
 def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # shortcut: "" stays for tests that stub the CLI, make it required when they pass a model
-             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False) -> dict:
+             run=None, check=None, say=print, why: str = "", review_mode: str = "full", repo: str = "", gate=None, rewrite: bool = False, post=None) -> dict:
     """{'done': bool, 'reason': str, 'rounds': int, 'tokens': int, 'summary': str}, plus 'stuck' when two rounds in a row failed validation the same way or
     changed nothing in the worktree, the latter with 'idle', or when a round left no commit and no changed file, which adds 'no_commit', and 'capped' when the story's spend reached BACKSTOP. A reader that returns findings a second time, in any wording, adds 'held' with the latest finding and 'earlier' with the first, and a reader that gave
     no verdict twice adds 'reader_failed' with the cause. Either way nothing is pushed. A builder or reader that fails on a usage limit ends the loop
@@ -1059,7 +1102,9 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     `review_mode` `full` sends every commit to a fresh reader before it lands, and the drain selects `none` for routine stories, which are still read when their commits
     change a risky path.
     `gate(cwd)` runs before the reader and returns the landing's refusal of the commit, or ''. A refusal adds 'refused' and starts no reader.
-    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff."""
+    `rewrite` gives each round REWRITE_TURNS, each call REWRITE_TIMEOUT seconds and the reader the whole diff.
+    An L or XL story is planned and the plan read before its first code, once: a branch that holds a commit or a changed file, and a story whose plan
+    was already read, start with the build. `post(text)` publishes the plan."""
     run, check, tell = run or model.run_cli, check or (validate), story_say(say, session)
     size = re.search(r"\bSize: (XS|S|M|L|XL)\b", task)  # a larger story gets more turns a round
     turns = SIZE_TURNS.get(size.group(1) if size else "", BUILD_TURNS)
@@ -1071,12 +1116,20 @@ def run_loop(task: str, cwd: str | Path, session: str, model_name: str = "",  # 
     start, failures, last, n = model_name, 0, None, 0  # `last` is the failure_key of the previous round's failed validation
     first_finding = ""  # the reader's findings that earned this build's one reader fix session
     idle = 0  # rounds in a row that left HEAD and the uncommitted work as they found them
+    unplanned = (bool(size) and size.group(1) in ("L", "XL") and not planned_before(session) and not gitfiles.changed_paths(cwd)
+                 and gitfiles.out(cwd, "rev-list", "--count", f"origin/{default_branch(cwd)}..HEAD").strip() in ("", "0"))
     while True:  # a failure that changed earns another fix session on the same worktree
         spent = SPEND.get(session, 0.0)
         if spent >= BACKSTOP:  # a story whose failures keep changing still ends
             from lib import cmd_status  # local import: cmd_status reads this module
             return {"done": False, "capped": True, "reason": f"Spend ${spent:.2f} ({cmd_status.PRICE_NOTE}) reached the backstop of ${BACKSTOP:.2f}, so no further round starts.",
                     "rounds": n, "tokens": tokens, "summary": summary}
+        if unplanned:
+            planned = plan_first(task, cwd, session, run, say, tell, start, why, turns, system, post)
+            if "done" in planned:
+                return planned
+            prompt, tokens, unplanned = planned["prompt"], planned["tokens"], False
+            continue  # the backstop is checked again before the first round
         n += 1
         if repo and n > 1:
             log_stage(session, repo, "building")  # a fix round is building time again

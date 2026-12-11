@@ -1371,6 +1371,42 @@ class TestLoop(unittest.TestCase):
                 self.assertEqual(want, seen["max_turns"])
                 self.assertEqual({2700 if rewrite else None}, seen["timeouts"])
 
+    def test_a_large_story_is_planned_and_the_plan_read_before_any_code_and_a_small_one_is_not(self):
+        calls, posted = [], []
+
+        def loop(size, *replies, story="s1"):
+            calls.clear()
+            queue = list(replies)
+
+            def run(prompt, cwd, **kw):
+                calls.append((prompt, kw["session"], kw.get("allowed_tools")))
+                return queue.pop(0)
+
+            return agent_loop.run_loop(f"Size: {size}.", self.repo, story, run=run, check=lambda cwd: (True, ""), say=lambda *_: None, post=posted.append)
+
+        built = loop("L", reply("THE PLAN"), reply("a missed scenario"), reply(), reply("PASS"))
+        self.assertEqual((True, 20), (built["done"], built["tokens"]))  # the plan call's tokens count with the round's
+        read_only = agent_loop.READER_TOOLS
+        self.assertEqual([("s1", read_only), ("s1-review", read_only), ("s1", None), ("s1-review", read_only)], [c[1:] for c in calls])
+        self.assertIn("THE PLAN", calls[1][0])
+        for part in ("THE PLAN", "a missed scenario"):
+            self.assertIn(part, calls[2][0])
+        self.assertIn("THE PLAN", posted[0])
+        self.assertIn("a missed scenario", posted[1])
+        self.assertTrue(loop("L", reply(), reply("PASS"))["done"])
+        self.assertEqual("Size: L.", calls[0][0], "a story whose plan was read is not planned again")
+        failed = reply("", code=1)
+        self.assertIn("reader_failed", loop("XL", reply("THE PLAN"), failed, failed, story="s2"))
+        self.assertEqual(3, len(calls), "an unread plan starts no build")
+        for size in ("XS", "S", "M"):
+            self.assertTrue(loop(size, reply(), reply("PASS"))["done"])
+            self.assertEqual(f"Size: {size}.", calls[0][0])
+        (self.repo / "built.py").write_text("")
+        scratch_repo(self.repo, branch="story/3")
+        (self.repo / "more.py").write_text("")
+        self.assertTrue(loop("L", reply(), reply("PASS"), story="s3")["done"])
+        self.assertEqual("Size: L.", calls[0][0], "a worktree that already holds code is not planned")
+
     def test_a_failing_gate_starts_one_short_fix_session_with_the_story_the_diff_and_the_last_60_lines(self):
         run = Scripted(reply(session_id="c1"), reply(session_id="c2"), reply("PASS"))
         tail = "\n".join(f"line {i}" for i in range(100))

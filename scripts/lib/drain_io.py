@@ -659,7 +659,8 @@ class Io:
             return ""
 
         try:
-            out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite)
+            out = agent_loop.run_loop(brief, worktree, f"story-{n}", model_name=builder, why=why, check=check, review_mode=review, repo=self.repo.name, gate=gate, rewrite=rewrite,
+                                      post=lambda text: self.comment(n, text))
         except Grew as exc:
             return {"done": False, "grew": str(exc)}
         if conflicts and (out.get("stuck") or out.get("capped")):  # a later build would meet the same conflict, so it waits in Backlog
