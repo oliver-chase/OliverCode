@@ -11,6 +11,7 @@ import getpass
 import io
 import json
 import os
+import platform
 import re
 import signal
 import subprocess
@@ -22,11 +23,12 @@ from pathlib import Path
 from lib.cli import MIN_PYTHON, python_version
 from lib import gh_budget
 from lib import agent_loop, failure_log, hygiene, intake, launchd, placement, repo_gates, repo_repair, repo_state, run_lock
-from lib import local_config
+from lib import local_config, update_state
 from lib.local_config import OC_ROOT, claude_dir
 from lib import gitfiles, storage
 from lib.storage import STORAGE_STEP, Problem, remove_temp, sweep, unchanged_since
-from lib.maintain_state import TEMP_SWEEP_STEP, _gone, _is_old, check_run_folders, check_state
+from lib.maintain_state import (TEMP_SWEEP_STEP, _free_lock, _gone, _is_old, check_run_folders,
+                                check_state)
 
 LABEL = "com.olivercode.maintain"
 DOWNLOAD_SECONDS = 60
@@ -41,8 +43,10 @@ STEPS = ("links", "worktrees", "branches", "stashes", "icloud", "copies", "gitsy
          "placement", "docs", "hooks")
 # run only on this machine's own config
 MACHINE_STEPS = ("temporary", "checkout", "outsiders", "pull requests", "queues", "gaps", "state",
-                 "temp sweep", "backups")
-PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)|(?<=last ran )[\d.]+ days ago")  # what a day alone changes in a problem's text
+                 "temp sweep", "backups", "update")
+# what a day alone changes in a problem's text
+PASSING = re.compile(r"(?<=last commit )[^)]*? ago|(?<=has run )\d+ day\(s\)"
+                     r"|(?<=last ran )[\d.]+ days ago|, and origin has \d+ more")
 GONE_REASON = "the daily job no longer reports it"
 
 
@@ -389,16 +393,41 @@ def check_main_checkout(fix: bool, root: Path | None = None) -> list[Problem]:
     return [problem, *drifted]
 
 
+def _building() -> list[str]:
+    """The repos a live drain run holds on this computer."""
+    now = time.time()
+    return [r.stem.replace("__", "/") for r in sorted((gh_budget.home() / "runs").glob("*.json"))
+            if not run_lock.dead_reason(failure_log.read_json(r), now)]
+
+
+def check_update(start: str) -> list[Problem]:
+    """Runs `olivercode update` when the tracked branch has new commits and no drain or landing runs
+    here. `start` is the commit the daily run began on: check_main_checkout may have fast-forwarded
+    past it, and install still has to run. A refused update is the owner's to fix."""
+    root = OC_ROOT
+    if stuck := update_state.problem(root):
+        return [Problem("update", f"{platform.node()}: OliverCode at {root} was not updated: "
+                                  f"{stuck[0]}. Fix: {stuck[1]}")]
+    head = lambda: gitfiles.out(root, "rev-parse", "HEAD", timeout=30).strip()  # noqa: E731
+    target = "refs/tags/stable^{commit}" if update_state.detached(root) else "@{u}"
+    new = gitfiles.out(root, "rev-parse", target, timeout=30).strip()
+    locks = (failure_log.home() / "land").glob("*.lock")
+    if new == head() == start or _building() or any(not _free_lock(p, False) for p in locks):
+        return []
+    problem = Problem("update", f"OliverCode at {root} has new commits to install", fixable=True)
+    if update_state.command_update(root) == 0:
+        problem.fixed = True
+        problem.text = f"updated OliverCode at {root} from {start[:12]} to {head()[:12]}"
+    return [problem]
+
+
 def check_health(daily: dict | None = None) -> list[Problem]:
     """Anything `olivercode health` fails on that the steps above did not repair, and its temp folder warning. `daily` is given each failure
     and warning health printed."""
     from lib.cmd_health import command_health
     from lib.health_checks import TEMP_LINE
     out = io.StringIO()
-    now = time.time()
-    runs = gh_budget.home() / "runs"
-    building = [r.stem.replace("__", "/") for r in sorted(runs.glob("*.json"))
-                if not run_lock.dead_reason(failure_log.read_json(r), now)]
+    building = _building()
     skip = contextlib.nullcontext()
     if building:  # the landing check's gates and tests would take the builders' cores
         # shortcut: health has no canary switch, so swap the check; add one for a 2nd caller
@@ -832,6 +861,9 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
     daily: dict = {}  # what the suite and health found, filled for the daily run-log row
     from lib import health_machine
     before = health_machine.memory_pressure() if fix and fleet is None else None
+    start = ""
+    if fix and fleet is None:
+        start = gitfiles.out(OC_ROOT, "rev-parse", "HEAD", timeout=30).strip()
     always = [*check_links(fix), *check_worktrees(cfg, fix), *check_branches(cfg, fix),
               *check_stashes(cfg, fix), *check_icloud(cfg, fix), *check_copies(cfg, fix),
               *check_git_sync(cfg, fix), *check_run_folders(fix), *check_hooks_path(cfg, fix), *check_retired_jobs(fix), *check_job_python(),
@@ -849,6 +881,8 @@ def _run(fix: bool, cfg: placement.Config | None, health: bool) -> list[Problem]
         problems += [p for p in check_health(daily) if p.text not in seen]
         if fix:  # the row carries suite fields only where the suite ran, which is a maintainer's install
             agent_loop.append_run_log({"check": "daily", "at": failure_log.stamp(), **daily})
+    if start:  # last, so the steps above ran on one version of the code
+        problems += check_update(start)
     if fix:
         ran = {*STEPS, *(MACHINE_STEPS if fleet is None else ()), *(("health",) if health else ()), *(("suite",) if "suite_exit" in daily else ())}
         _close_gone(cfg, ran, problems)
