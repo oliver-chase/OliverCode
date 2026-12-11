@@ -255,6 +255,7 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         if not waiting:
             hold_end = time.monotonic() + BATCH_HOLD
         waiting.append((issue, worktree))
+        agent_loop.log_stage(f"story-{issue['number']}", io.repo.name, "queued")
 
     def retry(issue: dict, brief: str) -> bool:
         """Start a stopped story's builder once more in this run, still claimed, with `brief` as its note. False when it had its one retry or no story may start."""

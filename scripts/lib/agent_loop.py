@@ -877,7 +877,9 @@ STAGE_START: dict[str, float] = {}  # story -> when its current stage began, so 
 
 
 def log_stage(story: str, repo: str, stage: str, started_at: float | None = None, reason: str = "", **extra) -> None:
-    """Append one stage row to the run log: claimed, building, validating, landing, landed, stopped or run-end (a drain's last row, with `extra` counts). `at` is when the stage began and `seconds` is how long the
+    """Append one stage row to the run log: claimed, building, validating, queued, landing, landed,
+    stopped or run-end (a drain's last row, with `extra` counts). `at` is when the stage began
+    and `seconds` is how long the
     stage before it took, counted from `started_at` (default: when this story's previous stage began). Status reads these rows for what is building."""
     now = time.time()
     began = now if stage == "claimed" else (started_at if started_at is not None else STAGE_START.get(story, now))
