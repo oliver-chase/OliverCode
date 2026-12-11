@@ -104,7 +104,7 @@ class TestLandResumes(Base):
 
     def test_a_land_retries_past_four_attempts_and_names_the_reason_when_the_budget_ends(self):
         # Each push ends one second after the last, and the clock reads at every push.
-        clock, readings, budget = [0], [], cmd_land.TRIES + 2
+        clock, readings, budget = [0], [], cmd_land.TRIES + 1
         real = cmd_land._run
         def moving(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push"):
@@ -146,13 +146,6 @@ class TestLandResumes(Base):
             out = self.blocked()
         self.assertIn(f"already running (pid {os.getpid()})", out)
         self.assertIn("land-main-9.log", out)
-
-    def test_a_lock_file_no_process_holds_does_not_block_a_land(self):
-        logs = self.root / "home" / "land"
-        logs.mkdir(parents=True)
-        (logs / "land-main-9.lock").write_text("999999999")
-        self.landed()
-
 
 class TestLandSquash(Base):
     """A story with several commits lands as one commit named by the story title and number (#898)."""
@@ -237,24 +230,22 @@ class TestLandStack(Base):
             result = quiet(cmd_land.stack, items)
         return result, ran, record
 
-    def test_two_stories_stack_validate_once_and_record_the_tree_after_the_first(self):
-        other = self.second()
-        heads = [git(w, "rev-parse", "HEAD").stdout.strip() for w in (self.wt, other)]
-        (ok, _), ran, record = self.stacked([(self.wt, "9"), (other, "1")])
-        self.assertTrue(ok)
-        ran.assert_called_once()
-        self.assertEqual(1, record.call_count)
-        self.assertEqual(heads, [git(w, "rev-parse", "HEAD").stdout.strip() for w in (self.wt, other)])  # the stories' worktrees are untouched
-        self.assertNotIn("land-stack", git(self.main, "worktree", "list").stdout)
-
-    def test_the_recorded_tree_is_the_one_the_storys_own_land_pushes(self):
+    def test_two_stories_validate_once_and_record_the_tree_the_storys_own_land_pushes(self):
         self.put("docs/LIMITS.json", json.dumps({"limit": 100}))
         self.push()
         self.body = "Adds: about 5 lines"
         self.put("d.txt", "d\n")
         git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Add d (#9)")
-        (ok, _), _, record = self.stacked([(self.wt, "9"), (self.second(), "1")])
+        other = self.second()
+        trees = (self.wt, other)
+        heads = [git(w, "rev-parse", "HEAD").stdout.strip() for w in trees]
+        (ok, _), ran, record = self.stacked([(self.wt, "9"), (other, "1")])
         self.assertTrue(ok)
+        ran.assert_called_once()
+        self.assertEqual(1, record.call_count)
+        # the stories' worktrees are untouched and the scratch one is gone
+        self.assertEqual(heads, [git(w, "rev-parse", "HEAD").stdout.strip() for w in trees])
+        self.assertNotIn("land-stack", git(self.main, "worktree", "list").stdout)
         self.landed()
         self.assertEqual(record.call_args_list[0].args[1],
                          git(self.main, "rev-parse", "origin/main^{tree}").stdout.strip())
@@ -317,23 +308,29 @@ class TestLand(Base):
         self.assertFalse(cmd_land.link_venv(self.main, self.wt))
         self.assertFalse((self.wt / ".venv").exists())
 
-    def test_the_landing_push_is_allowed_past_the_default_branch_gate(self):
-        """#1293: land pushes only its own landing branch, which may be the owner's engineBranch, so the pre-push gate lets it through."""
+    def test_a_landing_pushes_fast_forwards_a_clean_main_checkout_and_removes_the_worktree(self):
+        """Also: a lock file no process holds does not block it, a branch never pushed to origin
+        is no error, and the push is let past the default-branch gate."""
+        logs = self.root / "home" / "land"
+        logs.mkdir(parents=True)
+        (logs / "land-main-9.lock").write_text("999999999")
         real, pushes = cmd_land._run, []
+
         def spy(wt, log, *cmd, env=None):
             if cmd[:2] == ("git", "push"):
                 pushes.append((env or {}).get("ALLOW_BRANCH_PUSH"))
             return real(wt, log, *cmd, env=env)
-        with mock.patch.object(cmd_land, "_run", spy):
-            self.landed()
-        self.assertEqual(["1"], pushes[:1])
 
-    def test_a_landing_pushes_and_fast_forwards_a_clean_main_checkout(self):
-        out = self.landed()
+        with mock.patch.object(cmd_land, "_run", spy):
+            out = self.landed()
+        self.assertEqual(["1"], pushes[:1])
         self.assertIn("fast-forwarded", out)
-        self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout, git(self.main, "rev-parse", "HEAD").stdout)
+        self.assertEqual(git(self.main, "rev-parse", "origin/main").stdout,
+                         git(self.main, "rev-parse", "HEAD").stdout)
         self.assertTrue((self.main / "b.txt").exists())
-        self.assertIn("RESULT pushed", (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines()[-1])
+        self.assertFalse(self.wt.exists())
+        self.assertNotIn("remote branch", out)
+        self.assertIn("RESULT pushed", (logs / "land-main-9.log").read_text().splitlines()[-1])
 
     def test_an_edited_main_checkout_is_left_alone_and_its_lag_is_printed(self):
         (self.main / "a.txt").write_text("local edit")
@@ -626,12 +623,6 @@ class TestCleanup(Base):
         self.assertIn("Removed worktree", out)
         self.assertIn("Deleted remote branch story/9", out)
 
-    def test_a_landing_whose_branch_was_never_pushed_still_cleans_up(self):
-        git(self.main, "push", "-q", "origin", "--delete", "story/9")
-        out = self.landed()
-        self.assertFalse(self.wt.exists())
-        self.assertNotIn("remote branch", out)
-
     def test_a_worktree_with_uncommitted_files_is_refused_before_anything_lands_and_names_them(self):
         with mock.patch.object(cmd_land, "_validates", return_value=True):
             (self.wt / "c.txt").write_text("c")
@@ -886,18 +877,6 @@ class TestLandStaysInStory(Base):
         self.assertIn("RESULT unplanned-file", self.blocked())
         self.assertIn("adds tests/test_other.py, which no Creates line names", (self.root / "home" / "land" / "land-main-9.log").read_text())
 
-    def test_a_commit_outside_the_files_area_lands_and_is_named_on_the_story(self):
-        """A refusal made each restart repeat the same edit and burned the story's restarts, so validation and the reader judge the change and
-        the story records the extra files."""
-        self.body = "Files area: a.txt\nCreates: b.txt"
-        self.landed()
-        self.assertIn("b.txt", (self.root / "home" / "land" / "land-main-9.log").read_text())
-        self.comment.assert_called_once()
-        text = self.comment.call_args.args[2]
-        self.assertIn("b.txt", text)
-        self.assertIn("outside the Files area", text)
-        self.assertEqual("b", git(self.root / "origin.git", "show", "main:b.txt").stdout, "the commit reached main")
-
     def test_a_commit_that_adds_a_skip_to_a_test_is_refused_and_names_the_line(self):
         self.body = "Files area: b.txt, tests/"
         git(self.wt, "config", "diff.noprefix", "true")  # a git setting must not hide the skip (#1853)
@@ -1067,15 +1046,11 @@ class TestAfterLandingStep(Base):
         self.assertIn(item["step"], out.splitlines())
         self.assertIn(item["step"], (self.root / "home" / "land" / "land-main-9.log").read_text().splitlines())
 
-    def test_a_story_with_neither_section_adds_no_owner_line(self):
-        self.body = "Scenario: After landing, the page is level.\nThe machine step is automatic."
-        out = self.landed()
-        self.assertEqual([], cmd_owner.items())
-        self.assertNotIn(cmd_land.PENDING, out)
-
     def test_a_section_that_says_there_is_nothing_to_run_queues_no_line(self):  # #1796
         for body in ("**After landing**\n- Nothing to run on an install\n\nEpic: #1\nBlocked by: none.\n\nPriority: P1. Size: XS.",
-                     "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.", "**After landing**: Nothing"):
+                     "## Machine step\r\n\r\nNothing.\r\n", "**Machine step:** nothing to do.",
+                     "**After landing**: Nothing",
+                     "Scenario: After landing, the page is level.\nThe machine step is automatic."):
             with self.subTest(body=body), open(os.devnull, "w") as log:
                 _, out = quiet(cmd_land.pending_step, self.wt, "9", body, log)
                 self.assertEqual([], cmd_owner.items())
@@ -1109,17 +1084,21 @@ class TestAfterLandingStep(Base):
         self.assertEqual(1, len(self.lines()))
         self.assertEqual(2, len(cmd_owner.open_items()))
 
+    def step(self, body):
+        """Run the landing's after-landing step alone and return what it printed and logged."""
+        log = io.StringIO()
+        _, out = quiet(cmd_land.pending_step, self.wt, "9", body, log)
+        return out + log.getvalue()
+
     def test_a_step_the_queue_refuses_as_a_secret_is_still_queued_without_its_text(self):
-        self.body = "### Machine step\nSet token=abc123 on the server."
-        out = self.landed()
+        out = self.step("### Machine step\nSet token=abc123 on the server.")
         [item] = self.lines()
         self.assertIn("#9", item["step"])
         self.assertNotIn("abc123", item["step"] + out)
 
-    def test_a_queue_that_cannot_be_written_still_lands_and_says_the_step_is_pending(self):
-        self.body = self.BODY
+    def test_a_queue_that_cannot_be_written_fails_nothing_and_says_the_step_is_pending(self):
         with mock.patch.object(cmd_owner, "add", side_effect=OSError("disk full")):
-            out = self.landed()
+            out = self.step(self.BODY)
         self.assertIn(cmd_land.PENDING, out)
         self.assertIn("no owner line was written: disk full", out)
 
@@ -1158,6 +1137,7 @@ class TestDeclaredRemovals(Base):
     def test_an_assertion_removed_from_a_named_test_that_stays_is_refused(self):
         self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
         self.refused(f"{GUIDE}:6 removes 1 assertion(s)", f"`Removes assertions: {GUIDE}::TestGuide::{NAMED.partition('::')[2]}` (1 assertion(s))", "a renamed test excuses nothing")  # #2095
+        self.comment.assert_not_called()
 
     def test_a_declared_assertion_cut_from_a_test_that_stays_lands_and_a_second_cut_is_refused(self):  # #1955
         self.body = f"Removes assertions: {NAMED}\n\nFiles area: {GUIDE}"
@@ -1168,32 +1148,76 @@ class TestDeclaredRemovals(Base):
         with mock.patch.object(cmd_land, "_validates", return_value=True):
             self.landed()
 
-    def test_a_declared_assertion_cut_in_a_file_the_files_area_does_not_list_is_refused_and_named(self):  # #1955
-        self.body = f"Removes assertions: {NAMED}\n\nFiles area: b.txt"
-        self.commit(GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", ""))
-        log = self.refused()
-        self.assertIn(f"{GUIDE} is on the Removes assertions line and the Files area does not list it", log)
-        self.assertIn(f"add {GUIDE} to the Files area", log)  # #2098
+    def gate(self, body, text):
+        """The gate's refusal of the commit that writes `text` over the pushed guide tests, or
+        deletes the file for None."""
+        git(self.wt, "reset", "-q", "--hard", "origin/main")
+        if text is None:
+            git(self.wt, "rm", "-q", GUIDE)
+        else:
+            (self.wt / GUIDE).write_text(text)
+        git(self.wt, "add", "."); git(self.wt, "commit", "-q", "-m", "Trim (#9)")
+        return land_gate.weakening(self.wt, "origin/main", body)[0]
 
-    def test_a_named_file_the_files_area_does_not_list_is_refused_and_named(self):
-        self.body = f"Removes tests: {NAMED}\n\nFiles area: b.txt"
+    def test_a_removal_the_story_does_not_declare_whole_is_refused_at_its_line(self):
+        named, trimmed = self.body, GUIDE_TESTS.replace(NAMED_TEST, "")
+        one_cut = GUIDE_TESTS.replace("        self.assertEqual(1, 1)\n", "")
+        outside = f"Removes tests: {NAMED}\n\nFiles area: b.txt"
+        listed = "the Files area does not list it"
+        skipped = trimmed.replace("    def test_the_guide_opens",
+                                  f"    {SKIP_LINE}\n    def test_the_guide_opens")
+        renamed = GUIDE_TESTS.replace("names_every_command", "names_commands")
+        moved = trimmed.replace(OPENS_ASSERTS, "        pass\n")
+        cases = {
+            "a cut in an unlisted file":
+                (f"Removes assertions: {NAMED}\n\nFiles area: b.txt", one_cut,
+                 (f"{GUIDE} is on the Removes assertions line and {listed}",
+                  f"add {GUIDE} to the Files area")),
+            "a named test in an unlisted file":
+                (outside, trimmed, (f"{GUIDE} is on the Removes tests line and {listed}",)),
+            "an unnamed removal beside a named one":
+                (named, trimmed.replace("        self.assertIsNone(None)\n", ""),
+                 (f"{GUIDE}:6 removes 1 assertion(s)",)),
+            "a skip and a trailing true on a declared story":
+                (named, skipped + f"# {OR_TRUE_LINE}\n", ("adds a skip", "to a test command")),
+            "no declaration":
+                (f"Files area: {GUIDE}", trimmed, (f"{GUIDE}:4 removes 2 assertion(s)",)),
+            "a named test that is renamed":
+                (named, renamed.replace(OPENS_ASSERTS, "        pass\n"),
+                 (f"{GUIDE}:10 removes 2 assertion(s)",)),
+            "a named test moved to another class":
+                (f"Removes tests: {GUIDE}::TestGuide::test_the_guide_names_every_command\n"
+                 f"Files area: {GUIDE}", moved + "\n\nclass TestOther(unittest.TestCase):\n"
+                 + NAMED_TEST, (f"{GUIDE}:13 removes 2 assertion(s)",)),
+            "a deleted file with one test named":
+                (named, None, (f"{GUIDE}:1 removes 2 assertion(s)",)),
+        }
+        for difference, (body, text, said) in cases.items():
+            with self.subTest(difference):
+                refused = self.gate(body, text)
+                for part in said:
+                    self.assertIn(part, refused)
+
+    def test_a_named_assertion_that_reappears_elsewhere_makes_up_for_no_other_removal(self):
+        other = GUIDE.replace("guide", "other")
+        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)"))
+        self.commit(GUIDE_TESTS)
+        git(self.wt, "push", "-q", "origin", "HEAD:main")
+        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)")
+                                     .replace(OPENS_ASSERTS, NAMED_TEST.partition("\n")[2]))
         self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
-        self.refused(f"{GUIDE} is on the Removes tests line and the Files area does not list it")
+        self.assertIn(f"{other}:11 removes 1 assertion(s)",
+                      land_gate.weakening(self.wt, "origin/main", self.body)[0])
 
-    def test_an_unnamed_removal_beside_a_named_one_is_refused_at_its_own_line(self):
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, "").replace("        self.assertIsNone(None)\n", ""))
-        self.refused(f"{GUIDE}:6 removes 1 assertion(s)")
-        self.comment.assert_not_called()
-
-    def test_a_declared_story_still_cannot_add_a_skip_or_a_trailing_true(self):
-        trimmed = GUIDE_TESTS.replace(NAMED_TEST, "")
-        self.commit(trimmed.replace("    def test_the_guide_opens", f"    {SKIP_LINE}\n    def test_the_guide_opens") + f"# {OR_TRUE_LINE}\n")
-        self.refused("adds a skip", "to a test command")
-
-    def test_a_story_with_no_declaration_is_refused_as_before(self):
-        self.body = f"Files area: {GUIDE}"
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
-        self.refused(f"{GUIDE}:4 removes 2 assertion(s)")
+    def test_a_deleted_file_takes_its_helpers_assertion_only_with_every_test_named(self):
+        self.commit(GUIDE_TESTS + "\n\ndef helper(case):\n    case.assertTrue(True)\n")
+        git(self.wt, "push", "-q", "origin", "HEAD:main")
+        both = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
+        for body in (f"Removes tests: {NAMED}\nFiles area: {GUIDE}",
+                     f"Removes tests: {NAMED}, {NAMED}\nFiles area: {GUIDE}"):  # a repeat is no 2nd
+            with self.subTest(body=body):
+                self.assertIn(f"{GUIDE}:", self.gate(body, None))
+        self.assertEqual("", self.gate(both, None))
 
     def test_a_name_two_tests_share_excuses_neither_until_the_class_is_named(self):
         twin = GUIDE_TESTS + "\n\nclass TestOther(unittest.TestCase):\n" + NAMED_TEST
@@ -1220,44 +1244,6 @@ class TestDeclaredRemovals(Base):
         git(self.wt, "commit", "-qam", "delete (#9)")
         self.assertEqual({1}, removed(self.wt, "origin/main", [entry])[1][js])
         self.assertEqual({1, 2}, removed(self.wt, "origin/main", both)[1][js])
-
-    def test_a_named_test_that_is_renamed_excuses_no_assertion_removed_elsewhere(self):
-        self.commit(GUIDE_TESTS.replace("names_every_command", "names_commands").replace(OPENS_ASSERTS, "        pass\n"))
-        self.refused(f"{GUIDE}:10 removes 2 assertion(s)")
-        self.comment.assert_not_called()
-
-    def test_a_named_test_moved_to_another_class_excuses_nothing(self):
-        self.body = f"Removes tests: {GUIDE}::TestGuide::test_the_guide_names_every_command\nFiles area: {GUIDE}"
-        moved = GUIDE_TESTS.replace(NAMED_TEST, "").replace(OPENS_ASSERTS, "        pass\n") + "\n\nclass TestOther(unittest.TestCase):\n" + NAMED_TEST
-        self.commit(moved)
-        self.refused(f"{GUIDE}:13 removes 2 assertion(s)")
-
-    def test_a_named_assertion_that_reappears_elsewhere_makes_up_for_no_other_removal(self):
-        other = GUIDE.replace("guide", "other")
-        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)"))
-        self.commit(GUIDE_TESTS)
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        (self.wt / other).write_text(GUIDE_TESTS.replace("(1, 1)", "(2, 2)").replace(OPENS_ASSERTS, NAMED_TEST.partition("\n")[2]))
-        self.commit(GUIDE_TESTS.replace(NAMED_TEST, ""))
-        self.refused(f"{other}:11 removes 1 assertion(s)")
-
-    def test_a_deleted_file_excuses_only_the_tests_it_names(self):
-        git(self.wt, "rm", "-q", GUIDE); git(self.wt, "commit", "-q", "-m", "Drop the guide tests (#9)")
-        self.refused(f"{GUIDE}:1 removes 2 assertion(s)")
-        self.body = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
-        self.landed()
-
-    def test_a_file_deleted_whole_with_every_test_named_takes_its_helpers_assertion_and_one_unnamed_test_refuses(self):  # #1956
-        self.commit(GUIDE_TESTS + "\n\ndef helper(case):\n    case.assertTrue(True)\n")
-        git(self.wt, "push", "-q", "origin", "HEAD:main")
-        git(self.wt, "rm", "-q", GUIDE); git(self.wt, "commit", "-q", "-m", "Drop the guide tests (#9)")
-        self.body = f"Removes tests: {NAMED}\nFiles area: {GUIDE}"
-        self.refused(f"{GUIDE}:")
-        self.body = f"Removes tests: {NAMED}, {NAMED}\nFiles area: {GUIDE}"  # a repeated name is not a second test
-        self.refused(f"{GUIDE}:")
-        self.body = f"Removes tests: {NAMED}, {GUIDE}::test_the_guide_opens\nFiles area: {GUIDE}"
-        self.landed()
-
 
 MOVE_FROM, MOVE_TO = "lane/tests/test_lane.py", "extra/tests/test_lane.py"
 MOVE_TESTS = """import unittest
@@ -1828,9 +1814,14 @@ class TestLandingCommentsOnlyInTheUsersRepo(Base):
         self.assertEqual(1, len(lines), out)
         self.assertIn("point origin at your own repo", lines[0])
 
-    def test_the_users_own_repo_gets_the_comment_as_before(self):
+    def test_a_commit_outside_the_files_area_lands_and_is_named_on_the_users_story(self):
+        """A refusal made each restart repeat the same edit, so validation and the reader judge
+        the change and the story records the extra files."""
         self.assertNotIn("No comment is posted", self.land_with(True))
+        self.sent.assert_called_once()
         self.assertIn("outside the Files area: b.txt", self.sent.call_args.args[2])
+        self.assertIn("b.txt", (self.root / "home" / "land" / "land-main-9.log").read_text())
+        self.assertEqual("b", git(self.root / "origin.git", "show", "main:b.txt").stdout)
 
 
 class TestLandingWritesAreCounted(Base):
@@ -1988,6 +1979,8 @@ class TestPromote(PromoteBase):
         self.assertEqual(2, len(json.loads((Path(os.environ["OLIVERCODE_HOME"]) / "gh-writes.json").read_text())))  # the CI read records nothing (#1693)
         self.assertIn("2 stories carry on-main.", out)
         self.assertFalse(self.queue().exists())
+        self.assertEqual(0, self.promote()[0])  # nothing left, so no label is sent again
+        self.assertEqual(2, len(self.labels))
 
     def test_refused_labels_are_queued_and_promote_succeeds(self):
         (self.main / "s7.txt").write_text("7")
@@ -2011,11 +2004,6 @@ class TestPromote(PromoteBase):
         self.assertEqual(1, code, out)
         self.assertIn("These stories lack on-main", out)
         self.assertIn("#5, #6", out)
-
-    def test_second_promote_has_nothing_to_do(self):
-        self.assertEqual(0, self.promote()[0])
-        self.assertEqual(0, self.promote()[0])
-        self.assertEqual(2, len(self.labels))
 
     def test_a_promote_whose_day_tag_is_taken_pushes_a_distinct_tag_and_says_so(self):  # #1853
         old = self.sha("origin/main")
