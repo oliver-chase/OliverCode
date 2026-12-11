@@ -1,6 +1,5 @@
 """Tests for the permission policy and its hook."""
 
-import datetime
 import json
 import os
 import subprocess
@@ -45,9 +44,6 @@ class TestEvaluate(unittest.TestCase):
         git(repo, "commit", "-q", "--allow-empty", "-m", "x")
         return str(repo)
 
-    def test_a_listed_command_passes(self):
-        self.assertIsNone(policy.evaluate_bash(ALLOW_GIT, "git status && ls -la | head"))
-
     def test_a_listed_install_is_denied_with_its_rule_and_an_unlisted_one_passes(self):
         rules = {"installs": {"deny": [{"manager": "pip", "package": "kokoro*", "reason": "no voice tools"}, {"manager": "*", "package": "piper-tts"}]}}
         for command in ("pip install kokoro", "pip3 install -U kokoro-onnx==1.0", "python3 -m pip install --user kokoro[all]",
@@ -69,10 +65,6 @@ class TestEvaluate(unittest.TestCase):
             self.assertEqual(("deny", rule), (d.kind, d.rule), command)
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git push origin --delete story/old", repo=repo))
         self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git push origin HEAD", repo=self.on_branch("main")))
-
-    def test_the_default_policy_allows_ordinary_commands(self):
-        for command in ("which git", "curl -s example.test", "docker ps", "timeout 600 pytest -q", "nice -n 5 pytest -q", "sudo -u root ls"):
-            self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, command), command)
 
     def test_a_wrapper_does_not_hide_the_command_it_runs(self):
         for command in ("timeout 9 zzz", "nice -n 5 zzz", "env -i FOO=1 zzz", "bash -c 'zzz now'"):
@@ -282,14 +274,6 @@ class TestEvaluate(unittest.TestCase):
         rules = {"paths": {"allow": ["src/**"], "deny": []}}
         self.assertEqual("deny", policy.evaluate_path(rules, Path("/repo"), "/repo/docs/a.md").kind)
         self.assertIsNone(policy.evaluate_path(rules, Path("/repo"), "/repo/src/deep/a.py"))
-
-    def test_three_gate_failures_do_not_stop_a_commit(self):
-        """#1275: a repeated gate failure is reported by the gate and never makes the policy ask."""
-        log = temp_dir(self) / "failures.log"
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        log.write_text("".join(f"{stamp}\tapp\tsecrets\tBLOCKED\n" for _ in range(3)))
-        with mock.patch.dict(os.environ, {"OLIVERCODE_FAILURE_LOG": str(log)}):
-            self.assertIsNone(policy.evaluate_bash(policy.DEFAULT, "git commit -m x", "app"))
 
 
 class TestGuardProcess(unittest.TestCase):

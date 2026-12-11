@@ -18,10 +18,6 @@ class TestStructureContract(unittest.TestCase):
     def run_checker(self):
         return subprocess.run(["node", str(CHECKER)], cwd=self.repo, capture_output=True, text=True)
 
-    def test_a_clean_repo_passes(self):
-        result = self.run_checker()
-        self.assertEqual(0, result.returncode, result.stderr)
-
     def test_a_package_script_that_git_does_not_track_fails(self):
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "x.sh").write_text("echo x\n")

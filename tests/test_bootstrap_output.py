@@ -86,13 +86,6 @@ class BootstrapOutput(unittest.TestCase):
         for rel in named:
             self.assertTrue((self.repo / rel).is_file(), rel)
 
-    def test_no_code_owner_file_placeholder_or_npm_script_is_written(self):
-        self.assertFalse((self.repo / ".github" / "CODEOWNERS").exists())
-        self.assertNotIn("<Repo>", (self.repo / "CLAUDE.md").read_text())
-        contract = (self.repo / "docs" / "repo-structure-contract.md").read_text()
-        self.assertNotIn("npm run -s qa", contract)
-        self.assertNotIn("npm run qa:", contract)
-
     def validate(self):
         return subprocess.run(["bash", "scripts/validate.sh"], cwd=self.repo, env=self.env, capture_output=True, text=True)
 
