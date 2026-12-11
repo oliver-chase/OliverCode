@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -16,6 +17,8 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
 import smoke_runner  # noqa: E402
 import validate_gates  # noqa: E402
 
+OWN_CORES = smoke_runner.own_cores  # fake_machine replaces it
+
 
 PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
 FAILING = PASSING.replace("assertTrue(True)", "fail('planted failure')")
@@ -28,10 +31,13 @@ def run(gates, **kw):
 
 
 def fake_machine(case, memory, cores=8):
-    """CORES cores, MEMORY GB available, an idle load (0), PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_ setting and an OliverCode home of the
-    test's own. Returns the memory reading's mock."""
+    """CORES cores, MEMORY GB available, an idle load (0), PROCESS_GB 1.0, no OLIVERCODE_VALIDATE_
+    setting and an OliverCode home of the
+    test's own, no validation turn. Returns the memory reading's mock."""
     case.enterContext(mock.patch.dict(os.environ, {"OLIVERCODE_HOME": str(temp_dir(case)), "OLIVERCODE_VALIDATE_JOBS": "",
-                                                   "OLIVERCODE_VALIDATE_TIMEOUT": ""}))
+                                                   "OLIVERCODE_VALIDATE_TIMEOUT": "",
+                                                   "OLIVERCODE_VALIDATION_TURN": ""}))
+    case.enterContext(mock.patch.object(smoke_runner, "own_cores", return_value=0.0))
     case.enterContext(mock.patch("os.cpu_count", return_value=cores))
     case.enterContext(mock.patch("os.getloadavg", return_value=(0.0, 0, 0)))
     case.enterContext(mock.patch.object(smoke_runner, "PROCESS_GB", 1.0))
@@ -39,6 +45,25 @@ def fake_machine(case, memory, cores=8):
 
 
 class ParallelGates(unittest.TestCase):
+    def setUp(self):
+        fake_machine(self, memory=64)
+
+    def test_each_gate_holds_a_slot_which_the_runner_it_starts_may_use(self):
+        other = other_runner(self, 8)
+        freed = threading.Timer(0.5, other.give, [7])
+        freed.start()
+        self.addCleanup(freed.cancel)
+        nested = ("import os, sys; sys.path.insert(0, sys.argv[1]); import smoke_runner\n"
+                  "os.cpu_count = lambda: 8\n"
+                  "with smoke_runner.share() as mine:\n    print('nested', len(mine.slots))\n")
+        command = shlex.join([sys.executable, "-c", nested, str(REPO_ROOT / "scripts" / "lib")])
+        began = time.monotonic()
+        code, out, err = run([("a", command), ("b", command)], timeout=30, max_gates=2)
+        self.assertEqual(0, code)
+        self.assertGreaterEqual(time.monotonic() - began, 0.5)  # no slot, no gate
+        self.assertNotIn("(2 running", err)  # one core is left, so one gate at a time
+        self.assertEqual(2, out.count("nested 1"))
+
     def test_output_replays_in_the_order_given_even_when_a_later_gate_finishes_first(self):
         code, out, _ = run([("slow", "sleep 0.6; echo slow-done"), ("fast", "echo fast-done")], timeout=20)
         self.assertEqual(0, code)
@@ -64,7 +89,6 @@ class ParallelGates(unittest.TestCase):
         self.assertNotIn("again", err)
 
     def test_the_timeout_comes_from_the_environment_and_scales_with_load(self):
-        fake_machine(self, memory=64)
         with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATE_TIMEOUT": "123"}):
             self.assertEqual(123, validate_gates.default_timeout())
         self.assertEqual(validate_gates.BASE_BUDGET, validate_gates.default_timeout())
@@ -282,6 +306,14 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
             self.assertIn(want, self.run_two_modules())
         with mock.patch("os.getloadavg", return_value=(45.0, 0, 0)):  # past the cores: half
             self.assertEqual(4, smoke_runner.jobs())
+        python = "/usr/bin/python3"
+        ps = (f"10 1 100.0 {python} /oc/scripts/lib/smoke_runner.py .\n"
+              f"11 10 200.0 {python} -m unittest -b test_a\n"
+              "12 1 400.0 claude -p run smoke_runner.py\n")
+        with mock.patch.object(smoke_runner, "own_cores", OWN_CORES), \
+                mock.patch.object(smoke_runner.subprocess, "check_output", return_value=ps), \
+                mock.patch("os.getloadavg", return_value=(5.0, 0, 0)):  # 3 of the 5 are its own
+            self.assertEqual(6, smoke_runner.jobs())
 
     def test_each_machine_gets_the_job_count_its_memory_and_cores_allow(self):
         rows = (  # GB available, cores, GB a process takes, other runs' slots, the count
@@ -303,7 +335,7 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 8))  # 8 cores less the 4 another run holds
         self.assertEqual(4, smoke_runner.jobs(4, read=lambda: 5))  # 5 GB holds 5 processes, so the cores decide
         self.assertEqual(3, smoke_runner.jobs(4, read=lambda: 3))  # 3 GB holds 3 processes, so memory decides
-        self.assertEqual(1, smoke_runner.jobs(8))  # every core is another run's, and each run still gets one
+        self.assertEqual(0, smoke_runner.jobs(8))  # every core is another run's, so a new run waits
 
     def test_the_users_number_is_used_whatever_the_memory_and_whatever_else_runs(self):
         fake_machine(self, memory=1)
@@ -314,7 +346,7 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
     def test_each_system_gives_whole_gb_and_a_failed_read_gives_none(self):
         done = subprocess.CompletedProcess([], 0, stdout=f"50\n{7 * 2**30}\n")
         with mock.patch.object(smoke_runner.sys, "platform", "darwin"), \
-                mock.patch.object(smoke_runner.subprocess, "run", return_value=done) as call:
+                mock.patch.object(smoke_runner.subprocess, "check_output", return_value=ps) as call:
             self.assertEqual(3, smoke_runner.available_gb())
             self.assertEqual(["kern.memorystatus_level", "hw.memsize"], call.call_args.args[0][-2:])
             call.side_effect = subprocess.CalledProcessError(1, "sysctl")
@@ -338,11 +370,32 @@ class JobsFollowMemoryAndSharing(unittest.TestCase):
         memory.return_value = 6
         with smoke_runner.share() as second:
             self.assertEqual((3, 5), taken(second))  # the 3 cores the 5 others leave; the reading is not cut by them again
-            with smoke_runner.share() as nested:  # every core is taken, and it still starts at once
-                self.assertEqual((1, 8), taken(nested))
+            with smoke_runner.share() as nested:  # every core is taken, so it takes none
+                self.assertEqual((0, 8), taken(nested))
         memory.return_value = None
         with smoke_runner.share() as unread:
             self.assertEqual((3, 5), taken(unread))
+
+    def test_a_landing_short_of_slots_gets_the_freed_ones_before_a_builder(self):
+        fake_machine(self, memory=64)
+        with smoke_runner.share() as builder:
+            builder.give(4)
+            with mock.patch.dict(os.environ, {"OLIVERCODE_VALIDATION_TURN": "1"}):
+                held = smoke_runner.share()
+                landing = held.__enter__()
+            self.addCleanup(held.__exit__, None, None, None)
+            builder.give(2)
+            builder.fill(8)
+            self.assertEqual((2, "a waiting landing"),
+                             (len(builder.slots), builder.line().split("set by ")[1]))
+            landing.fill(8)
+            self.assertEqual(6, len(landing.slots))
+            builder.give(0)
+            landing.fill(8)
+            self.assertEqual(8, len(landing.slots))
+            landing.give(6)
+            builder.fill(8)
+            self.assertEqual(2, len(builder.slots))  # the landing has what it asked for
 
     def test_a_runner_that_ended_or_was_killed_holds_nothing(self):
         fake_machine(self, memory=64)
@@ -418,7 +471,7 @@ class FreedProcessesAreUsed(unittest.TestCase):
 
     def test_freed_processes_start_more_units_up_to_what_a_new_run_would_take_and_the_number_is_said(self):
         fake_machine(self, memory=8)
-        large, small = other_runner(self, 4), other_runner(self, 4)
+        large, small = other_runner(self, 3), other_runner(self, 4)
         root, out, end = self.start(failing="test_m4")
         self.assertEqual(1, self.started(root, 1))
         self.assertIn("Test processes at once: 1, set by what other validations leave", out.getvalue())
@@ -434,10 +487,12 @@ class FreedProcessesAreUsed(unittest.TestCase):
         with smoke_runner.share() as after:
             self.assertEqual((8, 0), taken(after))
 
-    def test_a_run_kept_at_one_process_still_runs_every_test(self):
+    def test_a_run_waits_while_every_slot_is_held_and_runs_every_test_with_one(self):
         fake_machine(self, memory=8)
-        other_runner(self, 8)
+        other = other_runner(self, 8)
         root, out, end = self.start(modules=3)
+        self.assertEqual(0, self.started(root, 0))
+        other.give(7)
         self.assertEqual(1, self.started(root, 1))
         self.assertEqual(0, end())
         self.assertEqual(["test_m0", "test_m1", "test_m2"], sorted((root / "ran").read_text().split()))
@@ -457,7 +512,7 @@ class FreedProcessesAreUsed(unittest.TestCase):
 
     def test_a_run_that_starts_with_one_process_splits_long_modules_for_the_most_it_could_get(self):
         fake_machine(self, memory=8)
-        other_runner(self, 8)
+        other_runner(self, 7)
         root = temp_dir(self)
         (root / "tests").mkdir()
         tests = "".join(f"    def test_{n}(self):\n        pass\n" for n in range(12))
@@ -470,15 +525,15 @@ class FreedProcessesAreUsed(unittest.TestCase):
         self.assertIn("Test processes at once: 1,", out.getvalue())
         self.assertIn("Ran 13 tests across 2 modules, all passed", out.getvalue())
 
-    def test_runs_together_stay_within_the_cores_and_memory_apart_from_the_one_each_has(self):
+    def test_runs_together_stay_within_the_cores(self):
         fake_machine(self, memory=6)
         with smoke_runner.share() as first, smoke_runner.share() as second, smoke_runner.share() as third:
             # the reading already leaves out what the first run uses, so the second takes the 2 cores it leaves and the third its one
-            self.assertEqual([6, 2, 1], [len(s.slots) for s in (first, second, third)])
+            self.assertEqual([6, 2, 0], [len(s.slots) for s in (first, second, third)])
             first.give(2)
             for runner in (first, second, third, first):
                 runner.fill(10)
-            self.assertEqual([5, 2, 1], [len(s.slots) for s in (first, second, third)])
+            self.assertEqual([6, 2, 0], [len(s.slots) for s in (first, second, third)])
 
     def test_a_runs_own_processes_are_not_counted_twice_against_available_memory(self):
         memory = fake_machine(self, memory=6)
