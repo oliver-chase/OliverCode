@@ -22,6 +22,7 @@ class PathCase(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": BASE_PATH,
                                                        "SHELL": "/bin/zsh"}))
         self.enterContext(mock.patch.object(cmd_install, "_unset_hooks", return_value=([], False)))  # REPO_ROOT keeps its own core.hooksPath
+        self.enterContext(mock.patch.object(cmd_install, "_inherit_memory"))  # and gains no memory link
         self.link = self.home / ".local" / "bin" / "olivercode"
 
     def install(self):
