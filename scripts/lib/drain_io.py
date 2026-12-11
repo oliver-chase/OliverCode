@@ -263,6 +263,27 @@ class Io:
             print(f"Base validation {'failed' if code else 'passed'} in {int(time.monotonic() - began)}s{detail}")
             return line
 
+    def fence_failure(self) -> str:
+        """What stops a builder from writing a file and committing in a linked worktree under its fence, else "". One short model call, once per run.
+        A scratch `git init` that fails is no stop: builders commit past that limit and the landing runs their git tests (#2928).
+        shortcut: a worktree that cannot be made or a call that cannot start counts as passing, upgrade when a drain is seen to build with no fence."""
+        folder = placement_config().worktrees
+        folder.mkdir(parents=True, exist_ok=True)
+        wt = Path(tempfile.mkdtemp(prefix=f"{self.repo.name}-fence-", dir=folder))
+        with gitfiles.temp_worktree(self.repo, f"origin/{self.branch()}", wt) as made:
+            if not made:
+                return ""
+            # the same writes a commit makes, with no hook to refuse the probe: a file, the worktree's index, a blob in the main repo's objects, a ref
+            ask = ("Run exactly this one shell command and report its stderr if it fails: "
+                   "echo probe > fence-probe && git add fence-probe && git update-ref refs/fence-probe HEAD")
+            try:
+                said = model.run_cli(ask, str(wt), allowed_tools="Bash", max_turns=4, timeout=180, model="haiku")
+            except model.ModelError:
+                return ""
+            wrote = gitfiles.out(wt, "ls-files", "fence-probe") and gitfiles.out(wt, "rev-parse", "--verify", "-q", "refs/fence-probe")
+            gitfiles.run(wt, "update-ref", "-d", "refs/fence-probe")
+            return "" if wrote else (said["text"] or said["stderr"] or "the probe wrote nothing").strip()[:300]
+
     def ci_failure(self) -> str:
         """The newest completed CI run on origin's default branch, named by its address, when it and the one before it failed, else "". One flaky run is not a red staging.
         shortcut: a run that cannot be read counts as passing, upgrade when a story is seen to land on red CI after a failed read."""

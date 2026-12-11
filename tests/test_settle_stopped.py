@@ -356,6 +356,23 @@ class TestSplit(SettleStoppedCase):
         self.assertTrue(any("#1 is not split, since GitHub refused part 1" in line for line in self.said))
 
 
+class TestSharedFault(SettleStoppedCase):
+    """#2930: stories that stopped on one environment fault get one owner line and no reader, and a story alone with that fault is judged as before."""
+
+    WALL = "Drain blocked: the builder says `git init` failed: Operation not permitted."
+
+    def test_stories_stopped_on_one_fault_get_one_owner_line_and_no_reader_and_a_lone_fault_is_judged(self):
+        io = SettleIo([_drain_case.issue(n, OLD_BODY, status="Backlog") for n in (1, 2, 3, 4)])
+        for n in (1, 2):
+            self.stop(n, reason=self.WALL)
+        self.stop(3, reason="Drain stopped: Stuck: rounds 1 and 2 failed validation the same way.")
+        self.stop(4, reason="Stopped by the policy: triggers.deleteFiles answered this builder's commit with ask.")
+        self.settle(io)
+        self.assertEqual(["story-3", "story-4"], [a[0] for a in self.asked])  # #1 and #2 share the wall and no reader reads them; #4's ask is alone
+        (line,) = [i for i in self.queued() if "#1, #2" in i["step"]]
+        self.assertIn("Operation not permitted", line["step"])
+
+
 class TestGoalCheck(SettleStoppedCase):
     """#1658: a stub reviewer judges a run's stated goal once it ends, with the owner queue in a home of its own."""
 

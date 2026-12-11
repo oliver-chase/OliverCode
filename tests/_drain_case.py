@@ -149,6 +149,7 @@ class FakeIo:
         return True, ""
     def release(self, n): self.claimed_at.pop(n, None); self.released.append(n)
     def checkout_blocker(self): return getattr(self, "blocker", "")
+    def fence_failure(self): return getattr(self, "fence", "")
     def update_checkout(self): self.updated = getattr(self, "updated", 0) + 1; return True
     def set_card(self, n, fields): self.cards = getattr(self, "cards", []) + [(n, fields)]
     def keep_open(self, n, reason=""): self.kept.append(n); self.kept_reasons.append((n, reason))

@@ -222,6 +222,11 @@ def drain(io, state: dict, sleep=time.sleep, say=print) -> int:
         agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=blocker)
         say(f"Drain stopped: {blocker}.")
         return 1
+    if fault := io.fence_failure():  # a builder that cannot commit would spend its cap on rounds that change nothing
+        agent_loop.log_stage(f"run-{io.repo.name}", io.repo.name, "stopped", reason=f"a builder cannot write and commit in its fence: {fault}")
+        say(f"Drain stopped: a builder cannot write and commit in its fence: {fault}")
+        drain_io.notify("No builder starts: the builder's fence cannot write and commit. The drain log has the error.")
+        return 1
     running: dict = {}
     pool = ThreadPoolExecutor(max_workers=max(1, io.limit()))
     lander = ThreadPoolExecutor(max_workers=1)  # one batch validates and lands at a time, so validation load stays bounded

@@ -95,6 +95,17 @@ PROGRESS = re.compile(r"\b(\d+) of (\d+) items\b")  # a builder's report of the 
 GHERKIN = re.compile(r"^```gherkin\n(.*?)^```", re.M | re.S)  # the fence a story's scenarios sit in (#2042)
 WEAK_HOLD = "its landing was refused for a weakened test"  # the hold a weakened-test refusal puts on a story's retry
 REMOVES_NAMED = re.compile(r"`((?:Removes (?:tests|assertions)): [^`]+)`")  # the entry a weakened-test refusal names for the story (#2567)
+FAULT = re.compile(r"Operation not permitted|triggers\.\w+ answered this builder's commit with \w+")  # what a stop says of the environment and not of its story
+
+
+def shared_faults(stops: dict[int, list[dict]]) -> dict[str, list[int]]:
+    """The stories whose newest stop names one environment fault, by fault, for each fault that two or more stories name. No reader can fix such a stop."""
+    found: dict[str, list[int]] = {}
+    for n, rows in stops.items():
+        if rows and (hit := FAULT.search(rows[-1].get("reason") or "")):
+            found.setdefault(hit[0], []).append(n)
+    return {fault: sorted(ns) for fault, ns in found.items() if len(ns) > 1}
+
 
 def stopped_stories(repo: dict, since: float) -> dict[int, list[dict]]:
     """The stopped rows a drain wrote for each story of the repo since the run started, oldest first, by story number.
@@ -470,6 +481,7 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
     if issues is None:
         return []
     returned, limited = [], False
+    faults = {n: (fault, ns) for fault, ns in shared_faults({n: r for n, r in stops.items() if n in issues and n not in answered}).items() for n in ns}
     for n, rows in sorted(stops.items()):
         key, session, question = str(n), f"story-{n}", answered.get(n)
         at = rows[-1].get("at") if rows else None
@@ -477,6 +489,12 @@ def settle(record: dict, repo: dict, io, may_review, review=agent_loop.review, s
             break
         if n not in issues:  # closed since it stopped
             seen[key] = at
+            continue
+        if n in faults:  # stories that stopped on one fault get one owner line and no reader (#2930)
+            fault, ns = faults[n]
+            drain_io.queue(io, "settle-fault", ns[0], f"Stories {', '.join(f'#{x}' for x in ns)} stopped on one fault, {fault}. It is in the environment and not in the stories, so a reader cannot fix it.")
+            judgements[key], seen[key] = {"outcome": "fault", "posted": True}, at
+            say(f"#{n} in {io.slug} stopped on {fault}, as {len(ns) - 1} other(s) did, so no reader judges it.")
             continue
         comments, unread = io.own_comments(n)
         if unread:

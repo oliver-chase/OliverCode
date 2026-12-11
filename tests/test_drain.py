@@ -725,6 +725,12 @@ class DrainCase(Patched):
         _, _, st = self.run_drain(io)
         self.assertEqual(([], []), (io.started, io.closed))
 
+    def test_a_fence_that_cannot_write_and_commit_stops_the_drain_before_any_build(self):  # #2930
+        io = FakeIo([issue(1)])
+        io.fence = "fatal: Unable to create '.git/worktrees/x/index.lock': Operation not permitted"
+        _, _, st = self.run_drain(io)
+        self.assertEqual(([], []), (io.started, io.closed))
+
     def test_a_close_refused_for_an_edited_checkout_names_the_file_once_and_halts_every_later_start(self):  # #2350
         io = FakeIo([issue(1), issue(2)], cap=1)
         io.already, io.blocker = True, ""
